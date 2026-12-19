@@ -93,7 +93,9 @@ already registered, it is unregistered first (write **-1** to
   skipped as a whole; the other files are still applied.
 - **2**: bad usage / unknown flag.
 - **3**: **binfmt_misc** kernel filesystem is not mounted (module not
-  loaded); nothing to do.
+  loaded), or is mounted read-only (since 4.22.0; as in
+  **systemd-binfmt**, nothing can be registered, so nothing is
+  attempted); nothing to do.
 
 # EXAMPLES
 

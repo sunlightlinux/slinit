@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // setupFakeProcfs stubs out /proc/sys/fs/binfmt_misc under root so
@@ -158,5 +160,24 @@ func TestBinfmtMountedReflectsRegisterPath(t *testing.T) {
 	os.WriteFile(registerPath, nil, 0644)
 	if !binfmtMounted() {
 		t.Errorf("expected true when register path exists")
+	}
+}
+
+// With binfmt_misc mounted read-only every write fails with EROFS and
+// the tool exited 1 with one error per format; systemd-binfmt skips.
+func TestBinfmtReadOnly(t *testing.T) {
+	old := statfsFlags
+	t.Cleanup(func() { statfsFlags = old })
+	statfsFlags = func(string) (int64, error) { return unix.ST_RDONLY | unix.ST_NOSUID, nil }
+	if !binfmtReadOnly() {
+		t.Error("a read-only mount was not recognised")
+	}
+	statfsFlags = func(string) (int64, error) { return unix.ST_NOSUID, nil }
+	if binfmtReadOnly() {
+		t.Error("a writable mount was taken for read-only")
+	}
+	statfsFlags = func(string) (int64, error) { return 0, os.ErrNotExist }
+	if binfmtReadOnly() {
+		t.Error("an unreadable mount was taken for read-only")
 	}
 }

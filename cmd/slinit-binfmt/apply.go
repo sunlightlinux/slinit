@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"golang.org/x/sys/unix"
 )
 
 // applyResult accumulates what happened during an apply/unapply pass
@@ -30,6 +32,25 @@ func (r *applyResult) String() string {
 func binfmtMounted() bool {
 	_, err := os.Stat(registerPath)
 	return err == nil
+}
+
+// statfsFlags reports the mount flags of the file system holding path; a
+// variable so tests need no read-only mount.
+var statfsFlags = func(path string) (int64, error) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(path, &st); err != nil {
+		return 0, err
+	}
+	return int64(st.Flags), nil
+}
+
+// binfmtReadOnly reports whether binfmt_misc is mounted read-only (a
+// container's /proc/sys is often). Nothing can be registered there: the
+// writes fail one by one with EROFS. systemd-binfmt looks first and
+// skips, as it does when binfmt_misc is not mounted.
+func binfmtReadOnly() bool {
+	fl, err := statfsFlags(filepath.Dir(registerPath))
+	return err == nil && fl&unix.ST_RDONLY != 0
 }
 
 // registerSpec writes one spec to the kernel's register entry point.

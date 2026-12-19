@@ -64,6 +64,12 @@ func main() {
 		os.Exit(exitBinfmtNotAvail)
 	}
 
+	if binfmtReadOnly() {
+		fmt.Fprintln(os.Stderr,
+			"binfmt_misc is mounted read-only; skipping")
+		os.Exit(exitBinfmtNotAvail)
+	}
+
 	if opts.unregister {
 		res, err := unregisterAll()
 		if err != nil {

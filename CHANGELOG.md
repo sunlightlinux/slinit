@@ -1359,6 +1359,11 @@ verified with `git tag -v`.
   the later groups in `/etc/group`, and `tmpfiles` could not resolve a
   group listed after it.
 
+- `slinit-binfmt` skips with a message and exit status 3 when
+  `binfmt_misc` is mounted read-only (a container's `/proc/sys`), as
+  `systemd-binfmt` does, instead of failing every format with EROFS and
+  exiting 1. Since 4.22.0.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
