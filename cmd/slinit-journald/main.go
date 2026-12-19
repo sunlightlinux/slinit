@@ -290,6 +290,18 @@ type sinkFactory struct {
 // replaces it.
 var vacuumErrors io.Writer = os.Stderr
 
+// vacuumOptions is what the --vacuum-* flags ask for. A keepFree below 0
+// counts as off.
+func vacuumOptions(files int, size int64, age time.Duration, keepFree int64, suffixes []string) journald.VacuumOptions {
+	return journald.VacuumOptions{
+		MaxFiles:     files,
+		MaxTotalSize: size,
+		MaxAge:       age,
+		KeepFree:     max(keepFree, 0),
+		Suffixes:     suffixes,
+	}
+}
+
 // vacuumHook prunes dir, the directory the sink was actually opened in;
 // the volatile one gets caps scaled to its filesystem, as systemd's
 // RuntimeMaxUse= and RuntimeKeepFree= are.
@@ -382,6 +394,7 @@ func main() {
 		maxFiles     = flag.Int("vacuum-files", journald.DefaultMaxFiles, "prune to at most N rotated files after each rotation (0 = disabled)")
 		maxTotalSize = flag.Int64("vacuum-size", journald.DefaultMaxTotalSize, "prune rotated files until total under this many bytes (0 = disabled)")
 		vacuumAge    = flag.Duration("vacuum-age", journald.DefaultVacuumMaxAge, "prune rotated files older than this (0 = disabled)")
+		keepFree     = flag.Int64("vacuum-keep-free", 0, "prune the oldest rotated files until the file system has this many bytes free (0 = disabled; systemd's SystemKeepFree=)")
 		controlSock  = flag.String("control-socket", "/run/slinit.socket", "slinit control socket for backlog replay at startup ('' disables replay)")
 		compress     = flag.Bool("compress", true, "gzip-compress rotated .jsonl files (jsonl format only; binary not compressed in v1)")
 		format       = flag.String("format", "binary", "storage format: binary (default, Phase B) or jsonl (Phase C, human-grep-friendly)")
@@ -447,12 +460,8 @@ Flags:
 		case "jsonl":
 			// .jsonl.gz: with --compress (the default) every rotated
 			// file is gzipped, and a sweep of .jsonl alone pruned none.
-			vacOpts := journald.VacuumOptions{
-				MaxFiles:     *maxFiles,
-				MaxTotalSize: *maxTotalSize,
-				MaxAge:       *vacuumAge,
-				Suffixes:     []string{".jsonl", ".jsonl.gz"},
-			}
+			vacOpts := vacuumOptions(*maxFiles, *maxTotalSize, *vacuumAge, *keepFree,
+				[]string{".jsonl", ".jsonl.gz"})
 			// factory: called at initial open and at each flush /
 			// relinquish swap to build a sink for the requested dir.
 			jsonlFactory := sinkFactory{
@@ -506,12 +515,8 @@ Flags:
 				}
 				fssKey = k
 			}
-			binVacOpts := journald.VacuumOptions{
-				MaxFiles:     *maxFiles,
-				MaxTotalSize: *maxTotalSize,
-				MaxAge:       *vacuumAge,
-				Suffixes:     []string{".journal"},
-			}
+			binVacOpts := vacuumOptions(*maxFiles, *maxTotalSize, *vacuumAge, *keepFree,
+				[]string{".journal"})
 			binaryFactory := sinkFactory{
 				volatileDir: *volatileDir,
 				vacuum:      binVacOpts,

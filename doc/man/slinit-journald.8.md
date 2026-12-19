@@ -97,6 +97,13 @@ and after each rotation. The file being written is never pruned.
 :   Prune rotated files older than *DURATION* (default 720h = 30d).
     Set 0 to disable.
 
+**-vacuum-keep-free** *BYTES*
+:   Prune the oldest rotated files until the file system holding the
+    journal directory has at least *BYTES* available (since 4.23.0;
+    systemd's `SystemKeepFree=`). Default 0: off, the persistent journal
+    does not look at free space. The volatile directory keeps its own
+    5 % rule. Only files of the journal directory are removed.
+
 ## FSS sealing (binary only)
 
 **-fss-key** *FILE*

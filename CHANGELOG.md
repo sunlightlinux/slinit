@@ -44,6 +44,14 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   their next login, `loginctl enable-linger` or a restart of slinit-logind;
   `terminate-session` ends sessions alone, as before.
 
+### Added
+
+- `slinit-journald --vacuum-keep-free BYTES` prunes the oldest rotated
+  files until the file system holding the journal has that much free
+  (systemd's `SystemKeepFree=`). Off by default, since 4.23.0. A test now
+  also shows that vacuum removes only files of the journal directory,
+  never what a link inside it points to.
+
 ### Fixed
 
 - `slinit-mount` did not look at the oldest protocol version the server
