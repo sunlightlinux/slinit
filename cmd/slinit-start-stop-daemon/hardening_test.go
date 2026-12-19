@@ -2,10 +2,13 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func writeFile(t *testing.T, path, content string, mode os.FileMode) {
@@ -86,5 +89,93 @@ func TestAnEmptyAttachedValueDoesNotTakeTheNextArgument(t *testing.T) {
 	opts, _, err := parseArgs([]string{"--stop", "--pidfile=", "--name", "foo"})
 	if err != nil || opts.PidFile != "" || opts.Name != "foo" {
 		t.Errorf("pidfile %q name %q, %v; want \"\" and foo", opts.PidFile, opts.Name, err)
+	}
+}
+
+// shell is the options that run script with sh. The script has to write
+// its pid to $PIDOUT first if it stays, so that killOwn can end it.
+func shell(t *testing.T, script string) (opts Options, pidOut string) {
+	t.Helper()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	pidOut = filepath.Join(t.TempDir(), "pid")
+	return Options{Mode: "start", Startas: sh, Name: "no-such-process", Signal: syscall.SIGTERM,
+		Args: []string{"-c", script}, Env: []string{"PIDOUT=" + pidOut}, Quiet: true}, pidOut
+}
+
+// waitContent waits for path to hold a whole line and returns it.
+func waitContent(t *testing.T, path string) string {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if b, _ := os.ReadFile(path); strings.HasSuffix(string(b), "\n") {
+			return strings.TrimSpace(string(b))
+		}
+		if time.Now().After(end) {
+			t.Fatalf("%s was not written", path)
+		}
+	}
+}
+
+// killOwn ends the process that wrote its pid to pidOut.
+func killOwn(t *testing.T, pidOut string) {
+	t.Helper()
+	if pid, err := strconv.Atoi(waitContent(t, pidOut)); err == nil && pid > 1 {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+}
+
+// The output of a daemon in the background goes to /dev/null; opened
+// for reading only, each write of the daemon failed with EBADF.
+func TestBackgroundDaemonCanWriteItsOutput(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "result")
+	opts, _ := shell(t, `r=ok; echo x || r=stdout; echo x >&2 || r="$r stderr"; echo "$r" > "$OUT"`)
+	opts.Env = append(opts.Env, "OUT="+out)
+	opts.Background = true
+	if code := cmdStart(opts); code != exitOK {
+		t.Fatalf("cmdStart = %d", code)
+	}
+	if got := waitContent(t, out); got != "ok" {
+		t.Errorf("writing failed: %s", got)
+	}
+}
+
+// A FIFO somebody left at the log's path does not hold --start.
+func TestLogRedirectionDoesNotBlockOnAFIFO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, opts := range []Options{{Stdout: path}, {Stderr: path}} {
+		done := make(chan error, 1)
+		go func() { done <- setupStdio(&exec.Cmd{}, opts) }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Error("a FIFO nobody reads was accepted as a log")
+			}
+		case <-time.After(5 * time.Second):
+			f, err := os.OpenFile(path, os.O_RDWR, 0)
+			<-done
+			if err == nil {
+				f.Close()
+			}
+			t.Error("blocked on a FIFO")
+		}
+	}
+}
+
+func TestLogRedirectionIsBlocking(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	cmd := &exec.Cmd{}
+	if err := setupStdio(cmd, Options{Stdout: path}); err != nil {
+		t.Fatal(err)
+	}
+	f := cmd.Stdout.(*os.File)
+	defer f.Close()
+	flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_GETFL, 0)
+	if errno != 0 || flags&syscall.O_NONBLOCK != 0 || flags&syscall.O_APPEND == 0 {
+		t.Errorf("flags %#o, %v: want O_APPEND and not O_NONBLOCK", flags, errno)
 	}
 }

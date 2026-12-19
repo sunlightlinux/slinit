@@ -290,7 +290,7 @@ func closeStdio(cmd *exec.Cmd) {
 
 func setupStdio(cmd *exec.Cmd, opts Options) error {
 	if opts.Stdin != "" {
-		f, err := os.Open(opts.Stdin)
+		f, err := util.OpenNonblock(opts.Stdin, os.O_RDONLY, 0)
 		if err != nil {
 			return fmt.Errorf("open --stdin: %w", err)
 		}
@@ -306,7 +306,7 @@ func setupStdio(cmd *exec.Cmd, opts Options) error {
 		}
 		cmd.Stdout = w
 	} else if opts.Stdout != "" {
-		f, err := os.OpenFile(opts.Stdout, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0644)
+		f, err := util.OpenNonblock(opts.Stdout, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0644)
 		if err != nil {
 			return fmt.Errorf("open --stdout: %w", err)
 		}
@@ -322,7 +322,7 @@ func setupStdio(cmd *exec.Cmd, opts Options) error {
 		}
 		cmd.Stderr = w
 	} else if opts.Stderr != "" {
-		f, err := os.OpenFile(opts.Stderr, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0644)
+		f, err := util.OpenNonblock(opts.Stderr, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0644)
 		if err != nil {
 			return fmt.Errorf("open --stderr: %w", err)
 		}

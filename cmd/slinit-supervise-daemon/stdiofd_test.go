@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -81,5 +82,36 @@ func TestStartDaemonClosesItsStdioCopies(t *testing.T) {
 				t.Errorf("%d descriptors still open after %d respawns; want at most 2", after-before, rounds)
 			}
 		})
+	}
+}
+
+// A FIFO left at the log's path held the supervisor in open(2), where
+// --stop does not reach it.
+func TestLogRedirectionDoesNotBlockOnAFIFO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, opts := range []Options{{Stdout: path}, {Stderr: path}} {
+		done := make(chan error, 1)
+		go func() {
+			cmd := &exec.Cmd{}
+			err := setupStdio(cmd, opts)
+			closeStdio(cmd)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Error("a FIFO nobody reads was accepted as a log")
+			}
+		case <-time.After(5 * time.Second):
+			f, err := os.OpenFile(path, os.O_RDWR, 0)
+			<-done
+			if err == nil {
+				f.Close()
+			}
+			t.Error("blocked on a FIFO")
+		}
 	}
 }

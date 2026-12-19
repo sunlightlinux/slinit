@@ -925,6 +925,16 @@ verified with `git tag -v`.
   value. It took the next argument for it, so `--pidfile="$PIDFILE" --name
   foo` with the variable unset read a pidfile called `--name`.
 
+- `slinit-start-stop-daemon --background` without `--stdout` or `--stderr`
+  gave the daemon `/dev/null` open for reading only, so each of its writes
+  failed with "Bad file descriptor", and a program that checks them ended.
+
+- `slinit-start-stop-daemon` and `slinit-supervise-daemon` open the files of
+  `--stdin`, `--stdout` and `--stderr` without waiting, as OpenRC does. A
+  FIFO at the path of the log, in a directory of the daemon's user, held
+  the start for ever, and a supervisor, which then did not see `--stop`.
+  Compat: a FIFO for output needs its reader before the start.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
