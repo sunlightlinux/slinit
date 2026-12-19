@@ -168,7 +168,7 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 			acceptNames = append(acceptNames, acceptName)
 		}
 		opts.merge(s.opts, name, &warns)
-		read = append(read, sdReadSocket{name, s.opts})
+		read = append(read, sdReadSocket{name, s.opts, s.listens})
 	}
 	if len(listens) == 0 {
 		return warns
@@ -207,22 +207,44 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 			cfg.setMapped(k.setting, v)
 		}
 	}
-	if len(opts.symlinks) > 0 {
-		// slinit points the symlinks at the service's one Unix
-		// socket or FIFO; systemd at the one of their own unit, and
-		// ignores them, with a warning, when that is not exactly one.
-		n := 0
-		for _, l := range listens {
+	// systemd counts the nodes of each socket unit alone: the unit's
+	// Symlinks= point at its own one Unix socket or FIFO, and it refuses
+	// the unit when it has none or two. slinit has one target for the
+	// whole service, so a link is made only when the unit has exactly
+	// one node and so has the service; the others are named, with the
+	// node systemd would have pointed them at.
+	var links []string
+	total := 0
+	for _, l := range listens {
+		if service.SymlinkTarget(l) != "" {
+			total++
+		}
+	}
+	for _, u := range read {
+		if len(u.opts.symlinks) == 0 {
+			continue
+		}
+		var own []string
+		for _, l := range u.listens {
 			if service.SymlinkTarget(l) != "" {
-				n++
+				own = append(own, service.SymlinkTarget(l))
 			}
 		}
-		if n == 1 {
-			cfg.setMapped("socket-symlinks", strings.Join(opts.symlinks, " "))
-		} else {
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("Symlinks=%s left out: they need exactly one Unix socket or FIFO among the service's listeners, not %d",
-				strings.Join(opts.symlinks, " "), n)})
+		list := strings.Join(u.opts.symlinks, " ")
+		switch {
+		case len(own) != 1:
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: Symlinks=%s left out: they need exactly one Unix socket or FIFO in the unit, not %d; systemd refuses such a unit",
+				u.name, list, len(own))})
+		case total != 1:
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: Symlinks=%s left out: systemd points them at %s, but slinit's socket-symlinks has one target for the whole service, which has %d Unix sockets and FIFOs; "+
+				"make the links from ExecStartPre= (ln -sfn %s ...) or give the service one socket",
+				u.name, list, own[0], total, own[0])})
+		default:
+			links = append(links, u.opts.symlinks...)
 		}
+	}
+	if len(links) > 0 {
+		cfg.setMapped("socket-symlinks", strings.Join(links, " "))
 	}
 	if len(opts.setEnv) > 0 {
 		if opts.accept {
@@ -280,8 +302,9 @@ func (cfg *SystemdConfig) dropSocketRef(name string, dirs []string) []SystemdWar
 
 // sdReadSocket is a socket unit read for the service and its settings.
 type sdReadSocket struct {
-	name string
-	opts sdSocketOpts
+	name    string
+	opts    sdSocketOpts
+	listens []string
 }
 
 // sdNoteSharedOpts notes each per-listener option that one of several

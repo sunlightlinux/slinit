@@ -703,6 +703,12 @@ verified with `git tag -v`.
   by `After=` or `Also=` stays unopened, and the warning says opening it
   is the owner's decision.
 
+- systemd units: `Symlinks=` of a socket unit is judged per unit, as
+  systemd does. Links of a unit that has no Unix socket or FIFO of its own
+  are no longer pointed at another unit's socket; when the service has
+  several such nodes the links are left out with a warning that names the
+  node systemd would have used and what to do instead.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
