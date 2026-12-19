@@ -114,6 +114,11 @@ one of its hooks runs, it is refused. slinit holds the new process by a
 pidfd from before it checks it, so the checks and everything after are
 about that process, never about another that took its pid number.
 
+While the launcher still runs, it and its descendants may go on sending
+messages beside the new main process (not with `notify-access = main`),
+and it can take the main process back with its own pid (since 4.22.0;
+before, only the new main process could hand it back).
+
 Send `MAINPID=` from the launcher, or from a process that stays until
 slinit has read it, as `slinit-notify` does by default and
 `sd_notify_barrier()` provides. A daemon that sends it for itself and

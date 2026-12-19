@@ -1769,7 +1769,9 @@ func (sr *ServiceRecord) NotifyError() (errno int, busError string) {
 // shell script's slinit-notify, a daemon's worker). The descent is read
 // from /proc, at most 64 generations up; a process re-parented away from
 // the main process (a double fork) is no longer its descendant.
-// NOTIFYACCESS=none drops every message until the next start.
+// NOTIFYACCESS=none drops every message until the next start. While the
+// process slinit launched runs beside a main process named with MAINPID=,
+// it and its descendants count as the main process's do.
 //
 // Membership of the process group slinit created for the run, which a
 // MAINPID= target may show instead (inLaunchGroup), does not make a
@@ -1800,7 +1802,17 @@ func (sr *ServiceRecord) notifySenderAllowed(pid int) bool {
 	if set && access == NotifyAccessMain {
 		return false
 	}
-	return isDescendantOf(pid, main)
+	if isDescendantOf(pid, main) {
+		return true
+	}
+	// After a MAINPID= the process slinit launched is still the service's
+	// own, until it exits: it can name the next main process, or itself.
+	l, ok := sr.self.(interface{ launcherPID() int })
+	if !ok {
+		return false
+	}
+	launcher := l.launcherPID()
+	return launcher > 0 && (pid == launcher || isDescendantOf(pid, launcher))
 }
 
 // awaitNotifyPID waits, when the service has no main process, for a start

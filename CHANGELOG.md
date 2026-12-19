@@ -1663,6 +1663,11 @@ verified with `git tag -v`.
   bound, a missing `required-files` entry) no longer shows the exit status
   of the run before it as its own in `slinitctl status` and `show`.
 
+- The process slinit launched can take the main process back with
+  `MAINPID=` after it named another one, and its other notifications
+  count until it exits (not with `notify-access = main`). They were
+  dropped, though doc/sd-notify.md says it can.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

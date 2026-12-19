@@ -29,6 +29,8 @@ import (
 //	selfname   forks a daemon (mode daemonself) and stays; the daemon
 //	           sends MAINPID=<itself> and READY=1, and with
 //	           SLINIT_MAINPID_BACK, 300ms later, MAINPID=<its parent>
+//	           (selfname with SLINIT_MAINPID_WAIT: once that file is
+//	           there, the parent sends MAINPID=<itself>)
 //	joiner     joins process group $SLINIT_MAINPID_PGID, then sends
 //	           READY=1 and MAINPID=<itself>
 //	access     sends NOTIFYACCESS=none (the first time only), then
@@ -80,6 +82,12 @@ func mainPIDHelper(mode string) {
 		cmd := exec.Command(os.Args[0])
 		cmd.Env = append(os.Environ(), "SLINIT_MAINPID_HELPER=daemonself")
 		_ = cmd.Start()
+		if f := os.Getenv("SLINIT_MAINPID_WAIT"); f != "" {
+			for _, err := os.Stat(f); err != nil; _, err = os.Stat(f) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			notifySend("MAINPID=" + strconv.Itoa(os.Getpid()))
+		}
 		time.Sleep(time.Hour)
 	case "daemonself":
 		notifySend("MAINPID=" + strconv.Itoa(os.Getpid()) + "\nREADY=1")
@@ -476,6 +484,28 @@ func TestMainPIDBackToLauncher(t *testing.T) {
 	}
 	if es := svc.GetExitStatus(); !es.WaitStatus.Signaled() || es.WaitStatus.Signal() != syscall.SIGKILL {
 		t.Errorf("exit status %+v, want the launcher's SIGKILL", es)
+	}
+}
+
+// The launched process, still running, can take the main process back
+// itself: it is the service's own, though no longer its main process.
+func TestMainPIDLauncherTakesItBack(t *testing.T) {
+	set, _ := newTestSet()
+	cue := t.TempDir() + "/cue"
+	svc, _ := mainPIDService(t, set, "mptake", "selfname", "SLINIT_MAINPID_WAIT="+cue)
+	set.StartService(svc)
+	if st := waitForState(t, svc, StateStarted, 5*time.Second); st != StateStarted {
+		t.Fatalf("state %v, want STARTED", st)
+	}
+	launcher := launchPIDOf(svc)
+	if !waitMP(t, 2*time.Second, func() bool { return svc.PID() != launcher }) {
+		t.Fatal("never adopted the daemon")
+	}
+	if err := os.WriteFile(cue, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !waitMP(t, 5*time.Second, func() bool { return svc.PID() == launcher }) {
+		t.Fatalf("main pid %d, want the launcher %d, which named itself", svc.PID(), launcher)
 	}
 }
 

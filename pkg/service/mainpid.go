@@ -90,6 +90,16 @@ func (s *ProcessService) releaseAdoptionLocked() {
 	}
 }
 
+// launcherPID is the process slinit launched for the run while it is still
+// there and MAINPID= has named another main process, else 0. Read without
+// queueMu.
+func (s *ProcessService) launcherPID() int {
+	if s.adoption.Load() == nil || s.launchGone.Load() {
+		return 0
+	}
+	return int(s.launchGroup.Load())
+}
+
 // setMainPIDLocked makes pid the main process and wakes the monitor to
 // watch it. Caller holds queueMu.
 func (s *ProcessService) setMainPIDLocked(pid, sender int) {
