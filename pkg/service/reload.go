@@ -52,13 +52,19 @@ func (s *ProcessService) reloadSpec(post bool) (reloadSpec, bool) {
 	if len(cmd) == 0 {
 		return reloadSpec{}, false
 	}
-	if s.state.Load() != StateStarted || s.pid <= 0 {
+	// With exit-type = cgroup the service may go on with no main process,
+	// and so with no $MAINPID.
+	if s.state.Load() != StateStarted || s.pid <= 0 && s.drain == nil {
 		return reloadSpec{}, true
+	}
+	env := s.hookEnv()
+	if s.pid > 0 {
+		env = append(env, "MAINPID="+strconv.Itoa(s.pid))
 	}
 	params := process.ExecParams{
 		Command:           cmd,
 		WorkingDir:        s.workingDir,
-		Env:               append(s.hookEnv(), "MAINPID="+strconv.Itoa(s.pid)),
+		Env:               env,
 		RunAsUID:          s.effectiveRunAsUID(),
 		RunAsGID:          s.effectiveRunAsGID(),
 		SupplementaryGIDs: s.supplementaryGIDs,

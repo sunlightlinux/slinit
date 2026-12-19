@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -459,6 +460,33 @@ func TestHealthCheckStopsADrainingService(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Errorf("state %v: the unhealthy service goes on, unchecked", svc.State())
 	}
+	empty()
+	mustReachState(t, svc, StateStopped)
+}
+
+// The reload-command of a service that goes on without its main process
+// runs, and is given no $MAINPID.
+func TestReloadCommandOfADrainingService(t *testing.T) {
+	set, svc, _, _, empty := drainFixture(t, func(s *ProcessService) {
+		s.SetReloadCommand([]string{"/bin/true"})
+	})
+	waitUntil(t, "the wait for the cgroup", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		return svc.drain != nil
+	})
+	set.queueMu.Lock()
+	spec, ok := svc.reloadSpec(false)
+	set.queueMu.Unlock()
+	if !ok || !spec.running {
+		t.Errorf("reloadSpec: command %v, running %v; want both", ok, spec.running)
+	}
+	for _, kv := range spec.params.Env {
+		if strings.HasPrefix(kv, "MAINPID=") {
+			t.Errorf("given %s, with no main process", kv)
+		}
+	}
+	set.StopService(svc)
 	empty()
 	mustReachState(t, svc, StateStopped)
 }
