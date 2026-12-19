@@ -6,7 +6,8 @@
 // calling Do, which:
 //
 //  1. Stops all initramfs services cleanly.
-//  2. Kills any lingering processes (SIGTERM then SIGKILL).
+//  2. Kills any lingering processes (SIGTERM then SIGKILL) but root's
+//     storage daemons (argv[0] starts with '@').
 //  3. Moves /dev, /proc, /sys, /run into the new root via MS_MOVE.
 //  4. chdir(newroot), mount --move newroot / , chroot("."), chdir(/).
 //  5. If the old root was ramfs/tmpfs (initramfs), deletes its
@@ -33,6 +34,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/killsweep"
 	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/hooks"
 	"github.com/sunlightlinux/slinit/pkg/logging"
@@ -67,8 +69,8 @@ var (
 	// dance so tests can validate the sequence without actually
 	// chroot()ing the test binary.
 	pivotChrootFunc = defaultPivotChroot
-	// killAllFunc broadcasts a signal to every non-init process
-	// (kill(-1, signo) semantics). Test double records the signal.
+	// killAllFunc broadcasts a signal to every non-init process but the
+	// storage daemons. Test double records the signal.
 	killAllFunc = defaultKillAll
 	// reapFunc drains any zombie children with waitpid(-1, WNOHANG)
 	// until none remain.
@@ -249,16 +251,16 @@ func Do(newroot, newinit string, logger *logging.Logger, stopServices func() err
 		}
 	}
 
-	// 2. SIGTERM every process except PID 1 (kernel does not deliver
+	// 2. SIGTERM every process except PID 1 and storage daemons (kernel does not deliver
 	//    signal 1 sends to us). Wait killSettle. Then SIGKILL any
 	//    holdouts. Same pattern as pkg/shutdown.KillAllProcesses,
 	//    but we don't reuse that entrypoint because it's tied to the
 	//    shutdown code path which finishes with reboot(2).
 	logger.Info("switch-root: signalling all processes (SIGTERM)")
-	killAllFunc(unix.SIGTERM)
+	killAllFunc(unix.SIGTERM, logger)
 	sleepFunc(killSettle)
 	logger.Info("switch-root: signalling all processes (SIGKILL)")
-	killAllFunc(unix.SIGKILL)
+	killAllFunc(unix.SIGKILL, logger)
 	reapFunc()
 
 	// Capture old root device before we start moving mounts — the
@@ -392,12 +394,13 @@ func defaultPivotChroot(newroot string) error {
 	return nil
 }
 
-// defaultKillAll sends signo to every process except PID 1.
-// kill(-1, signo) semantics per POSIX: -1 = all processes the caller
-// may signal, which as PID 1 with CAP_KILL is every non-kernel-thread
-// pid.
-func defaultKillAll(signo unix.Signal) {
-	_ = syscall.Kill(-1, signo)
+// sweep is what the kill step works on. For tests.
+var sweep = killsweep.Sweep{Proc: "/proc", Self: 1, Kill: syscall.Kill}
+
+// defaultKillAll sends signo to every process except PID 1 and the
+// storage daemons the new root needs, which an initramfs started for it.
+func defaultKillAll(signo unix.Signal, logger *logging.Logger) {
+	sweep.Signal(signo, logger)
 }
 
 // defaultReap drains any zombie children left behind by the SIGKILL

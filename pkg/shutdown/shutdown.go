@@ -719,7 +719,7 @@ func ExecuteImmediate(shutdownType service.ShutdownType, logger *logging.Logger)
 // KillAllProcesses sends SIGTERM to all processes, waits for the configured
 // grace period, then sends SIGKILL. This mirrors dinit's process cleanup in
 // shutdown.cc. The storage daemons of the root file system are left running
-// (isStorageDaemon).
+// (internal/killsweep).
 func KillAllProcesses(logger *logging.Logger) {
 	// kill(-1, ...) signals every process the caller may signal. From
 	// PID 1 that is the system, which is the intent; from anything else
@@ -739,12 +739,12 @@ func KillAllProcesses(logger *logging.Logger) {
 	grace := killGracePeriod
 
 	logger.Info("Sending SIGTERM to all processes (grace %v)...", grace)
-	signalAll(syscall.SIGTERM, logger)
+	sweep().Signal(syscall.SIGTERM, logger)
 
 	waitForExit(grace)
 
 	logger.Info("Sending SIGKILL to remaining processes...")
-	signalAll(syscall.SIGKILL, logger)
+	sweep().Signal(syscall.SIGKILL, logger)
 
 	// SIGKILL is not instant, and nothing else reaps any more: the event
 	// loop that did has returned. Without this the shutdown hook was
@@ -803,31 +803,8 @@ func reapExited() {
 // cannot be read or does not show us, the answer is yes, which keeps the whole
 // grace: a process cut short is worse than a slow shutdown.
 func userProcessesLeft() bool {
-	pids, _, ok := userProcesses()
+	pids, _, ok := sweep().Processes()
 	return !ok || len(pids) > 0
-}
-
-// pfKthread is the kernel's PF_KTHREAD, in the flags field of /proc/PID/stat.
-const pfKthread = 0x00200000
-
-// statNeedsWait reads a /proc/PID/stat line. A kernel thread ignores signals
-// and a zombie has nothing left to finish, so neither is worth waiting for. The
-// name in parentheses may hold spaces and parentheses, hence the last one. A
-// line that cannot be parsed counts as a process.
-func statNeedsWait(stat string) bool {
-	i := strings.LastIndexByte(stat, ')')
-	if i < 0 {
-		return true
-	}
-	f := strings.Fields(stat[i+1:])
-	if len(f) < 7 {
-		return true
-	}
-	if f[0] == "Z" || f[0] == "X" {
-		return false
-	}
-	flags, err := strconv.ParseUint(f[6], 10, 64)
-	return err != nil || flags&pfKthread == 0
 }
 
 // rebootArgument is the argument a reboot passes to the kernel

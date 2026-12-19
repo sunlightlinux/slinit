@@ -86,7 +86,7 @@ func putInit(root, init string) error {
 
 // fakeSweep keeps Do away from every process, and records its exec.
 func fakeSweep(execed *string) {
-	killAllFunc = func(unix.Signal) {}
+	killAllFunc = func(unix.Signal, *logging.Logger) {}
 	reapFunc = func() {}
 	sleepFunc = func(time.Duration) {}
 	hooksRunFunc = func(string, *logging.Logger) (int, int) { return 0, 0 }
@@ -219,7 +219,7 @@ func TestDoStopsWhenTheServicesAreNotStopped(t *testing.T) {
 	inMountNS(t, func() error {
 		var execed string
 		fakeSweep(&execed)
-		killAllFunc = func(unix.Signal) { execed = "kill" }
+		killAllFunc = func(unix.Signal, *logging.Logger) { execed = "kill" }
 		want := errors.New("a reboot came first")
 		if err := Do("/newroot", "", logging.New(logging.LevelError), func() error { return want }); !errors.Is(err, want) {
 			return fmt.Errorf("Do: %v, want %v", err, want)

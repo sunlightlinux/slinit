@@ -1300,11 +1300,11 @@ verified with `git tag -v`.
   and a machine where it did not fit could panic before it had unmounted
   anything.
 
-- Shutdown and soft reboot: a process of root's whose `argv[0]` starts with
-  `@` is not killed with the rest, as under systemd. That is how a daemon
-  the root file system depends on (mdmon, iscsid, a FUSE server started in
-  the initramfs) asks to stay: without it the last writes to `/` had
-  nobody to carry them out, and were lost.
+- Shutdown, soft reboot and switch-root: a process of root's whose `argv[0]`
+  starts with `@` is not killed with the rest, as under systemd. That is how
+  a daemon the root file system depends on (mdmon, iscsid, a FUSE server
+  started in the initramfs) asks to stay: without it the last writes to `/`
+  had nobody to carry them out, and were lost.
 
 - A kexec the kernel refuses for any reason ends in a normal reboot, as
   under systemd. Only the refusal for want of a loaded kernel did; after
