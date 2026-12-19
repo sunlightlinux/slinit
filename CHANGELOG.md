@@ -1732,6 +1732,12 @@ verified with `git tag -v`.
   restart`, and the descriptors in its store, unless
   `file-descriptor-store-preserve` keeps them. Both stayed behind.
 
+- `slinit-check` looks at the programs of the hooks too (`pre-start-command`,
+  `post-start-command`, `reload-command`, `finish-command`, `pre-stop-hook`,
+  `healthcheck-command` and the like), where written as absolute paths: one
+  that does not exist passed with "No problems found". `stop-command` is
+  looked for outside the `chroot`, where it runs.
+
 - `slinit-check` checks a service read from a systemd unit or an init.d
   script as it does a native one. It only loaded them: a unit whose command,
   working directory or environment file did not exist, or whose `OnFailure=`

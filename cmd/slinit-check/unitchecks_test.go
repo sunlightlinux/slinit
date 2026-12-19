@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/config"
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // checkUser runs main as slinit-check --user NAME with home as $HOME.
@@ -36,6 +39,10 @@ func TestUnitsGetTheSecondaryChecks(t *testing.T) {
 	for _, c := range []struct{ name, unit, want string }{
 		{"noexe", "[Service]\nExecStart=/nonexistent/daemon\n", `command "/nonexistent/daemon"`},
 		{"nostop", "[Service]\nExecStart=/bin/sh\nExecStop=/nonexistent/stop\n", `stop-command "/nonexistent/stop"`},
+		{"nopre", "[Service]\nExecStart=/bin/sh\nExecStartPre=/nonexistent/pre\n", `pre-start-command "/nonexistent/pre"`},
+		{"nopost", "[Service]\nExecStart=/bin/sh\nExecStartPost=/nonexistent/post\n", `post-start-command "/nonexistent/post"`},
+		{"noreload", "[Service]\nExecStart=/bin/sh\nExecReload=/nonexistent/reload\n", `reload-command "/nonexistent/reload"`},
+		{"jailstop", "[Service]\nExecStart=/opt/daemon\nExecStop=/opt/daemon\nRootDirectory=" + jail + "\n", `stop-command "/opt/daemon"`},
 		{"nocwd", "[Service]\nExecStart=/bin/sh\nWorkingDirectory=/nonexistent\n", `working-dir "/nonexistent"`},
 		{"noenv", "[Service]\nExecStart=/bin/sh\nEnvironmentFile=/nonexistent\n", `env-file "/nonexistent"`},
 		{"noref", "[Unit]\nOnFailure=nosuch.service\n[Service]\nExecStart=/bin/sh\n", `on-failure "nosuch"`},
@@ -45,6 +52,8 @@ func TestUnitsGetTheSecondaryChecks(t *testing.T) {
 		{"good", "[Service]\nExecStart=/bin/sh\n", ""},
 		{"bare", "[Service]\nExecStart=sh\n", ""},
 		{"jailed", "[Service]\nExecStart=/opt/daemon\nRootDirectory=" + jail + "\n", ""},
+		{"jailedhost", "[Service]\nExecStart=/opt/daemon\nExecStop=/bin/sh\nRootDirectory=" + jail + "\n", ""},
+		{"hooks", "[Service]\nExecStart=/bin/sh\nExecStartPre=/bin/sh\nExecReload=/bin/sh\nExecStopPost=/bin/sh\n", ""},
 		{"made", "[Service]\nExecStart=/bin/sh\nRuntimeDirectory=made\nWorkingDirectory=%t/made\n", ""},
 	} {
 		if err := os.WriteFile(filepath.Join(units, c.name+".service"), []byte(c.unit), 0o644); err != nil {
@@ -57,6 +66,25 @@ func TestUnitsGetTheSecondaryChecks(t *testing.T) {
 			}
 		} else if !strings.Contains(out, c.want) || strings.Contains(out, "No problems found") {
 			t.Errorf("%s: no %q in:\n%s", c.name, c.want, out)
+		}
+	}
+}
+
+// A native service's hooks, by type: what the type does not act on is the
+// loader's to report.
+func TestHostCommandsByType(t *testing.T) {
+	missing := []string{"/nonexistent/x"}
+	desc := config.NewServiceDescription("s")
+	desc.FinishCommand, desc.ReloadCommand = missing, missing
+	desc.PreStopHook, desc.HealthCheckCommand = missing, missing
+	desc.ReloadPostCommand = []string{"no-slash"} // looked up by the hook itself
+	for _, c := range []struct {
+		typ  service.ServiceType
+		want int
+	}{{service.TypeProcess, 4}, {service.TypeScripted, 2}, {service.TypeBGProcess, 2}, {service.TypeInternal, 0}} {
+		desc.Type = c.typ
+		if got := checkHostCommands(desc, "s", "/etc/slinit.d/s"); got != c.want {
+			t.Errorf("type = %s: %d warnings, want %d", c.typ, got, c.want)
 		}
 	}
 }

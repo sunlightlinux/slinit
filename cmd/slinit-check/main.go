@@ -250,11 +250,8 @@ func main() {
 			warnings++
 		}
 
-		// Check stop-command executable
-		if len(desc.StopCommand) > 0 {
-			w := checkExecutable(desc, desc.StopCommand[0], name, "stop-command", path)
-			warnings += w
-		}
+		// Check stop-command executable, and those of the hooks
+		warnings += checkHostCommands(desc, name, path)
 
 		// A configuration directory a UID of the dynamic-user range
 		// owns, or one whose restore did not finish.
@@ -648,6 +645,42 @@ func servicePath(desc *config.ServiceDescription) string {
 		}
 	}
 	return path
+}
+
+// checkHostCommands checks the commands slinit runs beside the service's
+// own. They run outside its chroot, which the main command alone enters.
+// One written without a slash is looked up only for stop-command, whose PATH
+// is the service's. A setting the type does not act on is not looked at: the
+// loader has said so (warnIgnoredOnType).
+func checkHostCommands(desc *config.ServiceDescription, name, path string) int {
+	host := *desc
+	host.Chroot = ""
+	warns := 0
+	check := func(setting string, argv []string) {
+		if len(argv) > 0 && filepath.IsAbs(argv[0]) {
+			warns += checkExecutable(&host, argv[0], name, setting, path)
+		}
+	}
+	switch desc.Type {
+	case service.TypeProcess, service.TypeScripted, service.TypeBGProcess:
+	default:
+		return 0
+	}
+	if len(desc.StopCommand) > 0 {
+		warns += checkExecutable(&host, desc.StopCommand[0], name, "stop-command", path)
+	}
+	check("reload-command", desc.ReloadCommand)
+	check("reload-post-command", desc.ReloadPostCommand)
+	check("finish-command", desc.FinishCommand)
+	if desc.Type == service.TypeProcess {
+		check("pre-start-command", desc.PreStartCommand)
+		check("post-start-command", desc.PostStartCommand)
+		check("ready-check-command", desc.ReadyCheckCommand)
+		check("pre-stop-hook", desc.PreStopHook)
+		check("healthcheck-command", desc.HealthCheckCommand)
+		check("unhealthy-command", desc.UnhealthyCommand)
+	}
+	return warns
 }
 
 func checkExecutable(desc *config.ServiceDescription, path, svcName, setting, svcFile string) int {

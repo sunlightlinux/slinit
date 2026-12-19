@@ -93,6 +93,13 @@ only on the target system:
   and are executable; one written without a slash is looked for in the
   service's *PATH* (since 4.22.0). A non-**internal**, non-**triggered** service
   with no **command** also warns.
+- The other commands a service of its type runs (**pre-start-command**,
+  **post-start-command**, **ready-check-command**, **reload-command**,
+  **reload-post-command**, **pre-stop-hook**, **finish-command**,
+  **healthcheck-command**, **unhealthy-command**) exist and are
+  executable, where written as absolute paths (since 4.22.0). The program
+  a shell line names is not looked for; some hooks of a systemd unit are
+  read as such a line, an **ExecStopPost=** among them.
 - **working-dir**, **chroot**, and **env-dir** point to existing
   directories.
 - **env-file** exists, unless it is written **-**/*path* (since 4.22.0).
@@ -102,8 +109,9 @@ only on the target system:
 
 Since 4.22.0 a service read from a systemd unit or an init.d script is
 checked as a native one is (before, it was only loaded), as it is with
-its conf.d overlays and **.override** file; **command**, **stop-command**
-and **working-dir** are looked for inside the **chroot**; and a directory
+its conf.d overlays and **.override** file; **command** and
+**working-dir** are looked for inside the **chroot**, the other commands
+outside it, where they run; and a directory
 that the start makes itself (**runtime-directory** and the like) is not
 missed.
 
