@@ -153,8 +153,9 @@ func boolVal(v bool) int {
 
 // escape quotes a label value per the exposition format: backslash,
 // double quote and newline. A service name is operator-supplied — it
-// comes from a file name — so it cannot be trusted to be clean.
+// comes from a file name — so it cannot be trusted to be clean, nor to be
+// UTF-8, which the format requires of the whole document.
 func escape(s string) string {
 	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
-	return r.Replace(s)
+	return r.Replace(strings.ToValidUTF8(s, "\uFFFD"))
 }

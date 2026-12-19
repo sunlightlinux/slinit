@@ -881,6 +881,9 @@ verified with `git tag -v`.
   soft reboots; each one added up to 1 MiB more. A shutdown that begins
   right after boot is over is shown on a slow console, which stayed silent.
 
+- `--metrics-listen`: a service whose file name is not UTF-8 no longer makes
+  a scraper refuse all of `/metrics`; the name is shown with U+FFFD.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
