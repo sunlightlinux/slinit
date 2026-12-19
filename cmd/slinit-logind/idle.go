@@ -491,13 +491,7 @@ func (m *manager) idleActionDue(now, notBefore time.Time, after time.Duration) b
 // performIdleAction runs the configured action through the same doors
 // the keys use, after checking nothing blocks it.
 func (m *manager) performIdleAction(action buttonAction) {
-	class := "sleep"
-	switch action {
-	case actionPoweroff, actionReboot, actionHalt:
-		class = "shutdown"
-	case actionLock, actionSecureAttentionKey:
-		class = "" // neither sleeps nor shuts down
-	}
+	class := actionInhibitClass(action)
 	if class != "" && m.inhibitors != nil {
 		if in := m.inhibitors.blockedBy(class); in != nil {
 			fmt.Fprintf(os.Stderr, "slinit-logind: idle action %s skipped — %s inhibited by %q: %s\n",

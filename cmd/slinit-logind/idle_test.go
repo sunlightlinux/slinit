@@ -158,16 +158,26 @@ func TestIdleActionDueWithNoSessions(t *testing.T) {
 	}
 }
 
-// IdleAction is refused by a block lock on what it would do.
+// IdleAction is refused by a block lock on what it would do: one on
+// shutdown for every way down, kexec and soft-reboot included, and one on
+// sleep for none of those.
 func TestIdleActionHonoursBlockLock(t *testing.T) {
-	log := stubShutdown(t, 0)
-	m := &manager{inhibitors: newInhibitRegistry()}
-	lock := addDirect(t, m.inhibitors, "shutdown", "block")
-	defer lock.Close()
-	m.performIdleAction(actionPoweroff)
-	time.Sleep(100 * time.Millisecond)
-	if readArgs(log) != "" {
-		t.Error("idle action powered off through a block lock on shutdown")
+	for _, a := range []buttonAction{actionPoweroff, actionReboot, actionHalt, actionKexec, actionSoftReboot} {
+		for class, held := range map[string]bool{"shutdown": true, "sleep": false} {
+			log := stubShutdown(t, 0)
+			m := &manager{inhibitors: newInhibitRegistry()}
+			lock := addDirect(t, m.inhibitors, class, "block")
+			m.performIdleAction(a)
+			// m.shutdown claims the shutdown before it returns.
+			if began, _ := m.preparingForShutdownNow(); began == held {
+				t.Errorf("IdleAction=%s under a block lock on %s: began %v", a, class, began)
+			}
+			lock.Close()
+			if !held {
+				// Not left to run past the test, which removes the stub.
+				waitUntil(t, 5*time.Second, "slinit-shutdown to run", func() bool { return readArgs(log) != "" })
+			}
+		}
 	}
 }
 

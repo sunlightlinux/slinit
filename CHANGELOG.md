@@ -735,6 +735,11 @@ verified with `git tag -v`.
   its answer for as long as a password prompt is up; a shutdown block lock
   taken in that time was not seen, and neither was another user's login.
 
+- `slinit-logind`: `IdleAction=kexec` and `IdleAction=soft-reboot` are held
+  back by a block lock on *shutdown*. They looked at the locks on *sleep*
+  instead, so the machine went down over the one and stayed up for the
+  other.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
