@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -330,5 +331,37 @@ func TestBootEndLiftsAStartupCpuset(t *testing.T) {
 	set.retuneStartupCgroups(false, []Service{svc})
 	if len(*seen) != 0 {
 		t.Errorf("a partition's cpuset was retuned: %q", *seen)
+	}
+}
+
+// A boot service that waits for one with manual = yes, as enabling a
+// service only a timer starts makes it do, is never STARTED: what waits
+// for the end of the boot runs all the same, after a while.
+func TestWhenBootedStalledBoot(t *testing.T) {
+	old := bootWaitMax.Load()
+	defer bootWaitMax.Store(old)
+	set, _ := newTestSet()
+	set.SetBootServiceName("boot")
+	boot := NewInternalService(set, "boot")
+	set.AddService(boot)
+	job := sleeper(set, "job")
+	job.Record().SetManualStart(true)
+	boot.Record().AddDep(job, DepWaitsFor)
+	set.StartService(boot)
+	defer set.StopService(boot)
+	bootWaitMax.Store(10 * time.Millisecond)
+	ran := make(chan struct{}, 2)
+	for range 2 {
+		set.WhenBooted(func() { ran <- struct{}{} })
+	}
+	for range 2 {
+		select {
+		case <-ran:
+		case <-time.After(10 * time.Second):
+			t.Fatal("what waited for the end of the boot never ran")
+		}
+	}
+	if st := boot.State(); st != StateStarting {
+		t.Errorf("boot %v, want still STARTING: the case this test is for is gone", st)
 	}
 }

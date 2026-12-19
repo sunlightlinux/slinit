@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -54,11 +55,22 @@ func (ss *ServiceSet) inStartupPhase() bool {
 // the boot service reached STARTED or failed. At once if it is already,
 // or if there is no boot service. For what must not be decided before the
 // file systems the boot mounts are there.
+//
+// After bootWaitMax in any case: a boot service with waits-for on one with
+// manual = yes, which is what enabling a service only a timer or a path
+// starts makes, waits for it for good, and its boot is never over.
 func (ss *ServiceSet) WhenBooted(fn func()) {
 	if ss != nil && ss.bootServiceName != "" {
 		ss.bootWaitMu.Lock()
 		defer ss.bootWaitMu.Unlock()
 		if !ss.bootDone.Load() {
+			if len(ss.bootWait) == 0 {
+				crashguard.AfterFunc("service.WhenBooted timer", bootWaitMax.Load(), func() {
+					ss.bootWaitMu.Lock()
+					defer ss.bootWaitMu.Unlock()
+					ss.runBootWaitLocked()
+				})
+			}
 			ss.bootWait = append(ss.bootWait, fn)
 			return
 		}
@@ -71,6 +83,17 @@ func (ss *ServiceSet) bootOver() {
 	ss.bootWaitMu.Lock()
 	defer ss.bootWaitMu.Unlock()
 	ss.bootDone.Store(true)
+	ss.runBootWaitLocked()
+}
+
+// bootWaitMax is more than a mount takes in a boot that goes on at all
+// (systemd gives a unit 90 seconds). Atomic for the tests.
+var bootWaitMax atomicDuration
+
+func init() { bootWaitMax.Store(2 * time.Minute) }
+
+// runBootWaitLocked runs what WhenBooted held. Caller holds bootWaitMu.
+func (ss *ServiceSet) runBootWaitLocked() {
 	for _, fn := range ss.bootWait {
 		crashguard.Go("service.WhenBooted", fn)
 	}

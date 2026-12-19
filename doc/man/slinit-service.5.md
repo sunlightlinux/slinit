@@ -4467,8 +4467,9 @@ because a symbolic link on it is replaced or a directory above it is
 renamed, is watched at its new place (since 4.22.0; before, at the old
 one for good). A file system mounted over a directory on the path is
 something inotify does not report: every path is looked at again once
-the boot service has started or failed, which covers those the boot
-mounts (since 4.22.0), but not one mounted later. When the kernel's inotify queue
+the boot service has started or failed, or after two minutes if it still
+has not, which covers those the boot mounts (since 4.22.0), but not one
+mounted later. When the kernel's inotify queue
 overflows and events are lost, every watched path is checked again:
 a condition that holds fires then, and so does a changed or modified
 path that appeared or went away meanwhile; a write to a file that
@@ -4591,8 +4592,9 @@ a second service naming a path another one watched got no watch).
     the first record, and a machine off at that time every night never
     ran the job). A record that is not there when the service is loaded
     is looked for again, and made, only once the boot service has
-    started or failed: */var* may be a file system of its own, mounted
-    later (since 4.22.0; before, nothing was caught up then). One dated
+    started or failed, or after two minutes if it still has not: */var*
+    may be a file system of its own, mounted later (since 4.22.0; before,
+    nothing was caught up then). One dated
     in the future, on a machine whose clock is behind at boot, counts as
     the last start once the clock is set (since 4.22.0).
 
