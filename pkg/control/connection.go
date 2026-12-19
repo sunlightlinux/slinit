@@ -1027,8 +1027,9 @@ func (c *Connection) handleStartService(payload []byte) error {
 	}
 
 	// The daemon is restarting it already, or has: see handleStopService.
-	if gen, ok := c.takeRestart(svc); ok && !pin &&
-		c.server.services.RestartProgress(svc, gen, func(e service.ServiceEvent) { c.ServiceEvent(svc, e) }) {
+	gen, restarted := c.takeRestart(svc)
+	tell := func(e service.ServiceEvent) { c.ServiceEvent(svc, e) }
+	if restarted && !pin && c.server.services.RestartProgress(svc, gen, tell) {
 		return c.writePacket(RplyACK, nil)
 	}
 
@@ -1078,8 +1079,12 @@ func (c *Connection) handleStartService(payload []byte) error {
 			fmt.Fprintf(os.Stderr, "slinit: %v\n", err)
 		}
 	}
-	if started {
+	if started && !restarted {
 		return c.writePacket(RplyAlreadySS, nil)
+	}
+	if started {
+		// The restart was over before this start, which only pins it.
+		c.server.services.WithGraphLock(func() { tell(service.EventStarted) })
 	}
 	return c.writePacket(RplyACK, nil)
 }

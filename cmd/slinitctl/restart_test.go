@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/config"
+	"github.com/sunlightlinux/slinit/pkg/control"
+	"github.com/sunlightlinux/slinit/pkg/logging"
+	"github.com/sunlightlinux/slinit/pkg/service"
+)
+
+// restartRig is a daemon with the given service files (@DIR@ is where they
+// are), "a" started, and a client connected to it.
+func restartRig(t *testing.T, files map[string]string) (*service.ServiceSet, net.Conn, string) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range files {
+		body = strings.ReplaceAll(body, "@DIR@", dir)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ss := service.NewServiceSet(nullServiceLog{})
+	ss.SetLoader(config.NewDirLoader(ss, []string{dir}))
+	sock := filepath.Join(t.TempDir(), "s")
+	srv := control.NewServer(ss, sock, logging.New(logging.LevelError))
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop() })
+
+	oldQuiet, oldVer, oldWait := quiet, peerCPVersion, waitTimeout
+	quiet, peerCPVersion, waitTimeout, pendingEvents = true, control.CPVersion, 5*time.Second, nil
+	t.Cleanup(func() { quiet, peerCPVersion, waitTimeout, pendingEvents = oldQuiet, oldVer, oldWait, nil })
+	conn, err := connectSocket(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() {
+		ss.StopAllServices(service.ShutdownHalt)
+		restartUntil(t, "nothing active", func() bool { return ss.CountActiveServices() == 0 })
+	})
+
+	for name := range files {
+		if _, err := loadServiceHandle(conn, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, ok := ss.FindService("a", false).(*service.TriggeredService); ok {
+		ss.WithGraphLock(func() { s.SetTrigger(true) })
+	}
+	if err := cmdStart(conn, "a", false, false); err != nil {
+		t.Fatal(err)
+	}
+	return ss, conn, dir
+}
+
+func restartUntil(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Errorf("waited in vain for: %s", what)
+			return
+		}
+	}
+}
+
+func restartIs(ss *service.ServiceSet, name string, want service.ServiceState) func() bool {
+	return func() bool { return ss.FindService(name, false).State() == want }
+}
+
+// restartRequest sends a start or stop with flags and returns the reply.
+func restartRequest(t *testing.T, conn net.Conn, cmd uint8, name string, flags uint8) uint8 {
+	t.Helper()
+	h, err := loadServiceHandle(conn, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := control.WritePacket(conn, cmd, append(control.EncodeHandle(h), flags)); err != nil {
+		t.Fatal(err)
+	}
+	rply, _, err := readReply(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rply
+}
+
+// A slinitctl older than 4.22.0 does not expect "already started" as the
+// answer to the start half of `restart --pin`.
+func TestRestartPinIsAnsweredACK(t *testing.T) {
+	ss, conn, _ := restartRig(t, map[string]string{"a": "type = internal\n"})
+	if r := restartRequest(t, conn, control.CmdStopService, "a", control.StopFlagRestarting); r != control.RplyACK {
+		t.Fatalf("stop: reply %d", r)
+	}
+	pendingEvents = nil
+	if r := restartRequest(t, conn, control.CmdStartService, "a", 0x01); r != control.RplyACK {
+		t.Fatalf("start: reply %d, want ACK", r)
+	}
+	h, _ := loadServiceHandle(conn, "a")
+	if err := awaitStartOutcome(conn, h, "a"); err != nil {
+		t.Error(err)
+	}
+	if !ss.FindService("a", false).Record().IsStartPinned() {
+		t.Error("not pinned")
+	}
+}
