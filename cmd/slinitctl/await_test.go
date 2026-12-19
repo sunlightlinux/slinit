@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/control"
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // sendEvent writes an event packet. A real encoder needs a live service;
@@ -97,6 +98,29 @@ func TestAwaitStartIgnoresStopCancelled(t *testing.T) {
 	})
 	if err := awaitStartOutcome(conn, 1, "x"); err == nil || !strings.Contains(err.Error(), "failed to start") {
 		t.Errorf("awaitStartOutcome = %v, want failed to start", err)
+	}
+}
+
+// A start asked for while the service stops begins when that stop is over:
+// the Stopped in between, sent with STARTED as the target, is not how the
+// start ends. One sent for a service that stays down is.
+func TestAwaitStartPassesTheStopItWaitedFor(t *testing.T) {
+	stopped := func(d net.Conn, target service.ServiceState) {
+		p := make([]byte, 64)
+		p[0], p[4], p[6] = 1, control.SvcEventStopped, byte(target)
+		_ = control.WritePacket(d, control.InfoServiceEvent5, p)
+		_ = control.WritePacket(d, control.InfoServiceEvent, p)
+	}
+	conn := scripted(t, func(d net.Conn) {
+		stopped(d, service.StateStarted)
+		sendEvent(d, control.InfoServiceEvent, 1, control.SvcEventStarted)
+	})
+	if err := awaitStartOutcome(conn, 1, "x"); err != nil {
+		t.Errorf("a start after the stop under way: %v, want started", err)
+	}
+	conn = scripted(t, func(d net.Conn) { stopped(d, service.StateStopped) })
+	if err := awaitStartOutcome(conn, 1, "x"); err == nil || !strings.Contains(err.Error(), "stopped instead") {
+		t.Errorf("a start that ended in a stop: %v, want an error", err)
 	}
 }
 
