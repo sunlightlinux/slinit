@@ -583,6 +583,19 @@ func TestSystemdSocketOptions(t *testing.T) {
 	}
 }
 
+// A handler of the socket unit's failure is not run by slinit, which has no
+// socket unit: that is said.
+func TestSystemdSocketOnFailureWarns(t *testing.T) {
+	for set, want := range map[string]bool{"OnFailure=alert.service": true, "OnFailure=": false, "After=a.service": false} {
+		dir := t.TempDir()
+		writeUnit(t, dir, "foo.socket", "[Unit]\n"+set+"\n[Socket]\nListenStream=/run/a\n")
+		_, warns := sockConvert(t, dir, sockSvc)
+		if got := sockWarned(warns, "foo.socket: OnFailure=alert.service not carried"); got != want {
+			t.Errorf("%s: warned %v, want %v: %v", set, got, want, warns)
+		}
+	}
+}
+
 // A socket unit's IP filter is on its own cgroup in systemd; slinit's does
 // not see the sockets it opens itself, so leaving it out is a warning.
 func TestSystemdSocketIPFilterWarns(t *testing.T) {

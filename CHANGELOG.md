@@ -1711,6 +1711,9 @@ verified with `git tag -v`.
   service runs once its cgroup is empty. It ran when the main process had
   ended, with the rest of the service still at work.
 
+- `OnFailure=` in a systemd socket unit is left out with a warning. It was
+  dropped without a word.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

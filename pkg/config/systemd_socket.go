@@ -585,10 +585,17 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 				continue
 			}
 			m := kvRe().FindStringSubmatch(line)
-			if m == nil || section != "Socket" {
+			if m == nil {
 				continue
 			}
 			key, val := m[1], strings.TrimSpace(trimQuotes(strings.TrimSpace(m[2])))
+			if section == "Unit" && key == "OnFailure" && val != "" {
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: OnFailure=%s not carried: slinit opens the socket as part of "+
+					"the service's start (set on-failure on the service)", name, val)})
+			}
+			if section != "Socket" {
+				continue
+			}
 			switch key {
 			case "ListenStream", "ListenDatagram", "ListenSequentialPacket", "ListenFIFO", "ListenNetlink", "ListenSpecial":
 				if val == "" {

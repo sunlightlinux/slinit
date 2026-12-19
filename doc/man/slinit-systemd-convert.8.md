@@ -398,7 +398,8 @@ trailing slashes, *.*), and one with a *..* component, which systemd
 ignores, is left out with a warning. slinit has one set of socket
 options per service, so an option one of a service's several socket
 units sets applies to the listeners of the others too; a note says so
-(since 4.15.0).
+(since 4.15.0). An **OnFailure** of the socket unit is left out with a
+warning (since 4.22.0): the socket is opened by the service's start.
 Of the timer unit, **FixedRandomDelay**, **RandomizedOffsetSec**,
 **OnClockChange** and **OnTimezoneChange** become
 **start-on-calendar-fixed-random-delay**,
