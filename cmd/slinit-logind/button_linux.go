@@ -743,11 +743,17 @@ func (w *buttonWatcher) act(action buttonAction, seat, inhibitClass, what string
 	}
 
 	failed := ""
-	if err := w.m.doActionOpts(action, seat, ignoreInhibited); err != nil {
+	err, note := w.m.doActionNote(action, seat, ignoreInhibited)
+	if err != nil {
 		failed = fmt.Sprintf("%s action %s failed: %v", what, action, err)
 	}
 	if edge || failed == "" || failed != w.lastFailure {
 		logindLogf("%s → %s", what, action)
+		// The note goes with the failure it belongs to: a re-check that
+		// fails the same way again says neither.
+		if note != "" {
+			logindLogf("%s", note)
+		}
 		if failed != "" {
 			logindLogf("%s", failed)
 		}

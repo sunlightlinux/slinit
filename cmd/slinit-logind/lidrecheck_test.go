@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,5 +180,35 @@ func TestLidRecheckDoesNotRepeatEdgeOnlyActions(t *testing.T) {
 	w.recheckLid()
 	if n != 1 {
 		t.Errorf("re-checks repeated an edge-only action: %d emissions", n)
+	}
+}
+
+// A lid set to hibernate on a machine that can only suspend, whose
+// suspend fails too: the note that it suspends instead, like the failure
+// itself, is said once and not after every holdoff.
+func TestLidRecheckFallbackNoteNotRepeated(t *testing.T) {
+	cfg := lidSuspendCfg()
+	cfg.LidSwitch = actionHibernate
+	cfg.LidSwitchExternalPower = actionHibernate
+	cfg.HoldoffTimeout = 0
+	w, _ := watcherWithStub(t, cfg)
+	w.readLid = func() (bool, bool) { return true, true }
+	sleepProbe(t, "mem")
+	stubSlinitctl(t, 1) // the sleep fails
+	var lines []string
+	prev := logindLogf
+	logindLogf = func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }
+	t.Cleanup(func() { logindLogf = prev })
+
+	w.noteLidState(true)
+	w.recheckLid()
+	first := strings.Join(lines, "\n")
+	if !strings.Contains(first, "suspending instead") || !strings.Contains(first, "failed") {
+		t.Fatalf("the first attempt said %q, want the note and the failure", first)
+	}
+	lines = nil
+	w.recheckLid()
+	if len(lines) != 0 {
+		t.Errorf("an identical failed re-check logged again: %q", lines)
 	}
 }

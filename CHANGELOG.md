@@ -1374,6 +1374,12 @@ verified with `git tag -v`.
   given on the command line are aliases of one service it runs the
   command for each name, not only the last.
 
+- `slinit-logind`: with the lid shut, `HandleLidSwitch=hibernate` that the
+  machine cannot do, and a suspend that fails too, the line
+  "hibernate is not supported here, suspending instead" is no longer
+  logged again after every holdoff; it is said with the failure it
+  belongs to, once.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

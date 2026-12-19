@@ -507,43 +507,54 @@ func (m *manager) doAction(action buttonAction) *dbus.Error {
 // waited out either way. seat is where the key pressed is, "" for an
 // action no key asked for.
 func (m *manager) doActionOpts(action buttonAction, seat string, ignoreBlock bool) *dbus.Error {
+	err, note := m.doActionNote(action, seat, ignoreBlock)
+	if note != "" {
+		logindLogf("%s", note)
+	}
+	return err
+}
+
+// doActionNote is doActionOpts that hands back, rather than logs, the
+// note that a sleep was turned into a suspend, so a caller that repeats
+// the action (the lid re-check) can keep the note from repeating with it.
+func (m *manager) doActionNote(action buttonAction, seat string, ignoreBlock bool) (derr *dbus.Error, note string) {
 	switch action {
 	case actionLock:
-		return m.lockAllSessions(true)
+		return m.lockAllSessions(true), ""
 	case actionPoweroff:
-		return m.shutdown("poweroff")
+		return m.shutdown("poweroff"), ""
 	case actionReboot:
-		return m.shutdown("reboot")
+		return m.shutdown("reboot"), ""
 	case actionHalt:
-		return m.shutdown("halt")
+		return m.shutdown("halt"), ""
 	case actionKexec:
-		return m.shutdown("kexec")
+		return m.shutdown("kexec"), ""
 	case actionSoftReboot:
-		return m.shutdown("soft-reboot")
+		return m.shutdown("soft-reboot"), ""
 	case actionSleep:
 		v, derr := m.selectSleep()
 		if derr != nil {
-			return derr
+			return derr, ""
 		}
 		v.ignoreBlock = ignoreBlock
-		return m.sleep(v)
+		return m.sleep(v), ""
 	case actionSuspend, actionHibernate, actionHybridSleep, actionSuspendThenHibernate:
 		v := m.sleepVerbFor(action)
 		// As systemd's handle_action_sleep_execute: a suspend is what
 		// the key or lid gets when the sleep it asks for cannot be had.
 		if derr := m.sleepUnsupported(v.method); derr != nil {
 			if action == actionSuspend || m.sleepUnsupported("Suspend") != nil {
-				return derr
+				return derr, ""
 			}
-			logindLogf("%s is not supported here, suspending instead", action)
+			note = fmt.Sprintf("%s is not supported here, suspending instead", action)
 			v = m.suspendVerb("Suspend")
 		}
 		v.ignoreBlock = ignoreBlock
-		return m.sleep(v)
+		return m.sleep(v), note
 	case actionSecureAttentionKey:
 		m.emitSecureAttentionKey(seat)
 	}
-	return nil
+	return nil, ""
 }
 
 // sleepVerbFor is the sleep a sleep action performs.
