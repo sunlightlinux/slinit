@@ -877,6 +877,10 @@ verified with `git tag -v`.
   instead of a note. Notes print only with `--verbose`, so a plain
   conversion dropped the setting without a word.
 
+- The catch-all log (`/run/slinit/catch-all.log`) keeps to its 1 MiB across
+  soft reboots; each one added up to 1 MiB more. A shutdown that begins
+  right after boot is over is shown on a slow console, which stayed silent.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

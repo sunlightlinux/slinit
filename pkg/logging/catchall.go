@@ -76,6 +76,11 @@ type CatchAllLogger struct {
 	// serial line during runtime. Atomic access so drain() and the
 	// setter don't need to share a mutex.
 	consoleMuted atomic.Bool
+	// muteMu guards what orders SetConsoleMuted's two ways: mutes sent
+	// through the pipe, how many of those the drain has met, and how
+	// many of them a later unmute has cancelled.
+	muteMu                            sync.Mutex
+	muteSent, muteSeen, muteCancelled uint64
 
 	// The console tee runs in a goroutine of its own, fed by the drain
 	// through consoleQ. The drain wrote to the console itself until a
@@ -202,6 +207,12 @@ func (c *CatchAllLogger) drain() {
 		written int64
 		pending []byte
 	)
+	// The file may hold an earlier run's lines: a soft reboot keeps it.
+	if c.logFile != nil {
+		if fi, err := c.logFile.Stat(); err == nil {
+			written = fi.Size()
+		}
+	}
 	for {
 		frag, err := r.ReadSlice('\n')
 		pending = append(pending, frag...)
@@ -235,7 +246,7 @@ func (c *CatchAllLogger) handleLine(line []byte, written *int64) {
 	if mute {
 		line = line[:len(line)-len(muteMarker)]
 		if len(line) == 0 {
-			c.consoleMuted.Store(true)
+			c.muteReached()
 			return
 		}
 	}
@@ -264,6 +275,17 @@ func (c *CatchAllLogger) handleLine(line []byte, written *int64) {
 		}
 	}
 	if mute {
+		c.muteReached()
+	}
+}
+
+// muteReached mutes the console tee for a marker that came through the
+// pipe, unless SetConsoleMuted(false) was called after it was sent.
+func (c *CatchAllLogger) muteReached() {
+	c.muteMu.Lock()
+	defer c.muteMu.Unlock()
+	c.muteSeen++
+	if c.muteSeen > c.muteCancelled {
 		c.consoleMuted.Store(true)
 	}
 }
@@ -421,17 +443,28 @@ const muteMarker = "\x00slinit-catch-all-mute"
 // Muting goes through the pipe, so it takes effect after what was written
 // before it. Set directly, it overtook the lines still in the pipe, and the
 // last "[ OK ]" of the boot, the service whose start made boot ready, never
-// reached the screen.
+// reached the screen. Unmuting is direct, and cancels a mute still in the
+// pipe: a shutdown that began before the drain had met it ran to its end
+// with a silent console.
 func (c *CatchAllLogger) SetConsoleMuted(v bool) {
 	if c == nil {
 		return
 	}
-	if v && c.pipeW != nil {
+	c.muteMu.Lock()
+	if !v {
+		c.muteCancelled = c.muteSent
+		c.consoleMuted.Store(false)
+		c.muteMu.Unlock()
+		return
+	}
+	c.muteSent++
+	c.muteMu.Unlock()
+	if c.pipeW != nil {
 		if _, err := fmt.Fprintln(c.pipeW, muteMarker); err == nil {
 			return
 		}
 	}
-	c.consoleMuted.Store(v)
+	c.consoleMuted.Store(true)
 }
 
 // ReattachStdoutErr re-redirects fd 1 and fd 2 to the catch-all pipe. Call
