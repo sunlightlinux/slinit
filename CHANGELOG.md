@@ -682,6 +682,11 @@ verified with `git tag -v`.
   could not be stopped any more, and a shutdown waited for them until its
   timeout.
 
+- A producer whose load is refused after its consumer was linked to it
+  (the description names a missing dependency, or closes a loop) left the
+  `consumer-of` of that consumer on a service that is not loaded. Once the
+  producer did load, its output did not reach the consumer.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

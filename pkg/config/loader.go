@@ -1496,7 +1496,7 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 
 	// Load and connect dependencies
 	if err := dl.loadDependencies(svc, desc, filePath); err != nil {
-		dl.set.RemoveService(svc)
+		dl.undoLoad(svc)
 		return nil, err
 	}
 	// The dependencies are in: this service is no longer "loading" for
@@ -1598,7 +1598,17 @@ func (dl *DirLoader) undoLoad(svc service.Service) {
 	for _, d := range ownedDeps(svc) {
 		rmResolvedDep(svc, d)
 	}
-	unlinkProducer(svc)
+	if p := svc.Record().ConsumerFor(); p != nil {
+		svc.Record().SetConsumerFor(nil)
+		dl.dropConsumer(p)
+	}
+	// A consumer loaded before it, or along with it: a placeholder keeps
+	// the link and the pipe for the next load, as after an unload.
+	if svc.Record().LogConsumer() != nil {
+		ph := service.NewPlaceholderService(dl.set, svc.Name())
+		dl.transferConsumerOf(svc, ph)
+		dl.set.AddService(ph)
+	}
 }
 
 // unlinkProducer undoes setupConsumerOf for consumer, if it did anything.

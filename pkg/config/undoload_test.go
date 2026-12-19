@@ -99,3 +99,45 @@ func TestFailedLoadDropsBeforeDeclarer(t *testing.T) {
 	}
 	t.Error("y's before: x is lost")
 }
+
+// A producer refused once it was in leaves its consumer linked to a
+// placeholder, and the next load takes it over.
+func TestRefusedProducerKeepsConsumer(t *testing.T) {
+	for _, bad := range []string{"wants: y\n", "depends-on: c\ndepends-on: nothere\n"} {
+		dir, ss := newLoaderSet(t)
+		writeServiceFile(t, dir, "p", "type = process\ncommand = /bin/true\nlog-type = pipe\n")
+		writeServiceFile(t, dir, "c", "type = process\ncommand = /bin/cat\nconsumer-of: p\n")
+		writeServiceFile(t, dir, "y", "type = internal\nwants: p\n")
+		c := loadLocked(t, ss, "c")
+		ss.UnloadService(ss.FindService("p", false))
+		writeServiceFile(t, dir, "p", "type = process\ncommand = /bin/true\nlog-type = pipe\n"+bad)
+		if _, err := ss.LoadService("p"); err == nil {
+			t.Fatalf("%q: not refused", bad)
+		}
+		ph := ss.FindService("p", true)
+		if ph == nil || ph.Type() != service.TypePlaceholder || c.Record().ConsumerFor() != ph || ph.Record().LogConsumer() != c {
+			t.Errorf("%q: after the refusal no placeholder keeps the consumer", bad)
+		}
+		writeServiceFile(t, dir, "p", "type = process\ncommand = /bin/true\nlog-type = pipe\n")
+		p := loadLocked(t, ss, "p")
+		if c.Record().ConsumerFor() != p || p.Record().LogConsumer() != c {
+			t.Errorf("%q: the next load did not take the consumer over", bad)
+		}
+	}
+}
+
+// The same for a consumer loaded on the way of the load that fails.
+func TestFailedProducerKeepsNewConsumer(t *testing.T) {
+	dir, ss := newLoaderSet(t)
+	writeServiceFile(t, dir, "p", producer+"depends-on: c\ndepends-on: nothere\n")
+	writeServiceFile(t, dir, "c", "type = process\ncommand = /bin/cat\nconsumer-of: p\n")
+	if _, err := ss.LoadService("p"); err == nil {
+		t.Fatal("loaded")
+	}
+	c := loadLocked(t, ss, "c")
+	writeServiceFile(t, dir, "p", producer)
+	p := loadLocked(t, ss, "p")
+	if c.Record().ConsumerFor() != p || p.Record().LogConsumer() != c {
+		t.Error("the consumer is not linked to the producer loaded in the end")
+	}
+}
