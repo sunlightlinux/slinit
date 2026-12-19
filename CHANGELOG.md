@@ -1451,6 +1451,12 @@ verified with `git tag -v`.
   without: the consumer had nothing to read, and its producer, given a pipe
   later, stopped once that was full.
 
+- `file-descriptor-store-max`: descriptors a service has stored are kept
+  when its next start comes to no process (no memory for a fork, a missing
+  command), and are passed to the one after, as in systemd. They were
+  closed. `file-descriptor-store-preserve` still says whether they outlive
+  a service that stays down.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

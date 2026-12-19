@@ -3666,11 +3666,16 @@ func (s *ProcessService) startProcess() error {
 	}
 
 	pid, exitCh, err := process.StartProcess(params)
-	// The drained fd-store entries now belong to the child (or are lost
-	// with a failed start, as the drain already decided): close our
-	// copies, or they stay open until a GC runs their finalizers.
+	// The drained fd-store entries now belong to the child: close our
+	// copies, or they stay open until a GC runs their finalizers. With no
+	// child they go back, as systemd keeps them: whether they outlive the
+	// failed start is file-descriptor-store-preserve's to say (Stopped).
 	for _, e := range params.StoredFDs {
-		s.Record().fdCloser.Close(e.File)
+		if err == nil {
+			s.Record().fdCloser.Close(e.File)
+		} else if aerr := s.Record().FDStore().Add(e); aerr != nil {
+			s.services.logger.Error("Service '%s': stored fd %q not kept: %v", s.serviceName, e.Name, aerr)
+		}
 	}
 	if err != nil {
 		// Record it before unwinding: the error names the stage and the
