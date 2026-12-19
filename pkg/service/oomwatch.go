@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -26,6 +27,61 @@ var oomPollInterval = time.Second
 // One per service while STARTED; cancelled in Stopped().
 type oomWatcher struct {
 	stop chan struct{}
+
+	// baseline is the count already dealt with; not known while the file
+	// could not be read. The exit of the main process looks at it as well
+	// as the poll (oomKilledMainLocked).
+	mu       sync.Mutex
+	baseline oomCounters
+	known    bool
+}
+
+// news reports whether cur has a kill the baseline has not, and the
+// baseline. The first count ever seen becomes the baseline.
+func (w *oomWatcher) news(cur oomCounters) (oomCounters, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.known {
+		w.baseline, w.known = cur, true
+		return cur, false
+	}
+	return w.baseline, cur.oomKill > w.baseline.oomKill || cur.oomGroupKill > w.baseline.oomGroupKill
+}
+
+// seen makes cur the baseline: its kills have been acted on.
+func (w *oomWatcher) seen(cur oomCounters) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.baseline = cur
+}
+
+// oomKilledMainLocked applies oom-policy = kill to a main process that the
+// kernel's OOM killer itself has ended, before the poll came to it: the run
+// ends as oom-kill, and what is left in the cgroup is killed. The poll is
+// told, or it would take the kill for one of the next process, which a
+// smooth recovery starts in the same state. Caller holds queueMu.
+func (sr *ServiceRecord) oomKilledMainLocked(exit process.ChildExit) {
+	w := sr.oomWatch
+	if w == nil || sr.oomPolicy != OOMKill || sr.state.Load() != StateStarted ||
+		exit.ExecErr != nil || exit.Vanished || !exit.Status.Signaled() || exit.Status.Signal() != syscall.SIGKILL {
+		return
+	}
+	cgPath := sr.OwnCgroupPath()
+	if cgPath == "" {
+		return
+	}
+	cur, err := readOOMCounters(cgPath + "/memory.events")
+	if err != nil {
+		return
+	}
+	if _, news := w.news(cur); !news {
+		return
+	}
+	w.seen(cur)
+	sr.services.logger.Info("Service '%s': the main process was killed by the kernel's OOM killer, applying policy=%s",
+		sr.serviceName, sr.oomPolicy)
+	sr.markFailedBySlinitAs("oom-kill")
+	_ = process.KillCgroup(cgPath, syscall.SIGKILL)
 }
 
 // armOOMWatcher starts a goroutine that polls the service's cgroup
@@ -57,7 +113,9 @@ func (sr *ServiceRecord) armOOMWatcher() {
 	// kill. Any other failure (EMFILE) leaves the count unknown, and
 	// the first read that succeeds is the baseline: taken as zero, a
 	// kill the cgroup saw in an earlier run stopped the new one.
-	baseline, baseErr := readOOMCounters(eventsPath)
+	if base, err := readOOMCounters(eventsPath); err == nil {
+		watch.baseline, watch.known = base, true
+	}
 
 	crashguard.Go("service.armOOMWatcher", func() {
 		ticker := time.NewTicker(interval)
@@ -72,11 +130,7 @@ func (sr *ServiceRecord) armOOMWatcher() {
 			if err != nil {
 				continue
 			}
-			if baseErr != nil {
-				baseline, baseErr = cur, nil
-				continue
-			}
-			if cur.oomKill <= baseline.oomKill && cur.oomGroupKill <= baseline.oomGroupKill {
+			if _, news := watch.news(cur); !news {
 				continue
 			}
 			set.queueMu.Lock()
@@ -87,6 +141,13 @@ func (sr *ServiceRecord) armOOMWatcher() {
 				set.queueMu.Unlock()
 				return
 			}
+			// And the main process's own end may have dealt with it.
+			baseline, news := watch.news(cur)
+			if !news {
+				set.queueMu.Unlock()
+				continue
+			}
+			watch.seen(cur)
 			set.logger.Info(
 				"Service '%s': cgroup OOM kill observed (oom_kill=%d→%d), applying policy=%s",
 				name, baseline.oomKill, cur.oomKill, policy)
@@ -104,7 +165,10 @@ func (sr *ServiceRecord) armOOMWatcher() {
 				_ = process.KillCgroup(cgPath, syscall.SIGKILL)
 				// The subsequent ChildExit (group leader killed)
 				// drives the service through its normal failure path;
-				// no further scheduling work is needed here.
+				// no further scheduling work is needed here. A smooth
+				// recovery stays in this state: watch its process too.
+				set.queueMu.Unlock()
+				continue
 			}
 			set.queueMu.Unlock()
 			return

@@ -4284,6 +4284,7 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	// A reload rewrites the flags and the inittab id/line under queueMu;
 	// read them there, then do the killing without it.
 	s.services.queueMu.Lock()
+	s.Record().oomKilledMainLocked(exit)
 	flags := s.Flags
 	// kill-mode = process leaves what the main process left behind
 	// running, as systemd's KillMode=process does.

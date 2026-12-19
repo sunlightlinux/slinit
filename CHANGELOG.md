@@ -1764,6 +1764,12 @@ verified with `git tag -v`.
   `oom-kill`, as under systemd. It was `signal`, which any kill gives.
   `Result` in `slinitctl show` still says `signal`.
 
+- `oom-policy = kill` acts at once when the kernel's OOM killer took the main
+  process itself: the rest of the cgroup is killed. It was noticed at the
+  next look, up to a second later, which with `smooth-recovery` killed the
+  process started meanwhile; and after one such kill there were no more looks
+  until the service was started again.
+
 - A link from one instance to another that has no file of its own,
   `al@3.service -> yu@3.service` with only `yu@.service` there, was passed
   over: `al@3` was started from `al@.service`, another unit, or not found.

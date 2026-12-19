@@ -167,3 +167,73 @@ func TestOOMWatcherInactiveWithoutCgroup(t *testing.T) {
 		t.Error("missing cgroup path should not arm a watcher")
 	}
 }
+
+// oomRun is a running service with oom-policy = kill on a directory that
+// stands in for its cgroup. oomKill ends its main process as the kernel's
+// OOM killer does: the count goes up, and SIGKILL.
+func oomRun(t *testing.T, smooth bool) (set *ServiceSet, svc *ProcessService, oomKill func()) {
+	t.Helper()
+	set, _ = newTestSet()
+	dir, cg := t.TempDir(), t.TempDir()
+	events := filepath.Join(cg, "memory.events")
+	writeMemoryEvents(t, events, 2, 0) // of earlier runs
+	svc = NewProcessService(set, "p")
+	svc.SetCommand(trappingMain(t, dir))
+	svc.SetRestartDelay(0)
+	svc.Record().SetSmoothRecovery(smooth)
+	pid := startStopTest(t, set, svc, dir)
+	set.queueMu.Lock()
+	svc.Record().SetOOMPolicy(OOMKill)
+	svc.Record().SetCgroupPath(cg)
+	svc.Record().armOOMWatcher()
+	set.queueMu.Unlock()
+	return set, svc, func() {
+		writeMemoryEvents(t, events, 3, 0)
+		killIfAlive(pid)
+	}
+}
+
+func oomResult(set *ServiceSet, svc *ProcessService) string {
+	set.queueMu.Lock()
+	defer set.queueMu.Unlock()
+	return svc.Record().failedBySlinitResult
+}
+
+// The kernel's OOM killer takes the main process itself: its exit comes
+// before the next poll, and the run's result was "signal".
+func TestOOMKillOfTheMainProcessIsTheResult(t *testing.T) {
+	defer setOOMPollIntervalForTesting(time.Hour)()
+	set, svc, oomKill := oomRun(t, false)
+	oomKill()
+	mustReachState(t, svc, StateStopped)
+	if got := oomResult(set, svc); got != "oom-kill" {
+		t.Errorf("result %q, want oom-kill", got)
+	}
+}
+
+// Any other SIGKILL is not one.
+func TestKillOfTheMainProcessIsNoOOMKill(t *testing.T) {
+	defer setOOMPollIntervalForTesting(time.Hour)()
+	set, svc, _ := oomRun(t, false)
+	killIfAlive(svc.PID())
+	mustReachState(t, svc, StateStopped)
+	if got := oomResult(set, svc); got != "" {
+		t.Errorf("result %q, want none", got)
+	}
+}
+
+// With smooth recovery the next process runs in the same state: the poll
+// that came after took the old kill for one of it, and killed it.
+func TestOOMKillIsNotHeldAgainstTheRecoveredProcess(t *testing.T) {
+	const poll = 300 * time.Millisecond
+	defer setOOMPollIntervalForTesting(poll)()
+	set, svc, oomKill := oomRun(t, true)
+	old := svc.PID()
+	oomKill()
+	waitUntil(t, "the recovered process", func() bool { pid := svc.PID(); return pid > 0 && pid != old })
+	for end := time.Now().Add(3 * poll); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if got := oomResult(set, svc); got != "" {
+			t.Fatalf("the recovered process was given the result %q", got)
+		}
+	}
+}
