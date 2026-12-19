@@ -262,3 +262,82 @@ func TestSetRCConfVarKeepsTheLineShape(t *testing.T) {
 		t.Errorf("a missing rc.conf was created")
 	}
 }
+
+// zoneTree is a zoneinfo tree with these zones, and /etc/localtime beside
+// it, missing.
+func zoneTree(t *testing.T, zones ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	zi := filepath.Join(dir, "zoneinfo")
+	for _, z := range zones {
+		p := filepath.Join(zi, z)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte("TZif2\x00"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for p, v := range map[*string]string{&ZoneinfoDir: zi, &LocaltimePath: filepath.Join(dir, "localtime"),
+		&TimezoneFile: filepath.Join(dir, "timezone"), &RCConfPath: filepath.Join(dir, "rc.conf")} {
+		t.Cleanup(swap(p, v))
+	}
+	return zi
+}
+
+// A zone has one spelling: "Europe//Paris" and "./Europe/Paris" reached the
+// zone's file and were written as given to localtime and rc.conf.
+func TestValidateZoneSpelling(t *testing.T) {
+	zoneTree(t, "Europe/Paris", "Etc/GMT+1", "EST5EDT", "odd$(id)", "a b")
+	for _, ok := range []string{"Europe/Paris", "Etc/GMT+1", "EST5EDT", "UTC"} {
+		if err := ValidateZone(ok); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"Europe//Paris", "./Europe/Paris", "Europe/./Paris", "Europe/Paris/", "odd$(id)", "a b", "Etc/UTC"} {
+		if ValidateZone(bad) == nil {
+			t.Errorf("%q taken", bad)
+		}
+	}
+}
+
+// Without zones installed UTC can still be set, and no link reads as UTC.
+func TestUTCWithoutZones(t *testing.T) {
+	zoneTree(t, "Europe/Paris")
+	if got := CurrentZone(); got != "UTC" {
+		t.Errorf("no /etc/localtime: %q, want UTC", got)
+	}
+	if err := SetTimezone("Europe/Paris"); err != nil || CurrentZone() != "Europe/Paris" {
+		t.Fatalf("%v, zone %q", err, CurrentZone())
+	}
+	if err := SetTimezone("UTC"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(LocaltimePath); !os.IsNotExist(err) {
+		t.Error("a link to a UTC file that is not there was left")
+	}
+	if got := CurrentZone(); got != "UTC" {
+		t.Errorf("zone %q after setting UTC", got)
+	}
+}
+
+// tzdata.zi has the aliases zone1970.tab leaves out; UTC is always listed.
+func TestListTimezonesSources(t *testing.T) {
+	zi := zoneTree(t, "Europe/Brussels", "Europe/Amsterdam", "Asia/Tokyo")
+	tab := "BE,LU,NL\t+5050+00420\tEurope/Brussels\nJP\t+353916+1394441\tAsia/Tokyo\n"
+	os.WriteFile(filepath.Join(zi, "zone1970.tab"), []byte(tab), 0o644)
+	list := func() string {
+		z, err := ListTimezones()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(z, " ")
+	}
+	if got, want := list(), "Asia/Tokyo Europe/Brussels UTC"; got != want {
+		t.Errorf("from zone1970.tab: %q, want %q", got, want)
+	}
+	zone := "# version x\nR d 1916 o - Jun 14 23s 1 S\nZ Europe/Brussels 0:17:30 - LMT 1880\n0 - WET\n" +
+		"Zone Asia/Tokyo 9:18:59 - LMT 1887\nL Europe/Brussels Europe/Amsterdam\nL Asia/Tokyo Not/Installed\nL ../x ../../etc/passwd\n"
+	os.WriteFile(filepath.Join(zi, "tzdata.zi"), []byte(zone), 0o644)
+	if got, want := list(), "Asia/Tokyo Europe/Amsterdam Europe/Brussels UTC"; got != want {
+		t.Errorf("from tzdata.zi: %q, want %q", got, want)
+	}
+}

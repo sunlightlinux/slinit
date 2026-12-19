@@ -81,13 +81,16 @@ concurrent readers never observe an inconsistent state.
     present, it is refreshed too. An uncommented **TIMEZONE=** in
     */etc/rc.conf*, which slinit-services' boot script applies on
     every boot, is rewritten to *ZONE* as well (since 3.19.0); an
-    rc.conf without one is left alone. Rejects paths containing `..`
-    or starting with `/`.
+    rc.conf without one is left alone. A zone's name is made of
+    letters, digits, `-`, `_`, `+` and single slashes. *UTC* is always
+    taken: where no such zone is installed, */etc/localtime* is removed,
+    which means the same (since 4.22.0).
 
 **list-timezones**
 :   Print every known zone, one per line, sorted. Prefers
-    *zone1970.tab*, falls back to *zone.tab*, and finally to walking
-    the zoneinfo tree for TZif-magic files.
+    *tzdata.zi*, which has the aliases too (since 4.22.0), falls back to
+    *zone1970.tab* and *zone.tab*, and finally to walking the zoneinfo
+    tree for TZif-magic files. *UTC* is always listed.
 
 **set-local-rtc** *BOOL* [**\--adjust-system-clock**]
 :   Record whether the RTC keeps local time (*BOOL* = true / yes /
@@ -167,7 +170,7 @@ scripts do not fail argument parsing) but return an error at runtime:
 */etc/localtime*, */etc/timezone*, */etc/adjtime*, */dev/rtc*
 :   See DESCRIPTION.
 
-*/usr/share/zoneinfo/zone1970.tab*, */zone.tab*
+*/usr/share/zoneinfo/tzdata.zi*, *zone1970.tab*, *zone.tab*
 :   Preferred sources for **list-timezones**.
 
 # EXAMPLES

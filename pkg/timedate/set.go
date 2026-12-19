@@ -136,7 +136,13 @@ func SetTimezone(zone string) error {
 	if err := ValidateZone(zone); err != nil {
 		return err
 	}
-	if err := atomicSymlink(filepath.Join(ZoneinfoDir, zone), LocaltimePath); err != nil {
+	target := filepath.Join(ZoneinfoDir, zone)
+	if _, err := os.Stat(target); zone == "UTC" && errors.Is(err, os.ErrNotExist) {
+		// No zones installed: no link means UTC too.
+		if err := os.Remove(LocaltimePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove %s: %w", LocaltimePath, err)
+		}
+	} else if err := atomicSymlink(target, LocaltimePath); err != nil {
 		return fmt.Errorf("write %s: %w", LocaltimePath, err)
 	}
 	if _, err := os.Stat(TimezoneFile); err == nil {

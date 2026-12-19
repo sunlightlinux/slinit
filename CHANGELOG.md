@@ -1058,6 +1058,14 @@ verified with `git tag -v`.
   not tell, ACPI's power profile and the device tree are asked, as in
   systemd.
 
+- `slinit-timedated`, `slinit-timedatectl`: the list of time zones comes
+  from *tzdata.zi*, as in systemd. *zone1970.tab* leaves out the zones that
+  share another's history, such as Europe/Amsterdam and Europe/Stockholm,
+  and neither table has UTC, which is now always listed and can be set with
+  no zone installed. A missing `/etc/localtime` reads as UTC, not as no
+  zone, and a name with another spelling of a path (`Europe//Paris`,
+  `./Europe/Paris`) is refused rather than written to `/etc/rc.conf`.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

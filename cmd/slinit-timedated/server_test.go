@@ -356,7 +356,7 @@ func TestListTimezonesNeedsNoAuthorization(t *testing.T) {
 	if err != nil || len(w.asked) != 0 {
 		t.Fatalf("%v %v", err, w.asked)
 	}
-	if strings.Join(zones, ",") != "Europe/Bucharest,Europe/Paris" {
+	if strings.Join(zones, ",") != "Europe/Bucharest,Europe/Paris,UTC" {
 		t.Errorf("zones %v", zones)
 	}
 }
