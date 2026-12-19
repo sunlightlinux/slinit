@@ -39,6 +39,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -970,8 +971,10 @@ func registerSystemd1(conn *dbus.Conn, debug, systemBus bool) *systemd1Manager {
 
 	reply, err := conn.RequestName(systemd1BusName,
 		dbus.NameFlagAllowReplacement|dbus.NameFlagReplaceExisting)
-	if errors.Is(err, dbus.ErrClosed) {
-		return nil // the daemon is stopping, or says itself that it lost the bus
+	if errors.Is(err, dbus.ErrClosed) || errors.Is(err, net.ErrClosed) {
+		// The daemon is stopping, or says itself that it lost the bus. The
+		// second error is the socket's, when the close came amid the call.
+		return nil
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: systemd1 request name: %v\n", err)
