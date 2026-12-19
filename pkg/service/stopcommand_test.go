@@ -5,9 +5,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // The stop path of a process service: stop-command, stop-timeout and the
@@ -446,4 +449,51 @@ func TestBGStopWaitsForStopCommandAfterFailedRecovery(t *testing.T) {
 	}
 	touch(t, dir+"/end")
 	mustReachState(t, svc, StateStopped)
+}
+
+// The stop of a smooth recovery waits for the new daemon's pid file by the
+// recovery's own time, not by that of a start interrupted long before.
+func TestBGStopOfRecoveryAfterAnInterruptedStart(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	svc := NewBGProcessService(set, "d")
+	first := trappingDaemon(t, dir, "TERM:touch "+dir+"/termed; exit 0")[2]
+	svc.SetCommand([]string{"/bin/sh", "-c", "if [ ! -e " + dir + "/once ]; then touch " + dir + "/once; " + first + "; fi\n" +
+		"trap '' INT TERM; rm -f " + dir + "/d.pid; touch " + dir + "/relaunched\n" +
+		"while [ ! -e " + dir + "/go ]; do sleep 0.02; done\n" +
+		"(trap - TERM; while [ ! -e " + dir + "/write ]; do sleep 0.02; done; exec /bin/sh " + dir + "/daemon.sh) & exit 0"})
+	svc.SetStopTimeout(30 * time.Second)
+	svc.SetSmoothRecovery(true)
+	svc.SetRestartDelay(0)
+	svc.Flags.SignalProcessOnly = true
+	pid := startBgStopTest(t, set, svc, dir)
+	t.Cleanup(func() {
+		touch(t, dir+"/go")
+		touch(t, dir+"/write")
+		killIfAlive(waitPIDFile(t, dir+"/d.pid"))
+	})
+	set.queueMu.Lock()
+	svc.interruptedStopBy = time.Now().Add(-time.Hour)
+	set.queueMu.Unlock()
+	var reads atomic.Int32
+	read := readPIDFileInfo
+	syscall.Kill(pid, syscall.SIGKILL)
+	eventually(t, "no smooth recovery", func() bool { return pathExists(dir + "/relaunched") })
+	swapVar(t, &readPIDFileInfo, func(p string) (int, process.PIDResult, process.PIDFileInfo, error) {
+		reads.Add(1)
+		return read(p)
+	})
+	set.StopService(svc)
+	touch(t, dir+"/go")
+	eventually(t, "the pid file was not looked for", func() bool {
+		return reads.Load() >= 4 || svc.State() == StateStopped
+	})
+	if got := svc.State(); got != StateStopping {
+		t.Fatalf("state %v before the daemon wrote its pid file, want STOPPING", got)
+	}
+	touch(t, dir+"/write")
+	mustReachState(t, svc, StateStopped)
+	if !pathExists(dir + "/termed") {
+		t.Error("the new daemon was not sent SIGTERM")
+	}
 }

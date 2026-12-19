@@ -1551,6 +1551,11 @@ verified with `git tag -v`.
 - A systemd unit whose `RootDirectory=` is not an absolute path is refused, as
   systemd refuses it; it was converted to a relative `chroot`.
 
+- `bgprocess` with `smooth-recovery`: a stop while the daemon was being
+  launched again waits for its late pid file also when an earlier start of
+  the service had been interrupted. It gave up at once, and the service was
+  STOPPED with the new daemon running.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
