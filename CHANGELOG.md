@@ -1688,6 +1688,13 @@ verified with `git tag -v`.
   started. It failed with "stopped instead of starting" when the stop was
   over, and the service came up right after.
 
+- A systemd unit with `ExitType=cgroup`, or with `Type=forking` and no
+  `PIDFile=`, gets `slice = system.slice` (`app.slice` for a user unit)
+  when it has no `Slice=`: slinit reads the end, or the main process, of
+  such a service from a cgroup of its own, and there was none. Compat: a
+  unit with `ExitType=cgroup` now does go on until the processes its main
+  process left have ended, for 30 s at most.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -294,6 +294,35 @@ func defaultSlice(cfg *SystemdConfig) string {
 	return "system.slice"
 }
 
+// lifetimeSlice does the same for a unit whose end or main process slinit
+// reads from the service's own cgroup: ExitType=cgroup, which did nothing
+// without one, and a Type=forking unit with no PIDFile= (guess-main-pid),
+// which could not start. Best-effort as for delegateSlice when the unit is
+// loaded directly.
+func lifetimeSlice(cfg *SystemdConfig) []SystemdWarning {
+	if cfg.properties {
+		return nil // no unit: the cgroup is the caller's
+	}
+	var what string
+	if v, _ := cfg.hasMapped("guess-main-pid"); v == "yes" && cfg.svcType == "bgprocess" && cfg.pidFile == "" {
+		what = "the main process of a Type=forking unit without PIDFile= is looked for in"
+	} else if v, _ := cfg.hasMapped("exit-type"); v == "cgroup" {
+		what = "ExitType=cgroup waits for"
+	} else {
+		return nil
+	}
+	for _, k := range []string{"slice", "cgroup"} {
+		if _, ok := cfg.hasMapped(k); ok {
+			return nil
+		}
+	}
+	slice := defaultSlice(cfg)
+	cfg.setMapped("slice", slice)
+	resState(cfg).sliceImplied = true
+	return []SystemdWarning{{"NOTE", "slice = " + slice + ": " + what + " a cgroup of the service's own, " +
+		"which systemd gives every service under " + slice}}
+}
+
 // delegateSlice gives a unit that delegates (Delegate=yes or a list of
 // controllers) and has no cgroup of its own the slice systemd puts it
 // in, for a unit loaded directly only. slinit delegates the service's

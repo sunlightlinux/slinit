@@ -201,7 +201,10 @@ their meaning is lost, are reported as warnings.
 
 A **Type=forking** unit without **PIDFile** gets **guess-main-pid =
 yes**, as **GuessMainPID** is on by default in systemd (since 4.22.0;
-it was converted to a service that could not start). With
+it was converted to a service that could not start). The process is
+looked for in the service's own cgroup, so such a unit, and one with
+**ExitType=cgroup**, gets **slice = system.slice** (*app.slice* for a
+user unit) when it has no **Slice**. With
 **GuessMainPID=no** and no **PIDFile** slinit does not start it, and a
 warning says so.
 

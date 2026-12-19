@@ -548,6 +548,29 @@ func TestSystemdForkingWithoutPIDFile(t *testing.T) {
 	}
 }
 
+// What is read from the service's own cgroup needs one: such a unit gets
+// the slice systemd puts it in, unless it names one or does not need it.
+func TestSystemdLifetimeSlice(t *testing.T) {
+	for _, tc := range []struct{ unit, slice string }{
+		{"Type=forking", "system.slice"},
+		{"Type=forking\nPIDFile=/run/d.pid", ""},
+		{"Type=forking\nGuessMainPID=no", ""},
+		{"Type=forking\nSlice=own.slice", "own.slice"},
+		{"ExitType=cgroup", "system.slice"},
+		{"ExitType=cgroup\nSlice=own.slice", "own.slice"},
+		{"ExitType=main", ""},
+		{"Type=simple", ""},
+	} {
+		_, warns, desc := lcConvert(t, tc.unit)
+		if desc.Slice != tc.slice {
+			t.Errorf("%q: slice = %q, want %q", tc.unit, desc.Slice, tc.slice)
+		}
+		if got, want := lcWarned(warns, "NOTE", "slice = system.slice"), tc.slice == "system.slice"; got != want {
+			t.Errorf("%q: slice noted %v, want %v: %v", tc.unit, got, want, warns)
+		}
+	}
+}
+
 // An empty signal assignment resets it; exit as an action gets a note.
 func TestSystemdLifecycleNits(t *testing.T) {
 	for _, k := range []string{"FinalKillSignal", "RestartKillSignal", "WatchdogSignal"} {

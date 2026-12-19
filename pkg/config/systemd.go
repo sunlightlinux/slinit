@@ -847,6 +847,7 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	for _, f := range sdFinishers {
 		warns = append(warns, f(cfg)...)
 	}
+	warns = append(warns, lifetimeSlice(cfg)...)
 	warns = append(warns, delegateSlice(cfg)...)
 	warns = append(warns, finishUserScope(cfg)...)
 	warns = append(warns, finishPrivateUsers(cfg)...)

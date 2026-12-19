@@ -769,7 +769,7 @@ func lcStopFailureMode(v string) (string, []SystemdWarning, error) {
 func lcExitType(v string) (string, []SystemdWarning, error) {
 	if v == "cgroup" {
 		return v, []SystemdWarning{{"NOTE", "ExitType=cgroup → exit-type = cgroup; slinit waits for the cgroup to " +
-			"empty only when the service has one (cgroup, slice or --cgroup-path), and for 30 s at most"}}, nil
+			"empty for 30 s at most after the main process has ended, systemd for as long as it takes"}}, nil
 	}
 	return v, nil, nil
 }
