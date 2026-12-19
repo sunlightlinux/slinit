@@ -186,21 +186,29 @@ static int c_max_user_len(void) {
 // rewrite preserves ut_id and ut_line so getutxid/getutxline matches;
 // the wtmp record has a blank ut_user per sysvinit convention.
 // Returns the number of sessions logged out.
-static int c_logout_all_users(void) {
+static int c_logout_all_users(const char *wtmp) {
     struct timeval tv;
     gettimeofday(&tv, NULL);
 
     // Snapshot USER_PROCESS entries first so we don't mutate the file
-    // while iterating. A cap of 256 sessions is well above anything a
-    // real init will see (utmp is for login sessions, not connections).
-    struct utmpx saved[256];
-    int n = 0;
+    // while iterating. The array grows: a shared login node has more
+    // sessions than any fixed number. Out of memory, those read so far
+    // are logged out.
+    struct utmpx *saved = NULL;
+    int n = 0, room = 0;
 
     setutxent();
     struct utmpx *ent;
-    while (n < (int)(sizeof(saved)/sizeof(saved[0])) && (ent = getutxent()) != NULL) {
+    while ((ent = getutxent()) != NULL) {
         if (ent->ut_type != USER_PROCESS) continue;
         if (ent->ut_line[0] == '\0') continue;
+        if (n == room) {
+            int more = room ? 2 * room : 64;
+            struct utmpx *p = realloc(saved, more * sizeof(*saved));
+            if (p == NULL) break;
+            saved = p;
+            room = more;
+        }
         saved[n++] = *ent;
     }
     endutxent();
@@ -227,8 +235,9 @@ static int c_logout_all_users(void) {
         wrec.ut_pid = saved[i].ut_pid;
         wrec.ut_tv.tv_sec = tv.tv_sec;
         wrec.ut_tv.tv_usec = tv.tv_usec;
-        updwtmp(_PATH_WTMP, &wrec);
+        updwtmp(wtmp, &wrec);
     }
+    free(saved);
     return n;
 }
 
@@ -401,7 +410,23 @@ func cStringUpTo(buf []byte) string {
 func LogoutAllUsers() int {
 	utmpMu.Lock()
 	defer utmpMu.Unlock()
-	return int(C.c_logout_all_users())
+	return logoutAllUsersLocked(C._PATH_WTMP)
+}
+
+func logoutAllUsersLocked(wtmp string) int {
+	cWtmp := C.CString(wtmp)
+	defer C.free(unsafe.Pointer(cWtmp))
+	return int(C.c_logout_all_users(cWtmp))
+}
+
+// setUtmpFile has glibc use path instead of the system's utmp, for the
+// tests. It reports false when the C library cannot.
+func setUtmpFile(path string) bool {
+	cPath := C.CString(path)
+	defer C.free(unsafe.Pointer(cPath))
+	utmpMu.Lock()
+	defer utmpMu.Unlock()
+	return C.utmpname(cPath) == 0
 }
 
 // LogShutdown appends a RUN_LVL "shutdown" record to wtmp so that

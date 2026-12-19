@@ -125,6 +125,10 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   its record says (`COREDUMP_SIZE`); a shorter one is reported as
   incomplete, with a failure exit, where it was written out as if whole.
 
+- At a shutdown only the first 256 login sessions were marked as ended in
+  utmp and wtmp, so on a machine with more, `last` showed the others as
+  cut off by a crash. All are now.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
