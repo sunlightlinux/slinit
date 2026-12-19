@@ -1548,7 +1548,8 @@ verified with `git tag -v`.
 - `slinit-journald`: a stop, or a `slinit-journalctl --sync` or `--rotate`, that
   came while it was still taking over the events from before its start ended it
   at once. Events could be missing from the journal, and so could what slinit
-  logged during the shutdown that followed. A stop now keeps what has arrived.
+  logged during the shutdown that followed. A stop now lets it finish, for 2 s
+  at most.
 
 - `slinit-mount`: a stop that came while it was setting up its mounts ended it at
   once and left the autofs mounts already made behind; access to them failed.

@@ -575,8 +575,8 @@ Flags:
 	//
 	// Before the backlog replay: one that came during it ended the daemon
 	// with events not yet synced and no persisted marker, without which
-	// PID 1 does not write the rest of a shutdown's log either. A clean
-	// shutdown cuts the replay short and keeps what has arrived.
+	// PID 1 does not write the rest of a shutdown's log either. A stop
+	// lets the replay finish (replayStopGrace).
 	ctx, cancel := context.WithCancel(context.Background())
 	sigCh := make(chan os.Signal, 4)
 	signal.Notify(sigCh,
@@ -795,14 +795,21 @@ func adminSenderAllowed(uid uint32) bool {
 	return uid == 0 || uid == uint32(os.Geteuid())
 }
 
+// replayStopGrace is how long a stop that comes during the replay waits for
+// the rest of it. Cut off at once, what had come but was not read yet was
+// lost; with nothing read at all there was no persisted marker either, and
+// PID 1 then does not write the end of the log.
+const replayStopGrace = 2 * time.Second
+
 func replayBacklog(ctx context.Context, sockPath string, sink journald.Sink, dedup func([]*journal.Event) []*journal.Event) (int, error) {
 	conn, err := net.Dial("unix", sockPath)
 	if err != nil {
 		return 0, fmt.Errorf("dial %s: %w", sockPath, err)
 	}
 	defer conn.Close()
-	// Told to stop: read no further, whatever slinit still has to send.
-	defer context.AfterFunc(ctx, func() { conn.Close() })()
+	// Told to stop: take over the rest all the same, it is a moment's work,
+	// but do not wait for a slinit that does not answer.
+	defer context.AfterFunc(ctx, func() { conn.SetDeadline(time.Now().Add(replayStopGrace)) })()
 
 	payload, err := json.Marshal(control.JournalQueryRequest{})
 	if err != nil {
