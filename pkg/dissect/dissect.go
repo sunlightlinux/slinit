@@ -206,12 +206,24 @@ func loopPartitions(loopDev string) ([]string, error) {
 // may be usable through the mount. Filesystem type is auto-
 // detected — mount tries every /proc/filesystems entry the kernel
 // knows about. Returns nil on success, wrapped error otherwise.
+//
+// The image of a machine that crashed, or still runs, has an ext4 or
+// XFS log to replay, and the kernel refuses to mount it from a read-only
+// device. norecovery leaves the log alone, as systemd mounts it; only
+// the second try has it, as other filesystems do not know the option.
 func mountRO(dev, mountpoint string) error {
-	cmd := exec.Command("mount", "-o", "ro,nosuid,nodev,noexec", dev, mountpoint)
-	if out, err := process.CombinedOutputAdhoc(cmd); err != nil {
-		return fmt.Errorf("mount %s → %s: %v (%s)", dev, mountpoint, err, strings.TrimSpace(string(out)))
+	const opts = "ro,nosuid,nodev,noexec"
+	var err error
+	for _, o := range []string{opts, opts + ",norecovery"} {
+		out, e := process.CombinedOutputAdhoc(exec.Command("mount", "-o", o, dev, mountpoint))
+		if e == nil {
+			return nil
+		}
+		if err == nil {
+			err = fmt.Errorf("mount %s → %s: %v (%s)", dev, mountpoint, e, strings.TrimSpace(string(out)))
+		}
 	}
-	return nil
+	return err
 }
 
 // probeDeviceKind sniffs a device via `lsblk -dno FSTYPE` (-d: without
