@@ -305,3 +305,58 @@ func TestWatchdogTriggerRightAfterReady(t *testing.T) {
 	svc.cancelTimer()
 	set.queueMu.Unlock()
 }
+
+// A start that waits for its dependencies with the process of the run before
+// kept (a stop taken back) has nothing to interrupt: a WATCHDOG=trigger of
+// that process is acted on, whether the monitor has heard of READY=1 or not.
+func TestWatchdogTriggerOfAKeptProcessWhileTheStartWaits(t *testing.T) {
+	for _, heard := range []bool{false, true} {
+		set, _ := newTestSet()
+		svc := NewProcessService(set, "svc")
+		svc.SetReadyNotificationSD(true)
+		set.AddService(svc)
+		child := exec.Command("sleep", "60")
+		child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		pr, pw, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		set.queueMu.Lock()
+		svc.desired.Store(StateStarted)
+		svc.state.Store(StateStarting)
+		svc.waitingForDeps = true
+		svc.pid = child.Process.Pid
+		svc.readyPipeRead, svc.readyCh = pr, make(chan bool, 1)
+		svc.setSDPipe(pw)
+		set.queueMu.Unlock()
+
+		svc.forceWatchdog() // before READY=1 it stays ignored
+		if st := svc.State(); st != StateStarting {
+			t.Errorf("state %v by a trigger before READY=1", st)
+		}
+		if heard {
+			svc.Record().handleNotify(process.NotifyMessage{Ready: true}, nil)
+			svc.handleReadyNotification(true)
+			if st := svc.State(); st != StateStarting {
+				t.Errorf("state %v by READY=1, with the start waiting", st)
+			}
+			svc.Record().handleNotify(process.NotifyMessage{WatchdogTrigger: true}, nil)
+		} else {
+			svc.Record().handleNotify(process.NotifyMessage{Ready: true, WatchdogTrigger: true}, nil)
+			svc.handleReadyNotification(true)
+		}
+		if got := svc.State(); got != StateStopping {
+			t.Errorf("READY=1 heard first %v: state %v, want STOPPING by the watchdog", heard, got)
+		}
+		set.queueMu.Lock()
+		svc.cancelTimer()
+		svc.stopWatchdogWatcherLocked()
+		svc.closeReadyPipe()
+		set.queueMu.Unlock()
+		_ = child.Process.Kill()
+		_ = child.Wait()
+	}
+}

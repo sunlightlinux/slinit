@@ -1682,13 +1682,22 @@ func (s *ProcessService) forceWatchdog() {
 	// STARTING service interrupts the start with SIGINT and would leave
 	// the watchdog signal pending for a later stop; a start that hangs
 	// before READY=1 is still ended by start-timeout.
-	if s.state.Load() != StateStarted {
+	// A start that still waits has launched nothing, though: the process is
+	// one it kept, and a ready one is stopped as from STARTED.
+	if s.state.Load() != StateStarted && !(s.startWaitsLocked() && s.readyCh == nil) {
 		// Unless its READY=1 came first and the monitor has yet to hear
 		// of it: the two reach the service by different goroutines.
 		s.watchdogAsked = s.readySentLocked()
 		return
 	}
 	s.watchdogReportedLocked()
+}
+
+// startWaitsLocked reports whether a start waits for its dependencies, a
+// start slot or the console. A process there is one of the run before,
+// whose stop the start has taken back. Caller holds queueMu.
+func (s *ProcessService) startWaitsLocked() bool {
+	return s.state.Load() == StateStarting && (s.waitingForDeps || s.waitingForStartSlot || s.waitingForConsole)
 }
 
 // readySentLocked reports whether READY=1 has come that the monitor has
@@ -4152,7 +4161,7 @@ func (s *ProcessService) handleReadyNotification(ready bool) {
 		return
 	}
 
-	if ready && (s.waitingForDeps || s.waitingForStartSlot || s.waitingForConsole) {
+	if ready && s.startWaitsLocked() {
 		// The process is one of the run before, which a start kept when
 		// it cancelled that run's stop, and still waits for its
 		// dependencies: BringUp, after them, finds the process and ends
@@ -4160,6 +4169,10 @@ func (s *ProcessService) handleReadyNotification(ready bool) {
 		s.cancelTimer()
 		if keepPipe {
 			s.keepReadingReadyPipe()
+		}
+		if s.watchdogAsked {
+			s.watchdogAsked = false
+			s.watchdogReportedLocked()
 		}
 		return
 	}
