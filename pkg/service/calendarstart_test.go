@@ -536,3 +536,68 @@ func TestCalendarFireWhileStopping(t *testing.T) {
 	}
 	eventually(t, "not started again after the stop", ups(2))
 }
+
+// A reload that comes as the calendar timer fires does not lose the run:
+// the timer's function finds itself replaced, and did nothing.
+func TestCalendarReloadAsTheTimerFires(t *testing.T) {
+	for _, unload := range []bool{false, true} {
+		set, logger := newTestSet()
+		s := sleeper(set, "c")
+		if err := s.Record().SetStartOnCalendar("2020-01-01 00:00:00"); err != nil {
+			t.Fatal(err)
+		}
+		cs := NewCalendarStarter(set, logger)
+		defer cs.Close()
+		defer set.StopService(s)
+		due := time.Date(2020, 1, 1, 0, 0, 0, 0, time.Local)
+		now := due
+		cs.now = func() time.Time { return now }
+
+		// Fired, its function waiting for cs.mu.
+		fired := make(chan struct{})
+		cs.mu.Lock()
+		cs.timers["c"] = time.AfterFunc(0, func() { close(fired) })
+		cs.nominal["c"], cs.timings["c"] = due, calTiming{}
+		cs.mu.Unlock()
+		<-fired
+		now = due.Add(time.Millisecond)
+		if unload {
+			cs.Remove("c")
+		}
+		cs.Add(s)
+		if got := waitState(t, s, StateStarted, 3*time.Second); got != StateStarted {
+			t.Errorf("unload %v: %v, want started for the time that came", unload, got)
+		}
+	}
+}
+
+// A calendar whose last time has come and gone, its run made, is not run
+// again by a reload.
+func TestCalendarReloadAfterTheLastTime(t *testing.T) {
+	set, logger := newTestSet()
+	s := sleeper(set, "c")
+	if err := s.Record().SetStartOnCalendar("2020-01-01 00:00:00"); err != nil {
+		t.Fatal(err)
+	}
+	cs := NewCalendarStarter(set, logger)
+	defer cs.Close()
+	defer set.StopService(s)
+	due := time.Date(2020, 1, 1, 0, 0, 0, 0, time.Local)
+	cs.now = func() time.Time { return due.Add(time.Millisecond) }
+	cs.mu.Lock()
+	cs.armFromLocked("c", s.Record().StartOnCalendar(), due.Add(-time.Second), due, calTiming{})
+	cs.mu.Unlock()
+	mustReachState(t, s, StateStarted)
+	for _, unload := range []bool{false, true} {
+		if unload {
+			cs.Remove("c")
+		}
+		cs.Add(s)
+		cs.mu.Lock()
+		armed := cs.timers["c"] != nil
+		cs.mu.Unlock()
+		if armed {
+			t.Errorf("unload %v: a timer is armed for a time that had its run", unload)
+		}
+	}
+}

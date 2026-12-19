@@ -86,6 +86,10 @@ func NewCalendarStarter(ss *ServiceSet, logger ServiceLogger) *CalendarStarter {
 	return c
 }
 
+// calendarReloadGap is how long the Add of a reload may come after its
+// Remove for a run due in between to be made.
+const calendarReloadGap = 5 * time.Second
+
 type stoppedRun struct {
 	missed time.Time
 	delay  time.Duration
@@ -144,7 +148,10 @@ func (c *CalendarStarter) Add(svc Service) {
 	// reckons from the last trigger and so starts it at once.
 	var missed time.Time
 	if t := c.timers[name]; t != nil {
-		if t.Stop() && !c.nominal[name].IsZero() && !c.nominal[name].After(c.now()) {
+		// Or it has fired and waits for c.mu: a timer that is still the
+		// service's has not started it yet, and finds itself replaced.
+		t.Stop()
+		if !c.nominal[name].IsZero() && !c.nominal[name].After(c.now()) {
 			missed = c.nominal[name]
 		}
 		delete(c.timers, name)
@@ -317,8 +324,9 @@ func (c *CalendarStarter) Remove(name string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if t := c.timers[name]; t != nil {
-		if t.Stop() && !c.nominal[name].IsZero() && !c.nominal[name].After(c.now()) {
-			c.stopped[name] = stoppedRun{c.nominal[name], c.timings[name].delay}
+		t.Stop() // as in Add
+		if !c.nominal[name].IsZero() && !c.nominal[name].After(c.now()) {
+			c.stopped[name] = stoppedRun{c.nominal[name], c.timings[name].delay + calendarReloadGap}
 		}
 		delete(c.timers, name)
 	}
@@ -409,6 +417,9 @@ func (c *CalendarStarter) armFromLocked(name string, spec *CalendarSpec, from, n
 	next := calendarNextAfter(spec, from, tm.offsetFor(name))
 	if next.IsZero() {
 		c.logger.Error("Service '%s': start-on-calendar names no future time", name)
+		// The timer that fired last, if any, has made its run.
+		delete(c.timers, name)
+		delete(c.nominal, name)
 		return
 	}
 	// Up to delay later. The time after it is the expression's next

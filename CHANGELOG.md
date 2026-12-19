@@ -1498,6 +1498,8 @@ verified with `git tag -v`.
   stop-command. With a launcher that failed, the service was reported stopped
   with its stop-command still running.
 
+- `start-on-calendar`: a reload at the moment the timer fired lost that run.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
