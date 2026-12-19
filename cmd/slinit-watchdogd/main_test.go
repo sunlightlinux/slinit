@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // TestIoctlConstants: verify the WDIOC_* constants match what the
@@ -194,5 +195,79 @@ func TestSignalBeforeOpenDoesNotArm(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(dev); len(got) != 0 {
 		t.Errorf("device was opened and written (%q) after a pending SIGTERM", got)
+	}
+}
+
+// A watchdog with a fixed timeout refuses WDIOC_SETTIMEOUT. The daemon
+// used to give up on it (and the board reset when the driver cannot be
+// stopped); it goes on with the driver's own timeout.
+func TestFixedTimeoutDriverIsFed(t *testing.T) {
+	dev := filepath.Join(t.TempDir(), "watchdog")
+	if err := os.WriteFile(dev, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := ioctl
+	t.Cleanup(func() { ioctl = old })
+	pets := make(chan struct{}, 8)
+	ioctl = func(fd int, req uint, arg unsafe.Pointer) error {
+		switch req {
+		case wdiocSetTimeout:
+			return syscall.ENOTTY
+		case wdiocGetTimeout:
+			*(*int32)(arg) = 30
+		case wdiocKeepalive:
+			select {
+			case pets <- struct{}{}:
+			default:
+			}
+		}
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() { done <- run(dev, 60, 0, false) }()
+	select {
+	case <-pets:
+	case err := <-done:
+		t.Fatalf("run gave up on a fixed-timeout driver: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the device was never petted")
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("run: %v", err)
+	}
+}
+
+func TestArmTimeoutUsesTheDriversOwn(t *testing.T) {
+	old := ioctl
+	t.Cleanup(func() { ioctl = old })
+	for _, tc := range []struct {
+		name   string
+		setErr error
+		get    int32
+		want   int
+		fail   bool
+	}{
+		{"fixed", syscall.ENOTTY, 30, 30, false},
+		{"fixed, no get", syscall.EOPNOTSUPP, 0, 60, false},
+		{"rounded", nil, 16, 16, false},
+		{"other error", syscall.EINVAL, 30, 0, true},
+	} {
+		ioctl = func(fd int, req uint, arg unsafe.Pointer) error {
+			if req == wdiocSetTimeout {
+				if tc.setErr == nil {
+					*(*int32)(arg) = tc.get
+				}
+				return tc.setErr
+			}
+			*(*int32)(arg) = tc.get
+			return nil
+		}
+		got, err := armTimeout(3, 60)
+		if (err != nil) != tc.fail || got != tc.want {
+			t.Errorf("%s: got %d, %v; want %d, fail=%v", tc.name, got, err, tc.want, tc.fail)
+		}
 	}
 }

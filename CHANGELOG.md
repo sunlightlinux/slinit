@@ -1342,6 +1342,12 @@ verified with `git tag -v`.
   init. Compat: such a service starts at once instead of when the line gets a
   carrier.
 
+- `slinit-watchdogd` goes on with the driver's own timeout when the
+  driver has a fixed one and refuses to be set (`WDIOC_SETTIMEOUT`
+  "not supported"); it used to exit with the device opened, which a
+  driver that cannot be stopped turns into a reset. It pets within the
+  timeout `WDIOC_GETTIMEOUT` reports.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

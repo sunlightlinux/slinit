@@ -183,7 +183,10 @@ func Open(cfg Config) (*Feeder, error) {
 
 	f := &Feeder{cfg: resolved, file: file}
 
-	if err := f.setKernelTimeout(resolved.Timeout); err != nil {
+	if err := f.setKernelTimeout(resolved.Timeout); err != nil && !errors.Is(err, unix.ENOTTY) &&
+		!errors.Is(err, unix.EOPNOTSUPP) && !errors.Is(err, unix.ENOSYS) {
+		// (A driver with a fixed timeout refuses the call; it goes on
+		// with its own, see adoptKernelTimeout.)
 		// We could not program the timer; bail out cleanly so the kernel
 		// timer is disarmed (via magic-close) before we return.
 		_ = f.Close()

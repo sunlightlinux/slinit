@@ -25,6 +25,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"math"
@@ -45,6 +46,8 @@ const (
 	// imported: cmd/ binaries stay independent of pkg/shutdown's
 	// larger surface (fs sync, wtmp write, reboot syscall).
 	wdiocSetTimeout uint = 0xC0045706
+	// WDIOC_GETTIMEOUT: _IOR('W', 7, int), the timeout the driver has.
+	wdiocGetTimeout uint = 0x80045707
 	// WDIOC_KEEPALIVE: pet the WDT. _IOR('W', 5, int). Any ioctl
 	// call resets the driver's countdown. Some drivers also
 	// accept a write() of any byte to the same effect; the ioctl
@@ -191,14 +194,10 @@ func run(device string, timeoutSec, intervalSec int, verbose bool) error {
 	// it does because Go doesn't move stack values under ioctl.
 	// The driver writes back the timeout it actually set, which it
 	// may have rounded to what the hardware supports.
-	timeoutArg := int32(timeoutSec)
-	if err := ioctl(fd, wdiocSetTimeout, unsafe.Pointer(&timeoutArg)); err != nil {
+	actual, err := armTimeout(fd, timeoutSec)
+	if err != nil {
 		disarm(fd)
-		return fmt.Errorf("WDIOC_SETTIMEOUT(%d): %w", timeoutSec, err)
-	}
-	actual := int(timeoutArg)
-	if actual < 1 {
-		actual = timeoutSec
+		return err
 	}
 	intervalSec = computeInterval(actual, intervalSec)
 
@@ -273,6 +272,37 @@ func run(device string, timeoutSec, intervalSec int, verbose bool) error {
 	}
 }
 
+// notSupported reports an errno by which a driver says it has no such
+// ioctl: a watchdog with a fixed timeout does not take WDIOC_SETTIMEOUT.
+func notSupported(err error) bool {
+	return errors.Is(err, syscall.ENOTTY) || errors.Is(err, syscall.EOPNOTSUPP) ||
+		errors.Is(err, syscall.ENOSYS)
+}
+
+// armTimeout asks the driver for timeoutSec and returns the timeout it
+// has. A driver that cannot be set (fixed timeout) is not an error: its
+// own timeout, read with WDIOC_GETTIMEOUT, is the one to pet within;
+// when it will not say either, the requested one is all there is.
+func armTimeout(fd, timeoutSec int) (int, error) {
+	arg := int32(timeoutSec)
+	if err := ioctl(fd, wdiocSetTimeout, unsafe.Pointer(&arg)); err != nil {
+		if !notSupported(err) {
+			return 0, fmt.Errorf("WDIOC_SETTIMEOUT(%d): %w", timeoutSec, err)
+		}
+		arg = 0
+		if err := ioctl(fd, wdiocGetTimeout, unsafe.Pointer(&arg)); err != nil || arg < 1 {
+			fmt.Fprintf(os.Stderr, "slinit-watchdogd: the driver takes no timeout and gives none; assuming %ds\n", timeoutSec)
+			return timeoutSec, nil
+		}
+		fmt.Fprintf(os.Stderr, "slinit-watchdogd: the driver's timeout is fixed at %ds\n", arg)
+		return int(arg), nil
+	}
+	if arg < 1 {
+		return timeoutSec, nil
+	}
+	return int(arg), nil
+}
+
 // pet issues one WDIOC_KEEPALIVE ioctl. The dummy int argument is
 // unused by the driver but the syscall interface still needs a
 // pointer of the right shape.
@@ -285,7 +315,9 @@ func pet(fd int) error {
 // translation. Kept as a local helper so the call sites stay
 // short; unix.Syscall would also work but explicit wrapping
 // makes the error path clearer.
-func ioctl(fd int, req uint, arg unsafe.Pointer) error {
+var ioctl = realIoctl
+
+func realIoctl(fd int, req uint, arg unsafe.Pointer) error {
 	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(req), uintptr(arg))
 	if errno != 0 {
 		return errno
