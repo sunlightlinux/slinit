@@ -296,6 +296,11 @@ Since 4.22.0:
   service could be given the UID of that process. The UID is now kept until
   every cgroup the service left a process in is empty.
 
+- A service with `restart` whose process ended while its `cron-command` ran,
+  or with many cgroups left to remove, waits for that before it restarts. A
+  stop for good meanwhile took it to STOPPED while a service that depends on
+  it was still stopping. It waits for the dependent now.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

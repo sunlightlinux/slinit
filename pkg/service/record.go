@@ -4245,7 +4245,7 @@ func (sr *ServiceRecord) cgroupTreeHold() bool {
 		sr.services.queueMu.Lock()
 		defer sr.services.queueMu.Unlock()
 		sr.cgroupHeld = false
-		if sr.state.Load() == StateStopping {
+		if sr.stopEndsNow() {
 			if remove {
 				sr.cgroupTreeRemoved(path, err)
 			}
@@ -5815,6 +5815,16 @@ func (sr *ServiceRecord) notifyWaitingDependents() {
 	}
 }
 
+// stopEndsNow reports whether a stop that Stopped put off still ends now.
+// Stopped may have been called with a hard dependent up, as a restart does
+// not wait for it (ProcessService.handleTerminationLocked). Where a stop for
+// good has come since, the service would go STOPPED under that dependent:
+// BringDown ends the stop once it is down. Caller holds queueMu.
+func (sr *ServiceRecord) stopEndsNow() bool {
+	return sr.state.Load() == StateStopping && (!sr.waitingForDeps ||
+		sr.desired.Load() == StateStarted && !sr.pinnedStopped && !sr.restartLimitExhausted)
+}
+
 // Stopped is called when the service has actually stopped.
 func (sr *ServiceRecord) Stopped() {
 	// A cron run still under way keeps the service in STOPPING until it
@@ -5834,7 +5844,7 @@ func (sr *ServiceRecord) Stopped() {
 				sr.services.queueMu.Lock()
 				defer sr.services.queueMu.Unlock()
 				sr.cronHeld = false
-				if sr.state.Load() == StateStopping {
+				if sr.stopEndsNow() {
 					sr.Stopped()
 				}
 				sr.services.processQueuesLocked()
