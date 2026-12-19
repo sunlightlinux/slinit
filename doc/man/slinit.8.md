@@ -847,8 +847,11 @@ is a warning (since 4.22.0).
 The unit's drop-ins are applied on top of it, found in the same
 directories as systemd finds them: *NAME*.service.d/\*.conf, the
 dash-prefix directories (*foo-.service.d* for *foo-bar.service*), the
-template's for an instance, and the top-level *service.d*. A file in a
-higher-priority directory replaces one of the same name in a lower one,
+template's for an instance, the same for each other name of the unit (a
+symlink to it in one of these directories, so *dbus.service.d* is read for
+*dbus-broker.service*; since 4.23.0), and the top-level *service.d*. Of
+files of one name the first found in that order is read, for the unit's
+own names in the higher-priority directory first,
 a symlink to */dev/null* masks it, and the files apply in the order of
 their names, so an override written by **systemctl edit** takes effect
 (since 4.1.0).

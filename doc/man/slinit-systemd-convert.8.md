@@ -516,7 +516,8 @@ suffix stripped.
 
 **-unit-dir** *DIR*
 :   A directory to search for the unit's drop-ins (*NAME*.service.d/\*.conf,
-    the dash-prefix and template forms, and *service.d*), highest priority
+    the dash-prefix and template forms, those of the unit's other names,
+    which are symlinks to it there, and *service.d*), highest priority
     first; repeat it for several. Without it the unit's own directory is
     searched first, then */etc/systemd/system*, */run/systemd/system*,
     */usr/lib/systemd/system* and */lib/systemd/system*, or with

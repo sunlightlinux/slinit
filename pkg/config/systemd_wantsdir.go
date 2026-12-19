@@ -19,13 +19,19 @@ import (
 // masks the same name in a directory of lower priority.
 func warnDependencyDirs(cfg *SystemdConfig, unitDirs []string, unit string) []SystemdWarning {
 	have := slices.Concat(cfg.waitsFor, cfg.wants, cfg.depends, cfg.upholds)
+	var names []string
+	// A directory that cannot be listed fails the read of the drop-ins.
+	sets, _ := systemdDropinNameSets(unitDirs, unit)
+	for _, set := range sets {
+		names = append(names, set...)
+	}
 	var warns []SystemdWarning
 	for _, kind := range []struct{ suffix, setting string }{
 		{".wants", "waits-for:"}, {".requires", "depends-on:"}, {".upholds", "upholds:"},
 	} {
 		seen := map[string]bool{}
 		for _, dir := range unitDirs {
-			for _, n := range systemdDropinNames(unit) {
+			for _, n := range names {
 				d := filepath.Join(dir, n+kind.suffix)
 				entries, err := os.ReadDir(d)
 				if err != nil {

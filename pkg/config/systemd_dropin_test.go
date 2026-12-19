@@ -17,13 +17,14 @@ func TestSystemdDropinNames(t *testing.T) {
 		unit string
 		want []string
 	}{
-		{"foo.service", []string{"foo.service", "service"}},
-		{"foo-bar-baz.service", []string{"foo-bar-baz.service", "foo-bar-.service", "foo-.service", "service"}},
+		{"foo.service", []string{"foo.service"}},
+		{"foo-bar-baz.service", []string{"foo-bar-baz.service", "foo-bar-.service", "foo-.service"}},
 		{"foo-bar@x.service", []string{
 			"foo-bar@x.service", "foo-bar@.service", "foo-.service",
-			"foo-@x.service", "foo-@.service", "service"}},
+			"foo-@x.service", "foo-@.service"}},
 		// A leading dash ends the walk; so does a name with no dash.
-		{"-foo.service", []string{"-foo.service", "service"}},
+		{"-foo.service", []string{"-foo.service"}},
+		{"foo-bar.socket", []string{"foo-bar.socket", "foo-.socket"}},
 	}
 	for _, tc := range tests {
 		if got := systemdDropinNames(tc.unit); !slices.Equal(got, tc.want) {

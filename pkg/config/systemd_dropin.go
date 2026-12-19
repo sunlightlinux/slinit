@@ -26,17 +26,21 @@ import (
 //
 //   - names, most specific first: the unit; for an instance, its
 //     template; then the dash prefixes, so foo-bar-baz.service also
-//     reads foo-bar-.service.d and foo-.service.d; and last the
-//     top-level service.d, which applies to every service;
-//   - directories: for each unit directory, in priority order (/etc
-//     before /run before /usr/lib), each name's NAME.d that exists;
+//     reads foo-bar-.service.d and foo-.service.d; then the same for
+//     each other name the unit has, a symlink to it in a unit directory
+//     (systemd_alias.go); and last the top-level service.d, which
+//     applies to every service (socket.d to every socket, and so on);
+//   - directories: for the unit's own names, each unit directory, in
+//     priority order (/etc before /run before /usr/lib), and in it each
+//     name's NAME.d that exists; then so for each other name, and for
+//     the top-level one;
 //   - files: every *.conf in those directories, one per file name, the
 //     first found winning, so /etc/foo.service.d/10-x.conf overrides
 //     /usr/lib/foo.service.d/10-x.conf and a /dev/null symlink of that
 //     name masks it; applied in the lexical order of the file names.
 
 // systemdDropinNames returns the names whose NAME.d directories hold
-// drop-ins for unit, most specific first, the top-level "service" last.
+// drop-ins for unit, most specific first, but for the top-level "service".
 func systemdDropinNames(unit string) []string {
 	var names []string
 	seen := map[string]bool{}
@@ -47,8 +51,9 @@ func systemdDropinNames(unit string) []string {
 		}
 		seen[name] = true
 		names = append(names, name)
-		base, ok := strings.CutSuffix(name, ".service")
-		if !ok {
+		ext := filepath.Ext(name)
+		base, ok := strings.CutSuffix(name, ext)
+		if !ok || !sdUnitTypes[strings.TrimPrefix(ext, ".")] {
 			return
 		}
 		prefix, instance, isInstance := base, "", false
@@ -56,7 +61,7 @@ func systemdDropinNames(unit string) []string {
 			prefix, instance = base[:i], base[i+1:]
 			if instance != "" {
 				isInstance = true
-				expand(prefix + "@.service") // the template
+				expand(prefix + "@" + ext) // the template
 			}
 		}
 		// The dash prefix: "foo-bar" gives "foo-", and "foo-" (already a
@@ -82,13 +87,26 @@ func systemdDropinNames(unit string) []string {
 		if isInstance {
 			built += "@" + instance
 		}
-		expand(built + ".service")
+		expand(built + ext)
 	}
 	expand(unit)
-	if !seen["service"] {
-		names = append(names, "service")
-	}
 	return names
+}
+
+// systemdDropinNameSets is the order NAME.d directories are looked through
+// for unit: each set in every unit directory before the next set. The
+// unit's own names come first, then those of each other name it has, then
+// its type.
+func systemdDropinNameSets(unitDirs []string, unit string) ([][]string, error) {
+	id, aliases, err := systemdUnitNames(unitDirs, unit)
+	if err != nil {
+		return nil, err
+	}
+	sets := [][]string{systemdDropinNames(id)}
+	for _, a := range aliases {
+		sets = append(sets, systemdDropinNames(a))
+	}
+	return append(sets, []string{strings.TrimPrefix(filepath.Ext(unit), ".")}), nil
 }
 
 // systemdDropins returns the drop-in files of unit (a NAME.service file
@@ -104,36 +122,45 @@ func systemdDropinNames(unit string) []string {
 // be searched. A name too long to exist and a symlink loop hold no drop-ins.
 func systemdDropins(scope *ManagerScope, unitDirs []string, unit string) ([]string, []SystemdWarning, error) {
 	var warns []SystemdWarning
-	names := systemdDropinNames(unit)
+	sets, err := systemdDropinNameSets(unitDirs, unit)
+	if err != nil {
+		return nil, nil, &dropinDirError{err}
+	}
 	byFile := map[string]string{} // file name -> path; the first one found wins
-	for _, dir := range unitDirs {
-		for _, n := range names {
-			d := filepath.Join(dir, n+".d")
-			entries, err := readDropinDir(d)
-			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) ||
-				errors.Is(err, syscall.ENAMETOOLONG) || errors.Is(err, syscall.ELOOP) {
-				continue
-			}
-			if errors.Is(err, fs.ErrPermission) {
-				if _, serr := statDropinDir(d); errors.Is(serr, fs.ErrPermission) {
-					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("no permission to search %s: the drop-ins there are not applied", dir)})
-					break // nor for the other names
+	closed := map[string]bool{}   // unit directories that cannot be searched
+	for _, names := range sets {
+		for _, dir := range unitDirs {
+			for _, n := range names {
+				if closed[dir] {
+					break
 				}
-				if scope.IsUser() || os.Geteuid() != 0 { // or a tool run by a user
-					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("no permission to list %s: the drop-ins there are not applied", d)})
+				d := filepath.Join(dir, n+".d")
+				entries, err := readDropinDir(d)
+				if noSuchDir(err) {
 					continue
 				}
-			}
-			if err != nil {
-				return nil, nil, &dropinDirError{err}
-			}
-			for _, e := range entries {
-				f := e.Name()
-				if !strings.HasSuffix(f, ".conf") {
-					continue
+				if errors.Is(err, fs.ErrPermission) {
+					if _, serr := statDropinDir(d); errors.Is(serr, fs.ErrPermission) {
+						warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("no permission to search %s: the drop-ins there are not applied", dir)})
+						closed[dir] = true // nor for the other names
+						break
+					}
+					if scope.IsUser() || os.Geteuid() != 0 { // or a tool run by a user
+						warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("no permission to list %s: the drop-ins there are not applied", d)})
+						continue
+					}
 				}
-				if _, ok := byFile[f]; !ok {
-					byFile[f] = filepath.Join(dir, n+".d", f)
+				if err != nil {
+					return nil, nil, &dropinDirError{err}
+				}
+				for _, e := range entries {
+					f := e.Name()
+					if !strings.HasSuffix(f, ".conf") {
+						continue
+					}
+					if _, ok := byFile[f]; !ok {
+						byFile[f] = filepath.Join(dir, n+".d", f)
+					}
 				}
 			}
 		}
@@ -148,6 +175,13 @@ func systemdDropins(scope *ManagerScope, unitDirs []string, unit string) ([]stri
 		out[i] = byFile[f]
 	}
 	return out, warns, nil
+}
+
+// noSuchDir reports whether err, from listing a directory, says that there is
+// none, under a name too long or through a loop of links included.
+func noSuchDir(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) ||
+		errors.Is(err, syscall.ENAMETOOLONG) || errors.Is(err, syscall.ELOOP)
 }
 
 // dropinDirError is a drop-in directory that fails the load.

@@ -58,6 +58,26 @@ verified with `git tag -v`.
   hardware clock; it was the year 1. Compat: a script that read
   *NTPSynchronized* as "the service runs" wants *NTP* equal to *active*.
 
+- **The drop-ins of a systemd unit's other names are read.** A unit that
+  symlinks in the unit directories give more names (`dbus.service` for
+  `dbus-broker.service`, `mysql.service` for `mariadb.service`) was read with
+  the drop-ins of its own name alone: what `systemctl edit dbus` had written,
+  hardening included, was left out with nothing said. The drop-ins of every
+  name now apply, as in systemd, and where two have the same file name the
+  one of the unit's own name does. Compat: a unit can now follow an override
+  that had no effect; the load log and `slinitctl cat` name every drop-in
+  applied. Links in a `NAME.service.wants/` of another name are warned about
+  too.
+
+- The drop-ins for every unit of a type (`service.d/`) are the last choice in
+  whatever directory they are, as in systemd: `/etc/systemd/system/service.d/10-x.conf`
+  no longer replaces `/usr/lib/systemd/system/foo.service.d/10-x.conf`.
+  Sockets, timers and path units read `socket.d/`, `timer.d/` and `path.d/`
+  and those of their dash prefixes (`foo-.socket.d/`), not `service.d/`.
+  Compat: rename the file if it was meant to replace the unit's own.
+
+Three fixes that are in 4.22.0 and were left out of its notes:
+
 ### Added
 
 - `slinit-journald --vacuum-keep-free BYTES` prunes the oldest rotated
@@ -99,8 +119,6 @@ verified with `git tag -v`.
   a pid that went to another process before slinit read the message is
   refused, and `MAINPIDFD=1` names the new main process by a pidfd sent
   along. Both were ignored.
-
-Three fixes that are in 4.22.0 and were left out of its notes:
 
 ### Fixed
 
