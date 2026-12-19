@@ -1703,6 +1703,10 @@ verified with `git tag -v`.
   main process has ended signal the processes left in its cgroup. They
   said that the service had no process.
 
+- A start asked for while the service is stopping is not counted as an
+  automatic restart (`NRestarts` in `slinitctl show`, the restart metrics
+  and the heartbeat).
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

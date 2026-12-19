@@ -5864,8 +5864,9 @@ func (sr *ServiceRecord) Stopped() {
 
 	if willRestart {
 		// Record this as a supervisor-driven restart for heartbeat /
-		// health-signal accounting. First-boot BringUp does not count.
-		if !rerun {
+		// health-signal accounting. First-boot BringUp does not count,
+		// nor does a start asked for while the service was stopping.
+		if !rerun && (sr.inAutoRestart || sr.inUserRestart) {
 			sr.restarts.Add(1)
 			sr.services.NoteRestart()
 		}
