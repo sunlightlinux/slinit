@@ -81,6 +81,14 @@ verified with `git tag -v`.
   and did nothing. Compat: a script that runs `loginctl terminate-user` for
   a user who may be gone gets an error now.
 
+- `slinit-logind`: hibernation, hybrid sleep and suspend-then-hibernate
+  answer *na* and are refused on a machine with no swap other than zram,
+  or with no resume device (*/sys/power/resume* is *0:0*), as in systemd.
+  They were offered whenever the kernel lists *disk*; without a resume
+  device the machine would write its image, boot afresh and lose the
+  session. Compat: a hibernation that works has both. One set up through
+  `HibernateByUsing=` programs is not affected.
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine

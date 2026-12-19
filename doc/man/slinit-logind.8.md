@@ -776,6 +776,13 @@ Re-read with *logind.conf*.
     the call, before anything is announced. The last two also need both
     suspend and hibernation allowed, as in systemd.
 
+    Hibernation, and with it hybrid sleep and suspend-then-hibernate, also
+    answers *na* (since 4.22.0) with no swap to write the image to, a zram
+    one not counting, or with no resume device (*/sys/power/resume* is
+    *0:0*: no **resume=** on the kernel command line, and none set by the
+    initramfs), since the session would be lost at the next boot. systemd
+    refuses both as well. **HibernateByUsing** programs are tried anyway.
+
 **SuspendState**=
 :   The kernel states a suspend may use, in order of preference; the
     first one */sys/power/state* lists is used. Default *mem standby

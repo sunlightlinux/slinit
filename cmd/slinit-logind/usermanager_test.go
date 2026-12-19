@@ -46,6 +46,11 @@ func TestMain(m *testing.M) {
 	// Every sleep is there, whatever the host can do; a test of what is
 	// not sets probeSleep or this path itself.
 	powerStatePath = filepath.Join(rt, "state")
+	procSwapsPath, powerResumePath = filepath.Join(rt, "swaps"), filepath.Join(rt, "resume")
+	if os.WriteFile(procSwapsPath, []byte(swapsHeader+"/dev/sda2 partition 8388604 0 -2\n"), 0o644) != nil ||
+		os.WriteFile(powerResumePath, []byte("8:2\n"), 0o644) != nil {
+		panic("cannot write the swap stand-ins")
+	}
 	if os.WriteFile(powerStatePath, []byte("freeze standby mem disk\n"), 0o644) != nil ||
 		os.WriteFile(memSleepPath, []byte("s2idle [deep]\n"), 0o644) != nil ||
 		os.WriteFile(powerDiskPath, []byte("[platform] shutdown reboot suspend test_resume\n"), 0o644) != nil {
@@ -55,6 +60,8 @@ func TestMain(m *testing.M) {
 	os.RemoveAll(rt)
 	os.Exit(code)
 }
+
+const swapsHeader = "Filename Type Size Used Priority\n"
 
 // shippedUserStopDelay is the default as built, before TestMain.
 var shippedUserStopDelay time.Duration

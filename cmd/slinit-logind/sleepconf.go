@@ -340,6 +340,46 @@ var (
 	powerStatePath = "/sys/power/state"
 )
 
+// procSwapsPath and powerResumePath say where a hibernation image can go
+// and where the kernel looks for one at boot. Variables for the tests.
+var (
+	procSwapsPath   = "/proc/swaps"
+	powerResumePath = "/sys/power/resume"
+)
+
+// hibernationPossible reports whether there is a swap to write the image
+// to, and a resume device for the next boot to find it on (resume=, or
+// what the initramfs wrote there): the two parts of systemd's
+// hibernation_is_safe without which the session is lost or the kernel
+// refuses. A zram swap is memory, and a deleted swap file is out of the
+// resume device's reach. A file that cannot be read objects to nothing.
+func hibernationPossible() bool {
+	if b, err := os.ReadFile(powerResumePath); err == nil && strings.TrimSpace(string(b)) == "0:0" {
+		return false
+	}
+	b, err := os.ReadFile(procSwapsPath)
+	if err != nil {
+		return true
+	}
+	for i, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(line)
+		if i == 0 || len(f) < 2 { // the header, the last line
+			continue
+		}
+		switch f[1] {
+		case "file":
+			if !strings.HasSuffix(f[0], `\040(deleted)`) {
+				return true
+			}
+		case "partition":
+			if !strings.HasPrefix(f[0], "/dev/zram") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // armWakeAlarm arms a CLOCK_BOOTTIME_ALARM timer for d, as systemd's
 // suspend-then-hibernate does: the kernel programs the RTC to wake the
 // machine when it expires, alongside any other wake alarm rather than

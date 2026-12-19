@@ -1115,6 +1115,9 @@ func canSleep(state string) string {
 	}
 	for _, tok := range splitFields(string(b)) {
 		if tok == state {
+			if state == "disk" && !hibernationPossible() {
+				return "na"
+			}
 			return "yes"
 		}
 	}
