@@ -33,6 +33,10 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   does not trust could inherit the descriptor of a directory on the way. It
   is closed on exec now. (In 4.22.0.)
 
+- On such a kernel, opening a path inside a directory slinit does not trust
+  held one descriptor for every directory on the way, with no limit. A path
+  more than 128 directories deep is refused there now.
+
 ### Changed
 
 - `loginctl terminate-user` (*TerminateUser*, and *Terminate* on the user

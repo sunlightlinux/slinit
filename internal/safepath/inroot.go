@@ -15,6 +15,13 @@ var openat2 = unix.Openat2
 // inRootRetries bounds the openat2 retries on EAGAIN before the walk.
 const inRootRetries = 16
 
+// inRootMaxDepth bounds how many directories below the root walkInRoot
+// may be at once: it holds a descriptor for each. Without a bound, a path
+// of 2047 components, longer still through symlinks, in a tree someone
+// else made could take every descriptor of the process. No real path
+// comes near it.
+const inRootMaxDepth = 128
+
 // OpenInRoot opens path as if root were "/": "..", and absolute symlinks
 // and their targets, resolve inside root and never reach the host's
 // files. A container's or an image's tree is someone else's, and its
@@ -52,8 +59,11 @@ func OpenInRoot(root, path string, flags int) (int, error) {
 
 // walkInRoot resolves path under rfd one component at a time, as
 // RESOLVE_IN_ROOT does: ".." at the root stays there, and an absolute
-// symlink target starts again from the root. The result is reopened
-// with flags through its /proc/self/fd link.
+// symlink target starts again from the root. A descriptor is kept for
+// every directory on the way, so that ".." goes back to the one the walk
+// came from wherever it has been moved since; a path deeper than
+// inRootMaxDepth is therefore refused with ENAMETOOLONG. The result is
+// reopened with flags through its /proc/self/fd link.
 func walkInRoot(rfd int, path string, flags int) (int, error) {
 	root, err := unix.FcntlInt(uintptr(rfd), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
@@ -67,6 +77,9 @@ func walkInRoot(rfd int, path string, flags int) (int, error) {
 	}()
 	if path == "" {
 		return -1, unix.ENOENT
+	}
+	if len(path) >= unix.PathMax {
+		return -1, unix.ENAMETOOLONG // as in the kernel
 	}
 	todo := strings.Split(path, "/")
 	follows := 0
@@ -88,6 +101,9 @@ func walkInRoot(rfd int, path string, flags int) (int, error) {
 				stack = stack[:len(stack)-1]
 			}
 			continue
+		}
+		if len(stack) > inRootMaxDepth {
+			return -1, unix.ENAMETOOLONG
 		}
 		child, err := unix.Openat(stack[len(stack)-1], comp, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err != nil {

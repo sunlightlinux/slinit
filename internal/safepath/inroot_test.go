@@ -1,9 +1,11 @@
 package safepath
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -119,5 +121,45 @@ func TestWalkInRootCloseOnExec(t *testing.T) {
 	defer unix.Close(fd)
 	if fl, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != nil || fl&unix.FD_CLOEXEC == 0 {
 		t.Errorf("descriptor flags %#x (%v), want FD_CLOEXEC", fl, err)
+	}
+}
+
+// The walk holds a descriptor per directory it is below, so how deep it
+// goes is bounded: a deep path in someone else's tree, here reached
+// through symlinks as well, must not use up the process's descriptors.
+func TestWalkInRootDepthBounded(t *testing.T) {
+	root := t.TempDir()
+	dir := root
+	for range inRootMaxDepth + 10 {
+		dir = filepath.Join(dir, "d")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(strings.Repeat("d/", inRootMaxDepth/2), filepath.Join(root, "half")); err != nil {
+		t.Fatal(err)
+	}
+	rfd, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(rfd)
+	for _, c := range []struct {
+		what, path string
+		want       error
+	}{
+		{"at the bound", strings.Repeat("d/", inRootMaxDepth), nil},
+		{"past the bound", strings.Repeat("d/", inRootMaxDepth+1), unix.ENAMETOOLONG},
+		{"past the bound through a symlink", "half/" + strings.Repeat("d/", inRootMaxDepth/2+1), unix.ENAMETOOLONG},
+		{"long but never deep", strings.Repeat("d/../", 800) + "d", nil},
+		{"longer than PATH_MAX", strings.Repeat("./", unix.PathMax/2), unix.ENAMETOOLONG},
+	} {
+		fd, err := walkInRoot(rfd, c.path, unix.O_PATH)
+		if fd >= 0 {
+			unix.Close(fd)
+		}
+		if !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", c.what, err, c.want)
+		}
 	}
 }
