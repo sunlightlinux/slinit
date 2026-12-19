@@ -1639,6 +1639,15 @@ func mergeSyscallFilter(lines []syscallLine) (value, note string, err error) {
 		}
 		return []string{item}
 	}
+	for _, item := range all {
+		// uname:EPERM, an errno of its own: slinit has none per system
+		// call. Looked up as it stands it names nothing, so a line taking
+		// it away took away nothing and the service kept the call.
+		if strings.Contains(item, ":") {
+			return "", "", fmt.Errorf("SystemCallFilter=%s gives a system call an errno of its own, "+
+				"which slinit cannot: the service would not be confined as the unit asks", item)
+		}
+	}
 	set := map[string]bool{}
 	if allow {
 		for _, n := range expand("@default") {
