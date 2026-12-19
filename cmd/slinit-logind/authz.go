@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -382,41 +383,58 @@ func (m *manager) authorizePowerWith(sender dbus.Sender, what string, interactiv
 	if !ok {
 		return m.mayPower(sender, what)
 	}
-	multiple, blocked := m.powerQuestions(uid, rule)
-	var asks []string
-	if multiple {
-		asks = append(asks, rule.action+"-multiple-sessions")
-	}
-	if blocked {
-		asks = append(asks, rule.action+"-ignore-inhibit")
-	}
-	if len(asks) == 0 {
-		asks = append(asks, rule.action)
-	}
-	for _, action := range asks {
-		ok, challenge, err := m.polkit.Check(sender, action, nil, interactive)
-		if err != nil {
-			if !polkit.Absent(err) {
-				m.dbgf("%s: refused, polkitd failed on %s (%v)", what, action, err)
-				return errAccessDenied("%s: access denied, polkitd did not answer", what)
+	// The questions are asked again after each round of answers: polkitd
+	// may take as long as its prompt, and a block lock taken or a user
+	// logged in meanwhile changes what has to be allowed. systemd re-runs
+	// the method from the top on each reply. An action granted is not
+	// asked twice, so this ends after at most three.
+	granted := map[string]bool{}
+	for {
+		if len(granted) > 0 {
+			if err := m.checkBlockLocks(sender, what, skipInhibit, rootCheck); err != nil {
+				return err
 			}
-			m.dbgf("%s: polkitd not there (%v), built-in rule decides", what, err)
-			return m.mayPower(sender, what)
 		}
-		if ok {
-			continue
+		multiple, blocked := m.powerQuestions(uid, rule)
+		var asks []string
+		if multiple {
+			asks = append(asks, rule.action+"-multiple-sessions")
 		}
-		m.dbgf("%s: refused uid %d by polkit on %s", what, uid, action)
-		if challenge && !interactive {
-			return polkit.ErrInteractiveAuthRequired(action)
+		if blocked {
+			asks = append(asks, rule.action+"-ignore-inhibit")
 		}
-		if blocked && action == rule.action+"-ignore-inhibit" {
-			return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
-				[]any{"Operation denied due to active block inhibitor"})
+		if len(asks) == 0 && len(granted) == 0 {
+			asks = append(asks, rule.action)
 		}
-		return errAccessDenied("%s: access denied", what)
+		asks = slices.DeleteFunc(asks, func(a string) bool { return granted[a] })
+		if len(asks) == 0 {
+			return nil
+		}
+		for _, action := range asks {
+			ok, challenge, err := m.polkit.Check(sender, action, nil, interactive)
+			if err != nil {
+				if !polkit.Absent(err) {
+					m.dbgf("%s: refused, polkitd failed on %s (%v)", what, action, err)
+					return errAccessDenied("%s: access denied, polkitd did not answer", what)
+				}
+				m.dbgf("%s: polkitd not there (%v), built-in rule decides", what, err)
+				return m.mayPower(sender, what)
+			}
+			if ok {
+				granted[action] = true
+				continue
+			}
+			m.dbgf("%s: refused uid %d by polkit on %s", what, uid, action)
+			if challenge && !interactive {
+				return polkit.ErrInteractiveAuthRequired(action)
+			}
+			if action == rule.action+"-ignore-inhibit" {
+				return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
+					[]any{"Operation denied due to active block inhibitor"})
+			}
+			return errAccessDenied("%s: access denied", what)
+		}
 	}
-	return nil
 }
 
 // checkBlockLocks refuses what while a block lock covers it and the

@@ -730,6 +730,11 @@ verified with `git tag -v`.
   setting and no tty-path (systemd acts on /dev/console then, slinit on
   nothing) now gets a warning that it does nothing.
 
+- `slinit-logind`: what a user's power or sleep call has to be allowed is
+  judged again after polkit has answered, as systemd does. Polkit may hold
+  its answer for as long as a password prompt is up; a shutdown block lock
+  taken in that time was not seen, and neither was another user's login.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
