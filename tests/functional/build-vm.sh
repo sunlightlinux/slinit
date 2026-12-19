@@ -148,6 +148,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-runit-convert" ./cmd/slinit-runit-convert
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-openrc-convert" ./cmd/slinit-openrc-convert
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-systemd-convert" ./cmd/slinit-systemd-convert
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/test-bind-unspec" ./tests/functional/probes/bind-unspec
 
 # Prepare rootfs
 echo "[4/5] Preparing rootfs..."
@@ -398,6 +399,7 @@ install -m 755 "${BUILD_DIR}/slinit-journald" "${ROOTFS_DIR}/usr/bin/slinit-jour
 install -m 755 "${BUILD_DIR}/slinit-runit-convert" "${ROOTFS_DIR}/usr/bin/slinit-runit-convert"
 install -m 755 "${BUILD_DIR}/slinit-openrc-convert" "${ROOTFS_DIR}/usr/bin/slinit-openrc-convert"
 install -m 755 "${BUILD_DIR}/slinit-systemd-convert" "${ROOTFS_DIR}/usr/bin/slinit-systemd-convert"
+install -m 755 "${BUILD_DIR}/test-bind-unspec" "${ROOTFS_DIR}/usr/bin/test-bind-unspec"
 # journalctl symlink so systemd-muscle-memory scripts work unchanged.
 ln -sf slinit-journalctl "${ROOTFS_DIR}/usr/bin/journalctl"
 ln -sf slinit "${ROOTFS_DIR}/sbin/init"

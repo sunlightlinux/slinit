@@ -44,6 +44,11 @@ verified with `git tag -v`.
   with more than one hard link while `fs.protected_hardlinks` is off, as
   it refuses a file: in a directory of a user it can be one of root's.
 
+- `socket-bind-deny` also judges a bind of an IPv4 socket whose address has
+  the family `AF_UNSPEC`. The kernel takes one with 0.0.0.0 for an IPv4
+  address, and the filter let it through without looking at the rules, as
+  systemd's does. Compat: a port `socket-bind-allow` lists is bound as before.
+
 ### Changed
 
 - `slinit-logind`: *ReleaseDevice* and *PauseDeviceComplete* for a device

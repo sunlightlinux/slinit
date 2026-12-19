@@ -5,7 +5,9 @@
 // and port. The rules are systemd's (parse_socket_bind_item) and so is
 // the decision (socket-bind.bpf.c): a bind an allow rule matches is let
 // through, else one a deny rule matches is refused, else it is let
-// through. systemd keeps the rules in BPF maps its program loops over;
+// through. One bind systemd lets through unseen is judged here: an IPv4
+// socket given an AF_UNSPEC address, which bind(2) takes for 0.0.0.0.
+// systemd keeps the rules in BPF maps its program loops over;
 // slinit knows them at start and writes them into the program itself,
 // one compare-and-jump block per rule.
 package bpfbind
@@ -140,15 +142,24 @@ func program(family int, allow, deny []Rule) []ebpf.Insn {
 	r := ebpf.Regs
 	p := []ebpf.Insn{
 		{Code: 0xbf, Regs: r(6, 1)},                     // r6 = ctx
-		{Code: 0x61, Regs: r(2, 6), Off: offUserFamily}, // w2 = ctx->user_family
-		{Code: 0x55, Regs: r(2, 0), Imm: int32(family)}, // if r2 != family: allow
 		{Code: 0x61, Regs: r(2, 6), Off: offFamily},     // w2 = ctx->family
+		{Code: 0x55, Regs: r(2, 0), Imm: int32(family)}, // if r2 != family: allow
+		{Code: 0x61, Regs: r(2, 6), Off: offUserFamily}, // w2 = ctx->user_family
+	}
+	toAllow := []int{2} // jumps resolved to the allow exit
+	if family == unix.AF_INET {
+		// The kernel binds an IPv4 socket to an AF_UNSPEC address too
+		// (__inet_bind, when the address is 0.0.0.0): it is judged, or
+		// it would pass every deny rule. IPv6 refuses one itself.
+		p = append(p, ebpf.Insn{Code: 0x15, Regs: r(2, 0), Imm: unix.AF_UNSPEC, Off: 1}) // if r2 == AF_UNSPEC: judge
+	}
+	toAllow = append(toAllow, len(p))
+	p = append(p, []ebpf.Insn{
 		{Code: 0x55, Regs: r(2, 0), Imm: int32(family)}, // if r2 != family: allow
 		{Code: 0x61, Regs: r(7, 6), Off: offUserPort},   // w7 = ctx->user_port
 		{Code: 0xdc, Regs: r(7, 0), Imm: 16},            // r7 = ntohs(r7)
 		{Code: 0x61, Regs: r(8, 6), Off: offProtocol},   // w8 = ctx->protocol
-	}
-	toAllow := []int{2, 4} // jumps resolved to the allow exit
+	}...)
 	var toDeny []int
 	// The kernel's verifier refuses an instruction nothing reaches: no
 	// rule after one that matches everything is emitted, nor the final

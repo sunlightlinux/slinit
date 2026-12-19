@@ -543,6 +543,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 430 | tty-reset-after-stop | `tty-reset` (4.22.0): a service that leaves `/dev/tty9` raw and without echo is stopped, and the terminal has line mode and echo again; without `tty-reset` `/dev/tty8` stays raw, and a service started on it with `tty-reset` finds it reset |
 | 431 | socket-unit-options | a socket unit shaped like `rpcbind.socket` (4.22.0): `0.0.0.0` and `[::]` on one port with `BindIPv6Only=ipv6-only` both open and the IPv4 one is IPv4 alone; `DirectoryMode=0700` on the directory made for its Unix socket; `NonBlocking=yes` passes every listener with `O_NONBLOCK` |
 | 432 | oneshot-output-journal | what a `Type=oneshot` unit prints is in the journal (4.22.0): stdout and stderr of the start command, the stop command's output; `StandardOutput=null` keeps it out |
+| 438 | socket-bind-unspec | `socket-bind-deny` judges a bind of an IPv4 socket with an `AF_UNSPEC` address, which the kernel takes for `0.0.0.0` (4.22.0): refused with `EPERM` on a port not allowed, let through on the allowed one, and let through outside the service |
 | 447 | notify-getopt | a service whose command is `slinit-notify --status serving --ready --exec ; /bin/sleep 1000` (the value as the next word, as systemd-notify takes it) is STARTED, runs as the sleep and keeps StatusText (fails before 4.22.0: unknown option `--status`) |
 
 ## How It Works

@@ -2687,7 +2687,9 @@ does when that directory is hidden by the sandbox, and a relative
     **ip-address-allow**'s, with the same need for a cgroup of the
     service's own and the same failure when it cannot be attached.
     systemd's **SocketBindAllow=** and **SocketBindDeny=**, with the same
-    decision.
+    decision, and one more case: an IPv4 socket bound with an *AF_UNSPEC*
+    address, which the kernel takes for 0.0.0.0, is judged too (since
+    4.22.0).
 
 **socket-bind-deny**=*rule* (since 4.10.0)
 :   The binds refused unless **socket-bind-allow** lets them through; see

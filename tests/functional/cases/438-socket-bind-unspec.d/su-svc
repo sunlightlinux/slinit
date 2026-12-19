@@ -1,0 +1,6 @@
+type = scripted
+cgroup = /sys/fs/cgroup/slinit/438-su
+# TCP port 8438 only.
+socket-bind-allow = tcp:8438
+socket-bind-deny = any
+command = /bin/sh /etc/438-binds.sh

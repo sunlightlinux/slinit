@@ -58,6 +58,10 @@ func run(t *testing.T, p []ebpf.Insn, b bind) bool {
 			if r[dst] != uint64(int64(in.Imm)) {
 				pc += int(in.Off)
 			}
+		case 0x15: // jeq imm
+			if r[dst] == uint64(int64(in.Imm)) {
+				pc += int(in.Off)
+			}
 		case 0xa5: // jlt imm
 			if r[dst] < uint64(int64(in.Imm)) {
 				pc += int(in.Off)
@@ -79,8 +83,12 @@ func run(t *testing.T, p []ebpf.Insn, b bind) bool {
 }
 
 // model is systemd's socket-bind.bpf.c, read over the rule lists as its
-// maps hold them.
+// maps hold them, but for an AF_UNSPEC address on an IPv4 socket, which
+// the kernel binds as 0.0.0.0.
 func model(b bind, hook int, allow, deny []Rule) bool {
+	if hook == unix.AF_INET && b.userFamily == unix.AF_UNSPEC {
+		b.userFamily = unix.AF_INET
+	}
 	if b.userFamily != hook || b.family != hook {
 		return true
 	}
@@ -133,6 +141,11 @@ func TestProgramExamples(t *testing.T) {
 		// A socket bound with another family's address is let through,
 		// as systemd's hooks do.
 		{nil, []string{"any"}, bind{unix.AF_INET6, unix.AF_INET, unix.IPPROTO_TCP, 80}, true},
+		// But an AF_UNSPEC address, which the kernel binds an IPv4
+		// socket to, is judged as the IPv4 one it is.
+		{nil, []string{"any"}, bind{unix.AF_UNSPEC, unix.AF_INET, unix.IPPROTO_TCP, 80}, false},
+		{[]string{"tcp:80"}, []string{"any"}, bind{unix.AF_UNSPEC, unix.AF_INET, unix.IPPROTO_TCP, 80}, true},
+		{nil, []string{"ipv4:tcp:80"}, bind{unix.AF_UNSPEC, unix.AF_INET, unix.IPPROTO_TCP, 80}, false},
 	} {
 		allow, deny := mustParse(t, tc.allow...), mustParse(t, tc.deny...)
 		hook := tc.b.family
@@ -173,7 +186,7 @@ func TestProgramMatchesSystemd(t *testing.T) {
 			for j := 0; j < 20; j++ {
 				b := bind{hook, hook, protos[rnd.Intn(3)], ports[rnd.Intn(len(ports))] + uint16(rnd.Intn(3))}
 				if rnd.Intn(10) == 0 {
-					b.userFamily = fams[1+rnd.Intn(2)]
+					b.userFamily = fams[rnd.Intn(3)]
 				}
 				if got, want := run(t, p, b), model(b, hook, allow, deny); got != want {
 					t.Fatalf("allow %+v deny %+v, %+v: program %v, systemd %v", allow, deny, b, got, want)
@@ -245,7 +258,7 @@ func reachable(t *testing.T, p []ebpf.Insn) {
 			case 0x05:
 				pc += int(in.Off) + 1
 				continue
-			case 0x55, 0xa5, 0x25:
+			case 0x15, 0x55, 0xa5, 0x25:
 				walk(pc + int(in.Off) + 1)
 			}
 			pc++
