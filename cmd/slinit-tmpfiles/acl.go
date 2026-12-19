@@ -203,19 +203,81 @@ next:
 	return out
 }
 
+// baseACL is what the entries the text left out come from: the ACL the
+// file has, with the owning group cut by the mask (the mask is dropped
+// when the new ACL is stored, so the group keeps only what it effectively
+// had), or the file's mode when it has no ACL (systemd's
+// add_base_acls_if_needed).
+func baseACL(mode uint32, old []aclEntry) []aclEntry {
+	if old == nil {
+		return aclFromMode(mode)
+	}
+	mask := uint16(7)
+	for _, e := range old {
+		if e.tag == aclMask {
+			mask = e.perm
+		}
+	}
+	var out []aclEntry
+	for _, e := range old {
+		switch e.tag {
+		case aclUserObj, aclOther:
+			out = append(out, e)
+		case aclGroupObj:
+			e.perm &= mask
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// effectiveExec reports whether anything can execute under the ACL: the
+// owner or others have x, or an entry the mask applies to has x and the
+// mask has it too (systemd's acl_has_effective_execute).
+func effectiveExec(es []aclEntry) bool {
+	mask := uint16(1)
+	for _, e := range es {
+		if e.tag == aclMask {
+			mask = e.perm & 1
+		}
+	}
+	for _, e := range es {
+		if e.perm&1 == 0 {
+			continue
+		}
+		switch e.tag {
+		case aclUserObj, aclOther:
+			return true
+		case aclUser, aclGroupObj, aclGroup:
+			if mask != 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // completeACL resolves X, adds the owner, group and other entries the
-// text left out from the file's mode (systemd's add_base_acls_if_needed),
-// and computes the mask an ACL with named entries needs (acl_calc_mask:
-// the union of the named entries and the group's), unless one was given
-// and recompute is false.
-func completeACL(es []aclEntry, mode uint32, recompute bool) []aclEntry {
+// text left out (baseACL), and computes the mask an ACL with named
+// entries needs (acl_calc_mask: the union of the named entries and the
+// group's), unless one was given and recompute is false. old is the
+// access ACL the file has, nil when it has none.
+func completeACL(es []aclEntry, mode uint32, recompute bool, old []aclEntry) []aclEntry {
 	// X executes on a directory, or when something may execute the file
 	// already or will by this ACL (systemd's parse_acl_cond_exec).
 	isDir := mode&unix.S_IFMT == unix.S_IFDIR
-	anyExec := mode&0o111 != 0
-	for _, e := range es {
-		anyExec = anyExec || e.tag != aclMask && e.perm&1 != 0
+	base := baseACL(mode, old)
+	merged := append([]aclEntry{}, es...)
+	for _, b := range base {
+		dup := false
+		for _, e := range es {
+			dup = dup || e.tag == b.tag
+		}
+		if !dup {
+			merged = append(merged, b)
+		}
 	}
+	anyExec := effectiveExec(merged)
 	have := map[uint16]bool{}
 	out := make([]aclEntry, 0, len(es)+4)
 	for _, e := range es {
@@ -226,7 +288,7 @@ func completeACL(es []aclEntry, mode uint32, recompute bool) []aclEntry {
 		have[e.tag] = true
 		out = append(out, e)
 	}
-	for _, b := range aclFromMode(mode) {
+	for _, b := range base {
 		if !have[b.tag] {
 			out = append(out, b)
 		}
@@ -345,10 +407,22 @@ func aclAt(dirfd int, name, path string, spec aclSpec, modify, recursive bool) e
 				base = aclFromMode(st.Mode)
 			}
 		}
+		// The ACL there matters to a replace too: the owning group
+		// keeps what the old mask let it have.
+		var oldACL []aclEntry
+		if attr == xattrACLAccess {
+			if modify {
+				oldACL = base
+			} else if old, err := getxattrAll(inode, attr); err == nil {
+				oldACL, _ = decodeACL(old)
+			} else if err != unix.ENODATA && err != unix.EOPNOTSUPP && err != unix.ENOTSUP {
+				return &os.PathError{Op: "getxattr " + attr, Path: path, Err: err}
+			}
+		}
 		// A mask there or on the line is kept, as systemd's
 		// calc_acl_mask_if_needed keeps one; it is computed only when
 		// named entries need one and there is none.
-		acl := completeACL(mergeACL(base, add), st.Mode, false)
+		acl := completeACL(mergeACL(base, add), st.Mode, false, oldACL)
 		if negativeACL(acl) {
 			kind := "access"
 			if attr == xattrACLDefault {

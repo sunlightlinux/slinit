@@ -71,6 +71,12 @@ Three fixes that are in 4.22.0 and were left out of its notes:
 - slinit-logind: Ctrl, Alt or Shift already held when the daemon starts,
   reloads or finds the keyboard count towards the Secure Attention Key.
 
+- `slinit-tmpfiles`: an `a` line on a file that already had an ACL gave
+  the owning group the old mask instead of the group's own entry cut by
+  the mask, so a wide mask widened the group. The `X` of `a`/`a+` also
+  took a mask bit, or an entry the mask removes, as a reason to grant
+  execute. Both follow the effective permissions now, as systemd does.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
