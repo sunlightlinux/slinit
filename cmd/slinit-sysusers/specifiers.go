@@ -102,7 +102,7 @@ func specifier(c byte) (string, error) {
 // readSmall reads at most 64 KiB of a file: the files here are tiny and
 // a hostile one must not be read whole.
 func readSmall(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := openFile(path)
 	if err != nil {
 		return nil, err
 	}

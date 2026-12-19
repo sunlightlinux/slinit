@@ -1154,6 +1154,10 @@ func setRoot(dir string) error {
 	passwdFile = filepath.Join(abs, "etc/passwd")
 	groupFile = filepath.Join(abs, "etc/group")
 	loginDefsPath = filepath.Join(abs, "etc/login.defs")
+	// The specifiers %m, %o, %w ... describe the tree too; the boot ID
+	// and the host name stay the running system's, as in systemd.
+	machineIDPath = filepath.Join(abs, "etc/machine-id")
+	osReleasePath = prefixDirs(abs, osReleasePath)
 	return nil
 }
 
@@ -1194,18 +1198,26 @@ func statInRoot(path string, st *syscall.Stat_t) error {
 // read as the tree sees it: a link in it pointing at an absolute path
 // means that path in the tree, not on the host.
 func readFile(path string) ([]byte, error) {
+	f, err := openFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
+}
+
+// openFile is os.Open with the same rule as readFile.
+func openFile(path string) (*os.File, error) {
 	if rootDir != "" {
 		if rel, err := filepath.Rel(rootDir, path); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
 			fd, err := safepath.OpenInRoot(rootDir, rel, syscall.O_RDONLY)
 			if err != nil {
 				return nil, err
 			}
-			f := os.NewFile(uintptr(fd), path)
-			defer f.Close()
-			return io.ReadAll(f)
+			return os.NewFile(uintptr(fd), path), nil
 		}
 	}
-	return os.ReadFile(path)
+	return os.Open(path)
 }
 
 // validID is a decimal UID or GID: 32 bits, but neither (uid_t) -1 nor

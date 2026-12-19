@@ -782,11 +782,18 @@ func TestRootTree(t *testing.T) {
 	if err := os.Symlink(filepath.Join(host, "outside.conf"), filepath.Join(root, "etc/sysusers.d/b.conf")); err != nil {
 		t.Fatal(err)
 	}
-	write(filepath.Join(root, "usr/lib/sysusers.d/c.conf"), "u svc - - /srv\n")
+	write(filepath.Join(root, "usr/lib/sysusers.d/c.conf"), "u svc - - /srv\ng %o 402\n")
+	// os-release of the tree is a link with an absolute target.
+	write(filepath.Join(root, "usr/lib/os-release"), "ID=treeos\n")
+	if err := os.Symlink("/usr/lib/os-release", filepath.Join(root, "etc/os-release")); err != nil {
+		t.Fatal(err)
+	}
 
 	oldP, oldG, oldL, oldD, oldLook, oldRun := passwdFile, groupFile, loginDefsPath, rootDir, lookPath, runCmd
+	oldM, oldO := machineIDPath, osReleasePath
 	t.Cleanup(func() {
 		passwdFile, groupFile, loginDefsPath, rootDir, lookPath, runCmd = oldP, oldG, oldL, oldD, oldLook, oldRun
+		machineIDPath, osReleasePath = oldM, oldO
 	})
 	if err := setRoot(root); err != nil {
 		t.Fatal(err)
@@ -816,6 +823,9 @@ func TestRootTree(t *testing.T) {
 	joined := strings.Join(seen, "\n")
 	if strings.Contains(joined, "leaked") {
 		t.Errorf("a link led out of the root:\n%s", joined)
+	}
+	if !strings.Contains(joined, "groupadd --system --gid 402 treeos") {
+		t.Errorf("%%o is not the tree's:\n%s", joined)
 	}
 	if !strings.Contains(joined, "groupadd --system --gid 400 tree") {
 		t.Errorf("the tree's own file was not read:\n%s", joined)
