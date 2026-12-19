@@ -5817,6 +5817,7 @@ func (sr *ServiceRecord) Stopped() {
 	if (willRestart || sr.restarting) && sr.restartMode != RestartModeDirect && !rerun {
 		sr.partOfRestartOnStart = true
 	}
+	asked := sr.restarting
 	sr.restarting = false
 
 	// If we won't restart, break soft dependencies
@@ -5876,7 +5877,12 @@ func (sr *ServiceRecord) Stopped() {
 		// bail out here so the two paths don't race. Services without
 		// restart-delay semantics (default ServiceRecord) return false
 		// and the immediate initiateStart runs as before.
-		if !rerun && sr.self.ScheduleRestartWithBackoff() {
+		// Not for a restart asked for (RestartService), which also
+		// starts the count of restart-steps anew, as Start does.
+		if asked {
+			sr.backoffRestarts = 0
+		}
+		if !rerun && !asked && sr.self.ScheduleRestartWithBackoff() {
 			sr.restartPending = true
 		} else {
 			sr.initiateStart()
@@ -6126,7 +6132,9 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 	// systemd RestartMode=direct: keep dependents up through this
 	// service's restart cycle. `withRestart` still gates the parent
 	// itself, only the cascade to dependents is suppressed.
-	restartDeps := withRestart && sr.restartMode != RestartModeDirect && !sr.rerunJob
+	// That is for its automatic restart: one asked for restarts them,
+	// as in systemd.
+	restartDeps := withRestart && (sr.restartMode != RestartModeDirect || sr.restarting) && !sr.rerunJob
 
 	if !withRestart {
 		// upstart-style `normal exit`: codes / signals the operator

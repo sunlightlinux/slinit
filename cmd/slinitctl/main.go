@@ -3240,12 +3240,17 @@ func cmdRestart(conn net.Conn, name string, pin bool, force bool, ignoreUnstarte
 			}
 		}
 		info("Service '%s' restarted.\n", name)
+	case control.RplyAlreadySS:
+		// Something else that wants it started it after the stop.
+		info("Service '%s' restarted.\n", name)
 	case control.RplyShuttingDown:
 		return fmt.Errorf("system is shutting down")
 	case control.RplyManualRefused:
 		return fmt.Errorf("service '%s' refuses manual start (refuse-manual-start = yes); it is stopped, and starts as a dependency of another service", name)
 	case control.RplyPinnedStopped:
 		return fmt.Errorf("service '%s' is pinned stopped", name)
+	case control.RplyNAK:
+		return fmt.Errorf("service '%s' failed to start", name)
 	default:
 		return fmt.Errorf("start failed: reply %d", rply)
 	}

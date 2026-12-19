@@ -1811,7 +1811,9 @@ error. Repeat the line for several targets.
     running through the parent's restart cycle. Useful for helper
     services whose consumers can tolerate a brief unavailability
     without being recycled themselves. *normal* (default) preserves
-    the historical cascade.
+    the historical cascade. It is for automatic restarts:
+    **slinitctl restart** restarts the dependents either way (since
+    4.22.0).
 
 **restart-kill-signal**=*SIGNAL*
 :   Signal used when the current stop is part of a restart cycle

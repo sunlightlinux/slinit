@@ -671,6 +671,48 @@ func (ss *ServiceSet) StopService(svc Service) {
 	ss.processQueuesLocked()
 }
 
+// RestartService restarts a started service by request, as dinit's
+// restart() does: it keeps its hold on its dependencies and the hold of
+// whatever wants it, and the hard dependents that were up stop with it
+// and start again after it. restart-delay does not apply. False when
+// there is nothing to restart that way (not started, pinned started, or a
+// shutdown has begun): the caller stops and starts it. gen tells
+// RestartProgress which start came before.
+func (ss *ServiceSet) RestartService(svc Service) (gen uint64, ok bool) {
+	ss.queueMu.Lock()
+	defer ss.queueMu.Unlock()
+	r := svc.Record()
+	if ss.IsShuttingDown() || r.state.Load() != StateStarted || r.desired.Load() != StateStarted ||
+		r.pinnedStopped || r.IsStartPinned() {
+		return 0, false
+	}
+	gen = r.startGen.Load()
+	r.MarkRestarting()
+	// What a start by request does besides starting (Start, StartOnce).
+	r.onceRun = false
+	r.Restart()
+	ss.propagateStop(svc)
+	ss.processQueuesLocked()
+	return gen, true
+}
+
+// RestartProgress says how a restart by RestartService goes. under way
+// or done, it needs no start: one would run a service that has finished
+// already, or failed to start, a second time. Both false: something
+// stopped the service for good, and a start is a new one.
+func (ss *ServiceSet) RestartProgress(svc Service, gen uint64) (goesOn, failed bool) {
+	ss.queueMu.Lock()
+	defer ss.queueMu.Unlock()
+	r := svc.Record()
+	if r.state.Load() == StateStopped && !r.restartPending {
+		if r.startGen.Load() == gen {
+			return false, false
+		}
+		return !r.startFailed, r.startFailed
+	}
+	return r.desired.Load() == StateStarted, false
+}
+
 // ForceStopService force-stops a service and all its dependents.
 //
 // The stop comes first, as in dinit's control.cc (stop(true) then

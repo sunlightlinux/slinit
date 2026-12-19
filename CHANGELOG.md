@@ -81,6 +81,16 @@ verified with `git tag -v`.
 
 ### Changed
 
+- `slinitctl restart` of a started service restarts the services that depend
+  on it and were up, as `systemctl restart` does, and leaves up the services
+  it depends on. The dependents stayed down, and a dependency nothing else
+  held was stopped and started with it: a restart of `logind` left the
+  display manager down, or took `dbus` along. Also with `--no-wait`, for an
+  older `slinitctl`, and for dinit's restart request. Compat: the restart no
+  longer marks the service as started by hand, `restart-mode = direct` is for
+  automatic restarts only, and a `slinitctl` older than this reports a
+  service that fails to come back as `start failed: reply 51`.
+
 - `slinit-logind`: *ReleaseDevice* and *PauseDeviceComplete* for a device
   the session does not hold answer *DeviceNotTaken*, as systemd-logind
   does, instead of success. Compat: compositors written for systemd

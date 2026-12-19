@@ -93,6 +93,11 @@ type Connection struct {
 	restartMu     sync.Mutex
 	restartHeld   bool
 	restartClosed bool
+	// restartSvc is the service the daemon restarts for this client,
+	// whose start request is then only a question about that restart;
+	// restartGen is RestartService's.
+	restartSvc service.Service
+	restartGen uint64
 	// closing is set, under handlesMu, when close() starts. After it,
 	// nothing subscribes this connection to a service again: close()
 	// has taken its snapshot of the services to unsubscribe from, so a
@@ -1021,6 +1026,16 @@ func (c *Connection) handleStartService(payload []byte) error {
 		return c.writePacket(RplyShuttingDown, nil)
 	}
 
+	// The daemon is restarting it already, or has: see handleStopService.
+	if gen, ok := c.takeRestart(svc); ok && !pin {
+		switch goesOn, failed := c.server.services.RestartProgress(svc, gen); {
+		case failed:
+			return c.writePacket(RplyNAK, nil)
+		case goesOn:
+			return c.writePacket(RplyACK, nil)
+		}
+	}
+
 	started := svc.State() == service.StateStarted
 
 	// Masked since it was loaded (slinitctl mask): an explicit start is
@@ -1220,6 +1235,20 @@ func (c *Connection) handleStopService(payload []byte) error {
 	}
 
 	if flags&StopFlagRestarting != 0 || restart {
+		// In one go where that can be done: stopped and started as two
+		// requests, the service let go of its dependencies in between,
+		// and its dependents stayed down.
+		if !pin {
+			if gen, ok := c.server.services.RestartService(svc); ok {
+				if !restart {
+					c.holdRestart()
+					c.restartMu.Lock()
+					c.restartSvc, c.restartGen = svc, gen
+					c.restartMu.Unlock()
+				}
+				return c.writePacket(RplyACK, nil)
+			}
+		}
 		c.server.services.MarkRestartingService(svc)
 	}
 	if flags&StopFlagRestarting != 0 && !restart {
@@ -3060,6 +3089,17 @@ func (c *Connection) holdRestart() {
 	}
 	c.restartHeld = true
 	c.server.services.BeginClientRestart()
+}
+
+// takeRestart returns what RestartService gave for the restart of svc this
+// client asked for, once. A start of another service ends that too.
+func (c *Connection) takeRestart(svc service.Service) (gen uint64, ok bool) {
+	c.restartMu.Lock()
+	defer c.restartMu.Unlock()
+	ok = c.restartSvc != nil && c.restartSvc == svc
+	gen = c.restartGen
+	c.restartSvc = nil
+	return gen, ok
 }
 
 // releaseRestart ends this client's restart hold, if it has one.

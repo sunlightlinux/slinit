@@ -60,7 +60,7 @@ column](#reading-the-state-column).
 |---|---|---|
 | `systemctl start X` | `slinitctl start X` | blocks until the service settles; `slinitctl --no-wait start X` (or `start --no-wait X`) returns immediately |
 | `systemctl stop X` | `slinitctl stop X` | blocks until it has stopped; `slinitctl --no-wait stop X` returns immediately; hard dependents stop too, and an `Also stopped: web` line names them |
-| `systemctl restart X` | `slinitctl restart X` | |
+| `systemctl restart X` | `slinitctl restart X` | dependents that were up come back too |
 | `systemctl status X` | `slinitctl status X` | the processes (the cgroup's, or the main process's tree without one), the last journal or buffered lines (`-n N` for another count, 0 for none), and for a service that stopped badly a `Reason:` line; `--json` for scripts |
 | `systemctl status` | `slinitctl status` | no service: the system's state, failed services, how many run, the boot's duration |
 | `systemctl edit X` / `edit --full X` | `slinitctl edit --overlay X` / `edit X` | the edit is parsed before it is installed; `--overlay` writes `/etc/slinit.conf.d/X` on top of the description. A systemd unit takes no overlay: put the change in `X.service.d/override.conf` |
@@ -685,10 +685,12 @@ The errors are printed in red inside the box. If the console is showing
 no colour, either `TERM=dumb` or `EINFO_COLOR=no` is set, or the output
 is not going to a terminal at all.
 
-The shell you get from `s` is the first of `sulogin`, `bash`, `sh` that
-exists. `sulogin` is tried first on purpose: it asks for the root
+The shell you get from `s` is `sulogin`, which asks for the root
 password before handing over, because physical console access is not the
-same thing as a trusted user. `bash` is preferred over `sh` because
+same thing as a trusted user. On an image without `sulogin` there is no
+shell, unless `slinit.passwordless-shell` is on the kernel command line:
+then it is the first of `bash` and `sh` that exists, with no password.
+`bash` is preferred over `sh` because
 busybox `ash`'s line editor sends cursor-position queries on a serial
 console and the replies land on its own stdin as stray commands. It runs
 on the console with the boot frozen behind it. Exit it and the
