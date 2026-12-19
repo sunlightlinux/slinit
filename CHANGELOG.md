@@ -991,6 +991,11 @@ verified with `git tag -v`.
   reaped as soon as it exits, and a later signal of the stop schedule, or a
   SIGHUP passed on, could reach another process that had its pid by then.
 
+- `slinit-supervise-daemon` counts a respawn that could not start the
+  program, its file being replaced by an upgrade or memory being short, as
+  one more crash, and tries again within `--respawn-max`. It gave up at
+  the first, and the service stayed down.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

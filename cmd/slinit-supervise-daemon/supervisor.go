@@ -17,6 +17,10 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
+// spawnRetryDelay is the least time between two attempts to start a
+// daemon that could not be started, whatever the respawn options say.
+const spawnRetryDelay = 100 * time.Millisecond
+
 // runSupervisor is the entry into the detached branch. It owns the
 // supervisor pidfile, spawns the daemon, and loops on respawn until
 // the rate limiter (RespawnMax within RespawnPeriod) says stop, or
@@ -52,12 +56,21 @@ func runSupervisor(opts Options) int {
 	for {
 		daemon, waitCh, err := startDaemon(opts)
 		started := time.Now()
+		minDelay := time.Duration(0)
 		if err != nil {
 			superLogf(opts, "spawn daemon: %v", err)
-			return exitInsufficientPri
-		}
-		// Record daemon PID so --signal can find it.
-		if err := writePIDFile(opts.PidFile+".daemon", daemon.pid); err != nil {
+			if respawn == 0 {
+				return exitInsufficientPri
+			}
+			// It ran before: the binary is being replaced, or memory is
+			// short. One more crash, as for OpenRC, whose child fails to
+			// exec: the limit below decides when it is enough.
+			failed := make(chan string, 1)
+			failed <- "not started"
+			waitCh, minDelay = failed, spawnRetryDelay
+			_ = os.Remove(opts.PidFile + ".daemon")
+		} else if err := writePIDFile(opts.PidFile+".daemon", daemon.pid); err != nil {
+			// Recorded so --signal can find it.
 			superLogf(opts, "write daemon pidfile: %v", err)
 		}
 
@@ -80,7 +93,7 @@ func runSupervisor(opts Options) int {
 					return exitInsufficientPri
 				}
 				respawn = nextRespawn(respawn, time.Since(started), opts.RespawnPeriod)
-				delay := backoffDelay(opts, respawn)
+				delay := max(backoffDelay(opts, respawn), minDelay)
 				if delay > 0 {
 					timer := time.NewTimer(delay)
 				backoff:
