@@ -1,0 +1,7 @@
+[Service]
+OOMPolicy=kill
+Slice=t476.slice
+MemoryMax=16M
+MemorySwapMax=0
+ExecStart=/bin/sh -c 'sleep 1; head -c 60m /dev/zero | tail -c 60m > /dev/null; exec sleep 4765'
+ExecStopPost=/bin/sh -c 'echo $SERVICE_RESULT > /run/oom476'

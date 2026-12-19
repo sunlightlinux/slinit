@@ -1,0 +1,3 @@
+[Timer]
+OnCalendar=*-*-* 00:10:00
+RandomizedDelaySec=22h
