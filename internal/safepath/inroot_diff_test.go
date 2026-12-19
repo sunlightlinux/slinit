@@ -66,6 +66,11 @@ func TestWalkInRootMatchesOpenat2(t *testing.T) {
 		for _, flags := range []int{unix.O_PATH, unix.O_PATH | unix.O_DIRECTORY} {
 			how := &unix.OpenHow{Flags: uint64(flags | unix.O_CLOEXEC), Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS}
 			k, kerr := unix.Openat2(rfd, path, how)
+			// A rename or mount anywhere on the system, such as another
+			// package's test, races "..": ask again, as OpenInRoot does.
+			for n := 0; kerr == unix.EAGAIN && n < 1000; n++ {
+				k, kerr = unix.Openat2(rfd, path, how)
+			}
 			w, werr := walkInRoot(rfd, path, flags)
 			switch {
 			case kerr != nil && werr != nil:
