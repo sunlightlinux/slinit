@@ -884,6 +884,9 @@ verified with `git tag -v`.
 - `--metrics-listen`: a service whose file name is not UTF-8 no longer makes
   a scraper refuse all of `/metrics`; the name is shown with U+FFFD.
 
+- `start-on-mount`: a file system mounted at the moment its service is
+  loaded is not missed; the service waited for another mount of it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

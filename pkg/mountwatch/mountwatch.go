@@ -93,9 +93,9 @@ type Watcher struct {
 	// regs maps a path to its registrations, keyed by the registering
 	// service: several services may wait for the same path (or for
 	// AnyMount), and each must fire, and be removed, on its own.
-	// unchecked holds those registered while the table could not be read,
-	// so that nobody knows whether their path was mounted already: the
-	// next read that succeeds answers that for them.
+	// unchecked holds those whose path has not been found mounted yet and
+	// that the loop has not looked at since they registered: the next
+	// read that succeeds answers for them.
 	mu        sync.Mutex
 	regs      map[string]map[string]func()
 	unchecked map[string]map[string]bool
@@ -151,31 +151,40 @@ func (w *Watcher) Add(path, id string, fn func()) error {
 		return fmt.Errorf("mount path %q is not absolute", path)
 	}
 
-	// Checked against a fresh read, not the set seeded at New: a path
-	// mounted between startup and this registration is mounted now, and
-	// that is the question being asked.
-	already, unchecked := false, false
-	if path != AnyMount {
-		current, err := w.readMountpoints()
-		if err != nil {
-			w.logger.Warn("mountwatch: is %s mounted: %v; looking again", path, err)
-		}
-		already, unchecked = current[path], err != nil
-	}
-
+	// Registered first, and as not looked at yet: from here on the next
+	// read of the loop answers for the path, if the one below does not.
+	// Read first, a mount that landed before the registration was seen by
+	// neither, the loop taking it for one that was there all along.
 	w.mu.Lock()
 	if w.regs[path] == nil {
 		w.regs[path] = make(map[string]func())
 	}
 	w.regs[path][id] = fn
 	delete(w.unchecked[path], id)
-	if unchecked {
+	if path != AnyMount {
 		if w.unchecked[path] == nil {
 			w.unchecked[path] = make(map[string]bool)
 		}
 		w.unchecked[path][id] = true
 	}
 	w.mu.Unlock()
+
+	// Checked against a fresh read, not the set seeded at New: a path
+	// mounted between startup and this registration is mounted now, and
+	// that is the question being asked.
+	already := false
+	if path != AnyMount {
+		current, err := w.readMountpoints()
+		if err != nil {
+			w.logger.Warn("mountwatch: is %s mounted: %v; looking again", path, err)
+		}
+		if current[path] {
+			w.mu.Lock()
+			already = w.unchecked[path][id] // else the loop has fired it
+			delete(w.unchecked[path], id)
+			w.mu.Unlock()
+		}
+	}
 
 	w.wakeOnce.Do(func() { close(w.wake) })
 
