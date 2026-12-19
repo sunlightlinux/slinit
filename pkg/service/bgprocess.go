@@ -765,6 +765,7 @@ func (s *BGProcessService) execStopCommand() bool {
 		s.stopTarget = s.launcherPID
 	}
 
+	timeout := s.stopTimeout // a reload may change it meanwhile
 	// Monitor the stop-command. It takes queueMu for the state it shares
 	// with the state machine (stopPID was written here with no lock), and
 	// signals outside it, as ProcessService.execStopCommand does.
@@ -774,8 +775,8 @@ func (s *BGProcessService) execStopCommand() bool {
 		// the daemon dies — the usual first act of a stop-command — and
 		// the stop then waits for this command to finish.
 		var timeoutCh <-chan time.Time
-		if s.stopTimeout > 0 {
-			t := time.NewTimer(s.stopTimeout)
+		if timeout > 0 {
+			t := time.NewTimer(timeout)
 			defer t.Stop()
 			timeoutCh = t.C
 		}

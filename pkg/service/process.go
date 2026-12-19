@@ -2856,6 +2856,7 @@ func (s *ProcessService) execStopCommand() bool {
 	s.stopCmdKilled = false
 	s.services.logger.Info("Service '%s': stop-command started (pid %d)", s.serviceName, pid)
 
+	timeout := s.stopTimeout // a reload may change it meanwhile
 	// Monitor stop-command in a goroutine.
 	//
 	// It takes queueMu for the same reason every other writer of this
@@ -2873,8 +2874,8 @@ func (s *ProcessService) execStopCommand() bool {
 		// for good — measured at 20s with stop-timeout = 4 before this
 		// existed.
 		var timeoutCh <-chan time.Time
-		if s.stopTimeout > 0 {
-			t := time.NewTimer(s.stopTimeout)
+		if timeout > 0 {
+			t := time.NewTimer(timeout)
 			defer t.Stop()
 			timeoutCh = t.C
 		}
