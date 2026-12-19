@@ -1131,6 +1131,11 @@ verified with `git tag -v`.
   to, as the daemon does, `-l`/`--full` is accepted, and options of other
   sections of *00-keyboard.conf* are not taken for the keyboard's.
 
+- `slinit-journald`, binary format: an event that cannot be added because
+  the file is damaged, or was cut short while it was written to, starts a
+  new file, as in systemd-journald. Every event was refused until the next
+  rotation, up to a day later.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
