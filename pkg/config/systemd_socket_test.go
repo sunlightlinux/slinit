@@ -58,6 +58,37 @@ func TestSystemdSocketPairIsRead(t *testing.T) {
 	}
 }
 
+// 0.0.0.0 is the IPv4 wildcard alone, and BindIPv6Only=ipv6-only keeps an
+// IPv6 listener off IPv4, wherever the line stands: rpcbind.socket has both
+// addresses on one port, and slinit opens them.
+func TestSystemdSocketAddressFamily(t *testing.T) {
+	for _, tc := range []struct {
+		name, socket string
+		want         []string
+		warn         string
+	}{
+		{name: "rpcbind", socket: "BindIPv6Only=ipv6-only\nListenStream=0.0.0.0:111\nListenDatagram=0.0.0.0:111\nListenStream=[::]:111\nListenDatagram=[::]:111\n",
+			want: []string{"tcp4:0.0.0.0:111", "udp4:0.0.0.0:111", "tcp6:[::]:111", "udp6:[::]:111"}},
+		{name: "after the listeners, port alone", socket: "ListenStream=80\nListenStream=127.0.0.1:81\nBindIPv6Only=yes\n",
+			want: []string{"tcp6:[::]:80", "tcp:127.0.0.1:81"}},
+		{name: "both", socket: "BindIPv6Only=ipv6-only\nListenStream=80\nBindIPv6Only=both\n", want: []string{"tcp:[::]:80"}},
+		{name: "default", socket: "ListenStream=80\nBindIPv6Only=default\n", want: []string{"tcp:[::]:80"}},
+		{name: "no value of it", socket: "ListenStream=80\nBindIPv6Only=ipv4\n", want: []string{"tcp:[::]:80"}, warn: "BindIPv6Only=ipv4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeUnit(t, dir, "foo.socket", "[Socket]\n"+tc.socket)
+			desc, warns := sockConvert(t, dir, sockSvc)
+			if !slices.Equal(desc.SocketPaths, tc.want) {
+				t.Errorf("socket-listen %q, want %q", desc.SocketPaths, tc.want)
+			}
+			if got := sockWarned(warns, "BindIPv6Only"); got != (tc.warn != "") || !sockWarned(warns, tc.warn) {
+				t.Errorf("warnings %v, want one with %q", warns, tc.warn)
+			}
+		})
+	}
+}
+
 // FileDescriptorName= names every fd of its socket unit, and a unit
 // without one names them after itself, as systemd does: two socket
 // units of one service keep their own names, one per listener, in the

@@ -1146,6 +1146,13 @@ verified with `git tag -v`.
   start. Such a file is passed over, with a message, and the others are
   compared.
 
+- systemd units: a socket unit's `ListenStream=0.0.0.0:PORT` and
+  `ListenDatagram=0.0.0.0:PORT` listen on IPv4 alone, as in systemd; they
+  took IPv6 connections too. `BindIPv6Only=ipv6-only` is followed; it was
+  dropped without a word. `rpcbind.socket`, which has both wildcard
+  addresses on one port, could not be opened ("address already in use"),
+  and its service did not start. The native `tcp:` and `udp:` are unchanged.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

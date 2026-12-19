@@ -517,7 +517,7 @@ type sdSocket struct {
 // to reproduce for the daemon to work, or that only concern systemd's
 // own bookkeeping; they are left out without a word.
 var sdSocketIgnored = map[string]bool{
-	"BindIPv6Only": true, "DirectoryMode": true, "RemoveOnStop": true,
+	"DirectoryMode": true, "RemoveOnStop": true,
 	"KeepAliveTimeSec": true, "KeepAliveIntervalSec": true, "KeepAliveProbes": true,
 	"NoDelay": true, "Priority": true,
 	"IPTOS": true, "IPTTL": true, "Mark": true, "TriggerLimitIntervalSec": true,
@@ -545,6 +545,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 		return nil, []SystemdWarning{{"WARN", fmt.Sprintf("%s: %v — the service is started without it", name, err)}}
 	}
 	accept, writable := false, false
+	v6only := false // BindIPv6Only=ipv6-only
 	for _, text := range texts {
 		section := ""
 		for _, raw := range joinSystemdLines(text) {
@@ -627,6 +628,21 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 				}
 			case "ReusePort":
 				warns = append(warns, setBool(&s.opts.reusePort, name, key, val)...)
+			case "BindIPv6Only":
+				switch val {
+				case "default", "both":
+					v6only = false
+				case "ipv6-only":
+					v6only = true
+				default:
+					// Also a boolean, as socket_address_bind_ipv6_only_or_bool_from_string.
+					b, err := systemdBool(val)
+					if err != nil {
+						warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: BindIPv6Only=%s is none of default, both and ipv6-only — ignored, as systemd does", name, val)})
+						continue
+					}
+					v6only = b
+				}
 			case "SocketProtocol":
 				switch val {
 				case "mptcp", "mptcp-auto":
@@ -713,6 +729,9 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 				}
 			}
 		}
+	}
+	for i, l := range s.listens {
+		s.listens[i] = sdListenFamily(l, v6only)
 	}
 	if accept != cfg.acceptTmpl {
 		if accept {
@@ -822,6 +841,26 @@ func sdListenSpec(key, val string) (string, error) {
 		return "", fmt.Errorf("not a path, port or host:port")
 	}
 	return proto + val, nil
+}
+
+// sdListenFamily gives a tcp: or udp: listener the address family systemd
+// binds it in. Go's "tcp" listens on both families for the wildcard
+// address of either, so 0.0.0.0:PORT, IPv4 alone in systemd, was open on
+// IPv6 too, and the [::]:PORT beside it, as rpcbind.socket has, then failed
+// with the address in use. With BindIPv6Only=ipv6-only an IPv6 listener
+// takes IPv6 connections only (tcp6:).
+func sdListenFamily(l string, v6only bool) string {
+	proto, addr, ok := strings.Cut(l, ":")
+	if !ok || (proto != "tcp" && proto != "udp") {
+		return l
+	}
+	switch {
+	case v6only && strings.HasPrefix(addr, "["):
+		return proto + "6:" + addr
+	case strings.HasPrefix(addr, "0.0.0.0:"):
+		return proto + "4:" + addr
+	}
+	return l
 }
 
 // sdListenPath is a ListenSpecial= or ListenFIFO= path as systemd's

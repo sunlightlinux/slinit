@@ -770,6 +770,8 @@ drop-ins, from the unit's directory or the unit directories. Its
 *@name* is *unixgram:*, **ListenSequentialPacket=** is *unixpacket:*,
 **ListenFIFO=** is *fifo:*, **ListenNetlink=** is *netlink:* and
 **ListenSpecial=** is *special:*, or *special-rw:* with **Writable=yes**),
+**BindIPv6Only=ipv6-only** makes an IPv6 listener *tcp6:* or *udp6:*, and
+the IPv4 wildcard address is *tcp4:* or *udp4:* (since 4.22.0),
 **SocketMode=**,
 **SocketUser=** and **SocketGroup=** become **socket-permissions**,
 **socket-uid** and **socket-gid**, **ReusePort=** becomes
