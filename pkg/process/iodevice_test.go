@@ -114,6 +114,30 @@ func TestWriteCgroupSetting(t *testing.T) {
 	}
 }
 
+// A setting whose controller the cgroup does not have names the controller:
+// the kernel says only that the file cannot be made.
+func TestWriteCgroupSettingNamesTheController(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	cg := filepath.Join(root, "svc")
+	// Directories, so that the writes fail for root as well.
+	for _, f := range []string{"memory.max", "cpu.max"} {
+		if err := os.MkdirAll(filepath.Join(cg, f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cg, "cgroup.controllers"), []byte("cpu pids\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const why = "controller is not enabled"
+	if err := WriteCgroupSetting(cg, CgroupSetting{File: "memory.max", Value: "1"}); err == nil || !strings.Contains(err.Error(), "the memory "+why) {
+		t.Errorf("memory.max: %v, want the missing controller named", err)
+	}
+	if err := WriteCgroupSetting(cg, CgroupSetting{File: "cpu.max", Value: "1"}); err == nil || strings.Contains(err.Error(), why) {
+		t.Errorf("cpu.max: %v, want an error that does not blame the controller", err)
+	}
+}
+
 // A dm device (LUKS on a partition, or LVM) is followed to the disk its
 // slaves are on; slaves on two disks leave the dm device as it is.
 func TestOriginating(t *testing.T) {

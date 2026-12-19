@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -227,6 +228,14 @@ func WriteCgroupSetting(cgroupPath string, s CgroupSetting) error {
 		value = line
 	}
 	if err := os.WriteFile(filepath.Join(cgroupPath, s.File), []byte(value), 0o200); err != nil {
+		// Without its controller the cgroup has no such file, and making
+		// one is refused as EACCES, to root too. Not enabled from here:
+		// only slinit knows which service would run in the cgroup above,
+		// which could not be entered any more.
+		if ctrl, _, ok := strings.Cut(s.File, "."); ok && ctrl != "cgroup" && !slices.Contains(AvailableControllers(cgroupPath), ctrl) {
+			return fmt.Errorf("write %s = %s: %w: the %s controller is not enabled for %s; a %s setting in the service's description enables it at the next start",
+				s.File, value, err, ctrl, cgroupPath, ctrl)
+		}
 		return fmt.Errorf("write %s = %s: %w", s.File, value, err)
 	}
 	if s.File == "io.weight" && s.Device != "" {

@@ -692,6 +692,9 @@ verified with `git tag -v`.
   accepted: each of its services held the next, and none of them could be
   stopped. It is refused, as one in the description itself is.
 
+- `slinitctl set-property` names the controller the service's cgroup was not
+  given, and what enables it. It said only "permission denied", to root too.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

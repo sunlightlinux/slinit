@@ -878,7 +878,10 @@ signal-process-only** is signalled in its main process alone, and so is
     and a limit there would cap every service in it. Nothing is saved —
     the next start applies the description again, which is where a
     lasting change goes. A property that is not a cgroup setting is
-    refused. **show** reports the cgroup as *ControlGroup*.
+    refused, and so is one whose controller the service's cgroup was not
+    given: a setting of that kind in the description (*cgroup-memory-max*
+    for memory) enables it at the next start. **show** reports the cgroup
+    as *ControlGroup*.
 
 **list-dependencies** [**\--reverse**] [**\--depth** *N*] *service*
 :   Draw *service* and what it needs as a tree, as **systemctl
