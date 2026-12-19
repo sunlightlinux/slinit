@@ -72,7 +72,14 @@ func TestExitTypeCgroupKeepsTheGroupOfTheMainProcess(t *testing.T) {
 				if st := svc.State(); st != StateStarted {
 					t.Errorf("state = %v, want STARTED on the worker", st)
 				}
-				killIfAlive(worker)
+				// slinitctl signal reaches it, the service's process now.
+				if has, err := set.SignalService(svc, syscall.SIGKILL); !has || err != nil {
+					t.Errorf("signal to the service = %v, %v; want it sent", has, err)
+				}
+				waitUntil(t, "the signal to end the worker", func() bool {
+					st := procStateOf(worker)
+					return st == "" || st == "Z"
+				})
 				write("cgroup.events", "populated 0\nfrozen 0\n")
 			}
 			if got := waitState(t, svc, StateStopped, 10*time.Second); got != StateStopped {

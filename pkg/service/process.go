@@ -5196,8 +5196,13 @@ func signalName(sig syscall.Signal) string {
 // to run. Called with queueMu held (ServiceSet.SignalService): the pid is
 // read and signalled under the lock that clears it on exit, and the
 // command, which can run for the hook timeout, is run after the lock is
-// let go. hasPID is false when there is no process.
+// let go. hasPID is false when there is no process. Once the main process
+// has ended and others of the cgroup go on (exit-type = cgroup), they are
+// the service and get the signal.
 func (s *ProcessService) signalWithControl(sig syscall.Signal) (run func(), hasPID bool, err error) {
+	if s.pid <= 0 && s.drain != nil && !s.Flags.SignalProcessOnly {
+		return nil, true, process.KillCgroup(s.drain.path, sig)
+	}
 	if s.pid <= 0 {
 		return nil, false, nil
 	}

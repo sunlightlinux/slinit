@@ -1695,6 +1695,10 @@ verified with `git tag -v`.
   unit with `ExitType=cgroup` now does go on until the processes its main
   process left have ended, for 30 s at most.
 
+- `slinitctl signal` and `kill` of an `exit-type = cgroup` service whose
+  main process has ended signal the processes left in its cgroup. They
+  said that the service had no process.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
