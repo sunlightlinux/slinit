@@ -117,14 +117,17 @@ func (ss *ServiceSet) startQueuedOnFailure() bool {
 		default:
 			ss.logger.Info("Service '%s': failed; starting '%s' (on-failure)", st.from, st.name)
 		}
-		// One that is up already goes on with the environment it has.
-		fresh := h.State() == StateStopped && !r.restartPending
-		if fresh && st.env != nil {
+		// The run this asks for is told of st.from: also the one that
+		// follows a stop under way, or a wait for restart-delay. One that
+		// is up already goes on with the environment it has.
+		was, had := h.State(), r.monitorEnv.Load()
+		fresh := st.env != nil && (was == StateStopped || was == StateStopping)
+		if fresh {
 			r.monitorEnv.Store(&st.env)
 		}
 		h.Start()
-		if fresh && h.TargetState() != StateStarted {
-			r.monitorEnv.Store(nil) // refused
+		if fresh && (h.TargetState() != StateStarted || (was == StateStopping && h.State() != StateStopping)) {
+			r.monitorEnv.Store(had) // refused, or the stop called off
 		}
 	}
 	return true

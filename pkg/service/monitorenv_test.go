@@ -96,3 +96,49 @@ func TestMonitorEnvOfADependencyFailure(t *testing.T) {
 		t.Errorf("a start that failed on a dependency is told with the last run's exit: %q", env)
 	}
 }
+
+// A handler asked for while it stops runs once that stop is over, and is
+// told of the service that asked for this run, not of the last one.
+func TestMonitorEnvOfAHandlerThatWasStopping(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	out := filepath.Join(dir, "env")
+	h := NewProcessService(set, "handler")
+	h.SetCommand([]string{"/bin/sh", "-c", "trap 'while [ ! -e " + dir + "/go ]; do sleep 0.02; done; exit 0' TERM; env > " + out + ".tmp; mv " + out + ".tmp " + out + "; while :; do sleep 0.02; done"})
+	set.AddService(h)
+	for _, n := range []string{"a", "b"} {
+		w := NewProcessService(set, n)
+		w.SetCommand([]string{"/bin/false"})
+		w.Record().SetOnFailure([]string{"handler"})
+		set.AddService(w)
+	}
+	unit := func() string {
+		waitUntil(t, "the handler to run", fileExists(out))
+		b, _ := os.ReadFile(out)
+		_ = os.Remove(out)
+		for _, l := range strings.Split(string(b), "\n") {
+			if v, ok := strings.CutPrefix(l, "MONITOR_UNIT="); ok {
+				return v
+			}
+		}
+		return ""
+	}
+	set.StartService(set.FindService("a", false))
+	if u := unit(); u != "a.service" {
+		t.Fatalf("first run told of %q", u)
+	}
+	mustReachState(t, h, StateStarted)
+	set.StopService(h)
+	set.StartService(set.FindService("b", false))
+	waitUntil(t, "b to ask for the handler", func() bool { return h.TargetState() == StateStarted })
+	if st := h.State(); st != StateStopping {
+		t.Fatalf("handler %v, want STOPPING", st)
+	}
+	_ = os.WriteFile(dir+"/go", nil, 0o644)
+	if u := unit(); u != "b.service" {
+		t.Errorf("the run b's failure asked for is told of %q", u)
+	}
+	mustReachState(t, h, StateStarted)
+	set.StopService(h)
+	mustReachState(t, h, StateStopped)
+}
