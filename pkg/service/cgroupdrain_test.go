@@ -342,3 +342,28 @@ func TestDrainHasNoLimitWhileTheServiceIsUp(t *testing.T) {
 	empty()
 	mustReachState(t, svc, StateStopped)
 }
+
+// Once a stop is under way the wait has its limit: what cannot be killed
+// must not hold the stop, and with it a shutdown, for good.
+func TestStopOfADrainingServiceHasALimit(t *testing.T) {
+	set, svc, _, _, _ := drainFixture(t, func(s *ProcessService) {
+		s.SetStopTimeout(0)
+		s.SetTermSignal(syscall.SIGCONT) // nothing to a sleep
+	})
+	waitUntil(t, "the wait for the cgroup", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		return svc.drain != nil
+	})
+	set.StopService(svc)
+	set.queueMu.Lock()
+	if svc.drain == nil || !svc.drain.stopping {
+		t.Error("the stop did not signal the cgroup")
+	} else {
+		svc.drain.deadline = time.Now().Add(-time.Second) // 30 s have gone by
+	}
+	set.queueMu.Unlock()
+	if got := waitState(t, svc, StateStopped, 5*time.Second); got != StateStopped {
+		t.Errorf("state = %v past the limit, want STOPPED", got)
+	}
+}

@@ -75,9 +75,10 @@ func (s *ProcessService) drainStep(d *cgroupDrain) bool {
 	} else if populated && !d.stopping && s.state.Load() == StateStopping && s.stopIssued && !s.drainSpared() {
 		s.stopDrainLocked() // put off until the stop-command's end
 	}
-	if populated && (s.state.Load() != StateStopping || !s.stopIssued) {
+	if populated && (s.state.Load() != StateStopping || s.waitingForDeps) {
 		// The service goes on in these processes, for as long as they do
-		// (one that is to stop waits for its dependents first).
+		// (one that is to stop waits for its dependents first). Not
+		// stopIssued: a stop that found no main process has not set it.
 		d.deadline = now.Add(cgroupDrainTimeout)
 	}
 	if populated && now.Before(d.deadline) {
