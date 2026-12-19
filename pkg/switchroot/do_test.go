@@ -135,7 +135,7 @@ func doChild() {
 		return 0, 0
 	}
 	realKill := killAllFunc
-	killAllFunc = func(sig unix.Signal) { step("kill:" + sig.String()); realKill(sig) }
+	killAllFunc = func(sig unix.Signal, l *logging.Logger) { step("kill:" + sig.String()); realKill(sig, l) }
 	sleepFunc = func(d time.Duration) { step("sleep"); time.Sleep(d) }
 	realReap := reapFunc
 	reapFunc = func() { step("reap"); realReap() }

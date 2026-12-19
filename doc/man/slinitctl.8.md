@@ -804,7 +804,8 @@ service name or rejected.
     NBD / iSCSI real root at *NEWROOT* and now hands off to
     slinit-in-newroot (or any other init at *INIT*, defaulting
     to */sbin/init*). slinit stops every service, kills
-    remaining processes, moves */dev*, */proc*, */sys*, */run*
+    remaining processes except root's whose *argv[0]* starts with
+    **@** (storage daemons the new root needs), moves */dev*, */proc*, */sys*, */run*
     into *NEWROOT*, deletes the initramfs contents (when */* is
     ramfs / tmpfs), *mount --move NEWROOT /*, **chroot**(2)s
     into it, and **execve**(2)s *INIT* with PID 1 preserved.
