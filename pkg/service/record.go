@@ -1609,7 +1609,7 @@ func (sr *ServiceRecord) OnNotify(msg process.NotifyMessage, fds []*os.File) {
 	// any user could declare the service ready or keep its watchdog fed,
 	// and a READY=1 the previous process queued before it died could
 	// mark a smooth-recovery relaunch ready at once.
-	if !sr.notifySenderAllowed(msg.SenderPID) {
+	if !sr.awaitNotifyPID() || !sr.notifySenderAllowed(msg.SenderPID) {
 		for _, f := range fds {
 			sr.fdCloser.Close(f)
 		}
@@ -1801,6 +1801,23 @@ func (sr *ServiceRecord) notifySenderAllowed(pid int) bool {
 		return false
 	}
 	return isDescendantOf(pid, main)
+}
+
+// awaitNotifyPID waits, when the service has no main process, for a start
+// under way to be over. The listener runs before the process does, and
+// startProcess publishes the pid, under queueMu, only some time after the
+// fork: a service quick to send READY=1 or MAINPID= was a stranger until
+// then, and the message was dropped for good. False when the listener is
+// being stopped.
+func (sr *ServiceRecord) awaitNotifyPID() bool {
+	if p, ok := sr.self.(interface{ PID() int }); !ok || p.PID() > 0 {
+		return true
+	}
+	if !sr.rlockForNotify() {
+		return false
+	}
+	sr.services.queueMu.RUnlock()
+	return true
 }
 
 // effectiveNotifyAccess is the notify-access in force: NOTIFYACCESS=

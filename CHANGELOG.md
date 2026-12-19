@@ -1397,6 +1397,11 @@ verified with `git tag -v`.
   a plain reboot only, so the fallback ignored it and the next plain
   reboot used it.
 
+- `ready-notification = sd-notify`, `file-descriptor-store-max`: a message a
+  service sent right after it was started could be dropped without a word,
+  because slinit had not yet noted its process. A lost `READY=1` ended in the
+  start timeout, a lost `MAINPID=` in a failed start once the launcher exited.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
