@@ -110,3 +110,80 @@ func TestOpenConfiguredFileFIFODoesNotBlock(t *testing.T) {
 		t.Errorf("FIFO fd handed to the service is O_NONBLOCK")
 	}
 }
+
+// A Unix socket at the path is connected to, whatever its type, and the
+// service gets the connection; open(2) refuses it. One nobody listens on
+// is a failure, which graceful covers.
+func TestOpenConfiguredFileUnixSocket(t *testing.T) {
+	for name, typ := range map[string]int{"stream": unix.SOCK_STREAM, "seqpacket": unix.SOCK_SEQPACKET, "datagram": unix.SOCK_DGRAM} {
+		for _, opts := range []string{"", "read-only"} {
+			t.Run(name+" "+opts, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "s")
+				l, err := unix.Socket(unix.AF_UNIX, typ|unix.SOCK_CLOEXEC, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unix.Close(l)
+				if err := unix.Bind(l, &unix.SockaddrUnix{Name: path}); err != nil {
+					t.Fatal(err)
+				}
+				if typ != unix.SOCK_DGRAM {
+					if err := unix.Listen(l, 5); err != nil {
+						t.Fatal(err)
+					}
+				}
+				f, err := openConfiguredFile(OpenFileEntry{Path: path, FDName: "s", Options: opts})
+				if err != nil {
+					t.Fatalf("open-file of a socket: %v", err)
+				}
+				defer f.Close()
+				if fl, err := unix.FcntlInt(f.Fd(), unix.F_GETFL, 0); err != nil || fl&unix.O_NONBLOCK != 0 {
+					t.Errorf("flags %#x, %v; want a blocking descriptor", fl, err)
+				}
+				_, err = unix.SendmsgN(int(f.Fd()), []byte("hi"), nil, nil, unix.MSG_NOSIGNAL)
+				if opts == "read-only" {
+					if err == nil {
+						t.Error("read-only, and it can be written to")
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("write: %v", err)
+				}
+				peer := l
+				if typ != unix.SOCK_DGRAM {
+					if peer, _, err = unix.Accept(l); err != nil {
+						t.Fatal(err)
+					}
+					defer unix.Close(peer)
+				}
+				buf := make([]byte, 8)
+				if n, err := unix.Read(peer, buf); err != nil || string(buf[:n]) != "hi" {
+					t.Errorf("the other end read %q, %v", buf[:n], err)
+				}
+			})
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "dead")
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Bind(fd, &unix.SockaddrUnix{Name: path}); err != nil {
+		t.Fatal(err)
+	}
+	unix.Close(fd)
+	if f, err := openConfiguredFile(OpenFileEntry{Path: path}); err == nil {
+		f.Close()
+		t.Error("a socket nobody listens on was opened")
+	}
+	f, err := openConfiguredFile(OpenFileEntry{Path: path, Options: "graceful"})
+	if err != nil {
+		t.Fatalf("graceful: %v", err)
+	}
+	defer f.Close()
+	if f.Name() != "/dev/null" {
+		t.Errorf("graceful gave %s, want /dev/null", f.Name())
+	}
+}

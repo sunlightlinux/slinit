@@ -5760,6 +5760,12 @@ mounted at `/run/credentials/<name>/`).
     read-write and created (mode 0644) if absent. Repeatable via
     *+=*.
 
+    When a Unix socket is at *PATH*, slinit connects to it and passes
+    the connection, as systemd's **OpenFile=** does (since 4.22.0;
+    before, the start failed); with *read-only* the connection is shut
+    down for writing. slinit does not wait for the other side: a socket
+    nobody listens on, or whose queue is full, is a failed open.
+
 ## CGROUP (additional settings)
 
 **cpuset-partition**=*root*|*isolated*|*member*

@@ -341,6 +341,10 @@ verified with `git tag -v`.
   `MONITOR_SERVICE_RESULT`, `MONITOR_EXIT_CODE` and `MONITOR_EXIT_STATUS`.
   Since 4.22.0.
 
+- `open-file` of a Unix socket connects to it and passes the connection, as
+  systemd's `OpenFile=` does; with *read-only* it is shut down for writing.
+  The start failed before. Since 4.22.0.
+
 ### Fixed
 
 - A service suspended with `slinitctl pause` is no longer ended by its

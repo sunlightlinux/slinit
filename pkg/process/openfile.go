@@ -3,6 +3,7 @@ package process
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -20,6 +21,9 @@ import (
 //
 // Unknown tokens are refused so a typo surfaces at start time rather
 // than silently downgrading protection.
+//
+// A Unix socket at the path is connected to, as systemd does: the service
+// gets the connection, shut down for writing with read-only.
 func openConfiguredFile(e OpenFileEntry) (*os.File, error) {
 	flags := os.O_RDWR | os.O_CREATE
 	graceful := false
@@ -49,6 +53,11 @@ func openConfiguredFile(e OpenFileEntry) (*os.File, error) {
 			unix.Close(fd)
 		}
 	}
+	if err == unix.ENXIO || err == unix.EOPNOTSUPP { // what open(2) says of a socket
+		if sock, isSock, serr := connectUnix(e.Path, flags&os.O_RDWR == 0 && flags&os.O_WRONLY == 0); isSock {
+			fd, err = sock, serr
+		}
+	}
 	if err != nil {
 		if graceful {
 			return os.Open("/dev/null")
@@ -56,6 +65,47 @@ func openConfiguredFile(e OpenFileEntry) (*os.File, error) {
 		return nil, &os.PathError{Op: "open", Path: e.Path, Err: err}
 	}
 	return os.NewFile(uintptr(fd), e.Path), nil
+}
+
+// connectUnix connects to the Unix socket at path, a stream, datagram or
+// sequential-packet one. isSock is false when there is no socket there.
+// The connect never waits: PID 1 cannot, for a service that does not
+// accept. EAGAIN then says that its backlog is full.
+func connectUnix(path string, readOnly bool) (fd int, isSock bool, err error) {
+	// Held by descriptor, so that the socket found is the one connected to,
+	// and a path longer than a socket address can be used.
+	ofd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, false, err
+	}
+	defer unix.Close(ofd)
+	var st unix.Stat_t
+	if err := unix.Fstat(ofd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFSOCK {
+		return -1, false, err
+	}
+	addr := &unix.SockaddrUnix{Name: "/proc/self/fd/" + strconv.Itoa(ofd)}
+	for _, typ := range []int{unix.SOCK_STREAM, unix.SOCK_DGRAM, unix.SOCK_SEQPACKET} {
+		fd, err = unix.Socket(unix.AF_UNIX, typ|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+		if err != nil {
+			return -1, true, err
+		}
+		if err = unix.Connect(fd, addr); err == nil {
+			if readOnly {
+				err = unix.Shutdown(fd, unix.SHUT_WR)
+			}
+			if err == nil {
+				err = unix.SetNonblock(fd, false)
+			}
+		}
+		if err == nil {
+			return fd, true, nil
+		}
+		unix.Close(fd)
+		if err != unix.EPROTOTYPE {
+			break
+		}
+	}
+	return -1, true, err
 }
 
 func splitOpenFileOptions(s string) []string {
