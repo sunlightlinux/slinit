@@ -266,6 +266,10 @@ type entry struct {
 	levels  string
 	action  string
 	process string
+	// noAcct is sysvinit's "+" in front of the process field: init does
+	// no utmp or wtmp accounting for it, for a getty that keeps its own.
+	// process is without the "+".
+	noAcct bool
 }
 
 // parseInittab reads inittab's grammar: four colon-separated fields,
@@ -366,6 +370,10 @@ func convert(entries []entry, d dialect) conversion {
 
 		// ---- processes slinit can supervise -------------------------
 		case "respawn", "wait", "once", "boot", "bootwait", "sysinit", "off", "ondemand", "askfirst":
+			if d == dialectSysv && strings.HasPrefix(e.process, "+") {
+				e.noAcct = true
+				e.process = strings.TrimSpace(e.process[1:])
+			}
 			if e.process == "" {
 				res.warnings = append(res.warnings, fmt.Sprintf(
 					"line %d: %s with no command — skipped", e.line, e.action))
@@ -385,6 +393,14 @@ func convert(entries []entry, d dialect) conversion {
 			res.services[name] = body
 			res.notes = append(res.notes, notes...)
 			if d == dialectSysv {
+				if len(splitLevels(e.levels)) == 0 {
+					// Nothing to enable it in: said, since a service in
+					// no runlevel is one that never starts.
+					res.notes = append(res.notes, fmt.Sprintf(
+						"line %d: runlevels %q name no runlevel slinit wires (empty, or only 0 and 6), "+
+							"so no `wire:` line was written for %s — enable it in the runlevel it should run in.",
+						e.line, e.levels, name))
+				}
 				for _, lvl := range splitLevels(e.levels) {
 					res.enableCmds = append(res.enableCmds,
 						fmt.Sprintf("slinitctl --from runlevel-%s enable %s", lvl, name))
@@ -420,7 +436,17 @@ func serviceFor(e entry, d dialect) (name, body string, notes []string) {
 	name = serviceName(e)
 
 	fmt.Fprintf(&b, "# Converted from /etc/inittab line %d (%s):\n", e.line, d)
-	fmt.Fprintf(&b, "#   %s:%s:%s:%s\n", e.id, e.levels, e.action, e.process)
+	plus := ""
+	if e.noAcct {
+		plus = "+"
+	}
+	fmt.Fprintf(&b, "#   %s:%s:%s:%s%s\n", e.id, e.levels, e.action, plus, e.process)
+	if e.noAcct {
+		notes = append(notes, fmt.Sprintf(
+			"line %d: the leading `+` (no utmp/wtmp accounting by init) was dropped from the command, "+
+				"and no inittab-id/inittab-line were written, so slinit does no accounting for %s either.",
+			e.line, name))
+	}
 
 	// busybox strips a leading dash and gives the command a controlling
 	// tty (FEATURE_INIT_SCTTY). slinit's tty-path already does the
@@ -518,10 +544,10 @@ func serviceFor(e entry, d dialect) (name, body string, notes []string) {
 			fmt.Fprintf(&b, "tty-path = %s\n", devPath(e.id))
 		}
 	default:
-		if e.id != "" {
+		if e.id != "" && !e.noAcct {
 			fmt.Fprintf(&b, "inittab-id = %s\n", e.id)
 		}
-		if isGetty && tty != "" {
+		if isGetty && tty != "" && !e.noAcct {
 			fmt.Fprintf(&b, "inittab-line = %s\n", tty)
 		}
 	}
