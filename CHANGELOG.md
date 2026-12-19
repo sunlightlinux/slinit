@@ -958,6 +958,12 @@ verified with `git tag -v`.
   of a daemon that is gone before it starts the new one. It took the old
   file for the new daemon's, and returned before that was ready.
 
+- `slinit-start-stop-daemon` and `slinit-supervise-daemon`: `--capabilities`
+  and `--secbits` work together with a user (`--chuid`, `--user`), and all
+  of the hardening options with `--chroot`. The user was changed and the
+  chroot entered before `slinit-runner` ran, which then had no privilege to
+  set the capabilities, or was not found, and the daemon did not start.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

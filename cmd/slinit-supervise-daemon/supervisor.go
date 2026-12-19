@@ -7,12 +7,14 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/util"
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // runSupervisor is the entry into the detached branch. It owns the
@@ -145,7 +147,8 @@ func startDaemon(opts Options) (int, <-chan string, error) {
 	argv := append([]string{binary}, opts.Args...)
 
 	// Runner-wrap for hardening flags — same shape as start-stop-daemon.
-	if runnerBin, runnerArgv, wrapped, err := runnerWrapArgs(opts, binary, argv); err != nil {
+	runnerBin, runnerArgv, wrapped, err := runnerWrapArgs(opts, binary, argv)
+	if err != nil {
 		return 0, nil, err
 	} else if wrapped {
 		binary = runnerBin
@@ -174,6 +177,9 @@ func startDaemon(opts Options) (int, <-chan string, error) {
 		sys.Credential = cred
 	}
 	cmd.SysProcAttr = sys
+	if wrapped {
+		cmd.Args = slices.Insert(cmd.Args, 1, process.DeferToRunner(sys, &cmd.Dir)...)
+	}
 
 	if err := setupStdio(cmd, opts); err != nil {
 		closeStdio(cmd)
@@ -184,7 +190,7 @@ func startDaemon(opts Options) (int, <-chan string, error) {
 		defer syscall.Umask(old)
 	}
 
-	err := cmd.Start()
+	err = cmd.Start()
 	// The child has its own copies now; ours would stay open until a
 	// garbage collection, three per respawn, and a logger would never
 	// see EOF once its daemon is gone.

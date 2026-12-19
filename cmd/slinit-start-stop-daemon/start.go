@@ -5,11 +5,13 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"slices"
 	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/util"
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 func cmdStart(opts Options) int {
@@ -181,7 +183,8 @@ func spawn(binary string, argv []string, opts Options) (int, *notifyState, error
 	// --no-new-privs are set we prepend slinit-runner so the syscalls
 	// happen child-side before exec (they cannot be applied to a peer
 	// task from the parent).
-	if runnerBin, runnerArgv, wrapped, err := runnerWrapArgs(opts, binary, argv); err != nil {
+	runnerBin, runnerArgv, wrapped, err := runnerWrapArgs(opts, binary, argv)
+	if err != nil {
 		return 0, nil, err
 	} else if wrapped {
 		binary = runnerBin
@@ -216,6 +219,9 @@ func spawn(binary string, argv []string, opts Options) (int, *notifyState, error
 		sysattr.Setsid = true
 	}
 	cmd.SysProcAttr = sysattr
+	if wrapped {
+		cmd.Args = slices.Insert(cmd.Args, 1, process.DeferToRunner(sysattr, &cmd.Dir)...)
+	}
 
 	if err := setupStdio(cmd, opts); err != nil {
 		return 0, nil, err

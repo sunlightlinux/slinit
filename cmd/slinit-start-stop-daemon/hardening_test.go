@@ -278,3 +278,24 @@ func TestReadinessIgnoresAStalePidfile(t *testing.T) {
 		t.Error("a stale pidfile was taken for readiness")
 	}
 }
+
+// slinit-runner needs root's privileges to narrow the bounding set and to
+// enter a chroot, so it changes the user itself.
+func TestRunnerChangesTheUserItself(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "args")
+	writeFile(t, filepath.Join(dir, "slinit-runner"), "#!/bin/sh\nfor a; do printf '%s ' \"$a\"; done > "+out+".tmp\necho >> "+out+".tmp\nmv "+out+".tmp "+out+"\n", 0o755)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	pid, _, err := spawn("/bin/true", []string{"/bin/true"}, Options{Background: true,
+		ChUID: "12345:23456", ChDir: "/usr", Capabilities: "cap_net_bind_service"})
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	_ = pid
+	args := " " + waitContent(t, out) + " "
+	for _, want := range []string{"--run-as-uid=12345", "--run-as-gid=23456", "--supp-gid=23456", "--chdir=/usr", "--ambient-cap=10"} {
+		if !strings.Contains(args, " "+want+" ") {
+			t.Errorf("no %s in%s", want, args)
+		}
+	}
+}
