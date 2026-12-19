@@ -156,6 +156,14 @@ func waitWithProgress(d time.Duration, opts Options) {
 // (pipe read side, signal channel) the caller uses to observe
 // readiness; it is nil-safe.
 func spawn(binary string, argv []string, opts Options) (int, *notifyState, error) {
+	if opts.Background {
+		// Nor does the daemon, or its logger, keep the descriptors of the
+		// script that called us: a lock held there was never released.
+		if err := util.CloexecFrom(3); err != nil {
+			return 0, nil, fmt.Errorf("close-on-exec: %w", err)
+		}
+	}
+
 	// Runner-wrap for hardening flags. When --capabilities/--secbits/
 	// --no-new-privs are set we prepend slinit-runner so the syscalls
 	// happen child-side before exec (they cannot be applied to a peer

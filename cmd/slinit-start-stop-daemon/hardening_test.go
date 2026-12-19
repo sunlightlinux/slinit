@@ -179,3 +179,27 @@ func TestLogRedirectionIsBlocking(t *testing.T) {
 		t.Errorf("flags %#o, %v: want O_APPEND and not O_NONBLOCK", flags, errno)
 	}
 }
+
+// A descriptor of the script that calls us (a lock it holds) is not the
+// daemon's to keep open.
+func TestBackgroundDaemonInheritsNoDescriptors(t *testing.T) {
+	var p [2]int
+	if err := syscall.Pipe(p[:]); err != nil { // without close-on-exec
+		t.Fatal(err)
+	}
+	defer syscall.Close(p[0])
+	defer syscall.Close(p[1])
+	sleep := sleepBinary(t)
+	pid, _, err := spawn(sleep, []string{sleep, "60"}, Options{Background: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	waitExe(t, pid, sleep)
+	for _, fd := range p {
+		want, _ := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+		if got, _ := os.Readlink("/proc/" + strconv.Itoa(pid) + "/fd/" + strconv.Itoa(fd)); got == want {
+			t.Errorf("the daemon holds our descriptor %d (%s)", fd, got)
+		}
+	}
+}

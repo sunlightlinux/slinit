@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,6 +113,38 @@ func TestLogRedirectionDoesNotBlockOnAFIFO(t *testing.T) {
 				f.Close()
 			}
 			t.Error("blocked on a FIFO")
+		}
+	}
+}
+
+// A descriptor of the script that runs --start (a lock it holds) is not
+// the supervisor's or the daemon's to keep open.
+func TestDaemonInheritsNoDescriptorsOfTheCaller(t *testing.T) {
+	bin := buildBinary(t)
+	pidfile := filepath.Join(t.TempDir(), "svc.pid")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	want, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", w.Fd()))
+	if err != nil {
+		t.Skip("no /proc/self/fd")
+	}
+	cmd := exec.Command(bin, "svc", "--start", "--pidfile", pidfile, "--exec", "sleep", "--", "60")
+	cmd.ExtraFiles = []*os.File{w} // fd 3
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("--start: %v: %s", err, out)
+	}
+	super := pidOf(t, pidfile)
+	t.Cleanup(func() { _ = syscall.Kill(super, syscall.SIGKILL) })
+	waitFile(t, pidfile+".daemon")
+	daemon := pidOf(t, pidfile+".daemon")
+	t.Cleanup(func() { _ = syscall.Kill(daemon, syscall.SIGKILL) })
+	for who, pid := range map[string]int{"supervisor": super, "daemon": daemon} {
+		if got, _ := os.Readlink(fmt.Sprintf("/proc/%d/fd/3", pid)); got == want {
+			t.Errorf("the %s holds the caller's descriptor 3 (%s)", who, got)
 		}
 	}
 }

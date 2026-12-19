@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -102,6 +103,12 @@ func cmdStart(opts Options) int {
 		}
 	}
 	setDetached(cmd)
+	// The supervisor and its daemon do not keep the descriptors of the
+	// script that called us: a lock held there was never released.
+	if err := util.CloexecFrom(3); err != nil {
+		fmt.Fprintf(os.Stderr, "close-on-exec: %v\n", err)
+		return exitInsufficientPri
+	}
 
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(os.Stderr, "fork supervisor: %v\n", err)

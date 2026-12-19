@@ -114,6 +114,13 @@ verified with `git tag -v`.
   changes while the loop turns. Not judged while no loop runs (early boot,
   the boot-failure menus) nor with `slinit.confirm-spawn`. Since 4.22.0.
 
+- `slinit-start-stop-daemon --background` and `slinit-supervise-daemon`
+  close the descriptors above 2 they were started with, as OpenRC and
+  Debian do. The daemon kept them for its whole life: a lock the init
+  script held with `flock` was never released. Compat: a descriptor that
+  was passed to such a daemon on purpose no longer arrives; without
+  `--background` nothing changes.
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine
