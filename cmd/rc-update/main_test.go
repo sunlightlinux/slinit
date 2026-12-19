@@ -131,3 +131,19 @@ func TestRunlevelService(t *testing.T) {
 		t.Errorf("got %q, want runlevel-nonetwork", got)
 	}
 }
+
+// A name that starts with "-" would reach slinitctl as one of its
+// options. It is refused for the service and for the runlevel.
+func TestTranslate_RefusesNamesThatLookLikeOptions(t *testing.T) {
+	for _, argv := range [][]string{
+		{"add", "--version"},
+		{"add", "nginx", "-x"},
+		{"del", "-v"},
+		{"show", "-v"},
+		{"show", "--all"},
+	} {
+		if out, err := translate(argv); err == nil {
+			t.Errorf("translate(%q) = %q, want an error", argv, out)
+		}
+	}
+}

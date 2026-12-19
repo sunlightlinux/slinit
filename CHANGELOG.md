@@ -1025,6 +1025,12 @@ verified with `git tag -v`.
   started a line of its own in the generated file. Names that do not
   clash work as before.
 
+- `rc-update add|del|show` refuse a service or runlevel name that
+  starts with `-`. `rc-update del -v` and `rc-update add --version`
+  passed the word on to `slinitctl` as an option, and `rc-update show -v`
+  looked up a runlevel called `-v`; they now fail with a usage error
+  (exit 2).
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

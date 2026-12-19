@@ -82,6 +82,9 @@ func translate(argv []string) ([]string, error) {
 		level := defaultRunlevel
 		if len(argv) > 1 {
 			level = argv[1]
+			if level == "" || level[0] == '-' || strings.ContainsAny(level, "/\x00") {
+				return nil, fmt.Errorf("invalid runlevel name %q", level)
+			}
 		}
 		// `slinitctl graph runlevel-X` prints the dependency graph
 		// rooted at the runlevel, which lists every member with its
@@ -117,10 +120,12 @@ func parseAddDel(args []string) (service, runlevel string, err error) {
 	if len(args) == 2 {
 		level = args[1]
 	}
-	if svc == "" || strings.ContainsAny(svc, "/\x00") {
+	// A leading "-" would be read by slinitctl as an option of its own
+	// (`rc-update add --system`), not as the name.
+	if svc == "" || svc[0] == '-' || strings.ContainsAny(svc, "/\x00") {
 		return "", "", fmt.Errorf("invalid service name %q", svc)
 	}
-	if level == "" || strings.ContainsAny(level, "/\x00") {
+	if level == "" || level[0] == '-' || strings.ContainsAny(level, "/\x00") {
 		return "", "", fmt.Errorf("invalid runlevel name %q", level)
 	}
 	return svc, level, nil
