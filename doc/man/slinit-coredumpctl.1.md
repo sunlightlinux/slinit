@@ -56,7 +56,8 @@ that way; a *MATCH* is compared with the unescaped path.
     refuses to write to a terminal, refuses an output file system with
     less free space than the core needs, and stops with an error if the
     core decompresses to more than the size **slinit-coredump** recorded
-    (32G for a record without one).
+    (32G for a record without one), or to less than it (since 4.23.0:
+    the stored file is incomplete).
 
 **debug** [*MATCH*...], **gdb** [*MATCH*...]
 :   Decompress the most recent matching core to a private temporary

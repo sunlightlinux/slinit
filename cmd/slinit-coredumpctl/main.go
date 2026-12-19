@@ -632,6 +632,13 @@ func copyCore(w io.Writer, zr io.Reader, r *coredump.Record) error {
 	if uint64(n) > max {
 		return fmt.Errorf("core decompresses to more than %d bytes; refusing", max)
 	}
+	// A record that says how big the core was tells a stored file that
+	// ends early (a gzip stream cut at a member boundary, or a file
+	// changed by hand) from a whole one; a dump that stops short must
+	// not look like a complete one.
+	if r.Size > 0 && uint64(n) < r.Size {
+		return fmt.Errorf("core has %d bytes, the record says %d: the stored file is incomplete", n, r.Size)
+	}
 	return nil
 }
 

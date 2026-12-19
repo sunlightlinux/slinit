@@ -719,3 +719,24 @@ func (c closeFails) Close() error {
 	c.WriteCloser.Close()
 	return syscall.EDQUOT
 }
+
+// A stored core that is shorter than the size its record gives is
+// reported, not handed over as a complete dump.
+func TestDumpReportsShortCore(t *testing.T) {
+	f := newFixture(t)
+	r := f.add(t, 0, 100, "cat", "/usr/bin/cat", []byte("0123456789"))
+	r.Size = 1000
+	b, _ := json.Marshal(r)
+	os.WriteFile(filepath.Join(f.dir, strings.TrimSuffix(filepath.Base(r.Filename), ".gz")+".json"), b, 0o640)
+	code, _, errs := runCtl("dump", "cat")
+	if code != 1 || !strings.Contains(errs, "incomplete") {
+		t.Fatalf("%d %q", code, errs)
+	}
+	// The exact size is fine.
+	r.Size = 10
+	b, _ = json.Marshal(r)
+	os.WriteFile(filepath.Join(f.dir, strings.TrimSuffix(filepath.Base(r.Filename), ".gz")+".json"), b, 0o640)
+	if code, out, errs := runCtl("dump", "cat"); code != 0 || out != "0123456789" {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+}

@@ -117,6 +117,10 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   at the manager and found no session, user or seat, since it did not list
   what is below it.
 
+- `slinit-coredumpctl dump` accepts a stored core only if it is as long as
+  its record says (`COREDUMP_SIZE`); a shorter one is reported as
+  incomplete, with a failure exit, where it was written out as if whole.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
