@@ -563,6 +563,8 @@ type ServiceRecord struct {
 	// cgroupLeft: the last stop could not remove the cgroup, so what is in
 	// it is the service's own (removeDeadCgroup). Under queueMu.
 	cgroupLeft bool
+	// cronHeld: Stopped waits for a cron run. Under queueMu.
+	cronHeld bool
 	// cgroupHeld: cgroupTreeHold's goroutine is at work. Under queueMu.
 	cgroupHeld bool
 	// cgroupMissed is the first signal of this stop that did not reach all
@@ -5673,15 +5675,22 @@ func (sr *ServiceRecord) notifyWaitingDependents() {
 // Stopped is called when the service has actually stopped.
 func (sr *ServiceRecord) Stopped() {
 	// A cron run still under way keeps the service in STOPPING until it
-	// ends, without holding the queue lock (see cronSlot.cronHold).
+	// ends, without holding the queue lock (see cronSlot.cronHold). One
+	// wait for a stop, however often Stopped is called meanwhile: a second
+	// could wake in the stop of a later run, and end that.
+	if sr.cronHeld {
+		return
+	}
 	if h, ok := sr.self.(interface{ cronHold() <-chan struct{} }); ok {
 		if hold := h.cronHold(); hold != nil {
 			sr.services.logger.Info("Service '%s': waiting for its cron-command to finish",
 				sr.serviceName)
+			sr.cronHeld = true
 			crashguard.Go("service.Stopped", func() {
 				<-hold
 				sr.services.queueMu.Lock()
 				defer sr.services.queueMu.Unlock()
+				sr.cronHeld = false
 				if sr.state.Load() == StateStopping {
 					sr.Stopped()
 				}

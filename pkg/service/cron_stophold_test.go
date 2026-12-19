@@ -1,8 +1,10 @@
 package service
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -121,4 +123,45 @@ func TestCronStopCancelsPendingStart(t *testing.T) {
 	if cr.IsRunning() {
 		t.Fatal("a run is under way after Stop")
 	}
+}
+
+// A stop that comes to its end twice while the cron run finishes waits for
+// it once.
+func TestStoppedTwiceWaitsForTheCronRunOnce(t *testing.T) {
+	set, svc, began := cronHoldService(t, "0.5")
+	infos := &infoLogger{}
+	set.logger = infos
+	set.StartService(svc)
+	waitFile(t, began)
+	set.StopService(svc)
+	set.queueMu.Lock()
+	svc.Stopped()
+	set.queueMu.Unlock()
+	mustReachState(t, svc, StateStopped)
+	if n := infos.count("waiting for its cron-command"); n != 1 {
+		t.Errorf("%d waits for the cron run, want 1", n)
+	}
+}
+
+// infoLogger keeps what was logged with Info.
+type infoLogger struct {
+	testLogger
+	infos []string
+}
+
+func (l *infoLogger) Info(format string, args ...interface{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.infos = append(l.infos, fmt.Sprintf(format, args...))
+}
+
+func (l *infoLogger) count(what string) (n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, m := range l.infos {
+		if strings.Contains(m, what) {
+			n++
+		}
+	}
+	return n
 }

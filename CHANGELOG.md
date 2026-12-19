@@ -217,6 +217,10 @@ Since 4.22.0:
 - With `log-forward-udp` alone, each automatic restart left the socket of the
   run before open for a while.
 
+- A stop that came to its end twice while the service's `cron-command` was
+  finishing waited for it twice, and the second wait could end the stop of a
+  later run before its process was gone.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
