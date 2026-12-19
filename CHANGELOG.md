@@ -550,6 +550,19 @@ verified with `git tag -v`.
   variables from an earlier soft reboot. The previous snapshot is now
   removed before the new one is written; without one, slinit boots fresh.
 
+- `slinitctl reload` of a stopped service whose `type` changed lost what is
+  not in its description: a stop or start pin, the `.down` marker,
+  variables set with `setenv` (kept, says the manual), the times a
+  `start-on-unit-active-sec` or `start-on-unit-inactive-sec` timer counts
+  from, and the holds of the services that want it. With a hold lost, the
+  required-by count went below zero when that service stopped, and the
+  reloaded one later kept its dependencies up after its own stop. All of it
+  is now carried over, as for a reload that keeps the type.
+
+- A reload that changes the `type` of a service waiting out its
+  `restart-delay` is refused, as in dinit. It was accepted, and the timer
+  still running belonged to a service no longer in any list.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

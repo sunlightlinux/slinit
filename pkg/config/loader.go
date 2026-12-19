@@ -519,6 +519,16 @@ func (dl *DirLoader) reloadStopped(svc service.Service, desc *ServiceDescription
 	typeChanged := desc.Type != svc.Type()
 
 	if typeChanged {
+		// STOPPED only until its restart-delay is over, it is still in
+		// its run: its timer would go on to start the old record, in no
+		// list any more. dinit has such a service STARTING, which is
+		// refused too.
+		if svc.Record().IsRestartPending() {
+			return nil, &ServiceLoadError{
+				ServiceName: svc.Name(),
+				Message:     "cannot change type of a service waiting to restart",
+			}
+		}
 		// Everything that can fail runs before an edge moves. A failure
 		// after the dependents had been handed over left them pointing at
 		// a record no longer in the set, and the old record stripped.
@@ -592,6 +602,7 @@ func (dl *DirLoader) reloadStopped(svc service.Service, desc *ServiceDescription
 
 		// Remove old deps
 		dl.removeDependencies(svc)
+		newSvc.Record().CarryState(svc.Record())
 
 		// Replace in set. The watches the hooks keep move with it: the
 		// old record is reported unloaded and the new one loaded, or a
