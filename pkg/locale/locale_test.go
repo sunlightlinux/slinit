@@ -258,3 +258,45 @@ func TestRCConfKeymapExported(t *testing.T) {
 		t.Errorf("indented KEYMAP: rc.conf %q", b)
 	}
 }
+
+func TestLoadKeys(t *testing.T) {
+	dir := t.TempDir()
+	log, bin, old := filepath.Join(dir, "log"), filepath.Join(dir, "loadkeys"), LoadkeysBin
+	os.WriteFile(bin, []byte("#!/bin/sh\necho \"$*\" >>"+log+"\n"), 0o755)
+	LoadkeysBin = bin
+	t.Cleanup(func() { LoadkeysBin = old })
+	LoadKeys(VConsole{})
+	LoadKeys(VConsole{Keymap: "us"})
+	LoadKeys(VConsole{Keymap: "us", Toggle: "ro"})
+	if b, _ := os.ReadFile(log); string(b) != "-q us\n-q us ro\n" {
+		t.Errorf("loadkeys ran with %q", b)
+	}
+}
+
+// What a change does not name stays as it is: the other lines, their order
+// and who may read the file. rc.conf can hold more than a keymap.
+func TestWritesKeepTheFile(t *testing.T) {
+	scratch(t)
+	if err := os.WriteFile(RCConfPath, []byte("# mine\nKEYMAP=us\nSECRET=x\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(RCConfPath, 0o640)
+	if err := SetRCConfKeymap("de"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(RCConfPath)
+	st, err := os.Stat(RCConfPath)
+	if err != nil || string(b) != "# mine\nKEYMAP=de\nSECRET=x\n" || st.Mode().Perm() != 0o640 {
+		t.Errorf("rc.conf %v %q, want mode 0640 and only KEYMAP changed", st.Mode(), b)
+	}
+	if err := WriteVConsole(VConsole{"us", "ro"}, X11{"us", "pc105", "intl", "compose:ralt"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(VConsolePath)
+	if want := "KEYMAP=us\nKEYMAP_TOGGLE=ro\nXKBLAYOUT=us\nXKBMODEL=pc105\nXKBVARIANT=intl\nXKBOPTIONS=compose:ralt\n"; string(b) != want {
+		t.Errorf("vconsole.conf:\n%s\nwant:\n%s", b, want)
+	}
+	if st, _ := os.Stat(VConsolePath); st.Mode().Perm() != 0o644 {
+		t.Errorf("a new file has mode %v", st.Mode())
+	}
+}

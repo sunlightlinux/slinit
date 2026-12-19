@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 
@@ -26,25 +25,16 @@ type server struct {
 	pk  *polkit.Checker
 	// loadKeymap applies a console keymap now (loadkeys); systemd restarts
 	// systemd-vconsole-setup for the same purpose. A variable for tests.
-	loadKeymap func(string)
+	loadKeymap func(locale.VConsole)
 }
 
 func newServer(conn *dbus.Conn, pk *polkit.Checker) *server {
-	s := &server{pk: pk, loadKeymap: loadkeys}
+	s := &server{pk: pk, loadKeymap: locale.LoadKeys}
 	s.svc = &dbusservice.Service{
 		Name: "slinit-localed", Conn: conn, Path: objPath, Iface: iface,
 		Props: properties, Get: s.property,
 	}
 	return s
-}
-
-func loadkeys(keymap string) {
-	if keymap == "" {
-		return
-	}
-	if p, err := exec.LookPath("loadkeys"); err == nil {
-		_ = exec.Command(p, "-q", keymap).Run()
-	}
 }
 
 var properties = []dbusservice.Property{
@@ -130,7 +120,8 @@ func (s *server) SetLocale(sender dbus.Sender, items []string, interactive bool)
 // planError maps a planning failure: a bad argument is InvalidArgs, a
 // file that cannot be read is Failed.
 func planError(err error) *dbus.Error {
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
 		return dbusservice.Failed("Failed to read locale data: %v", err)
 	}
 	return dbusservice.InvalidArgs("%s", err.Error())
@@ -169,7 +160,7 @@ func (s *server) SetVConsoleKeyboard(sender dbus.Sender, keymap, toggle string, 
 		s.svc.Logf("%s", p.Note)
 	}
 	p.Apply(s.svc.Logf)
-	s.loadKeymap(keymap)
+	s.loadKeymap(p.VC)
 	s.svc.Logf("Changed virtual console keymap to '%s' toggle '%s'", keymap, toggle)
 	names := []string{"VConsoleKeymap", "VConsoleKeymapToggle"}
 	if p.XNeedsUpdate {
@@ -212,7 +203,7 @@ func (s *server) SetX11Keyboard(sender dbus.Sender, layout, model, variant, opti
 		return dbusservice.Failed("%v", err)
 	}
 	if p.VCChange {
-		s.loadKeymap(p.VC.Keymap)
+		s.loadKeymap(p.VC)
 	}
 	s.svc.Logf("Changed X11 keyboard layout to '%s' model '%s' variant '%s' options '%s'", layout, model, variant, options)
 	names := append([]string{}, x11Props...)

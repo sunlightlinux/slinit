@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"sort"
 	"strings"
 
@@ -139,9 +138,7 @@ func dispatch(out io.Writer, o options) error {
 		if err := p.Apply(warn); err != nil {
 			return err
 		}
-		if l, err := exec.LookPath("loadkeys"); err == nil {
-			_ = exec.Command(l, "-q", keymap).Run()
-		}
+		locale.LoadKeys(p.VC)
 		return nil
 	case "list-keymaps":
 		for _, k := range locale.ListKeymaps() {
