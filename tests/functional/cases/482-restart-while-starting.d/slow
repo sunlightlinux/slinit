@@ -1,0 +1,4 @@
+type = process
+command = /bin/sh -c "echo run >> /tmp/482-runs; while [ ! -e /tmp/482-ready ]; do sleep 0.1; done; echo >&3; while true; do sleep 60; done"
+ready-notification = pipefd:3
+start-timeout = 60
