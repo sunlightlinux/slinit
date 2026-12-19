@@ -7,5 +7,5 @@ echo "$log" | grep debug-shell
 assert_contains "$log" "debug-shell: skipped: no sulogin" "the debug shell is refused"
 assert_contains "$log" "slinit.passwordless-shell" "the message names the option"
 assert_not_contains "$log" "debug-shell: enabled" "no shell is announced"
-assert_eq "$(cat /proc/1/comm)" "slinit" "PID 1 went on"
+assert_service_state system-init STARTED "the boot went on"
 test_summary

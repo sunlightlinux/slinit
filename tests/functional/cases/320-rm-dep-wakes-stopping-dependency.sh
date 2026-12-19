@@ -2,7 +2,7 @@
 # Test: rm-dep wakes a dependency that waits for its dependent to stop.
 #
 # A dependency that is stopping waits for its hard dependents to stop
-# first. `slinitctl restart d` on a slow-stopping d releases leaf, which
+# first. `slinitctl stop d` on a slow-stopping d releases leaf, which
 # starts stopping and waits for d. Up to v4.0.3, `rm-dep d depends-on
 # leaf` then removed the edge without waking leaf, which stayed STOPPING
 # for good, and a shutdown waited for it until its timeout (4fddb11;
@@ -28,9 +28,9 @@ until [ "$(st boot)" = STARTED ] || [ "$_e" -ge 20 ]; do sleep 0.5; _e=$((_e + 1
 
 sl start d >/dev/null 2>&1
 [ "$(st d)" = STARTED ] && [ "$(st leaf)" = STARTED ] || skip_case "d/leaf did not start"
-sl --no-wait restart d >/dev/null 2>&1
+sl --no-wait stop d >/dev/null 2>&1
 sleep 0.5
-echo "during the restart's stop: d $(st d), leaf $(st leaf)"
+echo "during the stop: d $(st d), leaf $(st leaf)"
 [ "$(st leaf)" = STOPPING ] || skip_case "leaf is '$(st leaf)', not STOPPING: precondition not met"
 
 _out=$(sl rm-dep d depends-on leaf 2>&1); echo "rm-dep: $_out"
