@@ -843,7 +843,13 @@ func (s *ProcessService) ScheduleRestartWithBackoff() bool {
 	if s.restartDelayTimer != nil {
 		s.restartDelayTimer.Stop()
 	}
-	s.restartDelayTimer = crashguard.AfterFunc("service.ScheduleRestartWithBackoff timer", remaining, s.fireDelayedInitiateStart)
+	var t *time.Timer
+	t = crashguard.AfterFunc("service.ScheduleRestartWithBackoff timer", remaining, func() {
+		s.services.queueMu.Lock()
+		defer s.services.queueMu.Unlock()
+		s.fireDelayedInitiateStartLocked(t)
+	})
+	s.restartDelayTimer = t
 	return true
 }
 
@@ -859,14 +865,17 @@ func (s *ProcessService) CancelPendingRestart() bool {
 	return true
 }
 
-// fireDelayedInitiateStart is the AfterFunc callback armed by
-// ScheduleRestartWithBackoff. Re-checks the same gate that Stopped()
+// fireDelayedInitiateStartLocked is the AfterFunc callback armed by
+// ScheduleRestartWithBackoff. It acts only while t is still the armed
+// timer: one that fired as a stop or a start disarmed it belongs to an
+// earlier wait, and would cut a later one short. Re-checks the same gate that Stopped()
 // applied — desired might have flipped to Stopped while the timer
 // was pending (operator ran `slinitctl stop`), in which case the
-// restart is abandoned.
-func (s *ProcessService) fireDelayedInitiateStart() {
-	s.services.queueMu.Lock()
-	defer s.services.queueMu.Unlock()
+// restart is abandoned. Caller holds queueMu: t is read under it.
+func (s *ProcessService) fireDelayedInitiateStartLocked(t *time.Timer) {
+	if s.restartDelayTimer != t {
+		return
+	}
 	if s.state.Load() != StateStopped {
 		// Something else moved the service on while the timer was
 		// pending; whoever did owns its accounting now.

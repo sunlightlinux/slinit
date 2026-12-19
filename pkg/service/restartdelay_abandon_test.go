@@ -224,3 +224,28 @@ func TestAbandonedRestartStopsHardDependentWaitingForIt(t *testing.T) {
 		t.Errorf("active count = %d, want 0 (shutdown would wait out the emergency timeout)", got)
 	}
 }
+
+// A restart-delay timer that fired as it was disarmed does not cut the
+// wait of a later restart short.
+func TestStaleRestartDelayTimer(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "svc")
+	svc.SetCommand([]string{"/bin/sleep", "60"})
+	svc.SetRestartDelay(time.Hour)
+	set.AddService(svc)
+	set.queueMu.Lock()
+	defer set.queueMu.Unlock()
+	svc.desired.Store(StateStarted)
+	svc.lastStartTime = time.Now()
+	svc.ScheduleRestartWithBackoff()
+	stale := svc.restartDelayTimer
+	svc.CancelPendingRestart()
+	svc.ScheduleRestartWithBackoff()
+	current := svc.restartDelayTimer
+	defer current.Stop()
+
+	svc.fireDelayedInitiateStartLocked(stale)
+	if st := svc.State(); st != StateStopped || svc.restartDelayTimer != current {
+		t.Errorf("state %v, current timer kept: %v; want STOPPED and true", st, svc.restartDelayTimer == current)
+	}
+}

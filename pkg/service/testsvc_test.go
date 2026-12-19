@@ -133,7 +133,7 @@ func (s *testSvc) CancelPendingRestart() bool {
 }
 
 // fireRestartDelay plays the expiry of the restart-delay timer: the
-// gate of ProcessService.fireDelayedInitiateStart, the one part of the
+// gate of ProcessService.fireDelayedInitiateStartLocked, the one part of the
 // restart-delay path that lives outside the state machine, without its
 // timer. A disarmed timer does not fire (time.Timer.Stop). The decisions
 // the scenarios check are the record's: abandonPendingRestart and

@@ -1500,6 +1500,10 @@ verified with `git tag -v`.
 
 - `start-on-calendar`: a reload at the moment the timer fired lost that run.
 
+- `restart-delay`: a service stopped, started and ended again just as the
+  delay of an earlier restart ran out could be restarted before its own
+  delay was over.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
