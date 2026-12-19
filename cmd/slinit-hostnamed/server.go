@@ -29,9 +29,13 @@ const (
 )
 
 type server struct {
-	mu     sync.Mutex
-	svc    *dbusservice.Service
-	pk     *polkit.Checker
+	mu  sync.Mutex // one change at a time, and its announcement
+	svc *dbusservice.Service
+	pk  *polkit.Checker
+
+	// srcMu guards the two below, which the properties read: a change
+	// announces them while it holds mu.
+	srcMu  sync.Mutex
 	source string // HostnameSource once this daemon has set the kernel name
 	set    string // the name it set then
 }
@@ -133,9 +137,9 @@ func firmwareDate() uint64 {
 // hostnameSource is what set the kernel's name: "static" when it is
 // /etc/hostname's, "default" when it is the default one, else "transient".
 func (s *server) hostnameSource() string {
-	s.mu.Lock()
+	s.srcMu.Lock()
 	src, set := s.source, s.set
-	s.mu.Unlock()
+	s.srcMu.Unlock()
 	k := hostname.KernelHostname()
 	if src != "" && k == set {
 		return src // else it was changed since, by hostname(1) say
@@ -248,10 +252,12 @@ func (s *server) updateKernel(transient string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	s.srcMu.Lock()
 	if s.source != src || s.set != hn {
 		s.source, s.set = src, hn
 		changed = true
 	}
+	s.srcMu.Unlock()
 	if changed {
 		s.svc.Logf("Hostname set to <%s> (%s)", hn, src)
 	}

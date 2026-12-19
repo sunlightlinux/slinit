@@ -1640,6 +1640,11 @@ verified with `git tag -v`.
   of `/etc/adjtime`, and no longer makes the file only to say UTC, which
   no file means.
 
+- `slinit-hostnamed` did not answer `SetStaticHostname`, the call a desktop
+  settings panel renames the machine with, and no change after it, until it
+  was killed: `/etc/hostname` was written, but the announcement waited for a
+  lock the call itself held.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
