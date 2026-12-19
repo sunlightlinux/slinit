@@ -90,6 +90,10 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   `EAGAIN`) answered where the kernel refuses: an empty path, a trailing
   slash, `.` or `..` below a file. It fails with the kernel's errors now.
 
+- slinit-logind: `busctl tree` and other walks of the D-Bus objects stopped
+  at the manager and found no session, user or seat, since it did not list
+  what is below it.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

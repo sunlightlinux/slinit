@@ -592,6 +592,10 @@ func (m *manager) registerManagerIntrospection() {
 				Signals:    managerSignals,
 			},
 		},
+		// What is below, or a walk of the tree (busctl tree, gdbus
+		// introspect --recurse, a D-Bus browser) ends here: the nodes
+		// themselves list their objects (godbus).
+		Children: []introspect.Node{{Name: "seat"}, {Name: "session"}, {Name: "user"}},
 	}
 	_ = m.conn.Export(introspect.NewIntrospectable(node),
 		dbus.ObjectPath(objPath),

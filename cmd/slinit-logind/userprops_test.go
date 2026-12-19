@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -141,5 +142,35 @@ func TestUserGIDIsThePrimaryGroup(t *testing.T) {
 	m.registerUserObject(UserRecord{UID: 1000, Name: "alice"})
 	if gid := userProp(t, h, 1000, "GID"); gid != uint32(100) {
 		t.Errorf("User.GID=%v, want 100 from the passwd entry", gid)
+	}
+}
+
+// busctl tree and D-Bus browsers walk the objects from the root down by
+// the <node> entries; the manager's had none, so sessions, users and
+// seats were not found.
+func TestManagerIntrospectionListsItsChildren(t *testing.T) {
+	m, h := exportBus(t)
+	m.registerManagerIntrospection()
+	obj, ok := h.LookupObject(dbus.ObjectPath(objPath))
+	if !ok {
+		t.Fatal("no manager object")
+	}
+	i, ok := obj.LookupInterface("org.freedesktop.DBus.Introspectable")
+	if !ok {
+		t.Fatal("the manager cannot be introspected")
+	}
+	f, ok := i.LookupMethod("Introspect")
+	if !ok {
+		t.Fatal("no Introspect")
+	}
+	out, err := f.Call()
+	if err != nil {
+		t.Fatal(err)
+	}
+	xml := out[0].(string)
+	for _, n := range []string{"seat", "session", "user"} {
+		if !strings.Contains(xml, `<node name="`+n+`">`) && !strings.Contains(xml, `<node name="`+n+`"/>`) {
+			t.Errorf("no node %q in the manager's introspection", n)
+		}
 	}
 }
