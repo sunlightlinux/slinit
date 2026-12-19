@@ -23,7 +23,6 @@
 package main
 
 import (
-	"bufio"
 	"flag"
 	"fmt"
 	"io"
@@ -414,18 +413,18 @@ func collect(dirs []string) map[string]string {
 // file still counts, as systemd-sysusers goes on past a bad line: the
 // whole file used to be dropped for one.
 func parseFile(path string, warn io.Writer) ([]entry, int, error) {
-	f, err := os.Open(path)
+	// Read whole: a bufio.Scanner stops at a line over 64 KiB, and the
+	// file's other lines went with it.
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer f.Close()
 	var out []entry
 	bad := 0
-	sc := bufio.NewScanner(f)
 	lineno := 0
-	for sc.Scan() {
+	for _, raw := range strings.Split(string(data), "\n") {
 		lineno++
-		line := strings.TrimSpace(sc.Text())
+		line := strings.TrimSpace(raw)
 		if line == "" || line[0] == '#' {
 			continue
 		}
@@ -438,7 +437,7 @@ func parseFile(path string, warn io.Writer) ([]entry, int, error) {
 		e.src = fmt.Sprintf("%s:%d", path, lineno)
 		out = append(out, e)
 	}
-	return out, bad, sc.Err()
+	return out, bad, nil
 }
 
 func parseLine(line string) (entry, error) {
@@ -898,14 +897,14 @@ func groupExists(name string) bool {
 }
 
 func fileHasName(path, name string) bool {
-	f, err := os.Open(path)
+	// Read whole: a group with very many members is a line over the 64
+	// KiB a bufio.Scanner takes, and the names after it were not seen.
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return false
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if idx := strings.IndexByte(sc.Text(), ':'); idx > 0 && sc.Text()[:idx] == name {
+	for _, l := range strings.Split(string(b), "\n") {
+		if idx := strings.IndexByte(l, ':'); idx > 0 && l[:idx] == name {
 			return true
 		}
 	}

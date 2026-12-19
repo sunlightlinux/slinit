@@ -1177,14 +1177,14 @@ func lookupGID(s string) (int, error) {
 // lookupPasswdField parses /etc/passwd or /etc/group and returns the
 // numeric field at `idx` for the entry whose first field equals `name`.
 func lookupPasswdField(file, name string, idx int) (int, error) {
-	f, err := os.Open(file)
+	// Read whole: a group with very many members is a line over the
+	// 64 KiB a bufio.Scanner takes, and the groups after it were not found.
+	b, err := os.ReadFile(file)
 	if err != nil {
 		return 0, err
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		parts := strings.Split(sc.Text(), ":")
+	for _, l := range strings.Split(string(b), "\n") {
+		parts := strings.Split(l, ":")
 		if len(parts) > idx && parts[0] == name {
 			n, err := strconv.Atoi(parts[idx])
 			if err != nil {
@@ -1192,9 +1192,6 @@ func lookupPasswdField(file, name string, idx int) (int, error) {
 			}
 			return n, nil
 		}
-	}
-	if err := sc.Err(); err != nil {
-		return 0, fmt.Errorf("%s: %w", file, err)
 	}
 	return 0, errUnknownName{file, name}
 }

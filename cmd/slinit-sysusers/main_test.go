@@ -708,3 +708,26 @@ func TestGroupsNumberAlreadyAUsers(t *testing.T) {
 		})
 	}
 }
+
+// A line over 64 KiB (bufio.Scanner's limit) in a sysusers.d file used
+// to end the read, and with its error the whole file was dropped.
+func TestParseFileLongLineKeepsRest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.conf")
+	long := "# " + strings.Repeat("x", 100<<10) + "\n"
+	os.WriteFile(path, []byte("g one -\n"+long+"g two -\n"), 0o644)
+	var out, warn bytes.Buffer
+	rc := runNamed(map[string]string{"x.conf": path}, true, &out, &warn)
+	if got := out.String(); got != "would g one\nwould g two\n" || rc != 0 {
+		t.Errorf("planned %q rc %d (%q), want g one and g two", got, rc, warn.String())
+	}
+}
+
+// A group with very many members is a line over 64 KiB; the groups
+// after it must still be found.
+func TestFileHasNameAfterLongLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "group")
+	os.WriteFile(path, []byte("big:x:1:"+strings.Repeat("u,", 50<<10)+"\nlater:x:2:\n"), 0o644)
+	if !fileHasName(path, "later") {
+		t.Error("a group after a line over 64 KiB was not found")
+	}
+}

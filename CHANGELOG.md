@@ -1352,6 +1352,13 @@ verified with `git tag -v`.
   a driver of fixed timeout that refuses `WDIOC_SETTIMEOUT`, feeding it
   by the timeout the driver reports, instead of giving up on the device.
 
+- `slinit-sysusers` and `slinit-tmpfiles` read the account files and the
+  `sysusers.d` snippets whole: a line over 64 KiB (a group with a very
+  large member list, or a long comment) ended the read, so `sysusers` dropped
+  the rest of the snippet (every account after the line) and did not see
+  the later groups in `/etc/group`, and `tmpfiles` could not resolve a
+  group listed after it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
