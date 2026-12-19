@@ -1445,6 +1445,12 @@ verified with `git tag -v`.
   cannot be opened for it: it ran on `/dev/null`, and nothing said why an
   attach showed no output.
 
+- A service with `consumer-of` fails to start when the pipe to read cannot
+  be made (slinit has no descriptor left), and one with the option
+  `pass-cs-fd` when its control connection cannot, as in dinit. They ran
+  without: the consumer had nothing to read, and its producer, given a pipe
+  later, stopped once that was full.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

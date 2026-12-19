@@ -2849,13 +2849,32 @@ func (sr *ServiceRecord) EnsureOutputPipe() error {
 	if sr.outputPipeW != nil {
 		return nil
 	}
-	r, w, err := os.Pipe()
+	r, w, err := newPipe()
 	if err != nil {
 		return err
 	}
 	sr.outputPipeR = r
 	sr.outputPipeW = w
 	return nil
+}
+
+// inputPipe is what the service reads on its standard input: the output of
+// the service it is the consumer of, or of those it is the shared logger
+// of; nil for neither. The start fails when the producer's pipe cannot be
+// made: the service ran with nothing to read, and the producer, which had
+// a pipe made later, stopped once that was full.
+func (sr *ServiceRecord) inputPipe() (*os.File, error) {
+	if sr.consumerFor != nil {
+		producer := sr.consumerFor.Record()
+		if err := producer.EnsureOutputPipe(); err != nil {
+			return nil, fmt.Errorf("consumer-of %s: output pipe: %w", producer.serviceName, err)
+		}
+		return producer.OutputPipeR(), nil
+	}
+	if mux := sr.services.GetSharedLogMux(sr.serviceName); mux != nil {
+		return mux.InputPipe(), nil
+	}
+	return nil, nil
 }
 
 // CloseOutputPipe closes both ends of the output pipe.

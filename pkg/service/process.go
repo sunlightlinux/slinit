@@ -3551,17 +3551,10 @@ func (s *ProcessService) startProcess() error {
 	}
 
 	// Set up input pipe (consumer-of or shared-logger mux)
-	var inputPipe *os.File
-	if s.consumerFor != nil {
-		if err := s.consumerFor.Record().EnsureOutputPipe(); err != nil {
-			s.services.logger.Error("Service '%s': failed to get producer pipe: %v",
-				s.serviceName, err)
-		} else {
-			inputPipe = s.consumerFor.Record().OutputPipeR()
-		}
-	} else if mux := s.services.GetSharedLogMux(s.serviceName); mux != nil {
-		// This service IS a shared logger — read from the mux pipe
-		inputPipe = mux.InputPipe()
+	inputPipe, err := s.Record().inputPipe()
+	if err != nil {
+		s.dropStartOutput(outputPipe, errorPipe)
+		return err
 	}
 
 	// Set up readiness notification pipe if configured
@@ -3585,21 +3578,32 @@ func (s *ProcessService) startProcess() error {
 	// Set up control socket pair if pass-cs-fd is enabled
 	var csClientFD *os.File
 	var csServerConn net.Conn
+	// undoPipes is for a start that fails before it has a process.
+	undoPipes := func() {
+		s.dropStartOutput(outputPipe, errorPipe)
+		if notifyPipeWrite != nil {
+			notifyPipeWrite.Close()
+			s.readyPipeRead.Close()
+			s.readyPipeRead = nil
+		} else if s.readySD {
+			// sd-notify kept the write end itself (setSDPipe): both ends
+			// go, or every failed start (an on-demand launch of a missing
+			// binary, per connection) leaks a pipe until a GC.
+			s.closeReadyPipe()
+		}
+		if csClientFD != nil {
+			csClientFD.Close()
+		}
+		if csServerConn != nil {
+			csServerConn.Close()
+		}
+	}
 	if s.Flags.PassCSFD {
-		fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
-		if err != nil {
-			s.services.logger.Error("Service '%s': socketpair failed: %v", s.serviceName, err)
-		} else {
-			csClientFD = os.NewFile(uintptr(fds[1]), "cs-client")
-			serverFile := os.NewFile(uintptr(fds[0]), "cs-server")
-			csServerConn, err = net.FileConn(serverFile)
-			serverFile.Close() // FileConn dups the fd
-			if err != nil {
-				s.services.logger.Error("Service '%s': FileConn failed: %v", s.serviceName, err)
-				csClientFD.Close()
-				csClientFD = nil
-				csServerConn = nil
-			}
+		// As in dinit, no start without the connection the service is
+		// promised.
+		if csServerConn, csClientFD, err = newCSPair(); err != nil {
+			undoPipes()
+			return fmt.Errorf("pass-cs-fd: %w", err)
 		}
 	}
 
@@ -3673,23 +3677,7 @@ func (s *ProcessService) startProcess() error {
 		// errno, and without this the service was left with an empty
 		// status and a stop reason still saying "normal".
 		s.exitStatus = noteStartExecFailure(s.Record(), err)
-		s.dropStartOutput(outputPipe, errorPipe)
-		if notifyPipeWrite != nil {
-			notifyPipeWrite.Close()
-			s.readyPipeRead.Close()
-			s.readyPipeRead = nil
-		} else if s.readySD {
-			// sd-notify kept the write end itself (setSDPipe): both ends
-			// go, or every failed start (an on-demand launch of a missing
-			// binary, per connection) leaks a pipe until a GC.
-			s.closeReadyPipe()
-		}
-		if csClientFD != nil {
-			csClientFD.Close()
-		}
-		if csServerConn != nil {
-			csServerConn.Close()
-		}
+		undoPipes()
 		return err
 	}
 
@@ -3835,6 +3823,24 @@ func (s *ProcessService) execSettledLocked() {
 		s.launchPostStartCommand()
 	}
 	s.services.processQueuesLocked()
+}
+
+// newCSPair makes the control connection of pass-cs-fd: slinit's end, and
+// the service's. A variable for tests.
+var newCSPair = func() (net.Conn, *os.File, error) {
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, nil, os.NewSyscallError("socketpair", err)
+	}
+	server := os.NewFile(uintptr(fds[0]), "cs-server")
+	defer server.Close() // FileConn dups it
+	client := os.NewFile(uintptr(fds[1]), "cs-client")
+	conn, err := net.FileConn(server)
+	if err != nil {
+		client.Close()
+		return nil, nil, err
+	}
+	return conn, client, nil
 }
 
 // dropStartOutput undoes the output setup of a start that fails before

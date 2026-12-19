@@ -478,6 +478,13 @@ func (s *BGProcessService) BringUp() bool {
 		return s.adoptFollowedPID()
 	}
 
+	// Set up input pipe (consumer-of or shared-logger mux)
+	inputPipe, err := s.Record().inputPipe()
+	if err != nil {
+		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
+		return false
+	}
+
 	// Set up output pipe based on log type
 	var outputPipe *os.File
 	var journal *journalRun // log-type = journal
@@ -534,19 +541,6 @@ func (s *BGProcessService) BringUp() bool {
 			return false
 		}
 		outputPipe = journal.w
-	}
-
-	// Set up input pipe (consumer-of or shared-logger mux)
-	var inputPipe *os.File
-	if s.consumerFor != nil {
-		if err := s.consumerFor.Record().EnsureOutputPipe(); err != nil {
-			s.services.logger.Error("Service '%s': failed to get producer pipe: %v",
-				s.serviceName, err)
-		} else {
-			inputPipe = s.consumerFor.Record().OutputPipeR()
-		}
-	} else if mux := s.services.GetSharedLogMux(s.serviceName); mux != nil {
-		inputPipe = mux.InputPipe()
 	}
 
 	params := process.ExecParams{
