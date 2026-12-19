@@ -1732,6 +1732,17 @@ verified with `git tag -v`.
   restart`, and the descriptors in its store, unless
   `file-descriptor-store-preserve` keeps them. Both stayed behind.
 
+- `slinit-check` checks a service read from a systemd unit or an init.d
+  script as it does a native one. It only loaded them: a unit whose command,
+  working directory or environment file did not exist, or whose `OnFailure=`
+  named nothing, passed with "No problems found". conf.d overlays and
+  `.override` files are taken into account too, a command without a slash is
+  looked for in the service's `PATH`, a command and working directory under a
+  `chroot` are looked for inside it, and a directory the start makes
+  (`runtime-directory`) is not reported missing. Warnings printed while
+  loading are in the total. The exit status is as before: warnings do not
+  change it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

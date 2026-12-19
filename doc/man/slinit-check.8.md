@@ -90,7 +90,8 @@ failure below is a **WARNING**, because a path may legitimately exist
 only on the target system:
 
 - **command** and **stop-command** point to absolute paths that exist
-  and are executable. A non-**internal**, non-**triggered** service
+  and are executable; one written without a slash is looked for in the
+  service's *PATH* (since 4.22.0). A non-**internal**, non-**triggered** service
   with no **command** also warns.
 - **working-dir**, **chroot**, and **env-dir** point to existing
   directories.
@@ -98,6 +99,13 @@ only on the target system:
 - The directories holding **pid-file**, **logfile** (with
   **log-type = file**), **lock-file**, and a Unix **socket-listen**
   path exist.
+
+Since 4.22.0 a service read from a systemd unit or an init.d script is
+checked as a native one is (before, it was only loaded), as it is with
+its conf.d overlays and **.override** file; **command**, **stop-command**
+and **working-dir** are looked for inside the **chroot**; and a directory
+that the start makes itself (**runtime-directory** and the like) is not
+missed.
 
 **part-of**, **conflicts**, **on-failure** and **chain-to** name a
 service that need not be installed, so the daemon loads such a name

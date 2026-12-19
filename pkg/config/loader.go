@@ -2991,6 +2991,18 @@ func ConfigurationDirectories(desc *ServiceDescription, scope *ManagerScope) []s
 	return out
 }
 
+// ServiceDirectories are the absolute paths of all the *-directory
+// entries of desc in scope, which a start makes. For slinit-check.
+func ServiceDirectories(desc *ServiceDescription, scope *ManagerScope) []string {
+	var out []string
+	for _, d := range resolveServiceDirs(desc, scope) {
+		if d.Base != "" {
+			out = append(out, d.Path)
+		}
+	}
+	return out
+}
+
 // scopeAction is a system action as the instance can take it: a user
 // instance cannot soft-reboot or kexec the machine, so those (new in
 // 4.15.0) are left out there with a warning, as systemd's user manager

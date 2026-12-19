@@ -43,6 +43,9 @@ var (
 	stderr = util.EscapeWriter{W: os.Stderr}
 )
 
+// loadWarnings counts the warnings the loader had printed, for the total.
+var loadWarnings int
+
 func main() {
 	// --version, alone: checked before anything else runs, so no other
 	// argument changes meaning. The value is stamped by the package
@@ -66,6 +69,7 @@ func main() {
 			return
 		}
 		warned[svc+"\x00"+directive] = true
+		loadWarnings++
 		fmt.Fprintf(stderr,
 			"  WARNING [%s]: %s is deprecated since slinit %s (%s)\n",
 			svc, directive, since, replacedBy)
@@ -77,6 +81,7 @@ func main() {
 			return
 		}
 		warned[k] = true
+		loadWarnings++
 		fmt.Fprintf(stderr, "  WARNING [%s]: %s = %s is ignored: %s\n", svc, setting, value, reason)
 	}
 
@@ -86,6 +91,7 @@ func main() {
 			return
 		}
 		warned[k] = true
+		loadWarnings++
 		fmt.Fprintf(stderr, "  WARNING [%s]: %s\n", svc, msg)
 	}
 
@@ -219,9 +225,10 @@ func main() {
 	for _, svc := range allServices {
 		name := svc.Name()
 
-		// Find the service file to re-parse for deeper checks
-		desc, path := findServiceDesc(dirs, name)
-		if desc == nil {
+		// The description again, for deeper checks: the one the daemon
+		// would load, from wherever it does, with its overlays.
+		desc, path, err := loader.Description(name)
+		if err != nil {
 			continue // Already reported during load
 		}
 		// The re-parse sees the parser's default type; the loader may
@@ -231,7 +238,7 @@ func main() {
 
 		// Check command executable
 		if len(desc.Command) > 0 {
-			w := checkExecutable(desc.Command[0], name, "command", path)
+			w := checkExecutable(desc, desc.Command[0], name, "command", path)
 			warnings += w
 		} else if desc.Type != service.TypeInternal && desc.Type != service.TypeTriggered &&
 			desc.FollowPID == "" {
@@ -245,7 +252,7 @@ func main() {
 
 		// Check stop-command executable
 		if len(desc.StopCommand) > 0 {
-			w := checkExecutable(desc.StopCommand[0], name, "stop-command", path)
+			w := checkExecutable(desc, desc.StopCommand[0], name, "stop-command", path)
 			warnings += w
 		}
 
@@ -272,9 +279,12 @@ func main() {
 
 		warnings += checkProtectedHardlinks(desc, name)
 
+		// What the start makes itself need not be there yet.
+		made := config.ServiceDirectories(desc, config.CurrentManagerScope(userMode))
+
 		// Check working directory
-		if desc.WorkingDir != "" {
-			if info, err := os.Stat(desc.WorkingDir); err != nil {
+		if desc.WorkingDir != "" && !madeByStart(made, desc.WorkingDir) {
+			if info, err := statIn(desc.Chroot, desc.WorkingDir); err != nil {
 				fmt.Fprintf(stderr, "  WARNING [%s]: working-dir %q: %v\n",
 					name, desc.WorkingDir, err)
 				warnings++
@@ -300,7 +310,7 @@ func main() {
 		// Check PID file directory
 		if desc.PIDFile != "" {
 			dir := filepath.Dir(desc.PIDFile)
-			if _, err := os.Stat(dir); err != nil {
+			if _, err := os.Stat(dir); err != nil && !madeByStart(made, dir) {
 				fmt.Fprintf(stderr, "  WARNING [%s]: pid-file directory %q: %v\n",
 					name, dir, err)
 				warnings++
@@ -310,7 +320,7 @@ func main() {
 		// Check log file directory
 		if desc.LogType == service.LogToFile && desc.LogFile != "" {
 			dir := filepath.Dir(desc.LogFile)
-			if _, err := os.Stat(dir); err != nil {
+			if _, err := os.Stat(dir); err != nil && !madeByStart(made, dir) {
 				fmt.Fprintf(stderr, "  WARNING [%s]: logfile directory %q: %v\n",
 					name, dir, err)
 				warnings++
@@ -327,7 +337,7 @@ func main() {
 
 		// Check socket path directory
 		if dir, ok := socketDirToCheck(desc.SocketPath); ok {
-			if _, err := os.Stat(dir); err != nil {
+			if _, err := os.Stat(dir); err != nil && !madeByStart(made, dir) {
 				fmt.Fprintf(stderr, "  WARNING [%s]: socket-listen directory %q: %v\n",
 					name, dir, err)
 				warnings++
@@ -374,7 +384,7 @@ func main() {
 		// Check lock-file directory
 		if desc.LockFile != "" {
 			dir := filepath.Dir(desc.LockFile)
-			if _, err := os.Stat(dir); err != nil {
+			if _, err := os.Stat(dir); err != nil && !madeByStart(made, dir) {
 				fmt.Fprintf(stderr, "  WARNING [%s]: lock-file directory %q: %v\n",
 					name, dir, err)
 				warnings++
@@ -412,6 +422,7 @@ func main() {
 
 	fmt.Fprintln(stdout, "\nSecondary checks complete.")
 
+	warnings += loadWarnings
 	if errors == 0 && warnings == 0 {
 		fmt.Fprintln(stdout, "No problems found.")
 		os.Exit(0)
@@ -498,6 +509,7 @@ func newCheckLoader(set *service.ServiceSet, dirs []string, userMode bool) *conf
 	config.OnSystemdUnitWarning = func(svc, _, level, msg string) {
 		if line := fmt.Sprintf("  WARNING [%s]: %s\n", svc, msg); level == "WARN" && !seen[line] {
 			seen[line] = true
+			loadWarnings++
 			fmt.Fprint(os.Stderr, line)
 		}
 	}
@@ -589,9 +601,67 @@ func checkConsumerOf(dirs []string, svcName, producerName string) (int, int) {
 	return errs, warns
 }
 
-func checkExecutable(path, svcName, setting, svcFile string) int {
+// madeByStart reports whether dir is one of the directories a start of
+// the service makes (runtime-directory and the like), or is above or
+// below one.
+func madeByStart(made []string, dir string) bool {
+	within := func(p, root string) bool { return p == root || strings.HasPrefix(p, root+"/") }
+	dir = filepath.Clean(dir)
+	for _, m := range made {
+		if within(dir, m) || within(m, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// statIn is os.Stat of path as a service with that chroot sees it. An
+// absolute link inside the chroot leads elsewhere from here, so a link
+// that leads nowhere is only looked at itself.
+func statIn(chroot, path string) (os.FileInfo, error) {
+	if chroot == "" {
+		return os.Stat(path)
+	}
+	p := filepath.Join(chroot, path)
+	fi, err := os.Stat(p)
+	if err != nil {
+		if l, lerr := os.Lstat(p); lerr == nil {
+			return l, nil
+		}
+	}
+	return fi, err
+}
+
+// servicePath is the PATH a command of the service without a slash is
+// looked for in.
+func servicePath(desc *config.ServiceDescription) string {
+	if desc.ExecSearchPath != "" {
+		return desc.ExecSearchPath
+	}
+	path := defaultPath
+	for _, kv := range desc.Environment {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = v
+		}
+	}
+	return path
+}
+
+func checkExecutable(desc *config.ServiceDescription, path, svcName, setting, svcFile string) int {
 	warns := 0
 
+	if !strings.Contains(path, "/") {
+		search := servicePath(desc)
+		for _, dir := range filepath.SplitList(search) {
+			fi, err := statIn(desc.Chroot, filepath.Join(dir, path))
+			if filepath.IsAbs(dir) && err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+				return 0
+			}
+		}
+		fmt.Fprintf(stderr, "  WARNING [%s] (%s): %s %q: not found in %s\n",
+			svcName, svcFile, setting, path, search)
+		return 1
+	}
 	if !filepath.IsAbs(path) {
 		fmt.Fprintf(stderr, "  WARNING [%s] (%s): %s %q is not an absolute path\n",
 			svcName, svcFile, setting, path)
@@ -599,7 +669,7 @@ func checkExecutable(path, svcName, setting, svcFile string) int {
 		return warns
 	}
 
-	info, err := os.Stat(path)
+	info, err := statIn(desc.Chroot, path)
 	if err != nil {
 		fmt.Fprintf(stderr, "  WARNING [%s] (%s): %s %q: %v\n",
 			svcName, svcFile, setting, path, err)
