@@ -950,6 +950,10 @@ verified with `git tag -v`.
   the daemon has died by the end of the wait, as OpenRC's fails. It slept
   and returned 0, and the init script reported the service as started.
 
+- `slinit-start-stop-daemon --start --make-pidfile` without `--background`
+  writes the pidfile when the program starts. It was written once the
+  program had ended, with a pid that was free to be given out again.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

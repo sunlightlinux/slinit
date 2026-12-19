@@ -248,3 +248,20 @@ func TestWaitReportsADaemonThatDied(t *testing.T) {
 	}
 	killOwn(t, pidOut)
 }
+
+// Without --background the pidfile is there while the program runs, not
+// once it is over.
+func TestForegroundPidfileIsThereWhileItRuns(t *testing.T) {
+	pidfile := filepath.Join(t.TempDir(), "svc.pid")
+	out := filepath.Join(t.TempDir(), "result")
+	opts, _ := shell(t, `n=0; while [ ! -s "$PF" ] && [ $n -lt 100 ]; do sleep 0.05; n=$((n+1)); done
+		if [ "$(cat "$PF")" = $$ ]; then echo ok; else echo no; fi > "$OUT"; exit 0`)
+	opts.Env = append(opts.Env, "PF="+pidfile, "OUT="+out)
+	opts.PidFile, opts.MakePidfile, opts.Name = pidfile, true, ""
+	if code := cmdStart(opts); code != exitOK {
+		t.Fatalf("cmdStart = %d", code)
+	}
+	if got := waitContent(t, out); got != "ok" {
+		t.Error("the program did not see its pidfile")
+	}
+}
