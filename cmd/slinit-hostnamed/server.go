@@ -151,11 +151,11 @@ func (s *server) hostnameSource() string {
 func (s *server) property(name string) (dbus.Variant, bool) {
 	mi := func(k string) dbus.Variant { return dbus.MakeVariant(miGet(k)) }
 	os := func(k string) dbus.Variant { return dbus.MakeVariant(osRelease()[k]) }
-	orDMI := func(k, path string) dbus.Variant {
+	orDMI := func(k, dmi string) dbus.Variant {
 		if v := miGet(k); v != "" {
 			return dbus.MakeVariant(v)
 		}
-		return dbus.MakeVariant(hostname.DMI(path))
+		return dbus.MakeVariant(dmi)
 	}
 	kname, krel, kver := hostname.Uname()
 	switch name {
@@ -189,9 +189,9 @@ func (s *server) property(name string) (dbus.Variant, bool) {
 	case "KernelVersion":
 		return dbus.MakeVariant(kver), true
 	case "OperatingSystemPrettyName":
-		return os("PRETTY_NAME"), true
+		return dbus.MakeVariant(hostname.OSPrettyName(osRelease())), true
 	case "OperatingSystemFancyName":
-		return os("FANCY_NAME"), true
+		return dbus.MakeVariant(hostname.OSFancyName(osRelease())), true
 	case "OperatingSystemCPEName":
 		return os("CPE_NAME"), true
 	case "OperatingSystemSupportEnd":
@@ -203,13 +203,13 @@ func (s *server) property(name string) (dbus.Variant, bool) {
 	case "OperatingSystemImageVersion":
 		return os("IMAGE_VERSION"), true
 	case "HardwareVendor":
-		return orDMI("HARDWARE_VENDOR", hostname.DMISysVendorPath), true
+		return orDMI("HARDWARE_VENDOR", hostname.DMI(hostname.DMISysVendorPath)), true
 	case "HardwareModel":
-		return orDMI("HARDWARE_MODEL", hostname.DMIProductNamePath), true
+		return orDMI("HARDWARE_MODEL", hostname.DMI(hostname.DMIProductNamePath)), true
 	case "HardwareSKU":
-		return orDMI("HARDWARE_SKU", hostname.DMIProductSKUPath), true
+		return orDMI("HARDWARE_SKU", hostname.HardwareSKU()), true
 	case "HardwareVersion":
-		return orDMI("HARDWARE_VERSION", hostname.DMIProductVersionPath), true
+		return orDMI("HARDWARE_VERSION", hostname.HardwareVersion()), true
 	case "FirmwareVersion":
 		return dbus.MakeVariant(hostname.DMI(hostname.DMIBiosVersionPath)), true
 	case "FirmwareVendor":

@@ -1045,6 +1045,19 @@ verified with `git tag -v`.
   come in by then, as systemd's daemons do. A call sent at that moment was
   lost with the process, and the caller got *NoReply*.
 
+- `slinit-hostnamed`: a firmware field or a `/etc/machine-info` value that
+  is not valid UTF-8 reads as empty, as in systemd. It cannot be sent on
+  the bus, and one was enough to fail *GetAll*, which left GNOME's About
+  panel empty. A SKU or version that repeats the model is not reported, and
+  an os-release without `PRETTY_NAME=` or `FANCY_NAME=` gets systemd's
+  fallbacks.
+
+- `slinit-hostnamed`, `slinit-hostnamectl`: a Microsoft Surface is no
+  longer taken for a Hyper-V guest, with chassis *vm*. The chassis of
+  IoT gateways, embedded, mini and stick PCs is known, and where DMI does
+  not tell, ACPI's power profile and the device tree are asked, as in
+  systemd.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

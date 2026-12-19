@@ -106,19 +106,19 @@ func collectStatus() statusFields {
 	}
 
 	if s.HardwareVendor == "" {
-		s.HardwareVendor = hostname.ReadTrimmed(hostname.DMISysVendorPath)
+		s.HardwareVendor = hostname.DMI(hostname.DMISysVendorPath)
 	}
 	if s.HardwareModel == "" {
-		s.HardwareModel = hostname.ReadTrimmed(hostname.DMIProductNamePath)
+		s.HardwareModel = hostname.DMI(hostname.DMIProductNamePath)
 	}
 	if s.FirmwareVendor == "" {
-		s.FirmwareVendor = hostname.ReadTrimmed(hostname.DMIBiosVendorPath)
+		s.FirmwareVendor = hostname.DMI(hostname.DMIBiosVendorPath)
 	}
 	if s.FirmwareVersion == "" {
-		s.FirmwareVersion = hostname.ReadTrimmed(hostname.DMIBiosVersionPath)
+		s.FirmwareVersion = hostname.DMI(hostname.DMIBiosVersionPath)
 	}
 	if s.FirmwareDate == "" {
-		s.FirmwareDate = hostname.ReadTrimmed(hostname.DMIBiosDatePath)
+		s.FirmwareDate = hostname.DMI(hostname.DMIBiosDatePath)
 	}
 
 	// Chassis: honor operator override; else auto-detect.

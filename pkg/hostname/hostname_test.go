@@ -210,7 +210,6 @@ func TestDetectVM_DMIMatches(t *testing.T) {
 		{"VMware, Inc.", "vmware"},
 		{"innotek GmbH", "oracle"},
 		{"Xen", "xen"},
-		{"Microsoft Corporation", "microsoft"},
 		{"Amazon EC2", "amazon"},
 		{"Alibaba Cloud ECS", "kvm"},
 	}

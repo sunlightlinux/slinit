@@ -43,6 +43,9 @@ var (
 	DMIBiosVendorPath  = "/sys/class/dmi/id/bios_vendor"
 	DMIBiosVersionPath = "/sys/class/dmi/id/bios_version"
 	DMIBiosDatePath    = "/sys/class/dmi/id/bios_date"
+	// Where the chassis is looked for when DMI does not tell.
+	ACPIProfilePath = "/sys/firmware/acpi/pm_profile"
+	DTChassisPath   = "/sys/firmware/devicetree/base/chassis-type"
 )
 
 // ValidChassis mirrors systemd's accepted set.

@@ -132,7 +132,10 @@ empty in a container or where the file system reports none),
 **VSockCID**, **ChassisAssetTag**. The names, the icon, the chassis, the
 deployment, the location and the tags are announced with
 *PropertiesChanged*. **IconName** falls back to *computer-CHASSIS* and
-**Chassis** to what the firmware and virtualization say; the hardware
+**Chassis** to what virtualization and the firmware say: DMI's chassis
+type, else ACPI's power profile or the device tree (the last two since
+4.22.0). A firmware field that is not plain text reads as empty, and a SKU
+or version that only repeats the model is left out. The hardware
 fields prefer */etc/machine-info*'s *HARDWARE_VENDOR*, *HARDWARE_MODEL*,
 *HARDWARE_SKU* and *HARDWARE_VERSION* over DMI. Unknown dates are
 *UINT64_MAX*, as systemd reports them.
