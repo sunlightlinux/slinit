@@ -408,6 +408,17 @@ func (dl *DirLoader) ServiceSuffixTarget(name string) (string, bool) {
 	return dl.serviceSuffixTarget(name)
 }
 
+// noteSystemd records whether name's description came from a systemd unit.
+// Only those are kept: an entry outlives its service, and a name of its
+// own for each run (slinitctl run) would add one for good.
+func (dl *DirLoader) noteSystemd(name string, is bool) {
+	if is {
+		dl.systemdLoaded[name] = true
+	} else {
+		delete(dl.systemdLoaded, name)
+	}
+}
+
 // maxAliasHops bounds one chain of systemd alias redirects.
 const maxAliasHops = 16
 
@@ -459,7 +470,7 @@ func (dl *DirLoader) ReloadService(svc service.Service) (reloaded service.Servic
 	defer func() {
 		if err != nil {
 			// The installed record is still the old description's.
-			dl.systemdLoaded[name] = wasSystemd
+			dl.noteSystemd(name, wasSystemd)
 		}
 		dl.dropDangling()
 		roots := dl.touchedInSet()
@@ -477,7 +488,7 @@ func (dl *DirLoader) ReloadService(svc service.Service) (reloaded service.Servic
 	}
 	// The checks below and the edges the reload installs follow the new
 	// description's kind; restored above if the reload fails.
-	dl.systemdLoaded[name] = desc.fromSystemd
+	dl.noteSystemd(name, desc.fromSystemd)
 	// The same checks and rewrites a fresh load applies. Skipping them
 	// let a reload install what a load refuses (chroot on a scripted
 	// service, which then ran outside the jail) and turned a bundle into
@@ -1438,7 +1449,7 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 	// Not loaded until now (loadServiceLocked returns a loaded one), so
 	// nothing installed reads a stale value; a failed load leaves the
 	// name out of the set, where the flag means nothing.
-	dl.systemdLoaded[name] = desc.fromSystemd
+	dl.noteSystemd(name, desc.fromSystemd)
 
 	// Create the service based on type
 	svc := dl.createService(name, desc)
