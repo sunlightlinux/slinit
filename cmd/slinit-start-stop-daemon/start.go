@@ -59,6 +59,15 @@ func cmdStart(opts Options) int {
 		return exitOK
 	}
 
+	// No matching process runs: a pidfile that is there is a dead one's,
+	// and would be taken for the new daemon's readiness.
+	if proto.mode == "pidfile" && opts.PidFile != "" {
+		if err := os.Remove(opts.PidFile); err != nil && !os.IsNotExist(err) {
+			fmt.Fprintf(os.Stderr, "stale pidfile: %v\n", err)
+			return exitInsufficientPri
+		}
+	}
+
 	pid, state, err := spawn(binary, argv, opts)
 	if err != nil {
 		if state != nil {
