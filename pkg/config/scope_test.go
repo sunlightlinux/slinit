@@ -183,7 +183,7 @@ func TestUserScopePipewireUnits(t *testing.T) {
 	if !sockWarned(warns, "slinitctl --user enable pipewire") {
 		t.Errorf("WantedBy=default.target note does not name the user instance: %v", warns)
 	}
-	desc, err := systemdUnitDescription(scope, p, "pipewire", []string{dir})
+	desc, err := systemdUnitDescription(scope, p, "pipewire", []string{dir}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ WorkingDirectory=%h/work
 RuntimeDirectory=spec
 StateDirectory=spec
 `)
-	desc, err := systemdUnitDescription(scope, p, "spec", []string{dir})
+	desc, err := systemdUnitDescription(scope, p, "spec", []string{dir}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +491,7 @@ func TestUserScopeBusNameOnSessionBus(t *testing.T) {
 	dir := t.TempDir()
 	scope := testUserScope(t, nil)
 	p := writeUnit(t, dir, "bn.service", "[Service]\nType=dbus\nBusName=org.example.Bn\nExecStart=/usr/bin/bn\n")
-	desc, err := systemdUnitDescription(scope, p, "bn", []string{dir})
+	desc, err := systemdUnitDescription(scope, p, "bn", []string{dir}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

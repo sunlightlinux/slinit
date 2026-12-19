@@ -52,6 +52,7 @@ var BuiltinOpcodes = []string{
 	"CmdRmDepV7",
 	"CmdRunAction",
 	"CmdScheduleShutdown",
+	"CmdServiceNeedsReload",
 	"CmdServiceRusage",
 	"CmdServiceShow",
 	"CmdServiceStatus",

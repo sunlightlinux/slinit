@@ -959,6 +959,9 @@ type ServiceDescription struct {
 	// friends resolves against curFile's directory, like dinit.
 	mainFile, curFile string
 
+	// sources, when set, notes the files the description is read from.
+	sources *sourceList
+
 	// includes counts the @include files read, against maxIncludes.
 	includes int
 
@@ -1365,6 +1368,7 @@ func handleInclude(line, name, fileName string, lineNum int, desc *ServiceDescri
 		}
 	}
 
+	desc.sources.file(incPath)
 	f, err := openConfigFile(incPath)
 	if err != nil {
 		if optional && os.IsNotExist(err) {

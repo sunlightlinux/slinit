@@ -127,7 +127,10 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   not know it, and nothing is signalled.
 
 - `slinitctl show` prints `FreezerState=` and `NeedDaemonReload=`, which
-  scripts written for `systemctl show -p` read.
+  scripts written for `systemctl show -p` read. `NeedDaemonReload` goes by
+  every file the service was loaded from, drop-ins, overlays and includes
+  with them, and is left out when slinit cannot tell. It is asked with the
+  new command `CmdServiceNeedsReload` (73).
 
 ### Fixed
 

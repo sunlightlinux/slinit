@@ -689,6 +689,7 @@ type ServiceRecord struct {
 	// Modification time of the service description file at load time.
 	// Used by protocol v6 to detect stale configurations.
 	loadModTime time.Time
+	sourceCheck atomic.Pointer[func() (changed, known bool)] // SetSourceCheck
 
 	// Boot timing timestamps
 	startRequestTime time.Time // when doStart() was called
@@ -943,6 +944,20 @@ func NewServiceRecord(self Service, set *ServiceSet, name string, recordType Ser
 func (sr *ServiceRecord) Name() string             { return sr.serviceName }
 func (sr *ServiceRecord) ServiceDir() string       { return sr.serviceDir }
 func (sr *ServiceRecord) SetServiceDir(dir string) { sr.serviceDir = dir }
+
+// SetSourceCheck records how to tell whether the files the description was
+// read from are still the same (config's sourceList).
+func (sr *ServiceRecord) SetSourceCheck(f func() (changed, known bool)) { sr.sourceCheck.Store(&f) }
+
+// NeedsReload reports whether a reload would read something else than was
+// loaded; known is false when that cannot be told. It looks at the files, so
+// it is not for a caller that holds the scheduling lock.
+func (sr *ServiceRecord) NeedsReload() (changed, known bool) {
+	if f := sr.sourceCheck.Load(); f != nil {
+		return (*f)()
+	}
+	return false, sr.serviceFile == "" && sr.serviceDir == ""
+}
 
 // SetServiceFile records the file the description was read from, which
 // is not always the directory and the name: a systemd unit is in

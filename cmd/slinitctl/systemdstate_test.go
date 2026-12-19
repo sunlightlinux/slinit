@@ -4,12 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -124,32 +121,6 @@ func TestShowSystemdValues(t *testing.T) {
 	// is-enabled had no answer: the key is left out, not printed empty.
 	if _, ok := showKeys(t, control.ServiceStatusInfo5{}, 0, "")["UnitFileState"]; ok {
 		t.Error("UnitFileState printed with no verdict")
-	}
-}
-
-// NeedDaemonReload compares the file with what the daemon loaded.
-func TestNeedDaemonReload(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "web")
-	if err := os.WriteFile(file, []byte("type = internal\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	at := time.Date(2026, 1, 2, 3, 4, 5, 600, time.UTC)
-	if err := os.Chtimes(file, at, at); err != nil {
-		t.Fatal(err)
-	}
-	stamp := func(at time.Time) string { return "LoadModTimestamp=" + at.Format(time.RFC3339) + "\n" }
-	for _, c := range []struct{ name, body, want string }{
-		{"as loaded", "Id=web\nFragmentPath=" + file + "\n" + stamp(at), "no"},
-		{"as loaded, another time zone", "FragmentPath=" + file + "\n" + stamp(at.In(time.FixedZone("", 7200))), "no"},
-		{"changed", "FragmentPath=" + file + "\n" + stamp(at.Add(-time.Minute)), "yes"},
-		{"put back to an older one", "FragmentPath=" + file + "\n" + stamp(at.Add(time.Minute)), "yes"},
-		{"gone", "FragmentPath=" + file + ".gone\n" + stamp(at), "yes"},
-		{"no file", "Id=web\n", "no"},
-		{"no stamp", "FragmentPath=" + file + "\n", ""},
-	} {
-		if got := needDaemonReload(c.body); got != c.want {
-			t.Errorf("%s: %q, want %q", c.name, got, c.want)
-		}
 	}
 }
 
@@ -431,6 +402,30 @@ func TestRunDashEDoesNotSwallowDashDash(t *testing.T) {
 		err := cmdRun(conn, args)
 		if !errors.As(err, new(usageError)) || !strings.Contains(err.Error(), "-E requires") {
 			t.Errorf("run %q: %v, want a usage error", args, err)
+		}
+	}
+}
+
+// show asks the daemon whether a reload is wanted, and prints no
+// NeedDaemonReload when it cannot tell.
+func TestShowNeedDaemonReload(t *testing.T) {
+	set, conn := editTestDaemon(t)
+	quiet = true
+	t.Cleanup(func() { quiet = false })
+	svc := service.NewInternalService(set, "web")
+	set.AddService(svc)
+	for _, c := range []struct {
+		changed, known bool
+		want           string
+	}{
+		{false, true, "NeedDaemonReload=no\n"},
+		{true, true, "NeedDaemonReload=yes\n"},
+		{false, false, ""},
+	} {
+		svc.Record().SetSourceCheck(func() (bool, bool) { return c.changed, c.known })
+		var b bytes.Buffer
+		if err := showEach(&b, conn, []string{"web"}, showFilter{props: []string{"NeedDaemonReload"}}); err != nil || b.String() != c.want {
+			t.Errorf("changed %v, known %v: %q, %v; want %q", c.changed, c.known, b.String(), err, c.want)
 		}
 	}
 }

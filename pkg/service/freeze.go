@@ -89,6 +89,10 @@ func (sr *ServiceRecord) IsFrozen() (bool, error) {
 	if path == "" {
 		return false, fmt.Errorf("service '%s' has no cgroup v2 path", sr.serviceName)
 	}
+	return readFrozen(path)
+}
+
+func readFrozen(path string) (bool, error) {
 	var data []byte
 	err := process.WithDescriptorReserve(func() (err error) {
 		data, err = os.ReadFile(path)
@@ -98,6 +102,22 @@ func (sr *ServiceRecord) IsFrozen() (bool, error) {
 		return false, err
 	}
 	return strings.TrimSpace(string(data)) == "1", nil
+}
+
+// FreezerState is systemd's FreezerState= for the service, frozen or
+// running: from the cgroup itself, so whoever froze it. The caller holds the
+// scheduling lock, and calls what it returns, which reads the file, after it
+// let go of it.
+func (sr *ServiceRecord) FreezerState() func() string {
+	path := sr.freezerFile()
+	return func() string {
+		if path != "" {
+			if frozen, err := readFrozen(path); frozen && err == nil {
+				return "frozen"
+			}
+		}
+		return "running" // also one with no cgroup: it cannot be frozen
+	}
 }
 
 func (sr *ServiceRecord) freezerFile() string {

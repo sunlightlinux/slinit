@@ -29,11 +29,12 @@ type triggerUnit struct {
 func readTriggerUnit(cfg *SystemdConfig, unitDirs []string, suffix, section string) (tu triggerUnit, ok bool, warns []SystemdWarning) {
 	dirs := append(append([]string(nil), unitDirs...), filepath.Dir(cfg.unitPath))
 	tu.name = cfg.svcName + suffix
+	cfg.sources.ownUnits(tu.name, dirs)
 	path := findOwnUnit(tu.name, func(n string) string { return firstUnitEntry(n, dirs) })
 	if path == "" || systemdUnitMasked(path) {
 		return tu, false, nil
 	}
-	texts, _, warns, err := readUnitAndDropins(cfg.scope, path, unitDirs, tu.name)
+	texts, _, warns, err := readUnitAndDropins(cfg.sources, cfg.scope, path, unitDirs, tu.name)
 	if err != nil {
 		if unitReadFails(err) {
 			cfg.errs = append(cfg.errs, fmt.Sprintf("%s: %v", tu.name, err))

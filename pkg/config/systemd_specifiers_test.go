@@ -37,7 +37,7 @@ func TestSystemdSystemSpecifiers(t *testing.T) {
 	}
 	u := writeUnit(t, d, "sp.service", "[Service]\nUser=nobody\n"+
 		"ExecStart=/bin/sp %h %u %U %g %G %s %D %d/key %T %V %m %b %q %o %w [%W] %H %r\n")
-	desc, err := systemdUnitDescription(nil, u, "sp", []string{d})
+	desc, err := systemdUnitDescription(nil, u, "sp", []string{d}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestSystemdSystemSpecifiers(t *testing.T) {
 	// $TMPDIR of the manager counts; a converted file does not have it,
 	// nor the names of this host.
 	t.Setenv("TMPDIR", tmp)
-	desc, err = systemdUnitDescription(nil, u, "sp", []string{d})
+	desc, err = systemdUnitDescription(nil, u, "sp", []string{d}, nil)
 	if err != nil || desc.Command[9] != tmp || desc.Command[10] != tmp {
 		t.Errorf("with TMPDIR: %v, %v", desc, err)
 	}
@@ -71,7 +71,7 @@ func TestSystemdSystemSpecifiers(t *testing.T) {
 func TestSystemdNameSpecifiers(t *testing.T) {
 	d := t.TempDir()
 	u := writeUnit(t, d, `srv-my\x2dapp.service`, "[Service]\nExecStart=/bin/x %P %j %J %f [%I] %y %Y\n")
-	desc, err := systemdUnitDescription(nil, u, `srv-my\x2dapp`, []string{d})
+	desc, err := systemdUnitDescription(nil, u, `srv-my\x2dapp`, []string{d}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestSystemdSpecifierLineBreak(t *testing.T) {
 		OnSystemdUnitWarning = func(_, _, level, msg string) { warns.WriteString(level + " " + msg + "\n") }
 		defer func() { OnSystemdUnitWarning = prev }()
 		u := writeUnit(t, d, "sp.service", "[Service]\nExecStart=/bin/true\n"+line)
-		desc, err := systemdUnitDescription(nil, u, "sp", []string{d})
+		desc, err := systemdUnitDescription(nil, u, "sp", []string{d}, nil)
 		return desc, warns.String(), err
 	}
 	for _, line := range []string{"[Unit]\nDescription=x %B\n", "WorkingDirectory=/x/%B\n", "EnvironmentFile=-/x/%B\n",
@@ -204,7 +204,7 @@ func TestSystemdAcceptTemplateHostSpecifiers(t *testing.T) {
 		t.Skip("no host name")
 	}
 	u := writeUnit(t, d, "echo@.service", "[Service]\nExecStart=/bin/echo %H\n")
-	desc, err := systemdAcceptDescription(nil, u, "echo", []string{d})
+	desc, err := systemdAcceptDescription(nil, u, "echo", []string{d}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

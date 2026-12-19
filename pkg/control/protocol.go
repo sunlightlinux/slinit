@@ -220,6 +220,12 @@ const (
 	// it answers RplyBadReq instead of signalling every process.
 	// Additive, per STABILITY.md.
 	CmdSignalMain uint8 = 72
+	// CmdServiceNeedsReload asks whether a reload of the service would
+	// read something else than it was loaded from: handle(4), answered
+	// with RplyServiceShow and the line NeedDaemonReload=yes or =no, or
+	// an empty body when it cannot be told. Apart from CmdServiceShow
+	// because it looks at files. Additive, per STABILITY.md.
+	CmdServiceNeedsReload uint8 = 73
 )
 
 // Bounds of a CmdSuspendUsing request: elogind's lists are a few names

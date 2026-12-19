@@ -213,12 +213,15 @@ func SystemdDropins(scope *ManagerScope, unitDirs []string, unit string) ([]stri
 }
 
 // readUnitAndDropins reads the unit file at path and the drop-ins that
-// unit (NAME.service, NAME.socket ...) has in unitDirs.
-func readUnitAndDropins(scope *ManagerScope, path string, unitDirs []string, unit string) (texts, read []string, warns []SystemdWarning, err error) {
+// unit (NAME.service, NAME.socket ...) has in unitDirs. src, if any, notes
+// them.
+func readUnitAndDropins(src *sourceList, scope *ManagerScope, path string, unitDirs []string, unit string) (texts, read []string, warns []SystemdWarning, err error) {
 	dropins, dirWarns, err := systemdDropins(scope, unitDirs, unit)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	src.file(path)
+	src.dropins(scope, unitDirs, unit, dropins)
 	texts, read, warns, err = readUnitFiles(path, dropins)
 	return texts, read, append(dirWarns, warns...), err
 }

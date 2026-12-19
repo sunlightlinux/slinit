@@ -857,13 +857,6 @@ func RenderShow(s Service) string {
 	// it moves; slinitctl appends ActiveState and the other systemd
 	// state keys after it, from the status replies.
 	p("NRestarts", strconv.FormatUint(sr.RestartCount(), 10))
-	// systemd's FreezerState (since 4.23.0), from the cgroup itself, so
-	// whoever froze it. A service with no cgroup cannot be frozen.
-	freezer := "running"
-	if frozen, err := sr.IsFrozen(); frozen && err == nil {
-		freezer = "frozen"
-	}
-	p("FreezerState", freezer)
 
 	return b.String()
 }

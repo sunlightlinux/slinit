@@ -29,6 +29,11 @@ assert_eq "$(ran)" "end" "with no TRIGGER_ variable"
 assert_eq "$(prop test-492-unit NeedDaemonReload)" "no" "the unit file is the one loaded"
 touch -d '2001-01-01 00:00:00' /etc/systemd/system/test-492-unit.service
 assert_eq "$(prop test-492-unit NeedDaemonReload)" "yes" "a changed unit file wants a reload"
+assert_exit_code "timeout 20 slinitctl --system reload test-492-unit" 0 "it is reloaded"
+assert_eq "$(prop test-492-unit NeedDaemonReload)" "no" "and wants no other"
+mkdir -p /etc/systemd/system/test-492-unit.path.d
+printf '[Path]\nMakeDirectory=no\n' > /etc/systemd/system/test-492-unit.path.d/new.conf
+assert_eq "$(prop test-492-unit NeedDaemonReload)" "yes" "until its .path unit has a new drop-in"
 assert_eq "$(prop test-492-unit FreezerState)" "running" "nobody froze it"
 timeout 20 slinitctl --system stop test-492-unit > /dev/null 2>&1
 

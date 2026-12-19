@@ -74,7 +74,7 @@ func noteSocketPulls(cfg *SystemdConfig, key, val string) {
 // service in its Service=, drop-ins included: a socket of another name
 // that does not say so belongs to its namesake.
 func sdSocketIsFor(cfg *SystemdConfig, path, name string, unitDirs []string) bool {
-	texts, _, _, err := readUnitAndDropins(cfg.scope, path, unitDirs, name)
+	texts, _, _, err := readUnitAndDropins(cfg.sources, cfg.scope, path, unitDirs, name)
 	if err != nil {
 		return false
 	}
@@ -120,6 +120,7 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 		if slices.Contains(names, n) || n == cfg.svcName+".socket" {
 			continue
 		}
+		cfg.sources.search(n, dirs)
 		if p := findUnitFile(n, dirs); p != "" && sdSocketIsFor(cfg, p, n, unitDirs) {
 			names = append(slices.Clone(names), n)
 			pulled[n] = true
@@ -130,6 +131,7 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	var opts sdSocketOpts
 	var read []sdReadSocket // the units with listeners, for sdNoteSharedOpts
 	for _, name := range names {
+		cfg.sources.ownUnits(name, dirs)
 		path := findOwnUnit(name, func(n string) string { return findUnitFile(n, dirs) })
 		if path == "" {
 			if explicit {
@@ -378,7 +380,7 @@ func SystemdAcceptTemplate(scope *ManagerScope, dirs []string, name string) (str
 	}
 	// Accept= as the socket unit and its drop-ins leave it.
 	accept := false
-	texts, _, _, err := readUnitAndDropins(scope, sock, dirs, name+".socket")
+	texts, _, _, err := readUnitAndDropins(nil, scope, sock, dirs, name+".socket")
 	if err != nil {
 		if unitReadFails(err) {
 			return "", false, fmt.Errorf("%s.socket: %w", name, err)
@@ -569,7 +571,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 	prevSpec := cfg.specUnit
 	cfg.specUnit = name
 	defer func() { cfg.specUnit = prevSpec }()
-	texts, _, warns, err := readUnitAndDropins(cfg.scope, path, unitDirs, name)
+	texts, _, warns, err := readUnitAndDropins(cfg.sources, cfg.scope, path, unitDirs, name)
 	if err != nil {
 		if unitReadFails(err) {
 			cfg.errs = append(cfg.errs, fmt.Sprintf("%s: %v", name, err))

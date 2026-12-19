@@ -650,10 +650,13 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     while one runs or when none ran), *UnitFileState* (the word
     **is-enabled** prints, from the same directories, so **-d** chooses
     them; left out when it has none), *Names* (the service's name) and
-    *NeedDaemonReload* (since 4.23.0): *yes* when the service's file
-    (*FragmentPath*) was changed or removed since it was loaded, so that
-    **reload** would read something else. systemd counts its drop-ins
-    too; here a changed one does not show. *FreezerState* (since 4.23.0), after *NRestarts*, is
+    *NeedDaemonReload* (since 4.23.0): *yes* when **reload** would read
+    something else: a file the service was loaded from (the description,
+    its includes, overlays and override; or the unit, its socket, timer
+    and path units and the drop-ins of each) was changed, removed or
+    masked since, or there is a new one. Links in a *waits-for.d* or
+    *.wants* directory do not count. It is left out when slinit cannot
+    tell, as when a directory cannot be read. *FreezerState* (since 4.23.0), after *NRestarts*, is
     *frozen* or *running*, as the service's cgroup has it.
     *NRestarts* and *FreezerState* come from the daemon, so an older one
     does not print them; the others from the status replies, which a dinit daemon does

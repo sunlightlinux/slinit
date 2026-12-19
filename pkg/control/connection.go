@@ -612,6 +612,8 @@ func (c *Connection) dispatch(cmd uint8, payload []byte) error {
 		return c.handleServiceStatus6(payload)
 	case CmdServiceShow:
 		return c.handleServiceShow(payload)
+	case CmdServiceNeedsReload:
+		return c.handleServiceNeedsReload(payload)
 	case CmdServiceRusage:
 		return c.handleServiceRusage(payload)
 	case CmdCleanService:
@@ -2948,9 +2950,37 @@ func (c *Connection) handleServiceShow(payload []byte) error {
 		return c.writePacket(RplyBadReq, nil)
 	}
 	var body string
-	c.server.services.WithGraphLock(func() { body = service.RenderShow(svc) })
+	var freezer func() string
+	c.server.services.WithGraphLock(func() {
+		body = service.RenderShow(svc)
+		freezer = svc.Record().FreezerState()
+	})
+	body += "FreezerState=" + freezer() + "\n"
 	if len(body) > MaxPayloadSize {
 		body = body[:MaxPayloadSize]
+	}
+	return c.writePacket(RplyServiceShow, []byte(body))
+}
+
+// handleServiceNeedsReload answers with systemd's NeedDaemonReload=: whether
+// the files the service was loaded from are still the same. It looks at each
+// and lists the drop-in directories, in this connection's goroutine and with
+// no lock held. No line at all when it cannot be told.
+func (c *Connection) handleServiceNeedsReload(payload []byte) error {
+	handle, err := DecodeHandle(payload)
+	if err != nil {
+		return c.writePacket(RplyBadReq, nil)
+	}
+	svc := c.getService(handle)
+	if svc == nil {
+		return c.writePacket(RplyBadReq, nil)
+	}
+	body := ""
+	switch changed, known := svc.Record().NeedsReload(); {
+	case changed:
+		body = "NeedDaemonReload=yes\n"
+	case known:
+		body = "NeedDaemonReload=no\n"
 	}
 	return c.writePacket(RplyServiceShow, []byte(body))
 }

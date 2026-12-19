@@ -8,7 +8,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/posixglob"
@@ -133,37 +132,17 @@ func systemdShowLines(w io.Writer, id string, st control.ServiceStatusInfo5, pid
 	fmt.Fprintf(w, "Names=%s\n", id)
 }
 
-// needDaemonReload is systemd's NeedDaemonReload for a show body: yes when
-// the service's own file is not the one it was loaded from any more, by its
-// modification time, or is gone; no when it is the same, or the service has
-// no file. "" when that cannot be told: a file this user may not look at, or
-// a daemon that did not say when it read it.
-func needDaemonReload(body string) string {
-	var file, loaded string
-	for _, line := range strings.Split(body, "\n") {
-		if v, ok := strings.CutPrefix(line, "FragmentPath="); ok {
-			file = v
-		} else if v, ok := strings.CutPrefix(line, "LoadModTimestamp="); ok {
-			loaded = v
-		}
-	}
-	if file == "" {
-		return "no"
-	}
-	at, err := time.Parse(time.RFC3339, loaded)
-	if err != nil {
+// queryNeedsReload is the line NeedDaemonReload=yes or =no, or "" when the
+// daemon cannot tell or does not know the question (before 4.23.0).
+func queryNeedsReload(conn net.Conn, handle uint32) string {
+	if err := control.WritePacket(conn, control.CmdServiceNeedsReload, control.EncodeHandle(handle)); err != nil {
 		return ""
 	}
-	fi, err := os.Stat(file)
-	switch {
-	case os.IsNotExist(err):
-		return "yes"
-	case err != nil:
+	rply, payload, err := readReply(conn)
+	if err != nil || rply != control.RplyServiceShow {
 		return ""
-	case fi.ModTime().Unix() != at.Unix(): // the daemon's has no fraction
-		return "yes"
 	}
-	return "no"
+	return string(payload)
 }
 
 // wantsSystemdKeys says whether a show filter asks for any of

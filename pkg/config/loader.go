@@ -918,6 +918,9 @@ func recordSource(svc service.Service, desc *ServiceDescription, filePath string
 	svc.Record().SetServiceDir(filepath.Dir(filePath))
 	svc.Record().SetServiceFile(filePath)
 	svc.Record().SetWaitsForDirs(desc.WaitsForD)
+	if desc.sources != nil {
+		svc.Record().SetSourceCheck(desc.sources.changed)
+	}
 	recordModTime(svc, filePath)
 }
 
@@ -2212,12 +2215,17 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 		searchNames = append(searchNames, baseName)
 	}
 
+	src := &sourceList{}
 	for _, dir := range dl.dirs {
 		for _, sn := range searchNames {
 			path := filepath.Join(dir, sn)
+			src.file(path)
 			// A mask made under the other name (`slinitctl mask
 			// foo.service`, as systemctl users type it, wrote the link
 			// foo.service) masks foo all the same.
+			if !strings.HasSuffix(sn, ".service") {
+				src.file(path + ".service")
+			}
 			if alt := dl.suffixMask(dir, sn); alt != "" {
 				return nil, "", &ServiceLoadError{
 					ServiceName: name,
@@ -2252,6 +2260,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 			// when the loader reports them all.
 			desc := NewServiceDescription(name)
 			desc.mainFile = path
+			desc.sources = src
 			var lineErrs []error
 			if dl.allErrs {
 				desc.lineErrs = &lineErrs
@@ -2282,6 +2291,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 	if len(dl.initDirs) > 0 {
 		for _, dir := range dl.initDirs {
 			path := filepath.Join(dir, name)
+			src.file(path)
 			is, err := isInitDScript(path)
 			if err != nil {
 				return nil, "", &ServiceLoadError{
@@ -2297,6 +2307,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 						Message:     fmt.Sprintf("init.d script '%s': %v", path, err),
 					}
 				}
+				desc.sources = src
 				return desc, path, nil
 			}
 		}
@@ -2318,6 +2329,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 			}
 		}
 		for _, path := range paths {
+			src.file(path)
 			if systemdUnitMasked(path) {
 				return nil, "", &ServiceLoadError{
 					ServiceName: name,
@@ -2332,7 +2344,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 				if target := systemdAliasTarget(path, name, dl.systemdDirs); target != "" {
 					return nil, "", &systemdAliasError{name: name, target: target}
 				}
-				desc, err := systemdUnitDescription(dl.scope, path, name, dl.systemdDirs)
+				desc, err := systemdUnitDescription(dl.scope, path, name, dl.systemdDirs, src)
 				if err == nil {
 					desc.fromSystemd = true
 				}
@@ -2349,6 +2361,8 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 		// No foo.service: foo.socket with Accept=yes and foo@.service
 		// are systemd's per-connection service, slinit's socket-accept.
 		if base := strings.TrimSuffix(name, ".service"); !strings.Contains(base, "@") {
+			src.search(base+".socket", dl.systemdDirs)
+			src.search(base+"@.service", dl.systemdDirs)
 			tmpl, ok, err := SystemdAcceptTemplate(dl.scope, dl.systemdDirs, base)
 			if err != nil {
 				return nil, "", &ServiceLoadError{ServiceName: name, Message: err.Error()}
@@ -2356,7 +2370,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 			if ok && !systemdUnitMasked(tmpl) {
 				// The service name, as in base: "lpd.service" is lpd,
 				// whose socket is lpd.socket.
-				desc, err := systemdAcceptDescription(dl.scope, tmpl, base, dl.systemdDirs)
+				desc, err := systemdAcceptDescription(dl.scope, tmpl, base, dl.systemdDirs, src)
 				if err != nil {
 					return nil, "", &ServiceLoadError{ServiceName: name, Message: err.Error()}
 				}
@@ -2409,6 +2423,7 @@ func (dl *DirLoader) applyOverlays(desc *ServiceDescription, name, baseName stri
 			if applied[path] {
 				continue
 			}
+			desc.sources.file(path)
 			f, err := openConfigFile(path)
 			if err != nil {
 				if os.IsNotExist(err) {
@@ -2469,6 +2484,7 @@ func openConfigFile(path string) (*os.File, error) {
 // parse error inside one is fatal.
 func (dl *DirLoader) applySiblingOverride(desc *ServiceDescription, name, basePath string, serviceArg *string) error {
 	overridePath := basePath + ".override"
+	desc.sources.file(overridePath)
 	f, err := openConfigFile(overridePath)
 	if err != nil {
 		if os.IsNotExist(err) {

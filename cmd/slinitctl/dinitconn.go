@@ -65,6 +65,7 @@ var dinitCmdNames = map[uint8]string{
 	control.CmdSuspendUsing:        "suspend --using",
 	control.CmdSignalMain:          "signal --kill-whom=main",
 	control.CmdServiceShow:         "show",
+	control.CmdServiceNeedsReload:  "show -p NeedDaemonReload",
 	control.CmdStartAll:            "start-all",
 	control.CmdServiceRusage:       "rusage",
 	control.CmdCleanService:        "clean",
