@@ -2383,13 +2383,7 @@ func main() {
 			// after the emergency timeout, and a snapshot taken after
 			// that would record services half torn down.
 			if st == service.ShutdownSoftReboot {
-				snap := snapshot.Capture(serviceSet)
-				if err := snapshot.Write(snapshot.SoftRebootPath, snap); err != nil {
-					logger.Error("Soft-reboot snapshot write failed: %v", err)
-				} else {
-					logger.Info("Soft-reboot snapshot saved to %s (%d service intents, %d global env vars)",
-						snapshot.SoftRebootPath, len(snap.Services), len(snap.GlobalEnv))
-				}
+				saveSoftRebootSnapshot(snapshot.SoftRebootPath, serviceSet, logger)
 			}
 			// finit-parity system-down hook: fires BEFORE the state-
 			// machine teardown, so scripts see the system in a

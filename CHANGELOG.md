@@ -543,6 +543,13 @@ verified with `git tag -v`.
   the service that then failed, stayed loaded without that order; it is
   now taken out too, and loads again with it.
 
+- Soft reboot: a snapshot the new slinit could not read (written by a
+  newer version, or damaged) stayed in `/run`. If a later soft reboot then
+  failed to write its own, as on a full `/run`, the old one was handed over,
+  and a slinit able to read it would bring back pins, activations and
+  variables from an earlier soft reboot. The previous snapshot is now
+  removed before the new one is written; without one, slinit boots fresh.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
