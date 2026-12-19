@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // Wall-clock steps and time zone changes.
@@ -81,6 +82,7 @@ type ClockWatcher struct {
 	subs     []func(zone *time.Location, ev ClockEvent)
 	zone     *time.Location
 	zoneData []byte // the zone file as last read, to tell a real change
+	closed   bool
 
 	wg sync.WaitGroup
 }
@@ -179,13 +181,29 @@ func (w *ClockWatcher) Run() {
 	}
 }
 
+// zoneRetryDelay is the wait before a zone file that could not be read for
+// a shortage is read again.
+var zoneRetryDelay = time.Second
+
 // zoneChanged reads the zone file again and dispatches when it holds
 // another zone. A missing or unreadable one is a replacement in
 // progress (ln -sf removes, then creates): the zone is kept until the
-// new file is there, rather than reckon in UTC meanwhile.
+// new file is there, rather than reckon in UTC meanwhile. One slinit has
+// no descriptor or memory to read gives no further event: it is read again
+// in a while.
 func (w *ClockWatcher) zoneChanged() {
 	loc, data, err := w.loadZone()
 	if err != nil {
+		if process.IsShortage(err) {
+			crashguard.AfterFunc("service.zoneChanged timer", zoneRetryDelay, func() {
+				w.mu.Lock()
+				closed := w.closed
+				w.mu.Unlock()
+				if !closed {
+					w.zoneChanged()
+				}
+			})
+		}
 		return
 	}
 	w.mu.Lock()
@@ -214,6 +232,9 @@ func (w *ClockWatcher) dispatch(zone *time.Location, ev ClockEvent) {
 
 // Close stops watching and waits for the goroutines.
 func (w *ClockWatcher) Close() {
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
 	if w.steps != nil {
 		w.steps.Close()
 	}

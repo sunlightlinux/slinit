@@ -1511,6 +1511,10 @@ verified with `git tag -v`.
   was reported as a failed start or as started and ended, by chance, and with
   `slinit-runner` always as a failed start. Its readiness now counts.
 
+- A time zone change that comes while slinit has no descriptor or memory
+  left to read the zone file is followed once it has; calendar timers and
+  `cron-calendar` kept the old zone until the next change.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
