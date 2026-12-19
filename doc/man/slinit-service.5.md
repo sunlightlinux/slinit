@@ -241,8 +241,10 @@ what tells you the oldest slinit your configuration will run on. See
     no *MAINPID*, as systemd leaves it unset for a oneshot (*nftables*,
     *apparmor*: the reload applies the rules again), bounded by its
     **start-timeout**, *0* (a converted oneshot's) meaning no bound, as
-    systemd's; not when a condition skipped it. On another type it is
-    a load error.
+    systemd's; not when a condition skipped it. A service with
+    **exit-type** = *cgroup* whose main process has ended is reloaded
+    too, with no *MAINPID* (since 4.22.0). On another type it is a load
+    error.
     systemd's **ExecReload=** with a command; its *kill -HUP $MAINPID*
     form is **reload-signal**.
 

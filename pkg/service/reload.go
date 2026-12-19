@@ -36,7 +36,8 @@ var ErrNoReloadCommand = errors.New("no reload-command")
 // reloadSpec is what RunReloadCommand needs of a service type: the
 // command, its exec parameters with $MAINPID, and the bound. post asks
 // for the reload-post-command instead. ok is false when there is no
-// command; pid 0 when the service is not running. Caller holds queueMu.
+// command; running tells whether the service can be reloaded, which it
+// can be with no main process (pid 0). Caller holds queueMu.
 type reloadSpec struct {
 	params  process.ExecParams
 	pid     int
