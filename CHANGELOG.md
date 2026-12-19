@@ -606,6 +606,16 @@ verified with `git tag -v`.
   record that cannot be written, a missed time is caught up once, not
   again at each reload.
 
+- `cron-persistent` with `cron-calendar`: after several missed times the
+  catch-up was recorded as the first of them, so each later start of the
+  service ran the job again until all were made up for. It is recorded as
+  the run it is. A job that has never run gets a record once the boot is
+  over, and a clock set at boot no longer runs a job again for times
+  before its recorded run, both as for `start-on-calendar-persistent`.
+
+- `cron-calendar`: a clock change or a resume from suspend inside the
+  `cron-randomized-delay` lost the run that was waiting; it is kept.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -376,13 +376,15 @@ type wallWait int
 const (
 	wallElapsed wallWait = iota // the time came
 	wallChanged                 // the clock was stepped or the zone changed first
+	wallBooted                  // the boot ended first
 	wallStop                    // a stop was requested first
 )
 
 // sleepUntilWall waits until the wall-clock time t, or a clock change,
-// or a stop. A Go timer counts on the monotonic clock, so a step would
+// or the end of the boot (booted, nil when that is not waited for), or a
+// stop. A Go timer counts on the monotonic clock, so a step would
 // otherwise go unnoticed.
-func (cr *CronRunner) sleepUntilWall(t time.Time, changed <-chan struct{}) wallWait {
+func (cr *CronRunner) sleepUntilWall(t time.Time, changed, booted <-chan struct{}) wallWait {
 	d := time.Until(t)
 	if d <= 0 {
 		return wallElapsed
@@ -394,6 +396,8 @@ func (cr *CronRunner) sleepUntilWall(t time.Time, changed <-chan struct{}) wallW
 		return wallElapsed
 	case <-changed:
 		return wallChanged
+	case <-booted:
+		return wallBooted
 	case <-cr.stopCh:
 		return wallStop
 	}
@@ -496,6 +500,26 @@ func (cr *CronRunner) nextAfterLastRun() time.Time {
 	return cr.calendar.NextAfter(cr.lastRun.In(wallNow().Location()))
 }
 
+// catchUp runs the job once if the calendar named a time since the last
+// recorded run and before now. The record it leaves is of this run, not of
+// the time missed: with several missed, the next start found the second of
+// them, and ran the job again, once per start until all were made up for.
+// Returns false if the loop should exit.
+func (cr *CronRunner) catchUp(now time.Time) bool {
+	missed := cr.nextAfterLastRun()
+	if missed.IsZero() || !missed.Before(now) {
+		return true
+	}
+	cr.logger.Info("Service '%s': calendar catch-up (missed fire at %v)",
+		cr.svc.Name(), missed)
+	if !cr.runOnce() {
+		return false
+	}
+	cr.lastRun = now
+	cr.persist(now)
+	return true
+}
+
 // loopCalendar computes successive fire times from the CalendarSpec.
 // On startup, if persistent and lastRun indicates a missed fire, runs
 // once immediately to catch up; otherwise sleeps until the next match.
@@ -513,25 +537,30 @@ func (cr *CronRunner) loopCalendar() {
 	}
 	// Catch-up: if persistent and the next scheduled fire after lastRun
 	// is in the past, run now once before resuming.
-	if cr.persistent && !cr.lastRun.IsZero() {
-		nextMissed := cr.nextAfterLastRun()
-		if !nextMissed.IsZero() && nextMissed.Before(now) {
-			cr.logger.Info(
-				"Service '%s': calendar catch-up (missed fire at %v)",
-				cr.svc.Name(), nextMissed)
-			if !cr.runOnce() {
-				return
-			}
-			cr.persist(nextMissed)
+	var booted chan struct{}
+	if cr.persistent {
+		if cr.lastRun.IsZero() {
+			// No record: one is made, or found, once the boot is over
+			// (see CalendarStarter.recordFirst).
+			booted = make(chan struct{})
+			cr.svc.Record().services.WhenBooted(func() { close(booted) })
+		} else if !cr.catchUp(now) {
+			return
 		}
 	}
 
+	// from is the time the next is reckoned from: that of the last run,
+	// not now, so that a wait cut short inside the randomized delay (by a
+	// clock change, the end of the boot) does not lose the run it was for.
+	from := wallNow()
 	for {
 		// The change channel is taken before the time is read, so a
 		// change in between wakes the wait rather than being missed.
 		changed := wallClockChange()
 		now = wallNow()
-		next := cr.calendar.NextAfter(now)
+		from = cr.reckonFrom(from, now)
+		named := cr.calendar.NextAfter(from)
+		next := named
 		if next.IsZero() {
 			// Spec has no future match — exit quietly. With a year
 			// constraint this is the normal end of a one-shot date.
@@ -546,22 +575,55 @@ func (cr *CronRunner) loopCalendar() {
 		next = snapToAccuracy(next.Add(cr.jitterFor()), cr.accuracy)
 
 		// Wait on the wall clock: a step or a new zone wakes the wait,
-		// and next is reckoned again unless the step went past it, which
-		// runs the job once now, as start-on-calendar and systemd do.
-		switch cr.sleepUntilWall(next, changed) {
+		// and next is reckoned again; a step past it runs the job once,
+		// now, as start-on-calendar and systemd do.
+		switch cr.sleepUntilWall(next, changed, booted) {
 		case wallStop:
 			return
-		case wallChanged:
-			if wallNow().Before(next) {
+		case wallBooted:
+			booted = nil
+			if !cr.lastRun.IsZero() {
+				continue // ran meanwhile, and recorded it
+			}
+			t, ok := cr.readPersisted()
+			if !ok {
+				cr.persist(wallNow())
 				continue
 			}
+			cr.lastRun = t
+			if !cr.catchUp(wallNow()) {
+				return
+			}
+			continue
+		case wallChanged:
+			continue
 		}
-		cr.lastRun = next
+		// The time of this run: after a step past it, next can be long
+		// ago, and recorded it would be caught up at the next start.
+		ran := calendarFrom(wallNow(), next)
+		cr.lastRun = ran
 		if !cr.runOnce() {
 			return
 		}
-		cr.persist(next)
+		cr.persist(ran)
+		from = calendarFrom(wallNow(), named)
 	}
+}
+
+// reckonFrom is from on the clock and in the zone of now: no later than
+// now (the clock was set back; under a second is the wait having ended a
+// hair early, and that time must not be named again), and for a persistent job no earlier than
+// its recorded run. That record is after from when the clock was behind
+// at the start, on a machine without a battery-backed one; once the clock
+// is set the job is not due again for a time it has run for.
+func (cr *CronRunner) reckonFrom(from, now time.Time) time.Time {
+	if from.After(now.Add(time.Second)) {
+		from = now
+	}
+	if cr.persistent && cr.lastRun.After(from) && !cr.lastRun.After(now) {
+		from = cr.lastRun
+	}
+	return from.In(now.Location())
 }
 
 // persistPath returns the on-disk path for this cron's lastRun record.

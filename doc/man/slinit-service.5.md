@@ -4901,7 +4901,10 @@ a second service naming a path another one watched got no watch).
 **cron-persistent**=*yes*|*no*
 :   When *yes*, if a scheduled fire was missed while the daemon was
     down, run once immediately on startup to catch up, then resume the
-    normal schedule. Mirrors systemd's **Persistent=**.
+    normal schedule. Mirrors systemd's **Persistent=**. A
+    **cron-calendar** job with no record gets one, with the time of then,
+    once the boot is over, so that times missed before its first run are
+    caught up too (since 4.22.0; see **start-on-calendar-persistent**).
 
     The last-run instant is written to `/var/lib/slinit/cron/`*service*
     after every run, atomically, so **catch-up survives a reboot** —

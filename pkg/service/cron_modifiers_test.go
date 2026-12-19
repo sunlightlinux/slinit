@@ -280,3 +280,88 @@ func TestSetCronModifiersReachesBothModes(t *testing.T) {
 	// No cron configured at all must stay a no-op rather than panic.
 	NewProcessService(set, "mods-none").SetCronModifiers(time.Minute, true, true, time.Second)
 }
+
+// After several missed times the job is caught up once, and the record is
+// of that run: recorded as the first time missed, the next start of the
+// service found the second and ran the job again.
+func TestCronCalendarCatchUpOnce(t *testing.T) {
+	withCronPersistDir(t)
+	set, _ := newTestSet()
+	svc := NewInternalService(set, "once")
+	runs := filepath.Join(t.TempDir(), "runs")
+	start := func() *CronRunner {
+		cr := NewCalendarCronRunner(svc, []string{"/bin/sh", "-c", "echo x >> " + runs},
+			mustParse(t, "*-*-* 00:00:00"), 0, true, "continue", set.logger)
+		return cr
+	}
+	cr := start()
+	cr.writePersisted(time.Now().AddDate(0, 0, -5))
+	cr.Start()
+	eventually(t, "no catch-up", func() bool {
+		last, _ := cr.readPersisted()
+		return time.Since(last) < time.Hour
+	})
+	cr.Stop()
+	cr = start()
+	if !cr.readPersistedAndCatchUp() {
+		t.Fatal("the loop was told to end")
+	}
+	if b, _ := os.ReadFile(runs); string(b) != "x\n" {
+		t.Errorf("ran %q after two starts, want once", b)
+	}
+}
+
+// readPersistedAndCatchUp is the start of loopCalendar.
+func (cr *CronRunner) readPersistedAndCatchUp() bool {
+	cr.stopCh = make(chan struct{})
+	cr.lastRun, _ = cr.readPersisted()
+	return cr.catchUp(time.Now())
+}
+
+// A persistent cron job that has never run leaves a record once the boot
+// is over.
+func TestCronCalendarFirstRecord(t *testing.T) {
+	withCronPersistDir(t)
+	set, _ := newTestSet()
+	set.SetBootServiceName("boot")
+	cr := NewCalendarCronRunner(NewInternalService(set, "first"), []string{"/bin/true"},
+		mustParse(t, "2090-01-01 00:00:00"), 0, true, "continue", set.logger)
+	cr.Start()
+	defer cr.Stop()
+	eventually(t, "nothing waits for the end of the boot", func() bool {
+		set.bootWaitMu.Lock()
+		defer set.bootWaitMu.Unlock()
+		return len(set.bootWait) > 0
+	})
+	if _, ok := cr.readPersisted(); ok {
+		t.Fatal("a record was made during the boot")
+	}
+	set.bootOver()
+	eventually(t, "no record after the boot", func() bool { _, ok := cr.readPersisted(); return ok })
+}
+
+// A wait cut short inside the randomized delay, by a clock change, keeps
+// the run it was for.
+func TestCronClockChangeInsideDelayKeepsTheRun(t *testing.T) {
+	named := time.Date(2026, 12, 18, 3, 0, 0, 0, time.UTC)
+	cal := mustParse(t, "03:00")
+	from := named.Add(-time.Hour)
+	for _, tc := range []struct {
+		what string
+		cr   CronRunner
+		from time.Time
+		now  time.Time
+		want time.Time
+	}{
+		{"inside the delay", CronRunner{}, from, named.Add(time.Minute), named},
+		{"set back", CronRunner{}, from, named.AddDate(0, 0, -3), named.AddDate(0, 0, -2)},
+		{"the wait ended a hair early", CronRunner{}, named, named.Add(-time.Millisecond), named.AddDate(0, 0, 1)},
+		{"clock behind at the start, ran since", CronRunner{persistent: true, lastRun: named.Add(time.Second)},
+			named.AddDate(0, -6, 0), named.Add(time.Hour), named.AddDate(0, 0, 1)},
+	} {
+		// The clock was put at now after a wait reckoned from from.
+		if got := cal.NextAfter(tc.cr.reckonFrom(tc.from, tc.now)); !got.Equal(tc.want) {
+			t.Errorf("%s: next %v, want %v", tc.what, got, tc.want)
+		}
+	}
+}
