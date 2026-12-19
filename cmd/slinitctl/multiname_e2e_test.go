@@ -145,7 +145,10 @@ func TestMultiNameVerbsE2E(t *testing.T) {
 	state("k2", 1)
 	must(0, "signal", "CONT", "w1", "-l")
 	must(0, "signal", "CONT", "w1", "--list")
-	must(0, "kill", "-s", "KILL", "k3", "--list")
+	must(2, "kill", "--kill-whom=control", "w1")
+	must(0, "kill", "--kill-whom", "all", "-s", "CONT", "w1")
+	must(0, "signal", "--kill-whom=main", "CONT", "w1")
+	must(0, "kill", "--kill-whom=main", "-s", "KILL", "k3", "--list")
 	state("k3", 1)
 	state("w1", 0)
 

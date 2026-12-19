@@ -128,8 +128,6 @@ func TestOptionHints(t *testing.T) {
 		hint string
 	}{
 		{"status", []string{"--type=service"}, "leave it out"},
-		{"kill", []string{"--kill-whom=main", "a"}, "signal-process-only"},
-		{"kill", []string{"--kill-whom", "control", "a"}, "control process"},
 		{"enable", []string{"--no-block", "a"}, "--no-wait"},
 		{"list", []string{"--user"}, "before the command"},
 	} {
@@ -282,7 +280,8 @@ func TestUnknownOptionExitStatus(t *testing.T) {
 		{[]string{"-p", sock, "status", "-x", "5", "web"}, 2, "", "status: unknown option -x"},
 		{[]string{"-p", sock, "list", "--yaml"}, 2, "", "list: unknown option --yaml"},
 		{[]string{"-p", sock, "is-enabled", "-d", "/x", "web"}, 2, "", "is-enabled: unknown option -d"},
-		{[]string{"-p", sock, "kill", "--kill-whom=main", "web"}, 2, "", "kill: unknown option --kill-whom=main"},
+		{[]string{"-p", sock, "kill", "--kill-whom=control", "web"}, 2, "", "--kill-whom=control is not supported"},
+		{[]string{"-p", sock, "kill", "--kill-whom=main", "-s", "HUP"}, 2, "", "Usage: slinitctl signal"},
 		{[]string{"-p", sock, "status", "--help"}, 0, "Usage: slinitctl status", ""},
 		{[]string{"-p", sock, "list-dependencies", "-h"}, 0, "--reverse", ""},
 		{[]string{"-p", sock, "stop", "--", "-odd"}, 1, "", "Failed to connect"},

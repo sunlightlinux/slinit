@@ -281,17 +281,21 @@ Their flags (**\--no-wait**, **\--pin**, **\--force**/**-f**,
 systemctl's **daemon-reload**, **show-environment**, **hibernate**,
 **hybrid-sleep** and **kill** [**-s** *SIG* | **\--signal**=*SIG*] *service* are taken as
 **reload-all**, **getallenv-global**, **suspend disk**, **suspend hybrid**
-and **signal** *SIG* *service* (SIGTERM by default; the signal reaches
-the service's process group, systemctl's *\--kill-whom=all*, also
-spelled *\--kill-whom all* and *\--kill-who* since 4.15.0;
-*\--kill-whom=main* is refused, since only a service with **options =
-signal-process-only** is signalled in its main process alone, and so is
-*\--kill-whom=control*) (since 4.6.0). systemctl's **check** is
+and **signal** *SIG* *service* (SIGTERM by default, with **signal**'s
+**\--kill-whom**, also spelled *\--kill-whom main* and *\--kill-who*
+since 4.15.0) (since 4.6.0). systemctl's **check** is
 **is-active**, and **condreload** and **reload-or-try-restart** are
 **try-reload-or-restart**, as systemctl maps them (since 4.15.0).
 
-**signal** [**-l** | **\--list**] *signal* *service*...
-:   Send *signal* to the service's main process. *signal* may be a
+**signal** [**-l** | **\--list**] [**\--kill-whom**=*main*|*all*] *signal* *service*...
+:   Send *signal* to the service's main process and the rest of its
+    process group (only the main process with **options =
+    signal-process-only**). **\--kill-whom**=*main* sends it to the main
+    process alone (since 4.23.0), as **systemctl kill \--kill-whom=main**
+    does, which is what a log rotation's HUP wants where a worker would
+    die of it; *all* is the default. *control* is refused: slinitctl
+    cannot single out a hook. A **control-command-**\**SIGNAL* of the
+    service runs in place of the signal in both cases. *signal* may be a
     name (`HUP`, `TERM`, `USR1`, …) or a number. **-l** lists the
     accepted signal names. Each *service* named is signalled (since
     4.15.0; extra names used to be ignored), and the exit status is 1

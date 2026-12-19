@@ -537,7 +537,9 @@ func (c *Connection) dispatch(cmd uint8, payload []byte) error {
 	case CmdSetTrigger:
 		return c.handleSetTrigger(payload)
 	case CmdSignal:
-		return c.handleSignal(payload)
+		return c.handleSignal(payload, false)
+	case CmdSignalMain:
+		return c.handleSignal(payload, true)
 	case CmdUnpinService:
 		return c.handleUnpinService(payload)
 	case CmdReloadService:
@@ -1602,10 +1604,14 @@ func (c *Connection) handleReloadSignal(payload []byte) error {
 	return c.writePacket(RplyACK, nil)
 }
 
-// replySignal sends sig to svc and answers with the reply the signal and
-// reload-signal commands share.
-func (c *Connection) replySignal(svc service.Service, sig syscall.Signal) error {
-	hasPID, err := c.server.services.SignalService(svc, sig)
+// replySignal sends sig to svc, with mainOnly to its main process alone, and
+// answers with the reply the signal and reload-signal commands share.
+func (c *Connection) replySignal(svc service.Service, sig syscall.Signal, mainOnly bool) error {
+	send := c.server.services.SignalService
+	if mainOnly {
+		send = c.server.services.SignalServiceMain
+	}
+	hasPID, err := send(svc, sig)
 	if !hasPID {
 		return c.writePacket(RplySignalNoPID, nil)
 	}
@@ -1615,7 +1621,7 @@ func (c *Connection) replySignal(svc service.Service, sig syscall.Signal) error 
 	return c.writePacket(RplyACK, nil)
 }
 
-func (c *Connection) handleSignal(payload []byte) error {
+func (c *Connection) handleSignal(payload []byte, mainOnly bool) error {
 	// Format: handle(4) + signal(4)
 	if len(payload) < 8 {
 		return c.writePacket(RplyBadReq, nil)
@@ -1630,7 +1636,7 @@ func (c *Connection) handleSignal(payload []byte) error {
 	}
 
 	// ProcessService runs control-command-<SIG> in place of the signal.
-	return c.replySignal(svc, syscall.Signal(sigNum))
+	return c.replySignal(svc, syscall.Signal(sigNum), mainOnly)
 }
 
 func (c *Connection) handlePauseService(payload []byte) error {

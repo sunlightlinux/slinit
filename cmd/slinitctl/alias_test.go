@@ -42,16 +42,16 @@ func TestSystemctlAlias(t *testing.T) {
 }
 
 // systemctl kill becomes signal: -s/--signal, SIGTERM by default,
-// --kill-whom=all dropped (signal reaches the process group).
+// --kill-whom joined with its value.
 func TestKillArgs(t *testing.T) {
 	for in, want := range map[string]string{
 		"sshd":                        "TERM sshd",
 		"-s HUP sshd":                 "HUP sshd",
 		"--signal=USR1 sshd":          "USR1 sshd",
-		"-sKILL --kill-whom=all sshd": "KILL sshd",
+		"-sKILL --kill-whom=all sshd": "KILL --kill-whom=all sshd",
 		"--kill-whom=main sshd":       "TERM --kill-whom=main sshd",
-		"--kill-whom all sshd":        "TERM sshd",
-		"--kill-who all -s HUP sshd":  "HUP sshd",
+		"--kill-whom all sshd":        "TERM --kill-whom=all sshd",
+		"--kill-who all -s HUP sshd":  "HUP --kill-who=all sshd",
 		"--kill-whom main sshd":       "TERM --kill-whom=main sshd",
 		"--kill-whom control sshd":    "TERM --kill-whom=control sshd",
 	} {

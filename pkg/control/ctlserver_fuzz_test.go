@@ -121,7 +121,7 @@ var ctlFuzzCmds = []uint8{
 	CmdFreezeService, CmdThawService, CmdJournalQuery,
 	CmdJournalSubscribe, CmdDisableServiceV7, CmdQueryServiceLoadDir,
 	CmdSwitchRoot, CmdSuspend, CmdServiceShow, CmdStartAll,
-	CmdServiceRusage, CmdSuspendUsing,
+	CmdServiceRusage, CmdSuspendUsing, CmdSignalMain,
 	CmdCleanService,
 	// Unassigned.
 	31, 32, 33, 34, 69, 99, 200, 255,
@@ -882,6 +882,8 @@ func ctlFuzzSeeds() [][]byte {
 			op(CmdSignal, 5, h(1), 19, 0, 0, 0),
 			op(CmdPauseService, 1, h(1), 0),
 			op(CmdSignal, 5, h(1), 0xFF, 0x01, 0xFF, 0x7F),
+			op(CmdSignalMain, 5, h(1), 0, 0, 0, 0),
+			op(CmdSignalMain, 5, h(1), 19, 0, 0, 0),
 			op(CmdContinueService, 1, h(1), 0),
 			op(CmdReloadSignal, 1, h(1), 0),
 			op(CmdRunAction, 8, h(1), 8),

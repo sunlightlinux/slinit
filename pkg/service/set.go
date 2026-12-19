@@ -869,10 +869,21 @@ func (ss *ServiceSet) MarkRestartingService(svc Service) {
 // since it can take up to the hook timeout. hasPID is false, and nothing
 // is sent, when the service has no process.
 func (ss *ServiceSet) SignalService(svc Service, sig syscall.Signal) (hasPID bool, err error) {
+	return ss.signalService(svc, sig, false)
+}
+
+// SignalServiceMain is SignalService for the main process alone
+// (`slinitctl kill --kill-whom=main`). Once that has ended, what is left of
+// an exit-type = cgroup service is not signalled.
+func (ss *ServiceSet) SignalServiceMain(svc Service, sig syscall.Signal) (hasPID bool, err error) {
+	return ss.signalService(svc, sig, true)
+}
+
+func (ss *ServiceSet) signalService(svc Service, sig syscall.Signal, mainOnly bool) (hasPID bool, err error) {
 	ss.queueMu.Lock()
 	var run func()
 	if ps, ok := svc.(*ProcessService); ok {
-		run, hasPID, err = ps.signalWithControl(sig)
+		run, hasPID, err = ps.signalWithControl(sig, mainOnly || ps.Flags.SignalProcessOnly)
 	} else if pid := svc.PID(); pid > 0 {
 		hasPID, err = true, syscall.Kill(pid, sig)
 	}

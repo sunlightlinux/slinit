@@ -280,6 +280,7 @@ complete -c slinitctl -n "__fish_seen_subcommand_from shutdown" -l boot-loader-m
 complete -c slinitctl -n "__fish_seen_subcommand_from shutdown" -l boot-loader-entry -r -d 'Boot entry NAME next (help lists them)'
 complete -c slinitctl -n "__fish_seen_subcommand_from shutdown" -l reboot-argument -r -d 'Pass ARG to the reboot syscall'
 complete -c slinitctl -n "__fish_seen_subcommand_from signal" -s l -l list -d 'List the signal names'
+complete -c slinitctl -n "__fish_seen_subcommand_from signal" -l kill-whom -l kill-who -r -d 'main: the main process alone; all: its process group (the default)'
 complete -c slinitctl -n "__fish_seen_subcommand_from soft-reboot" -s c -l cancel -d 'Cancel a scheduled shutdown'
 complete -c slinitctl -n "__fish_seen_subcommand_from soft-reboot" -l status -d 'Show the pending shutdown'
 complete -c slinitctl -n "__fish_seen_subcommand_from soft-reboot" -l fast -d 'No teardown at all: sync and the syscall'

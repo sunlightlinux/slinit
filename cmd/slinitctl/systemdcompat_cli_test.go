@@ -75,7 +75,7 @@ func TestSystemctlCompatInvocations(t *testing.T) {
 		{[]string{"reload", "--help"}, 0, "not told (systemctl's reload is reload-signal", ""},
 		// item 10: kill --kill-whom
 		{[]string{"-p", sock, "kill", "--kill-whom", "all", "web"}, 1, "", noDaemon},
-		{[]string{"-p", sock, "kill", "--kill-whom", "main", "web"}, 2, "", "signal-process-only"},
+		{[]string{"-p", sock, "kill", "--kill-whom", "main", "web"}, 1, "", noDaemon},
 		{[]string{"-p", sock, "kill", "--kill-whom=control", "web"}, 2, "", "control process"},
 	} {
 		var stdout, stderr bytes.Buffer

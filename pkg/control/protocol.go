@@ -213,6 +213,13 @@ const (
 	// RplyBadReq with no text instead of sleeping without the
 	// programs. Additive, per STABILITY.md.
 	CmdSuspendUsing uint8 = 71
+	// CmdSignalMain is CmdSignal for the main process alone, whatever
+	// options = signal-process-only says: systemctl kill
+	// --kill-whom=main. Payload and replies as CmdSignal. A new code
+	// rather than a flag in CmdSignal's payload: a daemon that predates
+	// it answers RplyBadReq instead of signalling every process.
+	// Additive, per STABILITY.md.
+	CmdSignalMain uint8 = 72
 )
 
 // Bounds of a CmdSuspendUsing request: elogind's lists are a few names

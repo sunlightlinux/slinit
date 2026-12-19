@@ -211,6 +211,13 @@ doneFlags:
 	if msg := arityErrorN(command, cmdArgs, len(va.tail)); msg != "" {
 		usageFatal("%s", msg)
 	}
+	signalMainOnly := false
+	if command == "signal" {
+		var err error
+		if signalMainOnly, cmdArgs, err = killWhom(cmdArgs); err != nil {
+			usageFatal("%s: %v", args[0], err)
+		}
+	}
 	// systemctl's query verbs are mostly spelled with their flags after
 	// the verb: `is-active --quiet sshd`. Taken as the service name, the
 	// flag made the script conclude sshd was down. The lifecycle verbs
@@ -692,13 +699,13 @@ doneFlags:
 			usageFatal("Usage: slinitctl signal [-l|--list] <signal> <service>...")
 		}
 		if strings.HasPrefix(cmdArgs[1], "-") {
-			usageFatal("slinitctl signal/kill: %s is not supported: the signal reaches the service's whole process group (systemctl's --kill-whom=all)", cmdArgs[1])
+			usageFatal("Usage: slinitctl signal [-l|--list] [--kill-whom=main|all] <signal> <service>...")
 		}
 		// Every service named (since 4.15.0; extra names used to be
 		// ignored). Options after the first service were ignored with
 		// them, and still are: `signal CONT web -l` signals web.
 		err = eachServiceArg(trailingNames(cmdArgs[1:]), func(name string) error {
-			return cmdSignal(conn, name, cmdArgs[0])
+			return cmdSignal(conn, name, cmdArgs[0], signalMainOnly)
 		})
 	case "pause":
 		err = requireServiceArg(cmdArgs, func(name string) error {
@@ -1291,11 +1298,28 @@ func systemctlAlias(cmd string, args []string) (string, []string) {
 	return cmd, args
 }
 
-// killArgs turns systemctl kill's [-s SIG|--signal=SIG] [--kill-whom=all]
-// SERVICE into signal's SIG SERVICE (SIGTERM by default, as systemctl's).
-// slinitctl signal reaches the service's whole process group, which is
-// --kill-whom=all; main and control are not something it can do, so
-// they are left in place for signal to refuse as a bad argument.
+// killWhom takes --kill-whom=WHOM out of signal's arguments: main, the main
+// process alone, or all, the process group, as without it.
+func killWhom(args []string) (mainOnly bool, rest []string, err error) {
+	for _, a := range args {
+		name, whom, _ := strings.Cut(a, "=")
+		if name != "--kill-whom" && name != "--kill-who" {
+			rest = append(rest, a)
+			continue
+		}
+		switch whom {
+		case "main", "all":
+			mainOnly = whom == "main"
+		default:
+			return false, nil, fmt.Errorf("--kill-whom=%s is not supported (main or all): slinitctl cannot single out a control process", whom)
+		}
+	}
+	return mainOnly, rest, nil
+}
+
+// killArgs turns systemctl kill's [-s SIG|--signal=SIG] [--kill-whom=WHOM]
+// SERVICE into signal's SIG [--kill-whom=WHOM] SERVICE (SIGTERM by
+// default, as systemctl's).
 func killArgs(args []string) []string {
 	sig := "TERM"
 	var rest []string
@@ -1309,14 +1333,9 @@ func killArgs(args []string) []string {
 			sig = strings.TrimPrefix(a, "--signal=")
 		case strings.HasPrefix(a, "-s") && len(a) > 2:
 			sig = a[2:]
-		case a == "--kill-whom=all" || a == "--kill-who=all":
 		case (a == "--kill-whom" || a == "--kill-who") && i+1 < len(args):
-			// The value as the next argument (since 4.15.0): all is
-			// what signal does; anything else is left, joined, for
-			// signal to refuse with its reason (optionHint).
-			if args[i+1] != "all" {
-				rest = append(rest, a+"="+args[i+1])
-			}
+			// The value as the next argument (since 4.15.0).
+			rest = append(rest, a+"="+args[i+1])
 			i++
 		default:
 			rest = append(rest, a)
@@ -1407,8 +1426,11 @@ var commands = map[string]cmdArity{
 	}},
 	"revert": {min: 1, max: 1, usage: "Error: usage: slinitctl revert NAME"},
 	"cat":    {min: 1, max: 1, usage: "Error: usage: slinitctl cat NAME"},
-	"signal": {min: 2, max: -1, usage: "Usage: slinitctl signal [-l|--list] <signal> <service>",
-		opts: []cmdOpt{{names: "-l, --list", help: "List the signal names"}}},
+	"signal": {min: 2, max: -1, usage: "Usage: slinitctl signal [-l|--list] [--kill-whom=main|all] <signal> <service>",
+		opts: []cmdOpt{
+			{names: "-l, --list", help: "List the signal names"},
+			{names: "--kill-whom, --kill-who", arg: "=WHOM", help: "main: the main process alone; all: its process group (the default)"},
+		}},
 	"catlog": {min: 1, max: -1, usage: "Usage: slinitctl catlog [--clear] <service>",
 		opts: []cmdOpt{{names: "--clear", help: "Empty the buffer after showing it"}}},
 	"setenv":          {min: 2, max: -1, usage: "Usage: slinitctl setenv <service> KEY=VALUE"},
@@ -5786,7 +5808,7 @@ func cmdUntrigger(conn net.Conn, name string) error {
 	return nil
 }
 
-func cmdSignal(conn net.Conn, svcName string, sigStr string) error {
+func cmdSignal(conn net.Conn, svcName string, sigStr string, mainOnly bool) error {
 	handle, err := loadServiceHandle(conn, svcName)
 	if err != nil {
 		return err
@@ -5801,7 +5823,11 @@ func cmdSignal(conn net.Conn, svcName string, sigStr string) error {
 	binary.LittleEndian.PutUint32(payload, handle)
 	binary.LittleEndian.PutUint32(payload[4:], uint32(sig))
 
-	if err := control.WritePacket(conn, control.CmdSignal, payload); err != nil {
+	cmd := control.CmdSignal
+	if mainOnly {
+		cmd = control.CmdSignalMain
+	}
+	if err := control.WritePacket(conn, cmd, payload); err != nil {
 		return err
 	}
 
@@ -5817,6 +5843,11 @@ func cmdSignal(conn net.Conn, svcName string, sigStr string) error {
 		return fmt.Errorf("service '%s' has no running process", svcName)
 	case control.RplySignalErr:
 		return fmt.Errorf("failed to send signal to service '%s'", svcName)
+	case control.RplyBadReq:
+		if mainOnly {
+			return fmt.Errorf("the running slinit cannot signal the main process alone (it predates 4.23.0); nothing was signalled")
+		}
+		return fmt.Errorf("the signal request was refused")
 	default:
 		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}

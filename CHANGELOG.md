@@ -120,6 +120,12 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   refused, and `MAINPIDFD=1` names the new main process by a pidfd sent
   along. Both were ignored.
 
+- `slinitctl kill --kill-whom=main` (and `signal --kill-whom=main`) sends the
+  signal to the service's main process alone, as `systemctl kill` does; it
+  was refused, and without it the whole process group gets the signal. It is
+  the new command `CmdSignalMain` (72); an older daemon answers that it does
+  not know it, and nothing is signalled.
+
 ### Fixed
 
 - `slinit-mount` did not look at the oldest protocol version the server

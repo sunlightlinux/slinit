@@ -42,7 +42,7 @@ _slinitctl_command_flags() {
         set-property) echo "--runtime" ;;
         show) echo "-p --property -P --value -l --long --full" ;;
         shutdown) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
-        signal) echo "-l --list" ;;
+        signal) echo "-l --list --kill-whom= --kill-who=" ;;
         soft-reboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         softreboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         start) echo "--no-wait --pin -f --force --ignore-unstarted -q --quiet --no-block" ;;
