@@ -103,9 +103,10 @@ Bus name *org.freedesktop.hostname1*, object
     icon name must be safe as a file name.
 
 **SetTags**(*as* tags), **AddAndRemoveTags**(*as* add, *as* remove)
-:   Replace the machine tags, or remove those whose key matches a glob in
-    *remove* and add *add*. Tags are *KEY* or *KEY=VALUE*; one value per
-    key, the last winning. Stored colon-separated as *TAGS=*.
+:   Replace the machine tags, or remove those that match a glob in
+    *remove*, value and all (since 4.22.0), and add *add*. Tags are *KEY*
+    or *KEY=VALUE*; one value per key, the last winning, and a *KEY*
+    without a value besides (since 4.22.0). Stored colon-separated as *TAGS=*.
 
 **GetProductUUID**(*b* interactive) → *ay*, **GetHardwareSerial**() → *s*
 :   From the firmware. *org.freedesktop.hostname1.NoProductUUID* and

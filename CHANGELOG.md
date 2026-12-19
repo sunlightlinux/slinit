@@ -194,6 +194,15 @@ verified with `git tag -v`.
   *NotSupported* instead of success. Compat: sessions of the classes
   *user*, *user-early* and their light forms are locked as before.
 
+- Machine tags (`hostnamectl tags`, `SetTags` and `AddAndRemoveTags` of
+  `slinit-hostnamed`) follow systemd 263: a tag without a value and the same
+  with one (`gpu`, `gpu=2`) are two tags, where the one added last replaced
+  the other; what is removed is matched against the whole tag, not the part
+  before the `=`; and a tag cannot have the characters of a glob, so that
+  `+foo*` is an error instead of a tag named `foo*`. Compat: to remove a tag
+  with any value write `-role=*`; `-role` now removes only a `role` without
+  a value.
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine

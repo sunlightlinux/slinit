@@ -98,8 +98,12 @@ variant is written.
     property of **slinit-hostnamed**), colon-separated, or set them: plain
     arguments replace the whole list (an empty one clears it), an
     argument starting with **+** adds its colon-separated tags and one
-    starting with **-** removes the tags whose key matches its glob; the
-    two kinds may not be mixed. Put **--** first when the first argument
+    starting with **-** removes the tags that match its globs; the two
+    kinds may not be mixed. A glob is matched against the whole tag (since
+    4.22.0): **-role=*** removes the tag *role* with any value, **-role**
+    only the tag *role* that has none. One value is kept for each key, and
+    *gpu* and *gpu=2* are two tags (since 4.22.0). A tag cannot have the
+    characters of a glob. Put **--** first when the first argument
     starts with **-**. systemd's **--apply** (machine-tags.d over Varlink)
     is not supported.
 

@@ -421,7 +421,7 @@ func (s *server) SetTags(sender dbus.Sender, msg dbus.Message, tags []string) *d
 	return s.writeTags(sender, msg, func([]string) ([]string, *dbus.Error) { return norm, nil })
 }
 
-// AddAndRemoveTags removes the tags whose key matches a pattern in remove,
+// AddAndRemoveTags removes the tags that match a pattern in remove,
 // then adds the tags in add (replacing a tag with the same key).
 func (s *server) AddAndRemoveTags(sender dbus.Sender, msg dbus.Message, add, remove []string) *dbus.Error {
 	defer s.svc.Touch()()

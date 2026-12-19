@@ -174,7 +174,7 @@ func validateHostname(name string) error {
 // runTags implements `hostnamectl tags [TAG...]`: no argument prints the
 // machine tags, colon-separated; arguments set them. As systemd's, an
 // argument with a leading '+' adds its (colon-separated) tags and one
-// with '-' removes those whose key matches a glob; plain arguments
+// with '-' removes those that match a glob; plain arguments
 // replace the whole list (an empty one clears it), and the two kinds may
 // not be mixed.
 func runTags(out io.Writer, opts options) error {

@@ -193,7 +193,7 @@ func withPath(p *string, v string) func() {
 	return swapPath(p, v)
 }
 
-// tags: print, replace, add with '+', remove with '-' (a glob on the key).
+// tags: print, replace, add with '+', remove with '-' (a glob on the tag).
 func TestTags(t *testing.T) {
 	old := hostname.MachineInfoPath
 	hostname.MachineInfoPath = filepath.Join(t.TempDir(), "machine-info")
@@ -209,12 +209,29 @@ func TestTags(t *testing.T) {
 	if got := run(); got != "dc=1:env=prod:web" {
 		t.Errorf("after set: %q", got)
 	}
-	run("+env=dev", "-dc")
+	run("+env=dev", "-dc=*")
 	if got := run(); got != "env=dev:web" {
 		t.Errorf("after +/-: %q", got)
 	}
 	if err := dispatch(io.Discard, options{cmd: "tags", args: []string{"a", "+b"}}); err == nil {
 		t.Error("plain and prefixed tags mixed")
+	}
+	// A tag without a value is another one than that tag with a value.
+	run("+env")
+	if got := run(); got != "env:env=dev:web" {
+		t.Errorf("after +env: %q", got)
+	}
+	run("-env:w*")
+	if got := run(); got != "env=dev" {
+		t.Errorf("after -env:w*: %q", got)
+	}
+	run("+a/b")
+	run("-*")
+	if got := run(); got != "" {
+		t.Errorf("after -*: %q", got)
+	}
+	if err := dispatch(io.Discard, options{cmd: "tags", args: []string{"+foo*"}}); err == nil {
+		t.Error("a glob added as a tag")
 	}
 	run("")
 	if got := run(); got != "" {

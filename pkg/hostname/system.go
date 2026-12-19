@@ -343,6 +343,9 @@ func ValidTag(s string) bool {
 		return false
 	}
 	for _, r := range s {
+		if strings.ContainsRune("*?[]", r) { // a pattern of RemoveTags
+			return false
+		}
 		if r <= ' ' || r == 0x7f || r == ':' || r == '"' || r == '\'' || r == '\\' {
 			return false
 		}
@@ -350,9 +353,11 @@ func ValidTag(s string) bool {
 	return true
 }
 
+// tagKey is what there can be one of: KEY= with any value, or a tag
+// without a value. "gpu" and "gpu=2" are two tags, as in systemd 263.
 func tagKey(t string) string {
 	if i := strings.IndexByte(t, '='); i > 0 {
-		return t[:i]
+		return t[:i+1]
 	}
 	return t
 }
@@ -393,13 +398,17 @@ func ParseTags(s string) []string {
 	return out
 }
 
-// RemoveTags drops the tags whose key matches one of the glob patterns.
+// RemoveTags drops the tags that match one of the glob patterns, value and
+// all, as systemd 263 does: "role=*" drops any role, "role" only the tag
+// without a value.
 func RemoveTags(tags, patterns []string) []string {
 	var out []string
+	// '*' matches a '/' too here, as fnmatch does, not as in a path.
+	plain := func(s string) string { return strings.ReplaceAll(s, "/", "\x01") }
 	for _, t := range tags {
 		drop := false
 		for _, p := range patterns {
-			if ok, _ := path.Match(p, tagKey(t)); ok {
+			if ok, _ := path.Match(plain(p), plain(t)); ok {
 				drop = true
 				break
 			}
