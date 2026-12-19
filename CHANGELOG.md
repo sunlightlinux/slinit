@@ -1192,6 +1192,10 @@ verified with `git tag -v`.
   the monotonic clock now, in the journal on disk. `--follow` still goes by
   the wall clock.
 
+- `slinit-journal-migrate`: the events of a `.jsonl` whose compression was
+  interrupted were migrated twice, or the run failed when the `.jsonl.gz`
+  was cut short. The `.jsonl.gz` is ignored while its `.jsonl` is there.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

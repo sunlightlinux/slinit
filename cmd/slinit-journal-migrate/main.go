@@ -111,9 +111,18 @@ func run(from, to string, dryRun bool, fsyncEvery int) (err error) {
 	if err != nil {
 		return fmt.Errorf("read source %s: %w", from, err)
 	}
+	names := map[string]bool{}
+	for _, e := range entries {
+		names[e.Name()] = true
+	}
 	var files []string
 	for _, e := range entries {
 		name := e.Name()
+		// x.jsonl.gz beside x.jsonl is a compression that did not end:
+		// the same events, or the first of them.
+		if plain, ok := strings.CutSuffix(name, ".gz"); ok && names[plain] {
+			continue
+		}
 		if strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".jsonl.gz") {
 			files = append(files, filepath.Join(from, name))
 		}
