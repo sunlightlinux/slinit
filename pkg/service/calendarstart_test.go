@@ -468,9 +468,10 @@ func TestCalendarFireWhileStopping(t *testing.T) {
 	set, _ := newTestSet()
 	dir := t.TempDir()
 	s := NewProcessService(set, "slow")
-	// The stop lasts until the file "go" is there.
-	s.SetCommand([]string{"/bin/sh", "-c", "trap 'while [ ! -e " + dir + "/go ]; do sleep 0.02; done; exit 0' TERM; " +
-		"echo x >> " + dir + "/up; while :; do sleep 0.02; done"})
+	// The stop lasts until the file "go" is there, or the directory is gone:
+	// nothing waits for the last stop, and the shell ran on for ever.
+	s.SetCommand([]string{"/bin/sh", "-c", "trap 'while [ -d " + dir + " ] && [ ! -e " + dir + "/go ]; do sleep 0.02; done; exit 0' TERM; " +
+		"echo x >> " + dir + "/up; while [ -d " + dir + " ]; do sleep 0.02; done"})
 	s.autoRestart = RestartNever
 	set.AddService(s)
 	if err := s.Record().SetStartOnCalendar("*-*-* 03:00:00"); err != nil {

@@ -192,8 +192,11 @@ func TestExecMatchesDeletedBinary(t *testing.T) {
 	}
 	defer func() { cmd.Process.Kill(); cmd.Wait() }()
 	pid := cmd.Process.Pid
-	if !processMatches(pid, MatchCriteria{Exec: bin, UID: -1}) {
-		t.Fatal("did not match the live binary")
+	// Start can return just before /proc/PID/exe is the new program.
+	for deadline := time.Now().Add(10 * time.Second); !processMatches(pid, MatchCriteria{Exec: bin, UID: -1}); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("did not match the live binary")
+		}
 	}
 	if err := os.Remove(bin); err != nil {
 		t.Fatal(err)

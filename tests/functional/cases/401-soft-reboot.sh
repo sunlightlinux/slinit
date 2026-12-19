@@ -26,12 +26,13 @@ for s in hand-401 late-401; do
     printf 'type = process\ncommand = /bin/sleep 40101\n' > /etc/slinit.d/$s
 done
 slinitctl --system start hand-401 > /dev/null 2>&1
-slinit-journald --dir=$D/j --pid-file=$D/pid > /dev/null 2> $D/err &
+slinit-journald --dir=$D/j > /dev/null 2> $D/err &
+journald=$!
 n=0
-while [ "$(slinit-journalctl -D $D/j --no-pager 2>/dev/null | wc -l)" = 0 ] && [ $n -lt 50 ]; do
+while [ "$(slinit-journalctl -D $D/j --no-pager 2>/dev/null | wc -l)" = 0 ] && [ $n -lt 150 ]; do
     sleep 0.2; n=$((n + 1))
 done
-kill "$(cat $D/pid)"; wait
+kill $journald; wait $journald
 slinitctl --system start late-401 > /dev/null 2>&1
 slinitctl --system stop late-401 > /dev/null 2>&1
 case $(slinit-journalctl -D $D/j --no-pager 2>/dev/null) in
