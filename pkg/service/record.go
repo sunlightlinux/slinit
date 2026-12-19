@@ -4886,6 +4886,8 @@ func (sr *ServiceRecord) abandonPendingRestart() {
 	sr.services.propagatePartOfStop(sr.self)
 	// Nor was this stop the middle of a restart, for what is kept over one.
 	sr.endRunStores(false)
+	// Whoever waits for the start hears that it will not come.
+	sr.notifyListeners(EventStartCancelled)
 	// Drop the explicit activation the way Stop() does. settleInactive
 	// otherwise hands off to Release(), which has nothing left to do on
 	// a service that is already STOPPED and so would not release the

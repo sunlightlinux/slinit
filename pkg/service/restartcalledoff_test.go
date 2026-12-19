@@ -3,11 +3,17 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
+
+// eventLog keeps the events of a service. They come under queueMu.
+type eventLog struct{ got []ServiceEvent }
+
+func (l *eventLog) ServiceEvent(_ Service, e ServiceEvent) { l.got = append(l.got, e) }
 
 // parkedRestart is a service with a runtime directory kept over a restart,
 // waiting out its restart-delay.
@@ -39,5 +45,17 @@ func TestStopInRestartDelayRemovesTheRuntimeDirectory(t *testing.T) {
 	set.StopService(svc)
 	if _, err := os.Stat(runtimeDir); err == nil {
 		t.Error("the stop left the runtime directory")
+	}
+}
+
+// Whoever waits for the start to come hears that it was called off; a
+// slinitctl start would wait for good.
+func TestStopInRestartDelayCancelsTheStart(t *testing.T) {
+	set, svc, _ := parkedRestart(t)
+	var l eventLog
+	svc.Record().AddListener(&l)
+	set.StopService(svc)
+	if !slices.Contains(l.got, EventStartCancelled) {
+		t.Errorf("events of the stop = %v, want %v among them", l.got, EventStartCancelled)
 	}
 }
