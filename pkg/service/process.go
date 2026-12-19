@@ -2165,6 +2165,7 @@ func (s *ProcessService) BringUp() bool {
 		s.services.logger.Info("Service '%s': stop cancelled, keeping process %d",
 			s.serviceName, s.pid)
 		s.Started()
+		s.startHealthCheckIfConfigured() // it may have ended at its limit meanwhile
 		return true
 	}
 
@@ -2173,6 +2174,7 @@ func (s *ProcessService) BringUp() bool {
 	if s.drain != nil {
 		s.services.logger.Info("Service '%s': stop cancelled, its cgroup still has processes", s.serviceName)
 		s.Started()
+		s.startHealthCheckIfConfigured() // it may have ended at its limit meanwhile
 		return true
 	}
 

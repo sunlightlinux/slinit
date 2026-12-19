@@ -1780,6 +1780,10 @@ verified with `git tag -v`.
   cgroup that is still there also when the first start after that fails to
   launch the process. The old limit stayed for the starts to come.
 
+- A service whose health check reached `healthcheck-max-failures` while its
+  stop waited for its dependents, and whose stop a start then took back, is
+  checked again. It went on with no health check.
+
 - `oom-policy = kill` acts at once when the kernel's OOM killer took the main
   process itself: the rest of the cgroup is killed. It was noticed at the
   next look, up to a second later, which with `smooth-recovery` killed the

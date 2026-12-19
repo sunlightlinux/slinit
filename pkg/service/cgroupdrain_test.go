@@ -490,3 +490,53 @@ func TestReloadCommandOfADrainingService(t *testing.T) {
 	empty()
 	mustReachState(t, svc, StateStopped)
 }
+
+// A health check that reaches its limit while the stop waits for the
+// dependents has nothing to stop, and ends. A start that takes the stop
+// back keeps the process, which is to be checked as before.
+func TestHealthCheckGoesOnAfterAStopTakenBack(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad")
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "p")
+	svc.SetCommand(trappingMain(t, dir))
+	svc.SetHealthCheck([]string{"/bin/sh", "-c", "[ ! -e " + bad + " ]"}, 50*time.Millisecond, 0, 1, nil)
+	startStopTest(t, set, svc, dir)
+	// It stops only once the file is there.
+	release, depDir := filepath.Join(dir, "release"), t.TempDir()
+	dependent := NewProcessService(set, "dependent")
+	dependent.SetCommand(trappingMain(t, depDir, "TERM:while [ ! -e "+release+" ]; do sleep 0.02; done; exit 0"))
+	set.AddService(dependent)
+	if err := set.AddDependency(dependent, svc, DepRegular); err != nil {
+		t.Fatal(err)
+	}
+	set.StartService(dependent)
+	mustReachState(t, dependent, StateStarted)
+	waitPIDFile(t, filepath.Join(depDir, "main.pid")) // its trap is set
+	letGo := func() {
+		if err := os.WriteFile(release, nil, 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() {
+		letGo()
+		set.StopService(dependent)
+		waitState(t, dependent, StateStopped, 5*time.Second)
+	})
+
+	set.StopService(svc) // which waits for the dependent
+	if err := os.WriteFile(bad, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the health check to reach its limit", func() bool { return !svc.healthChecker.running() })
+	if st := svc.State(); st != StateStopping {
+		t.Fatalf("setup: %v, want STOPPING", st)
+	}
+	set.StartService(svc)
+	mustReachState(t, svc, StateStarted)
+	letGo()
+	// Still unhealthy: it is stopped for it now.
+	if got := waitState(t, svc, StateStopped, 5*time.Second); got != StateStopped {
+		t.Errorf("state %v: the unhealthy service goes on, unchecked", got)
+	}
+}
