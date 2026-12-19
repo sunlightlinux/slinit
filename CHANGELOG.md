@@ -77,6 +77,11 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   took a mask bit, or an entry the mask removes, as a reason to grant
   execute. Both follow the effective permissions now, as systemd does.
 
+- The component walk that stands in for `openat2` when resolving a path
+  inside a container or image root (kernel before 5.6, or repeated
+  `EAGAIN`) answered where the kernel refuses: an empty path, a trailing
+  slash, `.` or `..` below a file. It fails with the kernel's errors now.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

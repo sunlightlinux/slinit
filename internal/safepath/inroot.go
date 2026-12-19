@@ -65,11 +65,20 @@ func walkInRoot(rfd int, path string, flags int) (int, error) {
 			unix.Close(fd)
 		}
 	}()
+	if path == "" {
+		return -1, unix.ENOENT
+	}
 	todo := strings.Split(path, "/")
 	follows := 0
+	topDir := true // the last descriptor on the stack is a directory
 	for len(todo) > 0 {
 		comp := todo[0]
 		todo = todo[1:]
+		// ".", ".." and a trailing slash need a directory, as in the
+		// kernel; a component below a file is refused by openat.
+		if (comp == "" || comp == "." || comp == "..") && !topDir {
+			return -1, unix.ENOTDIR
+		}
 		switch comp {
 		case "", ".":
 			continue
@@ -103,11 +112,13 @@ func walkInRoot(rfd int, path string, flags int) (int, error) {
 					unix.Close(fd)
 				}
 				stack = stack[:1]
+				topDir = true
 			}
 			todo = append(strings.Split(target, "/"), todo...)
 			continue
 		}
 		stack = append(stack, child)
+		topDir = st.Mode&unix.S_IFMT == unix.S_IFDIR
 	}
 	last := stack[len(stack)-1]
 	if flags&unix.O_PATH != 0 && flags&unix.O_DIRECTORY == 0 {
