@@ -68,6 +68,13 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   knows, with its file and line. A misspelt `HandleLidSwitch=` was ignored
   without a word.
 
+- `slinit-coredump` reads the `coredump.conf.d` directories (`/etc`, `/run`,
+  `/usr/lib`, of `slinit` and of `systemd`) after `coredump.conf`, as
+  systemd does: by file name, a file of the same name in a higher
+  directory replacing it, an empty file or a link to `/dev/null` removing
+  it. Since 4.23.0. A machine whose settings sit in a drop-in had them
+  ignored before.
+
 ### Fixed
 
 - `slinit-mount` did not look at the oldest protocol version the server

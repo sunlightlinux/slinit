@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -13,10 +15,25 @@ import (
 // coredump.conf, systemd's format: an INI file whose [Coredump] section
 // holds the settings. A machine moving off systemd already has one, so
 // /etc/systemd/coredump.conf is read when slinit's own file is absent.
-// Drop-in directories (coredump.conf.d) are not read.
+// The coredump.conf.d directories of both families are read after it, as
+// systemd reads them: *.conf files by name, a file of a directory
+// further down the list hiding one of the same name before it, an empty
+// file or a link to /dev/null hiding it for good, each overriding what
+// came before.
 var configPaths = []string{
 	"/etc/slinit/coredump.conf",
 	"/etc/systemd/coredump.conf",
+}
+
+// dropinDirs is in ascending order of precedence; slinit's own directory
+// outranks systemd's at each level, as the main files do.
+var dropinDirs = []string{
+	"/usr/lib/systemd/coredump.conf.d",
+	"/usr/lib/slinit/coredump.conf.d",
+	"/run/systemd/coredump.conf.d",
+	"/run/slinit/coredump.conf.d",
+	"/etc/systemd/coredump.conf.d",
+	"/etc/slinit/coredump.conf.d",
 }
 
 // autoSize marks MaxUse= and KeepFree= as unset: their defaults depend on
@@ -72,7 +89,56 @@ func loadConfig() coreConfig {
 		cfg.parse(string(b), path)
 		break
 	}
+	for _, path := range dropinFiles(dropinDirs, &cfg) {
+		b, err := readBounded(path, 64<<10)
+		if err != nil {
+			cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s: %v", path, err))
+			continue
+		}
+		cfg.parse(string(b), path)
+	}
 	return cfg
+}
+
+// dropinFiles lists the *.conf files of dirs (ascending precedence) in
+// the order they apply: by name, the last directory's file for a name.
+// One that is empty or a link to /dev/null masks the name and is left
+// out. A directory that cannot be read is skipped, one that is not
+// there silently.
+func dropinFiles(dirs []string, cfg *coreConfig) []string {
+	byName := map[string]string{}
+	for _, dir := range dirs {
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s: %v", dir, err))
+			}
+			continue
+		}
+		for _, e := range ents {
+			if !strings.HasSuffix(e.Name(), ".conf") {
+				continue
+			}
+			p := filepath.Join(dir, e.Name())
+			if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+				byName[e.Name()] = "" // a mask, a dangling link or a directory
+				continue
+			}
+			byName[e.Name()] = p
+		}
+	}
+	names := make([]string, 0, len(byName))
+	for n, p := range byName {
+		if p != "" {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = byName[n]
+	}
+	return out
 }
 
 // parse reads the [Coredump] section. Keys this helper does not implement

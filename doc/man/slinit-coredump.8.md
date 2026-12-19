@@ -116,8 +116,12 @@ A *DUMPABLE* or *PIDFD* that is not a number counts as absent.
 
 The first of */etc/slinit/coredump.conf* and */etc/systemd/coredump.conf*
 that exists is read, in systemd's **coredump.conf**(5) format: an INI
-file whose *[Coredump]* section holds the settings. Drop-in directories
-are not read. Sizes take systemd's base-1024 suffixes (*K*, *M*, *G*,
+file whose *[Coredump]* section holds the settings. Then the
+*coredump.conf.d* directories under */usr/lib*, */run* and */etc* (of
+*slinit* and of *systemd*, the one later in that list winning) are read
+(since 4.23.0): their *\*.conf* files by name, each overriding what came
+before; a file of the same name in a directory of higher precedence
+replaces it, and an empty one or a link to */dev/null* removes it. Sizes take systemd's base-1024 suffixes (*K*, *M*, *G*,
 *T*, *P*, *E*). A key given with no value goes back to its default; a
 value that cannot be parsed is logged and ignored.
 
@@ -275,6 +279,9 @@ record, which gets the same access.
 
 */etc/slinit/coredump.conf*, */etc/systemd/coredump.conf*
 :   Configuration; the first that exists is read.
+
+*/etc/slinit/coredump.conf.d/\*.conf* and the same under */run*, */usr/lib* and *systemd*
+:   Drop-ins, read after it.
 
 # EXIT STATUS
 
