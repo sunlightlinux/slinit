@@ -9,17 +9,20 @@ import (
 )
 
 // churnServices starts and stops the given services under the queue
-// lock, as the event loop and other clients do, until stop is closed.
-func churnServices(set *service.ServiceSet, stop <-chan struct{}, svcs ...service.Service) *sync.WaitGroup {
-	var wg sync.WaitGroup
-	wg.Add(1)
+// lock, as the event loop and other clients do, until the function it
+// returns is called or the test ends. The pause keeps it from outrunning
+// a subscribed client until the server gives that one up
+// (maxQueuedEvents): these services have no process, and changed state
+// two million times a second.
+func churnServices(t *testing.T, set *service.ServiceSet, svcs ...service.Service) (stop func()) {
+	quit, done := make(chan struct{}), make(chan struct{})
 	go func() {
-		defer wg.Done()
+		defer close(done)
 		for {
 			select {
-			case <-stop:
+			case <-quit:
 				return
-			default:
+			case <-time.After(20 * time.Microsecond):
 			}
 			for _, s := range svcs {
 				set.StartService(s)
@@ -29,7 +32,9 @@ func churnServices(set *service.ServiceSet, stop <-chan struct{}, svcs ...servic
 			}
 		}
 	}()
-	return &wg
+	stop = sync.OnceFunc(func() { close(quit); <-done })
+	t.Cleanup(stop)
+	return stop
 }
 
 // sendFor repeats send for d.
@@ -63,8 +68,7 @@ func TestSetTriggerHoldsQueueLock(t *testing.T) {
 	defer conn.Close()
 	h := findHandle(t, conn, "t")
 
-	stop := make(chan struct{})
-	wg := churnServices(set, stop, dept, other)
+	stop := churnServices(t, set, dept, other)
 	sendFor(t, 500*time.Millisecond, func() error {
 		for _, v := range []byte{1, 0} {
 			if err := WritePacket(conn, CmdSetTrigger, append(EncodeHandle(h), v)); err != nil {
@@ -74,8 +78,7 @@ func TestSetTriggerHoldsQueueLock(t *testing.T) {
 		}
 		return nil
 	})
-	close(stop)
-	wg.Wait()
+	stop()
 }
 
 // Release, stop --pin, once and reset-failed change service state from
@@ -93,8 +96,7 @@ func TestServiceCommandsHoldQueueLock(t *testing.T) {
 	defer conn.Close()
 	h := findHandle(t, conn, "a")
 
-	stop := make(chan struct{})
-	wg := churnServices(set, stop, a, other)
+	stop := churnServices(t, set, a, other)
 	sendFor(t, 500*time.Millisecond, func() error {
 		cmds := []struct {
 			cmd     uint8
@@ -114,8 +116,7 @@ func TestServiceCommandsHoldQueueLock(t *testing.T) {
 		}
 		return nil
 	})
-	close(stop)
-	wg.Wait()
+	stop()
 	set.UnpinService(a)
 }
 
@@ -134,8 +135,7 @@ func TestStatusRepliesHoldQueueLock(t *testing.T) {
 	defer conn.Close()
 	h := findHandle(t, conn, "a")
 
-	stop := make(chan struct{})
-	wg := churnServices(set, stop, a)
+	stop := churnServices(t, set, a)
 	sendFor(t, 500*time.Millisecond, func() error {
 		for _, cmd := range []uint8{CmdServiceStatus, CmdServiceStatus5, CmdServiceStatus6, CmdServiceShow} {
 			if err := WritePacket(conn, cmd, EncodeHandle(h)); err != nil {
@@ -159,6 +159,5 @@ func TestStatusRepliesHoldQueueLock(t *testing.T) {
 		}
 		return nil
 	})
-	close(stop)
-	wg.Wait()
+	stop()
 }

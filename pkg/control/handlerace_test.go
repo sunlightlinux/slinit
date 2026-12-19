@@ -2,7 +2,6 @@ package control
 
 import (
 	"fmt"
-	"sync/atomic"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -30,29 +29,38 @@ func TestHandleMapsSafeAgainstServiceEvents(t *testing.T) {
 	// Drain events in background so writes never block.
 	findHandle(t, conn, "flip") // subscribe to flip's events
 
-	var stop atomic.Bool
-	done := make(chan struct{})
-	go func() { // state machine side: flip generates events
+	// State machine side: flip generates events, a few for each request.
+	// Without a limit it outran this client, which reads a packet at a
+	// time, until the server gave the client up (maxQueuedEvents).
+	flips, done := make(chan struct{}, 8), make(chan struct{})
+	go func() {
 		defer close(done)
-		for !stop.Load() {
+		for range flips {
 			server.services.StartService(flip)
 			server.services.StopService(flip)
 		}
 	}()
 
+	defer func() { close(flips); <-done }() // also when it fails: the tests after it share the journal
+	request := func(cmd uint8, payload []byte) []byte {
+		select {
+		case flips <- struct{}{}:
+		default:
+		}
+		WritePacket(conn, cmd, payload)
+		_, p := readReply(t, conn)
+		return p
+	}
+
 	for round := 0; round < 200; round++ {
 		var hs []uint32
 		for i := 0; i < 64; i++ {
-			WritePacket(conn, CmdFindService, EncodeServiceName(fmt.Sprintf("s%d", i)))
-			_, p := readReply(t, conn)
+			p := request(CmdFindService, EncodeServiceName(fmt.Sprintf("s%d", i)))
 			h, _ := DecodeHandle(p[1:])
 			hs = append(hs, h)
 		}
 		for _, h := range hs {
-			WritePacket(conn, CmdCloseHandle, EncodeHandle(h))
-			readReply(t, conn)
+			request(CmdCloseHandle, EncodeHandle(h))
 		}
 	}
-	stop.Store(true)
-	<-done
 }
