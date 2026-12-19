@@ -124,13 +124,14 @@ func TestStopDaemonForeverSchedule(t *testing.T) {
 		Args:    []string{"-c", "trap '' TERM; exec sleep 60"},
 		Retry:   "-TERM/1/forever/-KILL/1",
 	}
-	pid, exitCh, err := startDaemon(opts)
+	daemon, exitCh, err := startDaemon(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
+	pid := daemon.pid
 	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 	time.Sleep(100 * time.Millisecond)
-	if err := stopDaemon(opts, pid); err != nil {
+	if err := stopDaemon(opts, daemon); err != nil {
 		t.Errorf("stopDaemon: %v", err)
 	}
 	select {
@@ -169,7 +170,7 @@ func TestTrailingSignalScheduleIsBounded(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	steps, _ = ParseRetry("TERM", syscall.SIGTERM)
 	done := make(chan bool, 1)
-	go func() { done <- runSchedule(cmd.Process.Pid, steps) }()
+	go func() { done <- runSchedule(identityOf(t, cmd.Process.Pid), steps) }()
 	select {
 	case ok := <-done:
 		if ok {

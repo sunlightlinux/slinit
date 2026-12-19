@@ -35,6 +35,10 @@ func cmdStop(opts Options) int {
 		// the "if the pidfile is missing, service is stopped" convention.
 		return exitOK
 	}
+	// Which process that pid is now, for everything below: the schedule
+	// can take minutes, and the pid can be another's by then.
+	_, start, _, _ := procStat(pid)
+	supervisor := procIdentity{pid: pid, start: start}
 	// A live pid that is not a supervise-daemon is a reused pid, or a
 	// forged one: either way not ours to SIGTERM, and SIGKILL below.
 	super, err := isSupervisor(pid)
@@ -42,7 +46,7 @@ func cmdStop(opts Options) int {
 		fmt.Fprintf(os.Stderr, "cannot verify supervisor pid=%d: %v\n", pid, err)
 		return exitInsufficientPri
 	}
-	if !processAlive(pid) || !super {
+	if !supervisor.alive() || !super {
 		// Stale pidfile: report distinctly, matching Debian LSB code 5.
 		removePidfiles(opts)
 		return exitStalePidfile
@@ -77,19 +81,19 @@ func cmdStop(opts Options) int {
 	}
 
 	// SIGTERM the supervisor; its handler will do the rest.
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+	if err := supervisor.signal(syscall.SIGTERM); err != nil && err != syscall.ESRCH {
 		fmt.Fprintf(os.Stderr, "kill supervisor pid=%d: %v\n", pid, err)
 		return exitInsufficientPri
 	}
 
 	exited := false
 	if unbounded {
-		for processAlive(pid) {
+		for supervisor.alive() {
 			time.Sleep(50 * time.Millisecond)
 		}
 		exited = true
 	} else {
-		exited = waitExit(pid, budget)
+		exited = supervisor.waitGone(budget)
 	}
 
 	if !exited {
@@ -97,12 +101,12 @@ func cmdStop(opts Options) int {
 		// alone used to orphan the daemon and report success; take the
 		// daemon down with it and drop the files that name them.
 		fmt.Fprintf(os.Stderr, "supervisor pid=%d did not stop within %s; killing it\n", pid, budget)
-		_ = syscall.Kill(pid, syscall.SIGKILL)
-		if haveDaemon && daemon.alive() {
-			_ = syscall.Kill(daemon.pid, syscall.SIGKILL)
+		_ = supervisor.signal(syscall.SIGKILL)
+		if haveDaemon {
+			_ = daemon.signal(syscall.SIGKILL)
 		}
 		removePidfiles(opts)
-		if !waitExit(pid, 2*time.Second) {
+		if !supervisor.waitGone(2 * time.Second) {
 			fmt.Fprintf(os.Stderr, "supervisor pid=%d refused to die\n", pid)
 			return exitInsufficientPri
 		}
@@ -110,11 +114,7 @@ func cmdStop(opts Options) int {
 
 	// The supervisor is gone; the daemon must be too.
 	if haveDaemon {
-		deadline := time.Now().Add(2 * time.Second)
-		for daemon.alive() && time.Now().Before(deadline) {
-			time.Sleep(50 * time.Millisecond)
-		}
-		if daemon.alive() {
+		if !daemon.waitGone(2 * time.Second) {
 			fmt.Fprintf(os.Stderr, "daemon pid=%d is still running after the stop schedule (%s)\n",
 				daemon.pid, spec)
 			return exitInsufficientPri
@@ -164,6 +164,16 @@ func procStat(pid int) (ppid int, start uint64, state byte, err error) {
 func (p procIdentity) alive() bool {
 	_, start, state, err := procStat(p.pid)
 	return err == nil && start == p.start && state != 'Z' && state != 'X'
+}
+
+// waitGone waits up to timeout for the process to exit.
+func (p procIdentity) waitGone(timeout time.Duration) bool {
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if !p.alive() {
+			return true
+		}
+	}
+	return !p.alive()
 }
 
 // supervisedDaemon reads PIDFILE.daemon and returns the daemon it names

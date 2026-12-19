@@ -122,30 +122,30 @@ func ParseRetry(spec string, defaultSig syscall.Signal) ([]Step, error) {
 	return steps, nil
 }
 
-// runSchedule runs steps against pid and reports whether it exited.
-func runSchedule(pid int, steps []Step) bool {
-	for i := 0; i < len(steps); i++ {
+// runSchedule runs steps against p and reports whether it exited.
+func runSchedule(p procIdentity, steps []Step) bool {
+	for i := 0; i < len(steps) && p.alive(); i++ {
 		step := steps[i]
 		if step.Repeat {
 			i = step.RepeatFrom - 1
 			continue
 		}
 		if step.Signal != 0 {
-			_ = syscall.Kill(pid, step.Signal)
+			_ = p.signal(step.Signal)
 		}
 		switch {
 		case step.Timeout == noWait:
 			continue
 		case step.Timeout == 0:
-			for processAlive(pid) {
+			for p.alive() {
 				time.Sleep(50 * time.Millisecond)
 			}
 			return true
-		case waitExit(pid, step.Timeout):
+		case p.waitGone(step.Timeout):
 			return true
 		}
 	}
-	return !processAlive(pid)
+	return !p.alive()
 }
 
 // scheduleBudget is how long runSchedule can take, or unbounded when

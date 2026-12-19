@@ -175,3 +175,15 @@ func TestStartDaemonScrubsSupervisorSwitch(t *testing.T) {
 		t.Errorf("daemon inherited %s", legacySupervisorEnvVar)
 	}
 }
+
+// waitExit waits for pid to be gone, reaped included.
+func waitExit(pid int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if !processAlive(pid) {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return !processAlive(pid)
+}

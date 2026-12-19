@@ -23,10 +23,11 @@ func TestStartDaemonSpawnsAndReports(t *testing.T) {
 		Exec:    sleep,
 		Args:    []string{"0.2"},
 	}
-	pid, exitCh, err := startDaemon(opts)
+	daemon, exitCh, err := startDaemon(opts)
 	if err != nil {
 		t.Fatalf("startDaemon: %v", err)
 	}
+	pid := daemon.pid
 	t.Cleanup(func() {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 	})
@@ -56,19 +57,20 @@ func TestStopDaemonSendsRetrySchedule(t *testing.T) {
 		Args:    []string{"60"},
 		Retry:   "TERM/1/KILL/1",
 	}
-	pid, _, err := startDaemon(opts)
+	daemon, _, err := startDaemon(opts)
 	if err != nil {
 		t.Fatalf("startDaemon: %v", err)
 	}
+	pid := daemon.pid
 	t.Cleanup(func() {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 	})
 
 	start := time.Now()
-	if err := stopDaemon(opts, pid); err != nil {
+	if err := stopDaemon(opts, daemon); err != nil {
 		t.Fatalf("stopDaemon: %v", err)
 	}
-	if processAlive(pid) {
+	if daemon.alive() {
 		t.Errorf("pid %d still alive after stopDaemon", pid)
 	}
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
@@ -166,7 +168,7 @@ func TestSupervisorHonoursSIGTERMAfterSIGHUP(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("supervisor ignored SIGTERM after SIGHUP")
 	}
-	if processAlive(daemonPID) {
+	if !waitExit(daemonPID, 5*time.Second) {
 		t.Errorf("daemon pid %d still alive after supervisor SIGTERM", daemonPID)
 	}
 }

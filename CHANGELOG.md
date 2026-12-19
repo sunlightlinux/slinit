@@ -986,6 +986,11 @@ verified with `git tag -v`.
   a console at another one showed garbage. Compat: a wrong rate in a
   service's command, harmless until now, takes effect; 0 leaves the speed.
 
+- `slinit-supervise-daemon` signals its daemon, and `--stop` the supervisor,
+  only while they are the process they were at the start. The daemon is
+  reaped as soon as it exits, and a later signal of the stop schedule, or a
+  SIGHUP passed on, could reach another process that had its pid by then.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

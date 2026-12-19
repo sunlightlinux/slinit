@@ -50,14 +50,14 @@ func runSupervisor(opts Options) int {
 
 	respawn := 0
 	for {
-		daemonPID, waitCh, err := startDaemon(opts)
+		daemon, waitCh, err := startDaemon(opts)
 		started := time.Now()
 		if err != nil {
 			superLogf(opts, "spawn daemon: %v", err)
 			return exitInsufficientPri
 		}
 		// Record daemon PID so --signal can find it.
-		if err := writePIDFile(opts.PidFile+".daemon", daemonPID); err != nil {
+		if err := writePIDFile(opts.PidFile+".daemon", daemon.pid); err != nil {
 			superLogf(opts, "write daemon pidfile: %v", err)
 		}
 
@@ -70,7 +70,7 @@ func runSupervisor(opts Options) int {
 			case exitInfo := <-waitCh:
 				if opts.Verbose {
 					superLogf(opts, "daemon pid=%d exited: %s",
-						daemonPID, exitInfo)
+						daemon.pid, exitInfo)
 				}
 				// Rate check: if we've crashed too much too fast, give up.
 				if !limiter.allowRespawn(time.Now()) {
@@ -114,8 +114,8 @@ func runSupervisor(opts Options) int {
 					stopOpts := opts
 					stopOpts.Retry = stopSchedule(opts)
 					superLogf(opts, "shutdown signal %s → stopping daemon pid=%d (%s)",
-						sig, daemonPID, stopOpts.Retry)
-					if err := stopDaemon(stopOpts, daemonPID); err != nil {
+						sig, daemon.pid, stopOpts.Retry)
+					if err := stopDaemon(stopOpts, daemon); err != nil {
 						superLogf(opts, "stop daemon: %v", err)
 						return exitInsufficientPri
 					}
@@ -123,7 +123,7 @@ func runSupervisor(opts Options) int {
 				case syscall.SIGHUP:
 					// Forward to daemon. We do NOT respawn — the daemon
 					// stays alive and re-reads its config on HUP.
-					_ = syscall.Kill(daemonPID, syscall.SIGHUP)
+					_ = daemon.signal(syscall.SIGHUP)
 					// Continue supervising the same daemon.
 				}
 			}
@@ -132,15 +132,15 @@ func runSupervisor(opts Options) int {
 }
 
 // startDaemon fork/execs the child under the configured attrs and
-// returns its PID plus a channel that signals daemon exit. The
+// returns its identity plus a channel that signals daemon exit. The
 // channel receives a short description string once so callers can log
 // it verbatim.
-func startDaemon(opts Options) (int, <-chan string, error) {
+func startDaemon(opts Options) (procIdentity, <-chan string, error) {
 	binary := opts.Exec
 	if !filepath.IsAbs(binary) {
 		abs, err := exec.LookPath(binary)
 		if err != nil {
-			return 0, nil, fmt.Errorf("cannot resolve %q: %w", binary, err)
+			return procIdentity{}, nil, fmt.Errorf("cannot resolve %q: %w", binary, err)
 		}
 		binary = abs
 	}
@@ -149,7 +149,7 @@ func startDaemon(opts Options) (int, <-chan string, error) {
 	// Runner-wrap for hardening flags — same shape as start-stop-daemon.
 	runnerBin, runnerArgv, wrapped, err := runnerWrapArgs(opts, binary, argv)
 	if err != nil {
-		return 0, nil, err
+		return procIdentity{}, nil, err
 	} else if wrapped {
 		binary = runnerBin
 		argv = runnerArgv
@@ -172,7 +172,7 @@ func startDaemon(opts Options) (int, <-chan string, error) {
 	if opts.User != "" || opts.Group != "" {
 		cred, err := daemonCredential(opts)
 		if err != nil {
-			return 0, nil, err
+			return procIdentity{}, nil, err
 		}
 		sys.Credential = cred
 	}
@@ -183,7 +183,7 @@ func startDaemon(opts Options) (int, <-chan string, error) {
 
 	if err := setupStdio(cmd, opts); err != nil {
 		closeStdio(cmd)
-		return 0, nil, err
+		return procIdentity{}, nil, err
 	}
 	if opts.Umask != nil {
 		old := syscall.Umask(int(*opts.Umask))
@@ -196,9 +196,12 @@ func startDaemon(opts Options) (int, <-chan string, error) {
 	// see EOF once its daemon is gone.
 	closeStdio(cmd)
 	if err != nil {
-		return 0, nil, err
+		return procIdentity{}, nil, err
 	}
 	pid := cmd.Process.Pid
+	// Taken before the goroutine below can reap it: its pid is free from
+	// then on, and nothing may be signalled by the pid alone.
+	_, start, _, _ := procStat(pid)
 
 	// Best-effort post-fork attrs (parent-applicable, mirroring
 	// start-stop-daemon's ordering).
@@ -225,7 +228,7 @@ func startDaemon(opts Options) (int, <-chan string, error) {
 		}
 		exitCh <- err.Error()
 	}()
-	return pid, exitCh, nil
+	return procIdentity{pid: pid, start: start}, exitCh, nil
 }
 
 // retryFile is where the supervisor publishes its stop schedule and
@@ -261,15 +264,15 @@ func stopSchedule(opts Options) string {
 
 // stopDaemon shuts the daemon down using --retry when provided,
 // otherwise defaultStopSchedule. Waits for the process to actually exit.
-func stopDaemon(opts Options, pid int) error {
+func stopDaemon(opts Options, daemon procIdentity) error {
 	steps, err := ParseRetry(effectiveRetry(opts.Retry), syscall.SIGTERM)
 	if err != nil {
 		return err
 	}
-	if runSchedule(pid, steps) {
+	if runSchedule(daemon, steps) {
 		return nil
 	}
-	return fmt.Errorf("daemon pid=%d still alive after retry schedule", pid)
+	return fmt.Errorf("daemon pid=%d still alive after retry schedule", daemon.pid)
 }
 
 // scrubEnviron returns env without legacySupervisorEnvVar.
@@ -475,17 +478,6 @@ func processAlive(pid int) bool {
 		return true
 	}
 	return false
-}
-
-func waitExit(pid int, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if !processAlive(pid) {
-			return true
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	return !processAlive(pid)
 }
 
 // writePIDFile writes pid to path, refusing to follow a symlink.
