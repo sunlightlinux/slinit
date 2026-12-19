@@ -265,10 +265,14 @@ func readIDFile(path string) (string, error) {
 // on the next boot's read.
 func writeIDFile(path, id string) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(id+"\n"), 0o644); err != nil {
-		return err
+	err := os.WriteFile(tmp, []byte(id+"\n"), 0o644)
+	if err == nil {
+		err = os.Rename(tmp, path)
 	}
-	return os.Rename(tmp, path)
+	if err != nil {
+		os.Remove(tmp) // a full filesystem keeps what it did take
+	}
+	return err
 }
 
 // newRandomID generates a fresh 128-bit ID and encodes it as 32
