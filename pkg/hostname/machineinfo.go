@@ -17,6 +17,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -159,7 +160,8 @@ func (mi *MachineInfo) Delete(key string) {
 }
 
 // save writes the file back atomically (tmp + rename), creating parent
-// dirs if needed. Mode 0644 matches systemd's tmpfiles-installed default.
+// dirs if needed. A new file has mode 0644, systemd's tmpfiles-installed
+// default; one that exists keeps its own.
 func (mi *MachineInfo) Save() error {
 	if mi.err != nil {
 		return mi.err
@@ -180,7 +182,15 @@ func (mi *MachineInfo) Save() error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o644); err != nil {
+	mode := os.FileMode(0o644)
+	if st, err := os.Stat(path); err == nil {
+		mode = st.Mode().Perm()
+		// Only root can; for another user the file is their own anyway.
+		if sys, ok := st.Sys().(*syscall.Stat_t); ok {
+			_ = tmp.Chown(int(sys.Uid), int(sys.Gid))
+		}
+	}
+	if err := tmp.Chmod(mode); err != nil {
 		tmp.Close()
 		return err
 	}

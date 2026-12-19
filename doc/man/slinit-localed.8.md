@@ -31,7 +31,8 @@ one, else from *00-keyboard.conf*. Other lines in those files, such as
 
 Setting the console keymap also rewrites an active **KEYMAP=** in
 */etc/rc.conf*, which slinit-services' boot script loads on every boot,
-and loads the new keymap at once with **loadkeys**(1).
+and loads the new keymap, and its toggle (since 4.22.0), at once with
+**loadkeys**(1).
 
 It is started by D-Bus activation and exits after **-exit-idle** without
 requests (30 seconds by default; *0* keeps it running).

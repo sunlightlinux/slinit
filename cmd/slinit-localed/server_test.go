@@ -63,7 +63,9 @@ func newWorld(t *testing.T) *world {
 			return w.allow, !w.allow, nil
 		},
 	})
-	w.s.loadKeymap = func(k string) { w.loaded = append(w.loaded, k) }
+	w.s.loadKeymap = func(vc locale.VConsole) {
+		w.loaded = append(w.loaded, strings.TrimSpace(vc.Keymap+" "+vc.Toggle))
+	}
 	return w
 }
 
@@ -203,5 +205,42 @@ func TestPolicyDeclaresEveryActionAsked(t *testing.T) {
 		if !asked[a] {
 			t.Errorf("policy declares %s, which the daemon never asks", a)
 		}
+	}
+}
+
+// The toggle was written and announced, but only the keymap loaded, so it
+// did nothing until the next boot.
+func TestToggleKeymapIsLoaded(t *testing.T) {
+	w := newWorld(t)
+	if err := w.s.SetVConsoleKeyboard(":1.9", "us", "ro", false, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.loaded) != 1 || w.loaded[0] != "us ro" {
+		t.Errorf("loaded %q, want the keymap and its toggle", w.loaded)
+	}
+}
+
+// A layout that cannot be sent on the bus failed GetAll; systemd-localed
+// reads such a file as setting none.
+func TestUnsafeX11LayoutReadsAsNone(t *testing.T) {
+	w := newWorld(t)
+	os.MkdirAll(filepath.Dir(locale.X11KeyboardPath), 0o755)
+	os.WriteFile(locale.X11KeyboardPath, []byte("Section \"InputClass\"\n Option \"XkbLayout\" \"d\xe9\"\nEndSection\n"), 0o644)
+	if got := prop(t, w.s, "X11Layout"); got != "" {
+		t.Errorf("00-keyboard.conf: X11Layout %q", got)
+	}
+	os.WriteFile(locale.VConsolePath, []byte("XKBLAYOUT=\"u\\\"s\"\n"), 0o644)
+	if got := prop(t, w.s, "X11Layout"); got != "" {
+		t.Errorf("vconsole.conf: X11Layout %q", got)
+	}
+}
+
+func TestUnreadableFileIsNotTheCallersFault(t *testing.T) {
+	w := newWorld(t)
+	if err := os.Mkdir(locale.LocaleConfPath, 0o755); err != nil { // EISDIR
+		t.Fatal(err)
+	}
+	if got := errName(w.s.SetLocale(":1.9", []string{"ro_RO.UTF-8"}, true)); got != "org.freedesktop.DBus.Error.Failed" {
+		t.Errorf("%q, want Failed", got)
 	}
 }

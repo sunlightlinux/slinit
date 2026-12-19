@@ -35,7 +35,8 @@ var (
 	KbdModelMaps         = []string{"/usr/share/slinit/kbd-model-map", "/usr/share/systemd/kbd-model-map"}
 	LanguageFallbackMaps = []string{"/usr/share/slinit/language-fallback-map", "/usr/share/systemd/language-fallback-map"}
 	// LocaleBin lists the installed locales (locale -a).
-	LocaleBin = "locale"
+	LocaleBin   = "locale"
+	LoadkeysBin = "loadkeys"
 )
 
 // Variables are the locale.conf variables systemd knows, in its order.
@@ -250,7 +251,17 @@ func ReadVConsole() (VConsole, X11, error) {
 		return VConsole{}, X11{}, err
 	}
 	return VConsole{f.Get("KEYMAP"), f.Get("KEYMAP_TOGGLE")},
-		X11{f.Get("XKBLAYOUT"), f.Get("XKBMODEL"), f.Get("XKBVARIANT"), f.Get("XKBOPTIONS")}, nil
+		safeOrNone(X11{f.Get("XKBLAYOUT"), f.Get("XKBMODEL"), f.Get("XKBVARIANT"), f.Get("XKBOPTIONS")}), nil
+}
+
+// safeOrNone drops a layout that SetX11Keyboard would not take, as
+// systemd-localed does with what it reads: it is sent on the bus, where
+// only UTF-8 can go, and written back to the other file.
+func safeOrNone(x X11) X11 {
+	if !SafeX11(x) {
+		return X11{}
+	}
+	return x
 }
 
 var xkbOption = regexp.MustCompile(`^\s*Option\s+"(Xkb(?:Layout|Model|Variant|Options))"\s+"([^"]*)"`)
@@ -280,7 +291,7 @@ func ReadXorgKeyboard() X11 {
 			x.Options = m[2]
 		}
 	}
-	return x
+	return safeOrNone(x)
 }
 
 // CurrentX11 is the layout systemd reports: vconsole.conf's when it names
@@ -299,9 +310,9 @@ func WriteVConsole(vc VConsole, x X11) error {
 	if err != nil {
 		return err
 	}
-	for k, v := range map[string]string{"KEYMAP": vc.Keymap, "KEYMAP_TOGGLE": vc.Toggle,
-		"XKBLAYOUT": x.Layout, "XKBMODEL": x.Model, "XKBVARIANT": x.Variant, "XKBOPTIONS": x.Options} {
-		f.Set(k, v)
+	for _, kv := range [][2]string{{"KEYMAP", vc.Keymap}, {"KEYMAP_TOGGLE", vc.Toggle},
+		{"XKBLAYOUT", x.Layout}, {"XKBMODEL", x.Model}, {"XKBVARIANT", x.Variant}, {"XKBOPTIONS", x.Options}} {
+		f.Set(kv[0], kv[1])
 	}
 	if len(f.Pairs()) == 0 {
 		if err := os.Remove(VConsolePath); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -353,6 +364,19 @@ func SetRCConfKeymap(keymap string) error {
 	}
 	f.Set("KEYMAP", keymap)
 	return f.Save()
+}
+
+// LoadKeys loads the console keymap now, with its toggle, as
+// systemd-vconsole-setup does; without loadkeys(1), or a keymap, nothing.
+func LoadKeys(vc VConsole) {
+	if vc.Keymap == "" {
+		return
+	}
+	args := []string{"-q", vc.Keymap}
+	if vc.Toggle != "" {
+		args = append(args, vc.Toggle)
+	}
+	_ = exec.Command(LoadkeysBin, args...).Run()
 }
 
 // ValidKeymapName is systemd's keymap_is_valid: a safe file name under

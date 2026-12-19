@@ -1102,6 +1102,17 @@ verified with `git tag -v`.
   refused one. *HostnameSource* no longer says *static* once something else
   has changed the kernel's name.
 
+- `slinit-localed`, `slinit-localectl set-keymap`: the toggle keymap is
+  loaded with the keymap; it took effect only at the next boot. An X11
+  layout in a file that is not safe to pass on reads as none, as in
+  systemd, where one that was not UTF-8 failed every property request. New
+  lines in *vconsole.conf* come in a fixed order.
+
+- `slinit-localed`, `slinit-hostnamed` and their clients: rewriting
+  */etc/rc.conf*, */etc/vconsole.conf*, */etc/locale.conf* or
+  */etc/machine-info* keeps the file's mode and owner. They became 0644, so
+  an rc.conf kept from other users was readable by all.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
