@@ -80,6 +80,9 @@ type BGProcessService struct {
 	// stop-command was still running, so the stop-command's completion
 	// is what finishes the transition to STOPPED.
 	daemonGoneDuringStop bool
+	// stopTarget is the process a running stop-command is for: the one
+	// signalled when it ends.
+	stopTarget int
 
 	// Timer for start/stop/restart timeouts
 	processTimer *time.Timer
@@ -753,9 +756,11 @@ func (s *BGProcessService) execStopCommand() bool {
 	// STOPPING with it: reading s.daemonPID then instead signalled
 	// whatever daemon had been started since, if the old one had died
 	// and the service had already been restarted.
-	target := s.daemonPID
-	if target <= 0 {
-		target = s.launcherPID
+	// A daemon found meanwhile in the launcher's place takes it over
+	// (bringDownForkedDaemonLocked).
+	s.stopTarget = s.daemonPID
+	if s.stopTarget <= 0 {
+		s.stopTarget = s.launcherPID
 	}
 
 	// Monitor the stop-command. It takes queueMu for the state it shares
@@ -792,8 +797,10 @@ func (s *BGProcessService) execStopCommand() bool {
 
 		s.services.queueMu.Lock()
 		killed := false
+		target := 0
 		if s.stopPID == pid {
 			s.stopPID = 0
+			target = s.stopTarget
 			s.finishStopExit = &exit
 			// The stop-timeout escalation killed it.
 			killed = s.stopCmdKilled
@@ -1066,8 +1073,7 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 				}
 			}
 		}
-		s.Stopped()
-		s.services.processQueuesLocked()
+		s.stoppedWithoutDaemonLocked()
 		return
 	}
 
@@ -1568,7 +1574,31 @@ func (s *BGProcessService) bringDownForkedDaemonLocked(pid int) {
 	s.daemonPID = pid
 	s.publishPID()
 	crashguard.Go("service.bringDownForkedDaemonLocked/monitorDaemon", s.monitorDaemon)
+	if s.stopPID > 0 {
+		// The stop of a smooth recovery, begun with the launcher still
+		// running: its stop-command is at work, and what it leaves of the
+		// daemon is signalled once it ends. The launcher's exit took the
+		// stop-timeout with it.
+		s.stopTarget = pid
+		s.stopIssued = true
+		if s.stopTimeout > 0 {
+			s.armTimer(s.stopTimeout, bgTimerStopTimeout)
+		}
+		return
+	}
 	s.BringDown()
+	s.services.processQueuesLocked()
+}
+
+// stoppedWithoutDaemonLocked ends a stop whose launcher has gone and left
+// no daemon to bring down: at once, or when the stop-command still
+// running ends. Caller holds queueMu.
+func (s *BGProcessService) stoppedWithoutDaemonLocked() {
+	if s.stopPID > 0 {
+		s.daemonGoneDuringStop = true
+		return
+	}
+	s.Stopped()
 	s.services.processQueuesLocked()
 }
 
@@ -1616,8 +1646,7 @@ func (s *BGProcessService) pollForForkedDaemon() {
 				if result == process.PIDResultOK {
 					s.bringDownForkedDaemonLocked(pid)
 				} else {
-					s.Stopped()
-					s.services.processQueuesLocked()
+					s.stoppedWithoutDaemonLocked()
 				}
 			}
 			s.services.queueMu.Unlock()

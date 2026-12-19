@@ -1492,6 +1492,12 @@ verified with `git tag -v`.
   success, when its pid had been used just before by a command slinit ran
   whose output another process still held open.
 
+- `bgprocess` with `smooth-recovery` and a `stop-command`: a stop that came
+  while the daemon was being launched again could hang for good, with the new
+  daemon running and no stop timeout, when the launcher ended before the
+  stop-command. With a launcher that failed, the service was reported stopped
+  with its stop-command still running.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
