@@ -1668,6 +1668,16 @@ verified with `git tag -v`.
   count until it exits (not with `notify-access = main`). They were
   dropped, though doc/sd-notify.md says it can.
 
+- A systemd unit with `Type=forking` and no `PIDFile=` starts: it gets
+  `guess-main-pid = yes`, as `GuessMainPID=` is on by default in systemd.
+  It was converted without a word to a service that always failed to
+  start. `GuessMainPID=no` there gets a warning.
+
+- The converter's warning about `RestartForceExitStatus=` on a
+  `Type=oneshot` unit says what happens: systemd runs the unit again after
+  a failure with a listed status, slinit does not. It spoke of *0*, after
+  which neither does.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

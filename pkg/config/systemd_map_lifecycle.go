@@ -331,12 +331,26 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 		}
 	}
 
-	// RestartForceExitStatus=0 on a oneshot: both restart it after every
-	// run that succeeds.
+	// A Type=forking unit without PIDFile=: systemd looks for the main
+	// process itself (GuessMainPID=, on by default), and without one runs
+	// the unit all the same; slinit needs to know which process to follow.
+	if cfg.svcType == "bgprocess" && cfg.pidFile == "" {
+		switch v, ok := cfg.hasMapped("guess-main-pid"); {
+		case !ok:
+			cfg.setMapped("guess-main-pid", "yes")
+		case v == "no":
+			warns = append(warns, SystemdWarning{"WARN", "GuessMainPID=no with no PIDFile= on a Type=forking service: " +
+				"slinit does not start it, not knowing which process to follow. Add a PIDFile="})
+		}
+	}
+
+	// RestartForceExitStatus= on a oneshot: systemd runs a failed one
+	// again, and never one that succeeded, so 0 says nothing there; slinit
+	// does not retry a start that failed.
 	if v, ok := cfg.hasMapped("restart-force-exit-status"); ok && cfg.svcType == "scripted" &&
-		slices.Contains(strings.Fields(v), "0") {
-		warns = append(warns, SystemdWarning{"WARN", "RestartForceExitStatus= holds 0 on a Type=oneshot service: " +
-			"it is started again after every run that succeeds, in slinit as in systemd"})
+		slices.ContainsFunc(strings.Fields(v), func(f string) bool { return f != "0" }) {
+		warns = append(warns, SystemdWarning{"WARN", "RestartForceExitStatus=" + v + " on a Type=oneshot service: " +
+			"systemd runs it again after such an exit; slinit does not, its start has failed"})
 	}
 
 	// kill-mode is acted on by process services alone.

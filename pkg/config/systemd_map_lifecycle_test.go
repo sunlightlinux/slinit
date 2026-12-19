@@ -508,15 +508,44 @@ func TestSystemdBusNameOrder(t *testing.T) {
 }
 
 // RestartForceExitStatus=0 is kept: slinit's IsForceRestartExit takes
-// it. On a oneshot it restarts every successful run, which is a WARN.
+// it. A oneshot that succeeded is not restarted, in slinit as in systemd;
+// one that failed is in systemd alone, which is a WARN.
 func TestSystemdRestartForceZero(t *testing.T) {
 	emitted, _, desc := lcConvert(t, "RestartForceExitStatus=0 3")
 	if !slices.Contains(emitted, "restart-force-exit-status = 0 3") || !slices.Equal(desc.RestartForceExitCodes, []int{0, 3}) {
 		t.Errorf("emitted %q, parsed %v", emitted, desc.RestartForceExitCodes)
 	}
-	sdOrders(t, "RestartForceExitStatus=0", "Type=oneshot", func(t *testing.T, r sdOrderResult) {
-		sdWarn(t, r, "WARN", "RestartForceExitStatus=", "oneshot")
+	sdOrders(t, "RestartForceExitStatus=0 3", "Type=oneshot", func(t *testing.T, r sdOrderResult) {
+		sdWarn(t, r, "WARN", "RestartForceExitStatus=", "oneshot", "slinit does not")
 	})
+	if _, warns, _ := lcConvert(t, "Type=oneshot\nRestartForceExitStatus=0"); lcWarned(warns, "WARN", "RestartForceExitStatus") {
+		t.Errorf("RestartForceExitStatus=0 on a oneshot, which restarts nothing: %v", warns)
+	}
+}
+
+// A Type=forking unit with no PIDFile= has its main process guessed, as
+// GuessMainPID= is on by default; it was converted to a service that could
+// not start. A PIDFile= or a GuessMainPID=no stands.
+func TestSystemdForkingWithoutPIDFile(t *testing.T) {
+	for _, tc := range []struct {
+		unit        string
+		guess, warn bool
+	}{
+		{"Type=forking", true, false},
+		{"Type=forking\nGuessMainPID=yes", true, false},
+		{"Type=forking\nGuessMainPID=no", false, true},
+		{"Type=forking\nPIDFile=/run/d.pid", false, false},
+		{"Type=forking\nPIDFile=/run/d.pid\nGuessMainPID=no", false, false},
+		{"Type=simple", false, false},
+	} {
+		emitted, warns, desc := lcConvert(t, tc.unit)
+		if desc.GuessMainPID != tc.guess {
+			t.Errorf("%q: guess-main-pid = %v, want %v (emitted %q)", tc.unit, desc.GuessMainPID, tc.guess, emitted)
+		}
+		if got := lcWarned(warns, "WARN", "GuessMainPID"); got != tc.warn {
+			t.Errorf("%q: warned %v, want %v: %v", tc.unit, got, tc.warn, warns)
+		}
+	}
 }
 
 // An empty signal assignment resets it; exit as an action gets a note.

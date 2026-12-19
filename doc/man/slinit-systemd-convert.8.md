@@ -199,6 +199,12 @@ and **ExecStop** a failure already fails nothing in slinit. **-** on the
 **ExecStart** of a long-running service, and **+** and **!** wherever
 their meaning is lost, are reported as warnings.
 
+A **Type=forking** unit without **PIDFile** gets **guess-main-pid =
+yes**, as **GuessMainPID** is on by default in systemd (since 4.22.0;
+it was converted to a service that could not start). With
+**GuessMainPID=no** and no **PIDFile** slinit does not start it, and a
+warning says so.
+
 slinit has start hooks for **type = process** only. The **ExecStartPre**
 and **ExecStartPost** lines of a **Type=oneshot** or **Type=forking**
 unit therefore run from the service's **command**, one **/bin/sh -c**
