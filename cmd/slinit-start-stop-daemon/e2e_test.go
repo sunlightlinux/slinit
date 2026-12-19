@@ -105,9 +105,11 @@ func TestE2EStartBackgroundStop(t *testing.T) {
 	if code := cmdStop(stopOpts); code != exitOK {
 		t.Errorf("stop: got %d, want %d", code, exitOK)
 	}
-	// Confirm process is gone.
-	if processAlive(pid) {
-		t.Errorf("pid %d still alive after stop", pid)
+	// Confirm process is gone (spawn's goroutine reaps it).
+	for end := time.Now().Add(5 * time.Second); processAlive(pid); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("pid %d still alive after stop", pid)
+		}
 	}
 	// Pidfile should be gone.
 	if _, err := os.Stat(pidfile); !os.IsNotExist(err) {

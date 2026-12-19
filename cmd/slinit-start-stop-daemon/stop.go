@@ -44,16 +44,27 @@ func cmdStop(opts Options) int {
 	}
 
 	final := exitOK
+	gone := map[int]bool{}
 	for _, pid := range pids {
-		if err := runSchedule(pid, schedule, opts); err != nil {
+		t, ok := openTarget(pid)
+		// Looked at again now that the pid cannot change hands: it may
+		// have since the search.
+		if !ok || !processMatches(pid, crit) {
+			t.close()
+			gone[pid] = true
+			continue
+		}
+		if err := runSchedule(t, schedule, opts); err != nil {
 			fmt.Fprintf(os.Stderr, "stop pid=%d: %v\n", pid, err)
 			final = exitInsufficientPri
 		}
+		gone[pid] = !t.alive()
+		t.close()
 	}
 
 	// Best-effort pidfile cleanup once the last matching pid is gone.
 	if opts.PidFile != "" && final == exitOK {
-		if pid, err := readPIDFile(opts.PidFile); err == nil && pid > 0 && !processAlive(pid) {
+		if pid, err := readPIDFile(opts.PidFile); err == nil && pid > 0 && (gone[pid] || !processAlive(pid)) {
 			_ = os.Remove(opts.PidFile)
 		}
 	}
@@ -73,7 +84,7 @@ func buildSchedule(opts Options) ([]Step, error) {
 	return ParseRetry(opts.Retry, opts.Signal)
 }
 
-func runSchedule(pid int, schedule []Step, opts Options) error {
+func runSchedule(t target, schedule []Step, opts Options) error {
 	repeatAt := -1
 	for i := 0; i < len(schedule); i++ {
 		step := schedule[i]
@@ -85,9 +96,9 @@ func runSchedule(pid int, schedule []Step, opts Options) error {
 		last := i == len(schedule)-1 && repeatAt < 0
 		if step.Signal != 0 {
 			if opts.Verbose {
-				writeMsg(opts, "sending %s to pid=%d", signalName(step.Signal), pid)
+				writeMsg(opts, "sending %s to pid=%d", signalName(step.Signal), t.pid)
 			}
-			if err := syscall.Kill(pid, step.Signal); err != nil {
+			if err := t.signal(step.Signal); err != nil {
 				if err == syscall.ESRCH {
 					return nil
 				}
@@ -104,12 +115,12 @@ func runSchedule(pid int, schedule []Step, opts Options) error {
 			if !last {
 				break
 			}
-			if waitExitProgress(pid, sendOnlyGrace, false) {
+			if waitExitProgress(t, sendOnlyGrace, false) {
 				return nil
 			}
 			return fmt.Errorf("did not exit after %s (end of --retry schedule)", signalName(step.Signal))
 		default:
-			if waitExitProgress(pid, step.Timeout, opts.Progress) {
+			if waitExitProgress(t, step.Timeout, opts.Progress) {
 				return nil
 			}
 			// Timed out; move to next step. Last step timing out is a fail.

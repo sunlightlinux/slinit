@@ -569,15 +569,11 @@ func processAlive(pid int) bool {
 	return err != syscall.ESRCH
 }
 
-func waitExit(pid int, timeout time.Duration) bool {
-	return waitExitProgress(pid, timeout, false)
-}
-
-// waitExitProgress polls until pid is gone or timeout elapses. When
+// waitExitProgress polls until t is gone or timeout elapses. When
 // progress is set, prints a "." to stderr each second — the same
 // heartbeat OpenRC's --progress emits during stop escalation.
 // waitForever waits with no deadline; a zero timeout only checks.
-func waitExitProgress(pid int, timeout time.Duration, progress bool) bool {
+func waitExitProgress(t target, timeout time.Duration, progress bool) bool {
 	dotEvery := time.Second
 	nextDot := time.Now().Add(dotEvery)
 	printedDot := false
@@ -586,26 +582,25 @@ func waitExitProgress(pid int, timeout time.Duration, progress bool) bool {
 			fmt.Fprintln(os.Stderr)
 		}
 	}()
-	check := func() bool {
+	// gone waits a tenth of a second at most, for the dots.
+	gone := func() bool {
 		if progress && !time.Now().Before(nextDot) {
 			fmt.Fprint(os.Stderr, ".")
 			printedDot = true
 			nextDot = nextDot.Add(dotEvery)
 		}
-		return processAlive(pid)
+		return t.waitGone(100 * time.Millisecond)
 	}
 	if timeout == waitForever {
-		for check() {
-			time.Sleep(100 * time.Millisecond)
+		for !gone() {
 		}
 		return true
 	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if !check() {
+		if gone() {
 			return true
 		}
-		time.Sleep(100 * time.Millisecond)
 	}
-	return !processAlive(pid)
+	return !t.alive()
 }

@@ -136,7 +136,7 @@ func TestStopWithoutRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- runSchedule(cmd.Process.Pid, steps, opts) }()
+	go func() { done <- runSchedule(targetOf(t, cmd.Process.Pid), steps, opts) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -219,7 +219,7 @@ func TestRunScheduleTrailingSignalEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- runSchedule(cmd.Process.Pid, steps, Options{}) }()
+	go func() { done <- runSchedule(targetOf(t, cmd.Process.Pid), steps, Options{}) }()
 	select {
 	case err := <-done:
 		if err == nil {
@@ -239,7 +239,7 @@ func TestRunScheduleForeverRepeats(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- runSchedule(cmd.Process.Pid, steps, Options{}) }()
+	go func() { done <- runSchedule(targetOf(t, cmd.Process.Pid), steps, Options{}) }()
 	time.Sleep(3500 * time.Millisecond)
 	select {
 	case err := <-done:
