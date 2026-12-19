@@ -756,6 +756,14 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 				if val != "" {
 					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: BindToDevice=%s not carried: slinit cannot bind a socket to an interface; the port is open on every interface", name, val)})
 				}
+			case "IPAddressDeny", "IPIngressFilterPath", "IPEgressFilterPath":
+				// systemd opens the sockets in the socket unit's cgroup
+				// and filters them there; the filter of the service's
+				// cgroup does not see a socket slinit opened.
+				if val != "" {
+					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s not carried: slinit filters no packet of the "+
+						"sockets it opens for a service; the port is open to every address (use a host firewall rule)", name, key, val)})
+				}
 			case "PassFileDescriptorsToExec",
 				"SmackLabel", "SmackLabelIPIn", "SmackLabelIPOut", "SELinuxContextFromNet",
 				"ExecStartPre", "ExecStopPre", "ExecStopPost", "TCPCongestion", "ReusePortGroup":

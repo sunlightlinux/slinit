@@ -583,6 +583,23 @@ func TestSystemdSocketOptions(t *testing.T) {
 	}
 }
 
+// A socket unit's IP filter is on its own cgroup in systemd; slinit's does
+// not see the sockets it opens itself, so leaving it out is a warning.
+func TestSystemdSocketIPFilterWarns(t *testing.T) {
+	for _, set := range []string{"IPAddressDeny=any", "IPIngressFilterPath=/sys/fs/bpf/x"} {
+		dir := t.TempDir()
+		writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=127.0.0.1:80\n"+set+"\n")
+		_, warns := sockConvert(t, dir, sockSvc)
+		found := false
+		for _, w := range warns {
+			found = found || w.Level == "WARN" && strings.Contains(w.Msg, set+" not carried")
+		}
+		if !found {
+			t.Errorf("no warning about %s in %v", set, warns)
+		}
+	}
+}
+
 func TestSystemdSocketSymlinks(t *testing.T) {
 	dir := t.TempDir()
 	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/foo.sock\nListenStream=80\n"+

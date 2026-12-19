@@ -1267,6 +1267,11 @@ verified with `git tag -v`.
   on the read-only loop device, and the command said "no journal directory
   found". It is mounted without the replay (`norecovery`), as systemd does.
 
+- systemd units: `IPAddressDeny=`, `IPIngressFilterPath=` and
+  `IPEgressFilterPath=` in a *.socket* unit are reported with a warning.
+  slinit does not filter the sockets it opens for a service, and the note that
+  said the setting was left out is shown only with `-verbose`.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
