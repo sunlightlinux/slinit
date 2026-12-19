@@ -10,7 +10,9 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/sunlightlinux/slinit/internal/safepath"
 	"github.com/sunlightlinux/slinit/pkg/process"
+	"golang.org/x/sys/unix"
 )
 
 // MatchCriteria narrows the /proc scan when locating running processes.
@@ -264,7 +266,11 @@ func isInterpreter(path string) bool {
 // (dpkg 1.19.3) on the open file. pidfileOnly says nothing else will
 // cross-check the process the file names.
 func readTrustedPIDFile(path string, pidfileOnly bool) (int, error) {
-	f, err := openPIDFile(path)
+	open := openPIDFile
+	if pidfileOnly {
+		open = openUnplantedPIDFile
+	}
+	f, err := open(path)
 	if err != nil {
 		return 0, err
 	}
@@ -276,11 +282,70 @@ func readTrustedPIDFile(path string, pidfileOnly bool) (int, error) {
 	if why := process.PIDFileInsecure(&st, os.Getuid(), os.Getgid(), pidfileOnly); why != "" {
 		return 0, fmt.Errorf("%s pidfile %s is insecure", why, path)
 	}
-	data, err := io.ReadAll(f)
+	data, err := io.ReadAll(io.LimitReader(f, pidFileMax))
 	if err != nil {
 		return 0, err
 	}
 	return parsePID(data), nil
+}
+
+// pidFileMax is as much of a pidfile as is read: the daemon's user may
+// have written it, and a sparse one can have any size.
+const pidFileMax = 4096
+
+// openUnplantedPIDFile is openPIDFile when nothing but the pidfile says
+// whom to signal. The owner of the file is no guide if someone else chose
+// the file, so a symlink is followed only where neither it nor the
+// directory it is in is another user's to write, and the way to the file
+// keeps to safepath's rule.
+func openUnplantedPIDFile(path string) (*os.File, error) {
+	self := uint32(os.Getuid())
+	for range 8 {
+		pfd, name, err := safepath.OpenParentFor(path, self)
+		if err != nil {
+			return nil, err
+		}
+		fd, err := unix.Openat(pfd, name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != unix.ELOOP {
+			unix.Close(pfd)
+			if err != nil {
+				return nil, &os.PathError{Op: "open", Path: path, Err: err}
+			}
+			return regularPIDFile(os.NewFile(uintptr(fd), path), path)
+		}
+		target, err := pidFileLink(pfd, name, self)
+		unix.Close(pfd)
+		if err != nil {
+			return nil, fmt.Errorf("pidfile %s: %w", path, err)
+		}
+		path = target
+	}
+	return nil, &os.PathError{Op: "open", Path: path, Err: unix.ELOOP}
+}
+
+// pidFileLink is where the symlink name in the directory pfd leads, if
+// only root or self can have put it there.
+func pidFileLink(pfd int, name string, self uint32) (string, error) {
+	var dir, link unix.Stat_t
+	if err := unix.Fstat(pfd, &dir); err != nil {
+		return "", err
+	}
+	if err := unix.Fstatat(pfd, name, &link, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return "", err
+	}
+	trusted := func(uid uint32) bool { return uid == 0 || uid == self }
+	if !trusted(dir.Uid) || !trusted(link.Uid) || dir.Mode&0o022 != 0 && dir.Mode&unix.S_ISVTX == 0 {
+		return "", errors.New("insecure: a symlink where another user can write")
+	}
+	at, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(pfd))
+	if err != nil {
+		return "", err
+	}
+	target, err := os.Readlink(filepath.Join(at, name))
+	if err != nil || filepath.IsAbs(target) {
+		return target, err
+	}
+	return filepath.Join(at, target), nil
 }
 
 // openPIDFile opens a pidfile that must be a regular file. The daemon may
@@ -291,6 +356,10 @@ func openPIDFile(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	return regularPIDFile(f, path)
+}
+
+func regularPIDFile(f *os.File, path string) (*os.File, error) {
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
 		f.Close()
 		if err != nil {
@@ -310,7 +379,7 @@ func readPIDFile(path string) (int, error) {
 		return 0, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(f)
+	data, err := io.ReadAll(io.LimitReader(f, pidFileMax))
 	if err != nil {
 		return 0, err
 	}

@@ -24,6 +24,16 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Security
+
+- `slinit-start-stop-daemon` with `--pidfile` as the only match criterion
+  refuses a pidfile reached through a symbolic link that another user owns
+  or that is in a directory another user can write, as it refuses a file
+  such a user wrote: the link says which process is signalled. Links of
+  root, `/var/run` among them, are followed as before. No more than 4 KiB
+  of a pidfile are read. Compat: name the file itself, or add `--exec`,
+  `--name` or `--user`.
+
 ### Changed
 
 - `slinit-logind`: *ReleaseDevice* and *PauseDeviceComplete* for a device
