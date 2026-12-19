@@ -155,11 +155,11 @@ type vlListCtx struct {
 }
 
 // vlStamp is a Timestamp for t, nil for the zero time.
-func vlStamp(t, now time.Time) *vlTimestamp {
+func vlStamp(t time.Time) *vlTimestamp {
 	if t.IsZero() {
 		return nil
 	}
-	real, mono := idleUSec(t, now)
+	real, mono := idleUSec(t)
 	if real == 0 && mono == 0 {
 		return nil
 	}
@@ -212,7 +212,7 @@ func (x *vlListCtx) idleStamp(idle bool, since time.Time) *vlTimestamp {
 	if !idle {
 		return nil
 	}
-	return vlStamp(since, x.now)
+	return vlStamp(since)
 }
 
 // sessionLocked is the session's LockedHint, which lives only in its
@@ -362,7 +362,7 @@ func (x *vlListCtx) inhibitor(in *inhibitor) vlInhibitor {
 		},
 		Runtime: vlInhibitorRuntime{
 			PID:   x.process(in.PID, in.PIDFDID),
-			Since: vlStamp(in.Since, x.now),
+			Since: vlStamp(in.Since),
 		},
 	}
 }

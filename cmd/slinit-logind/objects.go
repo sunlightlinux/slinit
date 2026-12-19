@@ -85,7 +85,7 @@ func (p *propsWrapper) Get(iface, property string) (dbus.Variant, *dbus.Error) {
 	if p.idle != nil && iface == p.primary && idleProp(property) {
 		now := idleNow()
 		idle, since := p.idle(now)
-		return dbus.MakeVariant(idlePropValues(idle, since, now)[property]), nil
+		return dbus.MakeVariant(idlePropValues(idle, since)[property]), nil
 	}
 	return p.props.Get(iface, property)
 }
@@ -100,7 +100,7 @@ func (p *propsWrapper) GetAll(iface string) (map[string]dbus.Variant, *dbus.Erro
 	}
 	now := idleNow()
 	idle, since := p.idle(now)
-	for name, v := range idlePropValues(idle, since, now) {
+	for name, v := range idlePropValues(idle, since) {
 		all[name] = dbus.MakeVariant(v)
 	}
 	return all, nil

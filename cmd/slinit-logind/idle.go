@@ -321,24 +321,35 @@ func sessionsWhere(keep func(SessionRecord) bool) []SessionRecord {
 // idlePropValues are IdleHint, IdleSinceHint and IdleSinceHintMonotonic
 // for a session, user or seat, computed now: a text session's idleness moves
 // with nothing to signal it, so a stored value would go stale.
-func idlePropValues(idle bool, since, now time.Time) map[string]any {
-	real, mono := idleUSec(since, now)
+func idlePropValues(idle bool, since time.Time) map[string]any {
+	real, mono := idleUSec(since)
 	return map[string]any{"IdleHint": idle, "IdleSinceHint": real, "IdleSinceHintMonotonic": mono}
 }
 
 // idleUSec turns a "since" into the IdleSinceHint and
 // IdleSinceHintMonotonic values: realtime and CLOCK_MONOTONIC
 // microseconds, 0 for "never".
-func idleUSec(since, now time.Time) (uint64, uint64) {
+func idleUSec(since time.Time) (uint64, uint64) {
 	if since.IsZero() {
 		return 0, 0
 	}
 	real := since.UnixMicro()
-	mono, ok := monoOffset(now)
-	if !ok {
-		return uint64(max(real, 0)), 0
+	return uint64(max(real, 0)), uint64(max(real+monoOffset(), 0))
+}
+
+// bothClocks reads the realtime clock and CLOCK_MONOTONIC, in
+// microseconds, a variable for the tests. They are read one after the
+// other: the pair is taken again when something came between, a few times.
+var bothClocks = func() (real, mono int64) {
+	for range 5 {
+		before := int64(monotonicUSec())
+		real = time.Now().UnixMicro()
+		mono = int64(monotonicUSec())
+		if mono-before < 200 {
+			break
+		}
 	}
-	return uint64(max(real, 0)), uint64(max(real+mono, 0))
+	return real, mono
 }
 
 // monoOffsetKept is the distance between the two clocks monoOffset last
@@ -349,24 +360,22 @@ var (
 	monoOffsetSet  bool
 )
 
-// monoOffset is CLOCK_MONOTONIC minus the realtime clock, which reads now.
-// The two are read one after the other, so it comes out some microseconds
-// different each time; the last answer is given again until it is off by
-// more than a millisecond (the clock was set, or slewed that far).
-// Without that the same "since" had another monotonic value at every look,
-// and each look announced it with PropertiesChanged.
-func monoOffset(now time.Time) (int64, bool) {
-	var ts unix.Timespec
-	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts) != nil {
-		return 0, false
-	}
-	off := ts.Nano()/1000 - now.UnixMicro()
+// monoOffset is CLOCK_MONOTONIC minus the realtime clock. Read anew it
+// comes out some microseconds different each time; the last answer is
+// given again until it is off by more than a millisecond (the clock was
+// set, or slewed that far). Without that the same "since" had another
+// monotonic value at every look, and each look announced it with
+// PropertiesChanged. It is read here, not worked out from the time a look
+// began: that one is old by the time the last object is looked at.
+func monoOffset() int64 {
+	real, mono := bothClocks()
+	off := mono - real
 	monoOffsetMu.Lock()
 	defer monoOffsetMu.Unlock()
 	if d := off - monoOffsetKept; !monoOffsetSet || d > 1000 || d < -1000 {
 		monoOffsetKept, monoOffsetSet = off, true
 	}
-	return monoOffsetKept, true
+	return monoOffsetKept
 }
 
 // publishIdle brings the idle properties of every session, user and seat
@@ -387,7 +396,7 @@ func (m *manager) publishIdle(recs []SessionRecord) {
 	for _, r := range recs {
 		idle, since := m.sessionIdle(r, now)
 		known[r.ID] = idleness{idle, since}
-		real, mono := idleUSec(since, now)
+		real, mono := idleUSec(since)
 		m.setSessionPropIfChanged(r.ID, "IdleHint", idle)
 		m.setSessionPropIfChanged(r.ID, "IdleSinceHint", real)
 		m.setSessionPropIfChanged(r.ID, "IdleSinceHintMonotonic", mono)
@@ -414,14 +423,14 @@ func (m *manager) publishIdle(recs []SessionRecord) {
 	m.mu.RUnlock()
 	for _, t := range targets {
 		idle, since := aggregateIdleFrom(true, time.Time{}, t.recs, of)
-		real, mono := idleUSec(since, now)
+		real, mono := idleUSec(since)
 		t.set("IdleHint", idle)
 		t.set("IdleSinceHint", real)
 		t.set("IdleSinceHintMonotonic", mono)
 	}
 
 	idle, since := m.managerIdleOf(recs, of)
-	real, mono := idleUSec(since, now)
+	real, mono := idleUSec(since)
 	m.mu.Lock()
 	moved := m.lastIdle != (idleProps{idle, real})
 	m.lastIdle = idleProps{idle, real}
@@ -593,7 +602,7 @@ func (m *manager) ListSessionsEx() ([]SessionEx, *dbus.Error) {
 	out := []SessionEx{}
 	for _, r := range loadSessionRecords() {
 		idle, since := m.sessionIdle(r, now)
-		_, mono := idleUSec(since, now)
+		_, mono := idleUSec(since)
 		class := r.Class
 		if class == "" {
 			class = "user"

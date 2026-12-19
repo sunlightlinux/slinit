@@ -12,17 +12,29 @@ import (
 // look at an idle terminal would announce a change. The clocks are read
 // one after the other, some microseconds apart each time.
 func TestIdleSinceMonotonicIsSteady(t *testing.T) {
-	since := time.Now().Add(-time.Minute)
-	_, first := idleUSec(since, time.Now())
+	old := bothClocks
+	t.Cleanup(func() { bothClocks = old; monoOffsetSet = false })
+	const real0, mono0 = int64(2e15), int64(5e9)
+	set, n := int64(0), int64(0)
+	bothClocks = func() (int64, int64) {
+		n++
+		return real0 + n*1000 + set, mono0 + n*1000 + n*37%90
+	}
+	monoOffsetSet = false
+	since := time.UnixMicro(real0 - 60e6)
+	_, first := idleUSec(since)
+	if d := int64(first) - (mono0 - 60e6); d < 0 || d > 90 {
+		t.Errorf("monotonic %d, want about %d", first, mono0-60e6)
+	}
 	for i := 0; i < 50; i++ {
-		now := time.Now().Add(time.Duration(i) * time.Microsecond) // read that much apart
-		if _, mono := idleUSec(since, now); mono != first {
+		if _, mono := idleUSec(since); mono != first {
 			t.Fatalf("look %d: monotonic %d, was %d", i, mono, first)
 		}
 	}
 	// The clock set an hour back is another distance.
-	_, after := idleUSec(since, time.Now().Add(-time.Hour))
-	if d := int64(after) - int64(first); d < int64(59*time.Minute/time.Microsecond) {
+	set = -3600e6
+	_, after := idleUSec(since)
+	if d := int64(after) - int64(first); d < 3599e6 {
 		t.Errorf("after the clock was set: moved by %d us, want an hour", d)
 	}
 }

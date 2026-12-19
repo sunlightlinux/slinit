@@ -1622,8 +1622,8 @@ verified with `git tag -v`.
   login: worked out later, it was wrong once the clock had been set.
 
 - `slinit-logind` announced `IdleSinceHintMonotonic` of terminal sessions,
-  users and seats as changed at every look, a few microseconds apart, with
-  nothing having changed.
+  users and seats as changed at every look, some microseconds or
+  milliseconds apart, with nothing having changed.
 
 - `slinit-logind`: a later session of a user whose primary group is not
   numbered like the user gave the runtime directory to the group with the

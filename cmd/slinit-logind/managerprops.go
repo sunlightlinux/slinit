@@ -163,14 +163,14 @@ var managerPropSpec = []managerProp{
 		Get: func(m *manager) any {
 			now := idleNow()
 			_, since := m.managerIdle(now)
-			real, _ := idleUSec(since, now)
+			real, _ := idleUSec(since)
 			return real
 		}},
 	{Name: "IdleSinceHintMonotonic", Sig: "t", Emit: "false",
 		Get: func(m *manager) any {
 			now := idleNow()
 			_, since := m.managerIdle(now)
-			_, mono := idleUSec(since, now)
+			_, mono := idleUSec(since)
 			return mono
 		}},
 
