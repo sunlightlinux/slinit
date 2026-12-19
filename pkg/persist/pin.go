@@ -26,11 +26,13 @@ package persist
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // Intent values recorded on disk. Keep as untyped strings so
@@ -169,14 +171,16 @@ func (p *PinStore) Load() (map[string]string, error) {
 	}
 	for _, e := range entries {
 		// A leading '.' is Set's temp file: no service name has one.
-		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		// Only a regular file is a pin: reading a FIFO would block the
+		// boot for ever, and a link could name any file at all.
+		if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		name := e.Name()
 		if err := validName(name); err != nil {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(p.dir, name))
+		data, err := readIntent(filepath.Join(p.dir, name))
 		if err != nil {
 			continue
 		}
@@ -191,6 +195,26 @@ func (p *PinStore) Load() (map[string]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// readIntent reads one intent file, which is a few dozen bytes: it is
+// opened without following a link or waiting for a writer, must be a
+// regular file (it may have been replaced since the directory was
+// listed), and at most 256 bytes are read.
+func readIntent(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("persist: %s is not a regular file", path)
+	}
+	return io.ReadAll(io.LimitReader(f, 256))
 }
 
 // validName rejects service names that could escape the persistence
