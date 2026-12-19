@@ -84,6 +84,11 @@ type ClockWatcher struct {
 	zoneData []byte // the zone file as last read, to tell a real change
 	closed   bool
 
+	// zoneMu keeps two reads of the zone file, the watcher's and a
+	// retry's, from taking effect in the other order. Taken before mu.
+	zoneMu    sync.Mutex
+	zoneRetry bool // one is armed
+
 	wg sync.WaitGroup
 }
 
@@ -192,10 +197,16 @@ var zoneRetryDelay = time.Second
 // no descriptor or memory to read gives no further event: it is read again
 // in a while.
 func (w *ClockWatcher) zoneChanged() {
+	w.zoneMu.Lock()
+	defer w.zoneMu.Unlock()
 	loc, data, err := w.loadZone()
 	if err != nil {
-		if process.IsShortage(err) {
+		if process.IsShortage(err) && !w.zoneRetry {
+			w.zoneRetry = true
 			crashguard.AfterFunc("service.zoneChanged timer", zoneRetryDelay, func() {
+				w.zoneMu.Lock()
+				w.zoneRetry = false
+				w.zoneMu.Unlock()
 				w.mu.Lock()
 				closed := w.closed
 				w.mu.Unlock()

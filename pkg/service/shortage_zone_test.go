@@ -38,3 +38,41 @@ func TestZoneChangeDuringShortage(t *testing.T) {
 		t.Error("the change was not followed")
 	}
 }
+
+// A retry that read the file before another change does not bring the old
+// zone back, and one retry is armed however many events came.
+func TestZoneRetryDoesNotUndoALaterChange(t *testing.T) {
+	swapVar(t, &zoneRetryDelay, time.Millisecond)
+	reading, goOn := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	load := func() (*time.Location, []byte, error) {
+		switch calls.Add(1) {
+		case 1: // newClockWatcher
+			return time.UTC, []byte("old"), nil
+		case 2:
+			return nil, nil, failTimes(1)()
+		case 3: // the retry
+			close(reading)
+			<-goOn
+			return time.FixedZone("first", 3600), []byte("first"), nil
+		}
+		return time.FixedZone("second", 7200), []byte("second"), nil
+	}
+	w := newClockWatcher(&testLogger{}, nil, newFakeSource(), load)
+	defer w.Close()
+	got := make(chan string, 2)
+	w.Subscribe(func(zone *time.Location) { got <- zone.String() })
+	w.zoneChanged()
+	<-reading
+	later := make(chan struct{})
+	go func() { w.zoneChanged(); close(later) }()
+	select {
+	case <-later: // it did not wait for the read under way
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(goOn)
+	<-later
+	if a, b := <-got, <-got; b != "second" {
+		t.Errorf("zones %s, then %s; want the last change last", a, b)
+	}
+}
