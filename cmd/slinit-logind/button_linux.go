@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 	"unsafe"
@@ -117,9 +118,16 @@ type buttonWatcher struct {
 	// Touched only by the loop goroutine.
 	lastFailure string
 
-	// pressed holds the long-press timer of each key held down that has
-	// a long-press action; nil once that action has run. Guarded by mu.
-	pressed map[uint16]*time.Timer
+	// held are the devices the loop follows, by path; dev is the
+	// descriptor of the one whose events it is handling. Both touched
+	// only by the loop goroutine.
+	held map[string]*os.File
+	dev  int
+
+	// pressed holds the long-press timer of each key held down, on each
+	// device, that has a long-press action; nil once that action has
+	// run. Guarded by mu.
+	pressed map[heldKey]*time.Timer
 
 	// mods holds each device's modifier keys held down (modShift, ...),
 	// for the Secure Attention Key; touched only by the watcher's loop.
@@ -128,6 +136,13 @@ type buttonWatcher struct {
 	stop chan struct{}
 	// done is closed when run returns; nil when it never started.
 	done chan struct{}
+}
+
+// heldKey is a key held down on one device: two keyboards each have a
+// power key, and releasing one is not releasing the other.
+type heldKey struct {
+	dev  int
+	code uint16
 }
 
 func newButtonWatcher(m *manager, cfg buttonConfig) *buttonWatcher {
@@ -234,6 +249,10 @@ func (w *buttonWatcher) inHoldoff() bool {
 	return time.Now().Before(w.holdoffUntil)
 }
 
+// buttonRescanEvery is how often run looks for devices that appeared.
+// A variable for the tests.
+var buttonRescanEvery = 10 * time.Second
+
 // run is the event loop. Devices are re-scanned periodically rather than
 // on a uevent: a USB keyboard with a power key, or a dock appearing, is
 // rare enough that noticing within a few seconds is indistinguishable
@@ -242,13 +261,12 @@ func (w *buttonWatcher) inHoldoff() bool {
 // holds, where a late answer is a wrong one; an unplugged button wakes
 // this loop by itself (POLLHUP).
 func (w *buttonWatcher) run() {
-	const rescanEvery = 10 * time.Second
 	var (
 		files    []*os.File
 		lastScan time.Time
 	)
 	defer func() {
-		for _, f := range files {
+		for _, f := range w.held {
 			_ = f.Close()
 		}
 	}()
@@ -261,17 +279,8 @@ func (w *buttonWatcher) run() {
 		default:
 		}
 
-		if time.Since(lastScan) >= rescanEvery {
-			// The routine rescan reopens the same devices, and a key held
-			// across it is released on the new descriptor: its press is
-			// kept. Only a device that went away (below) forgets them.
-			for _, f := range files {
-				_ = f.Close()
-			}
-			// The descriptors are new: modifier state keyed by the old
-			// numbers would land on whatever device gets them now.
-			w.mods = nil
-			files = w.openInterestingDevices()
+		if time.Since(lastScan) >= buttonRescanEvery {
+			files = w.rescanDevices()
 			lastScan = time.Now()
 			if w.m != nil && w.m.debug {
 				fmt.Fprintf(os.Stderr, "slinit-logind: button watcher following %d device(s)\n",
@@ -284,7 +293,7 @@ func (w *buttonWatcher) run() {
 			select {
 			case <-w.stop:
 				return
-			case <-time.After(rescanEvery):
+			case <-time.After(buttonRescanEvery):
 			}
 			continue
 		}
@@ -310,10 +319,8 @@ func (w *buttonWatcher) run() {
 				w.drain(files[i])
 			}
 			if pfd.Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0 {
-				// Device went away, and a key held on it will never be
-				// released: forget the presses and rescan.
-				w.forgetPresses()
-				w.mods = nil
+				// Device went away: let it go and rescan.
+				w.dropDevice(files[i])
 				lastScan = time.Time{}
 			}
 		}
@@ -333,6 +340,7 @@ func (w *buttonWatcher) run() {
 
 // drain reads whatever events are queued on one device.
 func (w *buttonWatcher) drain(f *os.File) {
+	w.dev = int(f.Fd())
 	buf := make([]byte, evdevEventSize*16)
 	for {
 		n, err := unix.Read(int(f.Fd()), buf)
@@ -344,7 +352,7 @@ func (w *buttonWatcher) drain(f *os.File) {
 				return // a reload's watcher has these devices now
 			}
 			ev := (*evdevEvent)(unsafe.Pointer(&buf[off]))
-			if ev.Type == evKey && w.secureAttentionKey(int(f.Fd()), ev.Code, ev.Value) {
+			if ev.Type == evKey && w.secureAttentionKey(w.dev, ev.Code, ev.Value) {
 				continue
 			}
 			w.handle(ev.Type, ev.Code, ev.Value)
@@ -361,8 +369,7 @@ func (w *buttonWatcher) handle(typ, code uint16, value int32) {
 	case evSyn:
 		// The kernel dropped events: key-ups among them, possibly.
 		if code == synDropped {
-			w.forgetPresses()
-			w.mods = nil // a modifier's release may be among them
+			w.forgetDevice(w.dev) // a modifier's release may be among them
 		}
 	case evSW:
 		if code == swDOCK {
@@ -498,26 +505,27 @@ func (w *buttonWatcher) keyDown(code uint16, k keyBinding) {
 		w.act(k.short, k.inhibitClass, k.name, k.ignoreInhibited, true)
 		return
 	}
+	key := heldKey{w.dev, code}
 	w.mu.Lock()
 	if w.pressed == nil {
-		w.pressed = map[uint16]*time.Timer{}
+		w.pressed = map[heldKey]*time.Timer{}
 	}
-	if t := w.pressed[code]; t != nil {
+	if t := w.pressed[key]; t != nil {
 		t.Stop()
 	}
 	var t *time.Timer
 	t = time.AfterFunc(longPressDuration, func() {
 		w.mu.Lock()
-		held := w.pressed[code] == t
+		held := w.pressed[key] == t
 		if held {
-			w.pressed[code] = nil // consumed: the release does nothing
+			w.pressed[key] = nil // consumed: the release does nothing
 		}
 		w.mu.Unlock()
 		if held && !w.stopped() {
 			w.act(k.long, k.inhibitClass, k.name+" (long press)", k.ignoreInhibited, true)
 		}
 	})
-	w.pressed[code] = t
+	w.pressed[key] = t
 	w.mu.Unlock()
 }
 
@@ -531,30 +539,56 @@ func (w *buttonWatcher) keyUp(code uint16, k keyBinding) {
 	if k.long == actionIgnore || k.long == k.short {
 		return
 	}
+	key := heldKey{w.dev, code}
 	w.mu.Lock()
-	t := w.pressed[code]
+	t := w.pressed[key]
 	if t == nil || !t.Stop() {
 		w.mu.Unlock()
 		return // no press seen, or the long action has it
 	}
-	delete(w.pressed, code)
+	delete(w.pressed, key)
 	w.mu.Unlock()
 	w.act(k.short, k.inhibitClass, k.name, k.ignoreInhibited, true)
 }
 
 // forgetPresses drops every key held down without acting on it: the
-// key-ups may never come (the devices are being reopened, one went away,
-// or the kernel dropped events), and a press left pending would turn the
-// next short press into the long action.
+// watcher is stopping.
 func (w *buttonWatcher) forgetPresses() {
+	w.forgetPressesOf(func(int) bool { return true })
+}
+
+func (w *buttonWatcher) forgetPressesOf(match func(dev int) bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for code, t := range w.pressed {
+	for key, t := range w.pressed {
+		if !match(key.dev) {
+			continue
+		}
 		if t != nil {
 			t.Stop()
 		}
-		delete(w.pressed, code)
+		delete(w.pressed, key)
 	}
+}
+
+// forgetDevice drops the keys held down on one device, modifiers
+// included, without acting on them: their releases may never come (it
+// went away, or the kernel dropped events), and a press left pending
+// would run its long action. Another device's keys are kept.
+func (w *buttonWatcher) forgetDevice(dev int) {
+	w.forgetPressesOf(func(d int) bool { return d == dev })
+	delete(w.mods, dev)
+}
+
+// dropDevice stops following one device.
+func (w *buttonWatcher) dropDevice(f *os.File) {
+	w.forgetDevice(int(f.Fd()))
+	for p, h := range w.held {
+		if h == f {
+			delete(w.held, p)
+		}
+	}
+	_ = f.Close()
 }
 
 // lidClosed resolves which lid setting applies and acts on it. edge is
@@ -719,41 +753,57 @@ func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string, igno
 	}
 }
 
-// openInterestingDevices returns the input devices that can report a lid
-// switch or one of the power keys. Opened read-only and non-blocking:
-// this watcher never writes, and a blocking read on an idle node would
-// wedge the loop.
-func (w *buttonWatcher) openInterestingDevices() []*os.File {
+// rescanDevices opens the input devices that appeared since the last
+// scan and can report a lid switch or one of the power keys, lets go of
+// those that went away, and returns the ones followed now.
+//
+// A device already held is kept, never closed and opened again: closing
+// throws away what is queued on it, and a key release lost that way left
+// a short press to run the long action. The modifiers held on it would
+// be lost as well.
+func (w *buttonWatcher) rescanDevices() []*os.File {
 	paths, _ := filepath.Glob(inputDevGlob)
+	for p, f := range w.held {
+		if !slices.Contains(paths, p) {
+			w.dropDevice(f)
+		}
+	}
+	if w.held == nil {
+		w.held = map[string]*os.File{}
+	}
 	var out []*os.File
 	lid, sawLid := false, false
 	docked := false
 	w.lidFiles = nil
 	for _, p := range paths {
-		f, err := openInput(p)
-		if err != nil {
-			continue
-		}
-		if w.interesting(f) {
-			// The lid's state now, as systemd's button_check_switches
-			// reads it when a device is opened: a lid already closed at
-			// start-up is acted on after the holdoff (recheckLid).
-			if w.lidConfigured() && hasEventCode(f, evSW, swLID) {
-				w.lidFiles = append(w.lidFiles, f)
-				if closed, ok := switchState(f, swLID); ok {
-					sawLid = true
-					lid = lid || closed
-				}
+		f := w.held[p]
+		if f == nil {
+			var err error
+			if f, err = openInput(p); err != nil {
+				continue
 			}
-			if w.lidConfigured() && hasEventCode(f, evSW, swDOCK) {
-				if on, ok := switchState(f, swDOCK); ok && on {
-					docked = true
-				}
+			if !w.interesting(f) {
+				_ = f.Close()
+				continue
 			}
-			out = append(out, f)
-			continue
+			w.held[p] = f
 		}
-		_ = f.Close()
+		out = append(out, f)
+		// The lid's state now, as systemd's button_check_switches
+		// reads it when a device is opened: a lid already closed at
+		// start-up is acted on after the holdoff (recheckLid).
+		if w.lidConfigured() && hasEventCode(f, evSW, swLID) {
+			w.lidFiles = append(w.lidFiles, f)
+			if closed, ok := switchState(f, swLID); ok {
+				sawLid = true
+				lid = lid || closed
+			}
+		}
+		if w.lidConfigured() && hasEventCode(f, evSW, swDOCK) {
+			if on, ok := switchState(f, swDOCK); ok && on {
+				docked = true
+			}
+		}
 	}
 	if sawLid {
 		w.noteLidState(lid)
@@ -800,8 +850,8 @@ func (w *buttonWatcher) lidConfigured() bool {
 }
 
 // hasEventCode asks the device whether it can emit `code` of `typ`,
-// via EVIOCGBIT.
-func hasEventCode(f *os.File, typ, code uint16) bool {
+// via EVIOCGBIT. A variable for the tests, whose devices are FIFOs.
+var hasEventCode = func(f *os.File, typ, code uint16) bool {
 	bitmap := make([]byte, evBitmapBytes)
 	req := iocR('E', uintptr(0x20+typ), uintptr(len(bitmap)))
 	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), req,

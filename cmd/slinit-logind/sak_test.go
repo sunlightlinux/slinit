@@ -58,6 +58,7 @@ func TestSecureAttentionKeyModifiers(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("emitted %d times, want 1 (left Shift still held)", n)
 	}
+	w.dev = 5 // the device whose events these are
 	w.handle(evSyn, synDropped, 0)
 	w.secureAttentionKey(5, keyEsc, 1)
 	if n != 1 {

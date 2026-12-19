@@ -745,6 +745,14 @@ verified with `git tag -v`.
   given then and held nothing back. A caller the bus can no longer
   identify gets no lock; it was recorded under uid 0 and pid 0.
 
+- `slinit-logind`: the search for new input devices, every 10 s, no longer
+  closes and opens again the ones it has. A key release queued at that
+  moment was lost, so a short press could run the long-press action
+  (*HandlePowerKeyLongPress=*), and the modifiers held for the Secure
+  Attention Key were forgotten. Keys held down are also kept per device:
+  releasing the power key of one keyboard does not end a press on another,
+  and unplugging one does not forget the other's (systemd bea4920bef).
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
