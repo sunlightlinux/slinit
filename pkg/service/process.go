@@ -4399,7 +4399,28 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 // the state the service is in once it is done. So it still runs before
 // the restart decision, and before a restart, as systemd's
 // ExecStopPost= does. Caller holds queueMu.
+//
+// With exit-type = cgroup (systemd's ExitType=cgroup) the processes the
+// main one left in the cgroup are the service until they have ended, and
+// all of this waits for them. Not while it starts: a main process that
+// ends then has failed the start.
 func (s *ProcessService) afterExitLocked(exit process.ChildExit) {
+	if exit.ExecErr == nil && s.outlivesMainLocked() {
+		cgPath := s.OwnCgroupPath()
+		if populated, _ := cgroupProcesses(cgPath); populated {
+			s.services.logger.Info(
+				"Service '%s': main pid exited, waiting for cgroup drain (exit-type=cgroup)",
+				s.serviceName)
+			s.startDrainLocked(cgPath, exit)
+			return
+		}
+	}
+	s.finishExitLocked(exit)
+}
+
+// finishExitLocked is afterExitLocked once nothing is left to wait for.
+// Caller holds queueMu.
+func (s *ProcessService) finishExitLocked(exit process.ChildExit) {
 	if len(s.finishCommand) > 0 && exit.ExecErr == nil {
 		s.startStateHookLocked(hookFinish,
 			func(ctx context.Context) func() error {
@@ -4438,26 +4459,7 @@ func (s *ProcessService) dispatchExitLocked(exit process.ChildExit) {
 		return
 	}
 
-	state := s.state.Load()
-
-	// systemd ExitType=cgroup: main pid gone but the delegated cgroup
-	// may still hold workers spawned by fork-exec. Defer the
-	// stopped-transition until the cgroup drains. StateStarting keeps
-	// the immediate-failure path — a start-time failure is not
-	// "waiting for a healthy workload to finish".
-	if s.outlivesMainLocked() {
-		if cgPath := s.OwnCgroupPath(); cgPath != "" {
-			if populated, _ := cgroupProcesses(cgPath); populated {
-				s.services.logger.Info(
-					"Service '%s': main pid exited, waiting for cgroup drain (exit-type=cgroup)",
-					s.serviceName)
-				s.startDrainLocked(cgPath, exit)
-				return
-			}
-		}
-	}
-
-	s.dispatchAfterExitLocked(state, exit)
+	s.dispatchAfterExitLocked(s.state.Load(), exit)
 }
 
 // outlivesMainLocked reports whether the service goes on in its cgroup
@@ -4469,8 +4471,8 @@ func (s *ProcessService) outlivesMainLocked() bool {
 		s.cgroupMissed.Load() == 0 && s.OwnCgroupPath() != ""
 }
 
-// dispatchAfterExitLocked runs the state-machine tail of handleChildExit
-// after any exit-type=cgroup drain wait. Caller must hold queueMu.
+// dispatchAfterExitLocked runs the state-machine tail of handleChildExit.
+// Caller must hold queueMu.
 func (s *ProcessService) dispatchAfterExitLocked(state ServiceState, exit process.ChildExit) {
 	switch state {
 	case StateStarting:

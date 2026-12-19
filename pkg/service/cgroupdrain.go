@@ -86,7 +86,7 @@ func (s *ProcessService) drainStep(d *cgroupDrain) bool {
 			"Service '%s': cgroup drain timed out, proceeding with stop-transition", s.serviceName)
 	}
 	s.drain = nil
-	s.dispatchAfterExitLocked(s.state.Load(), d.exit)
+	s.finishExitLocked(d.exit)
 	return true
 }
 
@@ -109,7 +109,11 @@ func (s *ProcessService) stopDrainLocked() bool {
 	}
 	if s.drainSpared() {
 		s.drain = nil
-		return false
+		if len(s.finishCommand) == 0 {
+			return false
+		}
+		s.finishExitLocked(d.exit) // still owed; it ends the stop
+		return true
 	}
 	d.stopping = true
 	now := time.Now()

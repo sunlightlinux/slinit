@@ -1707,6 +1707,10 @@ verified with `git tag -v`.
   automatic restart (`NRestarts` in `slinitctl show`, the restart metrics
   and the heartbeat).
 
+- The `finish-command` (`ExecStopPost=`) of an `exit-type = cgroup`
+  service runs once its cgroup is empty. It ran when the main process had
+  ended, with the rest of the service still at work.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

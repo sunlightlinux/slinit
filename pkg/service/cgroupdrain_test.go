@@ -281,3 +281,38 @@ func TestStopCommandFinishesBeforeTheDrainSignals(t *testing.T) {
 	empty()
 	mustReachState(t, svc, StateStopped)
 }
+
+// The finish-command (systemd's ExecStopPost=) follows the service, not
+// its main process: it waits for the cgroup to empty, and is run too by a
+// stop that leaves the processes there alone.
+func TestFinishCommandWaitsForTheDrain(t *testing.T) {
+	for _, spared := range []bool{false, true} {
+		t.Run("spared="+strconv.FormatBool(spared), func(t *testing.T) {
+			ran := filepath.Join(t.TempDir(), "ran")
+			set, svc, worker, _, empty := drainFixture(t, func(s *ProcessService) {
+				s.SetFinishCommand([]string{"/bin/sh", "-c", "echo >> " + ran})
+				if spared {
+					s.Record().SetKillMode(KillModeProcess)
+				}
+			})
+			waitUntil(t, "the exit of the main process to be acted on", func() bool {
+				set.queueMu.Lock()
+				defer set.queueMu.Unlock()
+				return svc.drain != nil
+			})
+			if fileExists(ran)() {
+				t.Error("the finish-command ran before the cgroup was empty")
+			}
+			if spared {
+				set.StopService(svc)
+			} else {
+				_ = worker.Process.Kill()
+				empty()
+			}
+			mustReachState(t, svc, StateStopped)
+			if b, _ := os.ReadFile(ran); string(b) != "\n" {
+				t.Errorf("the finish-command left %q, want one line for one run", b)
+			}
+		})
+	}
+}

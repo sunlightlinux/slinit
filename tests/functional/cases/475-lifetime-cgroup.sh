@@ -26,6 +26,8 @@ w=$(cat $cg/leaves/cgroup.procs 2>/dev/null)
 assert_contains "$(tr '\0' ' ' < "/proc/${w:-0}/cmdline" 2>/dev/null)" "sleep 4751" "the job outlives the shell"
 sleep 1
 assert_service_state leaves STARTED "the service goes on with the job"
+[ -e /run/leaves.post ] && post=yes || post=no
+assert_eq "$post" "no" "ExecStopPost= waits for the job too"
 assert_exit_code "timeout 10 slinitctl --system signal KILL leaves" 0 "a signal has a process to go to"
 wait_for_service leaves STOPPED 15
 assert_service_state leaves STOPPED "it ends with the job"

@@ -1885,6 +1885,8 @@ error. Repeat the line for several targets.
     (since 4.22.0; before, it left the processes running), as does one
     that the main process ends on before the others; not with
     **kill-mode** = *process* or *none*, or **signal-process-only**.
+    The **finish-command** runs once the cgroup is empty (since 4.22.0;
+    before, when the main process had ended).
 
 ## SYSTEM ACTIONS (appliance basics)
 
