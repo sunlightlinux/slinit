@@ -36,3 +36,28 @@ func TestParse(t *testing.T) {
 		t.Errorf("Map: %v", m)
 	}
 }
+
+// Split keeps every byte of a file, and reads values as Parse does but for
+// comments after them.
+func TestSplit(t *testing.T) {
+	in := "# c\n\n  A=x y  \nB=Ionut's PC # mine\n;D=1\nno equals\n" +
+		"E=\"one\ntwo\" # tail\nF=a#b\nG='q' \nH= # none\nI=1\\\n2\nJ-K=z"
+	want := []Entry{
+		{Raw: "# c"}, {Raw: ""}, {"  A=x y  ", "A", "x y"}, {"B=Ionut's PC # mine", "B", "Ionut's PC"},
+		{Raw: ";D=1"}, {Raw: "no equals"}, {"E=\"one\ntwo\" # tail", "E", "one\ntwo"}, {"F=a#b", "F", "a#b"},
+		{"G='q' ", "G", "q"}, {"H= # none", "H", ""}, {"I=1\\\n2", "I", "12"}, {"J-K=z", "J-K", "z"},
+	}
+	got, closed := Split([]byte(in))
+	if !closed || !reflect.DeepEqual(got, want) {
+		t.Errorf("closed %v\n got %q\nwant %q", closed, got, want)
+	}
+	if got, _ := Split([]byte("A=1\r\n#c\r\nB=2\r\n")); !reflect.DeepEqual(got,
+		[]Entry{{"A=1", "A", "1"}, {Raw: "#c"}, {"B=2", "B", "2"}}) {
+		t.Errorf("CRLF: %q", got)
+	}
+	for _, s := range []string{"A=\"x\n", "A='x\nB=1\n", "A=x\\"} {
+		if _, closed := Split([]byte(s)); closed {
+			t.Errorf("%q: closed", s)
+		}
+	}
+}

@@ -143,6 +143,13 @@ Since 4.22.0:
   it, and left them down. They go on waiting for it. A start that cannot be
   interrupted is followed by the restart.
 
+- `/etc/machine-info`, `/etc/locale.conf` and `/etc/vconsole.conf` are read
+  as systemd reads them: an unquoted value runs to the end of its line
+  (`PRETTY_HOSTNAME=Ionut's Laptop` was shown as *Ionut's*), a quoted one may
+  go over several lines (changing it left its last lines behind), and a line
+  that begins with `;` is a comment. A `#` after a blank still ends an
+  unquoted value.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

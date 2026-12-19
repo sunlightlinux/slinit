@@ -242,3 +242,51 @@ func swapPath(p *string, v string) func() {
 func withPath(p *string, v string) func() {
 	return swapPath(p, v)
 }
+
+// machine-info, locale.conf and vconsole.conf are read as systemd reads
+// them, and a change of one key leaves the others as they were.
+func TestLoadEnvFileReadsAsSystemd(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "machine-info")
+	write := func(s string) {
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load := func() *MachineInfo {
+		mi, err := LoadEnvFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mi
+	}
+	const rest = "# mine\nPRETTY_HOSTNAME=Ionut's Laptop\n;CHASSIS=vm\nDEPLOYMENT=prod # since May\n"
+	write(rest + "LOCATION=\"Room 1\nshelf 2\"\n")
+	mi := load()
+	for k, want := range map[string]string{"PRETTY_HOSTNAME": "Ionut's Laptop", "CHASSIS": "",
+		"DEPLOYMENT": "prod", "LOCATION": "Room 1\nshelf 2"} {
+		if got := mi.Get(k); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	mi.Set("LOCATION", "Attic")
+	if err := mi.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != rest+"LOCATION=Attic\n" {
+		t.Errorf("saved %q", b)
+	}
+
+	// A missing quote costs its own line only, and what is added is read.
+	write("LOCATION=\"Attic\nICON_NAME=computer\n")
+	mi = load()
+	if got := mi.Get("ICON_NAME"); got != "computer" {
+		t.Errorf("after an open quote: ICON_NAME %q", got)
+	}
+	mi.Set("CHASSIS", "server")
+	if err := mi.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if got := load().Get("CHASSIS"); got != "server" {
+		t.Errorf("added after an open quote: %q", got)
+	}
+}

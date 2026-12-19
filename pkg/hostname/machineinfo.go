@@ -5,7 +5,7 @@
 // backslashes, or quotes require double-quoting; simple values can
 // stay bare. See machine-info(5) for the full grammar.
 //
-// The parser is line-oriented and preserves ordering + comments across
+// The parser keeps the text of what it reads, ordering and comments, across
 // round-trips so operator-authored files aren't reformatted when
 // hostnamectl touches only one key.
 
@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	"github.com/sunlightlinux/slinit/pkg/envfile"
 )
 
 // MachineInfoPath is the canonical location; overridable in tests.
@@ -34,7 +36,7 @@ type MachineInfo struct {
 }
 
 type miLine struct {
-	raw    string // original text (blank, comment, or KEY=VALUE)
+	raw    string // original text (blank, comment, or KEY=VALUE, which can be several lines)
 	key    string // upper-case KEY when this is an assignment, else ""
 	value  string // decoded value (quotes stripped, escapes resolved)
 	prefix string // what stood before KEY in a shell file: indentation, "export "
@@ -47,16 +49,43 @@ func LoadMachineInfo() (*MachineInfo, error) { return LoadEnvFile(MachineInfoPat
 // LoadEnvFile reads any file in the same KEY=VALUE grammar (os-release(5),
 // vconsole.conf(5), locale.conf(5)), keeping comments and every line it
 // does not change; Save writes it back to the same path.
-func LoadEnvFile(path string) (*MachineInfo, error) { return loadEnvFile(path, false) }
+//
+// Values are read as systemd reads them, see envfile.Split: an unquoted one
+// may have spaces and apostrophes in it, and a quoted one may go over
+// several lines. A file that ends within a quote is read line by line, so
+// that a missing quote costs one line and not the rest of the file.
+func LoadEnvFile(path string) (*MachineInfo, error) {
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return &MachineInfo{path: path}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	entries, closed := envfile.Split(b)
+	if !closed {
+		return loadLines(path, false)
+	}
+	mi := &MachineInfo{path: path}
+	for _, e := range entries {
+		v := stripNUL(e.Value)
+		if !utf8.ValidString(v) {
+			v = "" // as unset: it cannot go on the bus, and systemd ignores it too
+		}
+		mi.lines = append(mi.lines, miLine{raw: e.Raw, key: strings.ToUpper(e.Key), value: v})
+	}
+	return mi, nil
+}
 
 // LoadShellEnvFile is LoadEnvFile for a file sourced by a shell, such as
 // Void's /etc/rc.conf: an assignment may be preceded by "export ", and
 // Set keeps that, and the line's indentation, when it rewrites one. The
 // files systemd reads keep the plain grammar, where "export KEY=" is not
 // an assignment of KEY.
-func LoadShellEnvFile(path string) (*MachineInfo, error) { return loadEnvFile(path, true) }
+func LoadShellEnvFile(path string) (*MachineInfo, error) { return loadLines(path, true) }
 
-func loadEnvFile(path string, shell bool) (*MachineInfo, error) {
+// loadLines reads a file line by line, an assignment being one line.
+func loadLines(path string, shell bool) (*MachineInfo, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {

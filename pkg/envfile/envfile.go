@@ -4,6 +4,7 @@
 package envfile
 
 import (
+	"bytes"
 	"strings"
 	"unicode/utf8"
 )
@@ -21,6 +22,60 @@ const blanks = " \t\n\r"
 // to what is no variable name ([A-Za-z_][A-Za-z0-9_]*) are left out, and
 // so are those that are not UTF-8.
 func Parse(b []byte) []string {
+	var out []string
+	scan(b, false, func(_, _ int, k, v string) {
+		if validName(k) && utf8.ValidString(v) {
+			out = append(out, k+"="+v)
+		}
+	})
+	return out
+}
+
+// Entry is a piece of a file: an assignment, which can be several lines,
+// or with Key empty a line that is none.
+type Entry struct {
+	Raw        string // as written, without the newline that ends it
+	Key, Value string // any key and value, also ones Parse leaves out
+}
+
+// Split reads a file as Parse does, for a program that rewrites some of its
+// assignments and keeps the rest as it is: the Raw of the entries, a
+// newline after each, are the file again. It differs from Parse in one
+// thing, a blank and '#' after an unquoted value or the closing quote begin
+// a comment, as in a shell. closed is false when the file ends within a
+// quote or after a backslash, so that a line added to it would be taken for
+// more of the last value.
+func Split(b []byte) (entries []Entry, closed bool) {
+	done := 0 // up to where b is in entries
+	lines := func(end int) {
+		for done < end {
+			line, _, _ := bytes.Cut(b[done:end], []byte{'\n'})
+			done += len(line) + 1
+			entries = append(entries, Entry{Raw: string(bytes.TrimSuffix(line, []byte{'\r'}))})
+		}
+	}
+	closed = scan(b, true, func(start, end int, k, v string) {
+		for start > done && b[start-1] != '\n' && b[start-1] != '\r' {
+			start-- // the blanks before the key are its line's
+		}
+		lines(start)
+		entries = append(entries, Entry{Raw: string(b[start:end]), Key: k, Value: v})
+		done = end
+		if done < len(b) && b[done] == '\r' {
+			done++
+		}
+		if done < len(b) && b[done] == '\n' {
+			done++
+		}
+	})
+	lines(len(b))
+	return entries, closed
+}
+
+// scan is the parser. It calls assignment for each one, with where in b its
+// key begins and where the newline after it is. tailComments is what Split
+// adds. It returns false when b ends within a quote or after a backslash.
+func scan(b []byte, tailComments bool, assignment func(start, end int, k, v string)) bool {
 	const (
 		preKey = iota
 		inKey
@@ -32,28 +87,31 @@ func Parse(b []byte) []string {
 		dQuoteEscape
 		comment
 		commentEscape
+		tailComment
 	)
-	var out []string
 	var key, val strings.Builder
 	tail := -1 // where the blanks that end an unquoted value begin
-	assign := func() {
+	start := 0
+	assign := func(end int) {
 		k, v := strings.TrimRight(key.String(), blanks), val.String()
 		if tail >= 0 {
 			v = v[:tail]
 		}
-		if validName(k) && utf8.ValidString(v) {
-			out = append(out, k+"="+v)
-		}
+		assignment(start, end, k, v)
 	}
 	newline := func(c byte) bool { return c == '\n' || c == '\r' }
 	st := preKey
-	for _, c := range b {
+	for i, c := range b {
+		if tailComments && c == '#' && (st == preValue || st == inValue) && (b[i-1] == ' ' || b[i-1] == '\t') {
+			st = tailComment
+		}
 		switch st {
 		case preKey:
 			if c == '#' || c == ';' {
 				st = comment
 			} else if strings.IndexByte(blanks, c) < 0 {
 				st = inKey
+				start = i
 				key.Reset()
 				key.WriteByte(c)
 			}
@@ -71,7 +129,7 @@ func Parse(b []byte) []string {
 		case preValue:
 			switch {
 			case newline(c):
-				assign()
+				assign(i)
 				st = preKey
 			case c == '\'':
 				st = sQuote
@@ -86,7 +144,7 @@ func Parse(b []byte) []string {
 		case inValue:
 			switch {
 			case newline(c):
-				assign()
+				assign(i)
 				st = preKey
 				continue
 			case c == '\\':
@@ -134,6 +192,11 @@ func Parse(b []byte) []string {
 			} else if newline(c) {
 				st = preKey
 			}
+		case tailComment:
+			if newline(c) {
+				assign(i)
+				st = preKey
+			}
 		case commentEscape:
 			st = comment
 			if newline(c) {
@@ -142,10 +205,13 @@ func Parse(b []byte) []string {
 		}
 	}
 	switch st {
-	case preValue, inValue, valueEscape, sQuote, dQuote, dQuoteEscape:
-		assign()
+	case preValue, inValue, tailComment:
+		assign(len(b))
+	case valueEscape, sQuote, dQuote, dQuoteEscape:
+		assign(len(b))
+		return false
 	}
-	return out
+	return true
 }
 
 // Map is Parse as a map, the last assignment of a key winning.
