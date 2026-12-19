@@ -31,17 +31,19 @@ const (
 type onFailureStart struct {
 	from string
 	name string
-	why  string // "" for on-failure, "on-success", "upholds" (upholds.go)
+	why  string   // "" for on-failure, "on-success", "upholds" (upholds.go)
+	env  []string // what the service started is told of from's end (monitorEnvOf)
 }
 
 // queueOnFailure queues svc's on-failure starts. Caller holds queueMu.
 func (ss *ServiceSet) queueOnFailure(svc Service) {
+	env := monitorEnvOf(svc, true)
 	for _, name := range svc.Record().onFailure {
 		if name == svc.Name() {
 			ss.logger.Error("Service '%s': on-failure names the service itself; skipped", svc.Name())
 			continue
 		}
-		ss.onFailureQueue = append(ss.onFailureQueue, onFailureStart{from: svc.Name(), name: name})
+		ss.onFailureQueue = append(ss.onFailureQueue, onFailureStart{from: svc.Name(), name: name, env: env})
 	}
 }
 
@@ -49,12 +51,13 @@ func (ss *ServiceSet) queueOnFailure(svc Service) {
 // through the same queue and start limit as on-failure. Caller holds
 // queueMu.
 func (ss *ServiceSet) queueOnSuccess(svc Service) {
+	env := monitorEnvOf(svc, false)
 	for _, name := range svc.Record().onSuccess {
 		if name == svc.Name() {
 			ss.logger.Error("Service '%s': on-success names the service itself; skipped", svc.Name())
 			continue
 		}
-		ss.onFailureQueue = append(ss.onFailureQueue, onFailureStart{from: svc.Name(), name: name, why: "on-success"})
+		ss.onFailureQueue = append(ss.onFailureQueue, onFailureStart{from: svc.Name(), name: name, why: "on-success", env: env})
 	}
 }
 
@@ -114,7 +117,15 @@ func (ss *ServiceSet) startQueuedOnFailure() bool {
 		default:
 			ss.logger.Info("Service '%s': failed; starting '%s' (on-failure)", st.from, st.name)
 		}
+		// One that is up already goes on with the environment it has.
+		fresh := h.State() == StateStopped && !r.restartPending
+		if fresh && st.env != nil {
+			r.monitorEnv.Store(&st.env)
+		}
 		h.Start()
+		if fresh && h.TargetState() != StateStarted {
+			r.monitorEnv.Store(nil) // refused
+		}
 	}
 	return true
 }

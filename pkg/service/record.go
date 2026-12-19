@@ -193,6 +193,11 @@ type ServiceRecord struct {
 	// failure-conditions: when a stop after starting counts as failed.
 	failureConditions FailureConditions
 
+	// monitorEnv is the $MONITOR_* of a run on-failure or on-success
+	// started, nil for any other; the run's automatic restarts keep it.
+	// Written under queueMu, read by whatever builds an environment.
+	monitorEnv atomic.Pointer[[]string]
+
 	// invocationID is the 128-bit-hex identifier minted at each
 	// initiateStart. Rides on every journal event emitted during the
 	// invocation lifecycle (Starting → Started → Stopping → Stopped
@@ -3092,7 +3097,7 @@ func (sr *ServiceRecord) BuildFullEnv() []string {
 	// exec-search-path has to reach the child even when nothing else
 	// does: the early nil used to drop it, leaving PID 1's PATH.
 	if len(globalEnv) == 0 && len(sr.inlineEnv) == 0 && len(extra) == 0 && sr.ExecSearchPath() == "" {
-		return nil
+		return sr.withMonitorEnv(nil)
 	}
 	// Later entries win (os/exec keeps the last of a name): global, then
 	// the environment setting, then what slinitctl setenv added.
@@ -3100,7 +3105,7 @@ func (sr *ServiceRecord) BuildFullEnv() []string {
 	result = append(result, globalEnv...)
 	result = append(result, sr.inlineEnv...)
 	result = append(result, extra...)
-	return sr.applyBucketDEnvFilters(result)
+	return sr.withMonitorEnv(sr.applyBucketDEnvFilters(result))
 }
 
 // SetInlineEnv sets the environment setting's KEY=VALUE words.
@@ -3146,7 +3151,7 @@ func (sr *ServiceRecord) BuildEnvWithFile(envFiles ...string) []string {
 
 	totalCap := len(globalEnv) + len(sr.inlineEnv) + len(fileEnv) + len(extra)
 	if totalCap == 0 && sr.ExecSearchPath() == "" {
-		return nil
+		return sr.withMonitorEnv(nil)
 	}
 	// Later entries win: global, the environment setting, the env-file
 	// (as systemd's EnvironmentFile= overrides Environment=), setenv.
@@ -3157,7 +3162,7 @@ func (sr *ServiceRecord) BuildEnvWithFile(envFiles ...string) []string {
 		env = append(env, k+"="+v)
 	}
 	env = append(env, extra...)
-	return sr.applyBucketDEnvFilters(env)
+	return sr.withMonitorEnv(sr.applyBucketDEnvFilters(env))
 }
 
 // inheritedEnvFilter applies pass-environment, inherit-environment and
@@ -4822,6 +4827,7 @@ func (sr *ServiceRecord) Release(issueStop bool) {
 // Factored out of Stopped() because the restart-delay path reaches the
 // same place later and by a different door — see abandonPendingRestart.
 func (sr *ServiceRecord) settleInactive() {
+	sr.monitorEnv.Store(nil)
 	sr.self.BecomingInactive()
 
 	if sr.startExplicit {

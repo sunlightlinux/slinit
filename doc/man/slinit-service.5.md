@@ -1267,6 +1267,20 @@ error. Repeat the line for several targets.
     systemd's **OnFailure=**; a template instance such as *notify@web*
     works, as *notify@%n.service* does in a unit.
 
+    The commands of that run of *service* find in their environment, as
+    the **OnFailure=** units of systemd do, which service ended and how
+    (since 4.22.0): **MONITOR_UNIT** is its name with *.service*,
+    **MONITOR_INVOCATION_ID** the id of the run that ended, and
+    **MONITOR_SERVICE_RESULT**, **MONITOR_EXIT_CODE** and
+    **MONITOR_EXIT_STATUS** what **SERVICE_RESULT**, **EXIT_CODE** and
+    **EXIT_STATUS** are to a **finish-command**; the result is also
+    *resources* for a start that failed before it had a process, and
+    *dependency* for one a dependency failed. They win over variables of
+    the same name set for *service*, stay over its automatic restarts,
+    and are not there when it is started in any other way. systemd leaves
+    them out when several units name the same handler; slinit knows which
+    one started it.
+
 **on-success**: *service* (since 4.7.0)
 :   The other half: start *service* when this one ends without failing,
     systemd's **OnSuccess=** (it fires when a unit enters *inactive*
@@ -1282,7 +1296,8 @@ error. Repeat the line for several targets.
     stops of a shutdown. Unlike **chain-to**, which needs the service to
     have ended on its own, a **slinitctl stop** fires it too.
     Shares **on-failure**'s limit of 5 starts in 10 seconds per service
-    named; a service naming itself is skipped. Not **restart** =
+    named, and its **MONITOR_** variables; a service naming itself is
+    skipped. Not **restart** =
     *on-success*, which restarts this service.
 
 **upholds**: *service* (since 4.1.0)

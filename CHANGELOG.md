@@ -335,6 +335,12 @@ verified with `git tag -v`.
   (`--state=$STATE_DIRECTORY`) got an empty string. A variable of the same
   name the service sets itself wins.
 
+- A service started by `on-failure` or `on-success` is told which service
+  ended and how, in the variables systemd has for `OnFailure=` and
+  `OnSuccess=` units: `MONITOR_UNIT`, `MONITOR_INVOCATION_ID`,
+  `MONITOR_SERVICE_RESULT`, `MONITOR_EXIT_CODE` and `MONITOR_EXIT_STATUS`.
+  Since 4.22.0.
+
 ### Fixed
 
 - A service suspended with `slinitctl pause` is no longer ended by its
