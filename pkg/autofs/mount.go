@@ -3,6 +3,7 @@ package autofs
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 	"unsafe"
@@ -19,8 +20,14 @@ type AutofsMount struct {
 	timeout    time.Duration
 	unit       *MountUnit
 
-	mounted map[string]time.Time // sub-mount name → mount time
+	mounted map[string]time.Time // sub-mount name → mount time; nil once closed
 	mu      sync.Mutex
+
+	slots chan struct{} // requests being handled; see MountHandler.Dispatch
+
+	// answerMu is held, shared, while a request is answered through
+	// ioctlFD, and by the closing of the fd.
+	answerMu sync.RWMutex
 
 	// expireMu is held by ExpireMulti, which runs off the event loop,
 	// for as long as it uses ioctlFD; Close takes it before closing
@@ -116,6 +123,16 @@ func (am *AutofsMount) Mountpoint() string {
 	return am.mountpoint
 }
 
+// target is where what the kernel calls name is mounted. For a direct
+// mount the name is no path but a number standing for the dentry, and the
+// place is the mount point.
+func (am *AutofsMount) target(name string) string {
+	if am.unit.AutofsType == TypeDirect {
+		return am.mountpoint
+	}
+	return filepath.Join(am.mountpoint, name)
+}
+
 // Unit returns the mount unit configuration.
 func (am *AutofsMount) Unit() *MountUnit {
 	return am.unit
@@ -123,22 +140,45 @@ func (am *AutofsMount) Unit() *MountUnit {
 
 // Ready notifies the kernel that the mount request succeeded.
 func (am *AutofsMount) Ready(token uint32) error {
-	_, _, errno := unix.Syscall(unix.SYS_IOCTL,
-		uintptr(am.ioctlFD), AUTOFS_IOC_READY, uintptr(token))
-	if errno != 0 {
-		return fmt.Errorf("AUTOFS_IOC_READY: %w", errno)
+	if err := am.answer(AUTOFS_IOC_READY, token); err != nil {
+		return fmt.Errorf("AUTOFS_IOC_READY: %w", err)
 	}
 	return nil
 }
 
 // Fail notifies the kernel that the mount request failed.
 func (am *AutofsMount) Fail(token uint32) error {
-	_, _, errno := unix.Syscall(unix.SYS_IOCTL,
-		uintptr(am.ioctlFD), AUTOFS_IOC_FAIL, uintptr(token))
-	if errno != 0 {
-		return fmt.Errorf("AUTOFS_IOC_FAIL: %w", errno)
+	if err := am.answer(AUTOFS_IOC_FAIL, token); err != nil {
+		return fmt.Errorf("AUTOFS_IOC_FAIL: %w", err)
 	}
 	return nil
+}
+
+// tokenIoctl answers the request with the given token; swappable for tests.
+var tokenIoctl = func(fd int, cmd uintptr, token uint32) error {
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), cmd, uintptr(token)); errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+func (am *AutofsMount) answer(cmd uintptr, token uint32) error {
+	am.answerMu.RLock()
+	defer am.answerMu.RUnlock()
+	if am.ioctlFD < 0 {
+		return os.ErrClosed
+	}
+	return tokenIoctl(am.ioctlFD, cmd, token)
+}
+
+// closeIoctlFD closes ioctlFD with close.
+func (am *AutofsMount) closeIoctlFD(close func(int) error) {
+	am.answerMu.Lock()
+	defer am.answerMu.Unlock()
+	if am.ioctlFD >= 0 {
+		close(am.ioctlFD)
+		am.ioctlFD = -1
+	}
 }
 
 // ExpireMulti triggers kernel-side expiry of idle sub-mounts.
@@ -169,11 +209,16 @@ func (am *AutofsMount) ExpireMulti() (int, error) {
 	return expired, nil
 }
 
-// TrackMount records that a sub-mount was established.
-func (am *AutofsMount) TrackMount(name string) {
+// TrackMount records that a sub-mount was established. It reports false
+// when the mount point has been closed.
+func (am *AutofsMount) TrackMount(name string) bool {
 	am.mu.Lock()
+	defer am.mu.Unlock()
+	if am.mounted == nil {
+		return false
+	}
 	am.mounted[name] = time.Now()
-	am.mu.Unlock()
+	return true
 }
 
 // TrackUnmount records that a sub-mount was removed.
@@ -194,6 +239,22 @@ func (am *AutofsMount) ActiveMounts() []string {
 	return names
 }
 
+// Abandon closes the descriptors and leaves the mount table alone: for a
+// mount point whose pipe the kernel has closed, where another file system
+// may be mounted by now.
+func (am *AutofsMount) Abandon() {
+	am.mu.Lock()
+	am.mounted = nil
+	am.mu.Unlock()
+	am.expireMu.Lock()
+	am.closeIoctlFD(unix.Close)
+	am.expireMu.Unlock()
+	if am.pipeRD >= 0 {
+		unix.Close(am.pipeRD)
+		am.pipeRD = -1
+	}
+}
+
 // Close tears down the autofs mount: catatonic mode, unmount, close fds.
 func (am *AutofsMount) Close() error {
 	// Put autofs in catatonic mode (stop sending notifications)
@@ -203,8 +264,7 @@ func (am *AutofsMount) Close() error {
 	// Unmount any active sub-mounts
 	am.mu.Lock()
 	for name := range am.mounted {
-		target := am.mountpoint + "/" + name
-		unix.Unmount(target, unix.MNT_DETACH)
+		unix.Unmount(am.target(name), unix.MNT_DETACH)
 	}
 	am.mounted = nil
 	am.mu.Unlock()
@@ -218,10 +278,7 @@ func (am *AutofsMount) Close() error {
 	// Close file descriptors. Catatonic mode above has failed any
 	// expire wait, so a running ExpireMulti lets go of ioctlFD soon.
 	am.expireMu.Lock()
-	if am.ioctlFD >= 0 {
-		unix.Close(am.ioctlFD)
-		am.ioctlFD = -1
-	}
+	am.closeIoctlFD(unix.Close)
 	am.expireMu.Unlock()
 	if am.pipeRD >= 0 {
 		unix.Close(am.pipeRD)

@@ -890,6 +890,14 @@ verified with `git tag -v`.
 - `--watch-services-dir`: a service directory replaced by renaming is
   watched at its path; the watch stayed on the one that was moved away.
 
+- `slinit-mount`: a mount that hangs (an NFS server that is gone) holds up
+  neither the other mount points nor the daemon's stop; up to 8 requests of
+  one mount point are handled at once. `autofs-type = direct` mounts expire
+  after their `timeout`, which they never did, and are unmounted when the
+  daemon stops. A mount in use again when it is due to expire stays, where
+  it was detached under its users. A mount point the kernel no longer
+  serves is dropped, where the daemon span on it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

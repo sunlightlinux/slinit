@@ -1,14 +1,25 @@
 package autofs
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/unix"
 )
+
+// The system calls that touch the mount table, swappable for tests.
+var (
+	mountFunc   = mountWithOptions
+	unmountFunc = unix.Unmount
+)
+
+// maxRequests bounds the requests handled at once for one mount point.
+// Each may sit in mount(2) for as long as a server does not answer, and
+// takes a thread for that time.
+const maxRequests = 8
 
 // MountHandler processes autofs kernel notifications and performs real mounts.
 type MountHandler struct {
@@ -30,15 +41,10 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 		unit.Name, name, pkt.PID, pkt.UID)
 
 	// Build source and target paths
-	var source, target string
+	source, target := unit.What, am.target(name)
 	if unit.AutofsType == TypeIndirect {
 		// Indirect: kernel sends the subdirectory name
 		source = unit.What + "/" + name
-		target = filepath.Join(am.Mountpoint(), name)
-	} else {
-		// Direct: the mount point itself
-		source = unit.What
-		target = am.Mountpoint()
 	}
 
 	// Create target directory if needed
@@ -51,14 +57,19 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 	}
 
 	// Perform the real mount
-	if err := mountWithOptions(source, target, unit.Type, unit.Options); err != nil {
+	if err := mountFunc(source, target, unit.Type, unit.Options); err != nil {
 		mh.logger.Printf("[%s] mount %s → %s (%s) failed: %v",
 			unit.Name, source, target, unit.Type, err)
 		am.Fail(pkt.WaitQueueToken)
 		return
 	}
 
-	am.TrackMount(name)
+	if !am.TrackMount(name) {
+		// Closed meanwhile: what was mounted went with the mount point,
+		// and the kernel has given up on the request.
+		mh.logger.Printf("[%s] %s is mounted too late, its mount point is gone", unit.Name, target)
+		return
+	}
 	mh.logger.Printf("[%s] mounted %s → %s (%s)", unit.Name, source, target, unit.Type)
 
 	// Notify kernel that mount succeeded
@@ -72,14 +83,20 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 func (mh *MountHandler) HandleExpire(am *AutofsMount, pkt *V5Packet) {
 	name := pkt.NameString()
 	unit := am.Unit()
-	target := filepath.Join(am.Mountpoint(), name)
+	target := am.target(name)
 
 	mh.logger.Printf("[%s] expire request: %s", unit.Name, name)
 
-	if err := unix.Unmount(target, 0); err != nil {
+	if err := unmountFunc(target, 0); err != nil {
 		mh.logger.Printf("[%s] unmount %s failed: %v", unit.Name, target, err)
+		// In use again since the kernel looked: it stays mounted, and
+		// the kernel asks again once it has been idle.
+		if errors.Is(err, unix.EBUSY) {
+			am.Fail(pkt.WaitQueueToken)
+			return
+		}
 		// Try lazy unmount as fallback
-		if err2 := unix.Unmount(target, unix.MNT_DETACH); err2 != nil {
+		if err2 := unmountFunc(target, unix.MNT_DETACH); err2 != nil {
 			mh.logger.Printf("[%s] lazy unmount %s also failed: %v", unit.Name, target, err2)
 			am.Fail(pkt.WaitQueueToken)
 			return
@@ -92,6 +109,24 @@ func (mh *MountHandler) HandleExpire(am *AutofsMount, pkt *V5Packet) {
 	if err := am.Ready(pkt.WaitQueueToken); err != nil {
 		mh.logger.Printf("[%s] expire ready notification failed: %v", unit.Name, err)
 	}
+}
+
+// Dispatch handles a packet on a goroutine of its own: mount(2) may hang,
+// and the caller reads the packets of every mount point. At most
+// maxRequests of one mount point are handled at a time; the rest wait.
+// Not to be called from two goroutines at once.
+func (mh *MountHandler) Dispatch(am *AutofsMount, pkt *V5Packet) {
+	if am.slots == nil {
+		am.slots = make(chan struct{}, maxRequests)
+	}
+	slots := am.slots
+	go func() {
+		slots <- struct{}{}
+		defer func() { <-slots }()
+		if err := mh.HandlePacket(am, pkt); err != nil {
+			mh.logger.Printf("handle packet: %v", err)
+		}
+	}()
 }
 
 // HandlePacket dispatches a packet to the appropriate handler.

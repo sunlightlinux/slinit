@@ -58,6 +58,7 @@ type daemon struct {
 	dial         dialFunc
 	retry        time.Duration
 	expire       func(*autofs.AutofsMount) (int, error) // ExpireMulti; a field for tests
+	abandon      func(*autofs.AutofsMount)              // Abandon; a field for tests
 	sweeping     atomic.Bool                            // an expiry sweep is running
 }
 
@@ -241,6 +242,35 @@ func (d *daemon) reloadConfig() {
 		len(removedMounts), added, deferred, len(d.activeMounts), len(d.pending))
 }
 
+// readPacket reads the packet waiting on mi's pipe, fd; nil when there is
+// none to handle. A pipe the kernel has closed stays readable, with
+// nothing in it: kept, it had the loop read and log without end.
+func (d *daemon) readPacket(fd int, mi *mountInfo, buf []byte) *autofs.V5Packet {
+	n, err := unix.Read(fd, buf)
+	if err == unix.EINTR || err == unix.EAGAIN {
+		return nil
+	}
+	if err != nil || n == 0 {
+		d.logger.Printf("%s (%s): the kernel no longer serves this mount point (read: %d, %v); reload to set it up again",
+			mi.unit.Name, mi.unit.Where, n, err)
+		unix.EpollCtl(d.epfd, unix.EPOLL_CTL_DEL, fd, nil)
+		delete(d.fdMap, fd)
+		d.activeMounts = slices.DeleteFunc(d.activeMounts, func(am *autofs.AutofsMount) bool { return am == mi.am })
+		d.abandon(mi.am)
+		return nil
+	}
+	if n < autofs.V5PacketSize {
+		d.logger.Printf("short read from pipe fd %d: %d bytes", fd, n)
+		return nil
+	}
+	pkt, err := autofs.ParseV5Packet(buf[:n])
+	if err != nil {
+		d.logger.Printf("parse packet: %v", err)
+		return nil
+	}
+	return pkt
+}
+
 // version is set at build time with -ldflags "-X main.version=vX.Y.Z".
 var version = "dev"
 
@@ -309,6 +339,7 @@ func main() {
 		dial:    dialControl(resolveSocketPath(cfg.socketPath)),
 		retry:   controlRetryInterval,
 		expire:  (*autofs.AutofsMount).ExpireMulti,
+		abandon: (*autofs.AutofsMount).Abandon,
 	}
 
 	// Set up autofs mounts (or start waiting) and register pipe fds
@@ -419,29 +450,8 @@ func main() {
 				continue
 			}
 
-			// Read autofs packet from pipe
-			nread, err := unix.Read(fd, buf)
-			if err != nil {
-				if err == unix.EINTR {
-					continue
-				}
-				logger.Printf("read pipe fd %d: %v", fd, err)
-				continue
-			}
-
-			if nread < autofs.V5PacketSize {
-				logger.Printf("short read from pipe fd %d: %d bytes", fd, nread)
-				continue
-			}
-
-			pkt, err := autofs.ParseV5Packet(buf[:nread])
-			if err != nil {
-				logger.Printf("parse packet: %v", err)
-				continue
-			}
-
-			if err := handler.HandlePacket(mi.am, pkt); err != nil {
-				logger.Printf("handle packet: %v", err)
+			if pkt := d.readPacket(fd, mi, buf); pkt != nil {
+				handler.Dispatch(mi.am, pkt)
 			}
 		}
 
