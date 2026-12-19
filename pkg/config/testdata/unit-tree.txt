@@ -1,0 +1,198 @@
+boot:
+  WARN ROOT/etc/boot.service.wants/getty@tty1.service is a dependency of the unit to systemd
+  from ROOT/lib/boot.service
+  description boot
+  environment ["ALL=lib"]
+  depends-on [] waits-for ["bus"] after [] optional []
+  sockets [] calendar "" paths 0 manual false
+  drop-ins of boot.service: ["ROOT/lib/service.d/10-all.conf"]
+broker:
+  WARN ROOT/etc/bus.service.requires/web.service is a dependency of the unit to systemd
+  from ROOT/lib/broker.service
+  description broker
+  environment ["ALL=lib" "OLD=lib" "X=run" "BUS=etc"]
+  depends-on [] waits-for ["dash-one-two"] after [] optional []
+  sockets [] calendar "" paths 0 manual false
+  drop-ins of broker.service: ["ROOT/lib/service.d/10-all.conf" "ROOT/lib/bus-old.service.d/10-old.conf" "ROOT/run/broker.service.d/10-x.conf" "ROOT/etc/broker.service.d/20-mask.conf" "ROOT/etc/bus.service.d/override.conf"]
+bus:
+  WARN ROOT/etc/bus.service.requires/web.service is a dependency of the unit to systemd
+  from ROOT/lib/broker.service
+  description broker
+  environment ["ALL=lib" "OLD=lib" "X=run" "BUS=etc"]
+  depends-on [] waits-for ["dash-one-two"] after [] optional []
+  sockets [] calendar "" paths 0 manual false
+  drop-ins of broker.service: ["ROOT/lib/service.d/10-all.conf" "ROOT/lib/bus-old.service.d/10-old.conf" "ROOT/run/broker.service.d/10-x.conf" "ROOT/etc/broker.service.d/20-mask.conf" "ROOT/etc/bus.service.d/override.conf"]
+bus-old:
+  WARN ROOT/etc/bus.service.requires/web.service is a dependency of the unit to systemd
+  from ROOT/lib/broker.service
+  description broker
+  environment ["ALL=lib" "OLD=lib" "X=run" "BUS=etc"]
+  depends-on [] waits-for ["dash-one-two"] after [] optional []
+  sockets [] calendar "" paths 0 manual false
+  drop-ins of broker.service: ["ROOT/lib/service.d/10-all.conf" "ROOT/lib/bus-old.service.d/10-old.conf" "ROOT/run/broker.service.d/10-x.conf" "ROOT/etc/broker.service.d/20-mask.conf" "ROOT/etc/bus.service.d/override.conf"]
+bus-older:
+  WARN ROOT/etc/bus.service.requires/web.service is a dependency of the unit to systemd
+  from ROOT/lib/broker.service
+  description broker
+  environment ["ALL=lib" "OLD=lib" "X=run" "BUS=etc"]
+  depends-on [] waits-for ["dash-one-two"] after [] optional []
+  sockets [] calendar "" paths 0 manual false
+  drop-ins of broker.service: ["ROOT/lib/service.d/10-all.conf" "ROOT/lib/bus-old.service.d/10-old.conf" "ROOT/run/broker.service.d/10-x.conf" "ROOT/etc/broker.service.d/20-mask.conf" "ROOT/etc/bus.service.d/override.conf"]
+hidden:
+  from ROOT/etc/hidden.service
+  description a file of /etc
+  environment ["ALL=lib"]
+  depends-on [] waits-for [] after [] optional []
+  sockets [] calendar "" paths 0 manual false
+  drop-ins of hidden.service: ["ROOT/lib/service.d/10-all.conf"]
+masked:
+  error service 'masked': systemd unit ROOT/etc/masked.service is masked
+dash-one-two:
+  from ROOT/lib/dash-one-two.service
+  description dashes
+  environment ["ALL=lib" "DASH=2" "DASH=1"]
+  depends-on [] waits-for [] after ["broker"] optional []
+  sockets [] calendar "" paths 0 manual false
+  drop-ins of dash-one-two.service: ["ROOT/lib/service.d/10-all.conf" "ROOT/etc/dash-one-.service.d/10-d2.conf" "ROOT/lib/dash-.service.d/10-dash.conf"]
+getty@tty1:
+  WARN ROOT/lib/getty@.service.upholds/watch.service is a dependency of the unit to systemd
+  from ROOT/lib/getty@.service
+  description getty on tty1
+  environment ["ALL=lib" "CONSOLE=tty1" "OF_INSTANCE=tty1" "OF=template"]
+  depends-on [] waits-for [] after ["broker"] optional []
+  sockets [] calendar "hourly" paths 0 manual true
+  drop-ins of getty@tty1.service: ["ROOT/lib/service.d/10-all.conf" "ROOT/etc/console@.service.d/10-c.conf" "ROOT/etc/getty@tty1.service.d/10-i.conf" "ROOT/lib/getty@.service.d/10-t.conf"]
+  drop-ins of getty@tty1.timer: []
+getty@tty2:
+  WARN ROOT/lib/getty@.service.upholds/watch.service is a dependency of the unit to systemd
+  from ROOT/lib/getty@.service
+  description getty on tty2
+  environment ["ALL=lib" "OF=template" "AUTOVT=2"]
+  depends-on [] waits-for [] after ["broker"] optional []
+  sockets [] calendar "hourly" paths 0 manual true
+  drop-ins of getty@tty2.service: ["ROOT/lib/service.d/10-all.conf" "ROOT/lib/getty@.service.d/10-t.conf" "ROOT/etc/autovt@tty2.service.d/10-vt.conf"]
+  drop-ins of getty@tty2.timer: []
+getty@tty3:
+  WARN ROOT/lib/getty@.service.upholds/watch.service is a dependency of the unit to systemd
+  from ROOT/lib/getty@tty3.service
+  description a tty3 of its own
+  environment ["ALL=lib" "OF=template"]
+  depends-on [] waits-for [] after [] optional []
+  sockets [] calendar "hourly" paths 0 manual true
+  drop-ins of getty@tty3.service: ["ROOT/lib/service.d/10-all.conf" "ROOT/lib/getty@.service.d/10-t.conf"]
+  drop-ins of getty@tty3.timer: []
+autovt@tty1:
+  WARN ROOT/lib/getty@.service.upholds/watch.service is a dependency of the unit to systemd
+  from ROOT/lib/getty@.service
+  description getty on tty1
+  environment ["ALL=lib" "CONSOLE=tty1" "OF_INSTANCE=tty1" "OF=template"]
+  depends-on [] waits-for [] after ["broker"] optional []
+  sockets [] calendar "hourly" paths 0 manual true
+  drop-ins of getty@tty1.service: ["ROOT/lib/service.d/10-all.conf" "ROOT/etc/console@.service.d/10-c.conf" "ROOT/etc/getty@tty1.service.d/10-i.conf" "ROOT/lib/getty@.service.d/10-t.conf"]
+  drop-ins of getty@tty1.timer: []
+autovt@tty2:
+  WARN ROOT/lib/getty@.service.upholds/watch.service is a dependency of the unit to systemd
+  from ROOT/lib/getty@.service
+  description getty on tty2
+  environment ["ALL=lib" "OF=template" "AUTOVT=2"]
+  depends-on [] waits-for [] after ["broker"] optional []
+  sockets [] calendar "hourly" paths 0 manual true
+  drop-ins of getty@tty2.service: ["ROOT/lib/service.d/10-all.conf" "ROOT/lib/getty@.service.d/10-t.conf" "ROOT/etc/autovt@tty2.service.d/10-vt.conf"]
+  drop-ins of getty@tty2.timer: []
+autovt@tty3:
+  WARN ROOT/lib/getty@.service.upholds/watch.service is a dependency of the unit to systemd
+  from ROOT/lib/getty@tty3.service
+  description a tty3 of its own
+  environment ["ALL=lib" "OF=template"]
+  depends-on [] waits-for [] after [] optional []
+  sockets [] calendar "hourly" paths 0 manual true
+  drop-ins of getty@tty3.service: ["ROOT/lib/service.d/10-all.conf" "ROOT/lib/getty@.service.d/10-t.conf"]
+  drop-ins of getty@tty3.timer: []
+console@tty1:
+  WARN ROOT/lib/getty@.service.upholds/watch.service is a dependency of the unit to systemd
+  from ROOT/lib/getty@.service
+  description getty on tty1
+  environment ["ALL=lib" "CONSOLE=tty1" "OF_INSTANCE=tty1" "OF=template"]
+  depends-on [] waits-for [] after ["broker"] optional []
+  sockets [] calendar "hourly" paths 0 manual true
+  drop-ins of getty@tty1.service: ["ROOT/lib/service.d/10-all.conf" "ROOT/etc/console@.service.d/10-c.conf" "ROOT/etc/getty@tty1.service.d/10-i.conf" "ROOT/lib/getty@.service.d/10-t.conf"]
+  drop-ins of getty@tty1.timer: []
+console@tty2:
+  error service 'console@tty2': service description not found
+per:
+  from ROOT/lib/per@.service
+  description per connection
+  environment ["ALL=lib"]
+  depends-on [] waits-for [] after [] optional []
+  sockets ["/run/per"] calendar "" paths 0 manual false
+  drop-ins of per@.service: ["ROOT/lib/service.d/10-all.conf"]
+  drop-ins of per.socket: []
+web:
+  WARN admin.socket is for this service (Service=web.service)
+  from ROOT/lib/web.service
+  description web
+  environment ["ALL=lib"]
+  depends-on ["broker"] waits-for [] after [] optional []
+  sockets ["/run/web" "/run/web2"] calendar "" paths 0 manual false
+  drop-ins of web.service: ["ROOT/lib/service.d/10-all.conf"]
+  drop-ins of web.socket: ["ROOT/etc/web.socket.d/10-more.conf"]
+web-too:
+  WARN admin.socket is for this service (Service=web.service)
+  from ROOT/lib/web.service
+  description web
+  environment ["ALL=lib"]
+  depends-on ["broker"] waits-for [] after [] optional []
+  sockets ["/run/web" "/run/web2"] calendar "" paths 0 manual false
+  drop-ins of web.service: ["ROOT/lib/service.d/10-all.conf"]
+  drop-ins of web.socket: ["ROOT/etc/web.socket.d/10-more.conf"]
+job:
+  WARN nightly.timer starts this service (Unit=job.service)
+  WARN percent-job.timer starts this service (Unit=job.service)
+  from ROOT/lib/job.service
+  description job
+  environment ["ALL=lib"]
+  depends-on [] waits-for [] after [] optional []
+  sockets [] calendar "daily" paths 0 manual true
+  drop-ins of job.service: ["ROOT/lib/service.d/10-all.conf"]
+  drop-ins of job.timer: ["ROOT/etc/task.timer.d/10-when.conf"]
+task:
+  WARN nightly.timer starts this service (Unit=job.service)
+  WARN percent-job.timer starts this service (Unit=job.service)
+  from ROOT/lib/job.service
+  description job
+  environment ["ALL=lib"]
+  depends-on [] waits-for [] after [] optional []
+  sockets [] calendar "daily" paths 0 manual true
+  drop-ins of job.service: ["ROOT/lib/service.d/10-all.conf"]
+  drop-ins of job.timer: ["ROOT/etc/task.timer.d/10-when.conf"]
+watch:
+  WARN watch2.path starts this service (Unit=watch.service)
+  from ROOT/lib/watch.service
+  description watch
+  environment ["ALL=lib"]
+  depends-on [] waits-for [] after [] optional []
+  sockets [] calendar "" paths 1 manual true
+  drop-ins of watch.service: ["ROOT/lib/service.d/10-all.conf"]
+  drop-ins of watch.path: []
+mine:
+  from ROOT/etc/mine.service
+  description outside
+  environment ["ALL=lib" "MINE=1"]
+  depends-on [] waits-for [] after [] optional []
+  sockets [] calendar "" paths 0 manual false
+  drop-ins of mine.service: ["ROOT/lib/service.d/10-all.conf" "ROOT/etc/mine.service.d/10-mine.conf"]
+outside:
+  error service 'outside': service description not found
+foreign:
+  from ROOT/etc/foreign.service
+  description another web
+  environment ["ALL=lib"]
+  depends-on [] waits-for [] after [] optional []
+  sockets [] calendar "" paths 0 manual false
+  drop-ins of foreign.service: ["ROOT/lib/service.d/10-all.conf"]
+loop-a:
+  error service 'loop-a': service description not found
+none:
+  error service 'none': service description not found
+none@x:
+  error service 'none@x': service description not found

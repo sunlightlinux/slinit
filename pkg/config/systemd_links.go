@@ -140,14 +140,26 @@ func notItsNamesake(name, other string) string {
 // name that are for this service.
 func warnForeignTriggers(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 	var warns []SystemdWarning
-	seen := map[string]bool{}
 	dirs := append(slices.Clone(unitDirs), filepath.Dir(cfg.unitPath))
-	for _, dir := range dirs {
-		for _, l := range triggerLinksIn(dir) {
-			if seen[l.name] {
+	links := make([][]triggerLink, len(dirs))
+	for i, dir := range dirs {
+		links[i] = triggerLinksIn(dir)
+	}
+	for i, dir := range dirs {
+		for _, l := range links[i] {
+			// Every service looks at every trigger unit: the few that may
+			// be for this one are told first, and cheaply.
+			if !slices.ContainsFunc(l.vals, func(v string) bool {
+				return v == cfg.svcName+".service" || strings.Contains(v, "%")
+			}) {
 				continue
 			}
-			seen[l.name] = true
+			// A higher directory has one of this name.
+			if slices.ContainsFunc(links[:i], func(above []triggerLink) bool {
+				return slices.ContainsFunc(above, func(a triggerLink) bool { return a.name == l.name })
+			}) {
+				continue
+			}
 			ext := filepath.Ext(l.name)
 			base := strings.TrimSuffix(l.name, ext)
 			if base == cfg.svcName || slices.Contains(cfg.socketUnits, l.name) || slices.Contains(cfg.socketsRead, l.name) {

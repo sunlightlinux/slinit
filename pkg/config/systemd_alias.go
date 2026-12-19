@@ -21,10 +21,6 @@ import (
 // drop-ins of the others, where `systemctl edit dbus` writes them, were
 // left out with nothing said, what they confine included.
 
-// unitLink is a symlink named as a unit in a unit directory, and the path
-// it leads to (linkPath).
-type unitLink struct{ name, to string }
-
 // linkPath is the absolute path that the symlink at path leads to in one
 // step, not cleaned: after a symlink, ".." is not the directory before it.
 func linkPath(path string) (string, error) {
@@ -108,7 +104,7 @@ func stampDir(fi fs.FileInfo) dirStamp {
 	return dirStamp{uint64(st.Dev), st.Ino, st.Mtim, st.Ctim}
 }
 
-// The links of a directory, kept while its stamp stands, which making,
+// The unit names of a directory, kept while its stamp stands, which making,
 // removing or replacing a link changes: every unit that is loaded asks for
 // them.
 var unitLinks struct {
@@ -116,10 +112,12 @@ var unitLinks struct {
 	dirs map[string]unitLinkDir
 }
 
+// unitLinkDir is not written to once unitLinksIn has returned it.
 type unitLinkDir struct {
 	stamp dirStamp
-	links []unitLink
-	files map[string]bool // unit names that are no link
+	links map[string]string   // symlink -> the path it leads to (linkPath)
+	to    map[string][]string // last component of that path -> the symlinks
+	files map[string]bool     // unit names that are no link
 }
 
 // unitLinksIn lists dir. A directory that is not there, or that slinit has
@@ -144,7 +142,7 @@ func unitLinksIn(dir string) (unitLinkDir, error) {
 	if err != nil {
 		return none(err)
 	}
-	d := unitLinkDir{stamp: stampDir(fi), files: map[string]bool{}}
+	d := unitLinkDir{stamp: stampDir(fi), links: map[string]string{}, to: map[string][]string{}, files: map[string]bool{}}
 	for _, e := range entries {
 		name := e.Name()
 		if !sdUnitTypes[strings.TrimPrefix(filepath.Ext(name), ".")] {
@@ -152,7 +150,8 @@ func unitLinksIn(dir string) (unitLinkDir, error) {
 		}
 		if e.Type()&os.ModeSymlink != 0 {
 			if to, err := linkPath(filepath.Join(dir, name)); err == nil && filepath.Base(to) != name {
-				d.links = append(d.links, unitLink{name, to})
+				d.links[name] = to
+				d.to[filepath.Base(to)] = append(d.to[filepath.Base(to)], name)
 				continue
 			}
 		}
@@ -176,32 +175,44 @@ const maxAliasNames = 64
 // is itself a link, and the unit's other names, sorted. For an instance
 // (getty@tty1.service) a link to its template counts too, as the instance
 // of the link's name (autovt@.service: autovt@tty1.service).
+//
+// It looks up what unit leads to and what leads to it, and does not go
+// through the directories: asked several times for each unit, that made a
+// load cost the square of their number.
 func systemdUnitNames(unitDirs []string, unit string) (id string, aliases []string, err error) {
 	ext := filepath.Ext(unit)
-	links := map[string]*[2]string{} // name -> the name it leads to, the link's path
 	in := unitDirSet{dirs: unitDirs}
+	list := make([]unitLinkDir, len(unitDirs))
 	for i, dir := range unitDirs {
-		if slices.Contains(unitDirs[:i], dir) {
-			continue
-		}
-		d, err := unitLinksIn(dir)
-		if err != nil {
+		if j := slices.Index(unitDirs, dir); j < i {
+			list[i] = list[j]
+		} else if list[i], err = unitLinksIn(dir); err != nil {
 			return "", nil, err
 		}
-		for _, l := range d.links {
-			// The directory of the higher priority decides for a name.
-			if _, seen := links[l.name]; !seen && filepath.Ext(l.name) == ext {
-				links[l.name] = &[2]string{}
-				if in.has(l.to) {
-					*links[l.name] = [2]string{filepath.Base(l.to), filepath.Join(dir, l.name)}
+	}
+	// lookup returns the name that the link called name leads to and the
+	// link's path, both empty when it is a file or leads out of the unit
+	// directories. The directory of the higher priority decides for a name.
+	lookup := func(name string) (to, path string, known bool) {
+		for i, d := range list {
+			if to, ok := d.links[name]; ok {
+				if !in.has(to) {
+					return "", "", true
 				}
+				return filepath.Base(to), filepath.Join(unitDirs[i], name), true
+			}
+			if d.files[name] {
+				return "", "", true
 			}
 		}
-		for f := range d.files {
-			if _, seen := links[f]; !seen && filepath.Ext(f) == ext {
-				links[f] = &[2]string{}
-			}
+		return "", "", false
+	}
+	// template is foo@.service for foo@bar.service, "" for any other.
+	template := func(name string) string {
+		if p, i, ok := cutInstance(strings.TrimSuffix(name, ext)); ok && i != "" {
+			return p + "@" + ext
 		}
+		return ""
 	}
 	// An instance a unit directory has no file for is its template's.
 	_, instance, _ := cutInstance(strings.TrimSuffix(unit, ext))
@@ -211,26 +222,23 @@ func systemdUnitNames(unitDirs []string, unit string) (id string, aliases []stri
 		}
 		return name
 	}
-	next := func(name string) (to, path string) {
-		l, ok := links[name]
-		if p, i, isInst := cutInstance(strings.TrimSuffix(name, ext)); !ok && isInst && i != "" {
-			l = links[p+"@"+ext]
-		}
-		if l == nil {
-			return "", ""
-		}
-		return l[0], l[1]
-	}
 	leadsTo := func(name string) string {
 		for range maxAliasHops {
-			to, path := next(name)
+			to, path, known := lookup(name)
+			if tmpl := template(name); !known && tmpl != "" {
+				to, path, _ = lookup(tmpl)
+			}
 			// Only to a unit of the same type and instance that the unit
 			// directories have, where the link does lead to a file.
 			if to == "" || filepath.Ext(to) != ext {
 				return name
 			}
-			if _, known := links[to]; !known {
-				if p, _, isInst := cutInstance(strings.TrimSuffix(to, ext)); !isInst || links[p+"@"+ext] == nil {
+			if _, _, known := lookup(to); !known {
+				p, _, isInst := cutInstance(strings.TrimSuffix(to, ext))
+				if !isInst {
+					return name
+				}
+				if _, _, known := lookup(p + "@" + ext); !known {
 					return name
 				}
 			}
@@ -247,20 +255,34 @@ func systemdUnitNames(unitDirs []string, unit string) (id string, aliases []stri
 		return name
 	}
 	id = leadsTo(unit)
-	// Most links lead elsewhere in one step; the others are followed.
+	// The links to id, then those to them, and so on.
 	reach := map[string]bool{id: true}
-	for grown := true; grown && len(aliases) < maxAliasNames; {
-		grown = false
-		for name, l := range links {
-			if l[0] == "" {
-				continue
-			}
-			a := inst(name)
-			if !reach[a] && reach[inst(l[0])] && leadsTo(a) == id {
-				reach[a], grown = true, true
-				aliases = append(aliases, a)
+	for level := []string{id}; len(level) > 0 && len(aliases) < maxAliasNames; {
+		var found []string
+		// linksTo takes the links whose path ends in target, where that is
+		// still what the name leads to.
+		linksTo := func(target string) {
+			for _, d := range list {
+				for _, name := range d.to[target] {
+					a := inst(name)
+					if filepath.Ext(name) != ext || reach[a] {
+						continue
+					}
+					if to, _, _ := lookup(name); to == target && leadsTo(a) == id {
+						reach[a] = true
+						found = append(found, a)
+					}
+				}
 			}
 		}
+		for _, name := range level {
+			linksTo(name)
+			if tmpl := template(name); tmpl != "" {
+				linksTo(tmpl)
+			}
+		}
+		aliases = append(aliases, found...)
+		level = found
 	}
 	slices.Sort(aliases)
 	return id, aliases, nil

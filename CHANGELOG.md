@@ -429,6 +429,11 @@ Since 4.22.0:
   directory that was pointed at another one with the same time, as in an
   image, was not either.
 
+- Loading systemd units took time and memory with the square of their
+  number: for each unit, all the names in the unit directories were gone
+  through, twice and more. What is loaded is the same. 370 units of a real
+  system take half the memory traffic they did, 4000 a twentieth or less.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
