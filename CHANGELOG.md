@@ -183,6 +183,11 @@ Since 4.22.0:
   hardware clock in local time before it fails. The next boot's clock was
   wrong by the difference of the zones.
 
+- A switch of the root file system could be refused when the new
+  `/sbin/init` is a link with `..` in it and something renamed a file or
+  mounted at that very moment: the kernel asks for another try then, which
+  was not made.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

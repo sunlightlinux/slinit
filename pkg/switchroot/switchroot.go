@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/killsweep"
+	"github.com/sunlightlinux/slinit/internal/safepath"
 	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/hooks"
 	"github.com/sunlightlinux/slinit/pkg/logging"
@@ -176,8 +177,8 @@ func checkInit(newroot, newinit string) error {
 	initPath := filepath.Join(newroot, newinit)
 	var st unix.Stat_t
 	err := statInRoot(newroot, newinit, &st)
-	if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EPERM) {
-		// No openat2 (before Linux 5.6, or a seccomp filter).
+	if errors.Is(err, unix.EPERM) {
+		// A seccomp filter that refuses openat2.
 		err = unix.Stat(initPath, &st)
 	}
 	if err != nil {
@@ -194,16 +195,12 @@ func checkInit(newroot, newinit string) error {
 
 // statInRoot is stat(2) of path in a process whose root is root.
 func statInRoot(root, path string, st *unix.Stat_t) error {
-	dir, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	fd, err := safepath.OpenInRoot(root, path, unix.O_PATH)
 	if err != nil {
-		return err
-	}
-	defer unix.Close(dir)
-	fd, err := unix.Openat2(dir, path, &unix.OpenHow{
-		Flags:   unix.O_PATH | unix.O_CLOEXEC,
-		Resolve: unix.RESOLVE_IN_ROOT,
-	})
-	if err != nil {
+		var pe *os.PathError
+		if errors.As(err, &pe) {
+			return pe.Err // the caller names the path
+		}
 		return err
 	}
 	defer unix.Close(fd)
