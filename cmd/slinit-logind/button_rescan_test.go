@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,18 +27,7 @@ func newFakeInput(t *testing.T, n int, codes ...uint16) *fakeInput {
 	t.Helper()
 	in := &fakeInput{dir: t.TempDir(), opens: map[string]*atomic.Int32{}}
 	for i := 0; i < n; i++ {
-		p := filepath.Join(in.dir, "event"+string(rune('0'+i)))
-		if err := unix.Mkfifo(p, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		// Read-write: a FIFO with no reader yet would not open for writing.
-		f, err := os.OpenFile(p, os.O_RDWR, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { f.Close() })
-		in.w = append(in.w, f)
-		in.opens[p] = &atomic.Int32{}
+		in.opens[in.plug(t)] = &atomic.Int32{}
 	}
 	prevGlob, prevOpen, prevHas, prevEvery := inputDevGlob, openInput, hasEventCode, buttonRescanEvery
 	inputDevGlob = filepath.Join(in.dir, "event*")
@@ -59,6 +50,23 @@ func newFakeInput(t *testing.T, n int, codes ...uint16) *fakeInput {
 		inputDevGlob, openInput, hasEventCode, buttonRescanEvery = prevGlob, prevOpen, prevHas, prevEvery
 	})
 	return in
+}
+
+// plug adds the next device and returns its path.
+func (in *fakeInput) plug(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(in.dir, "event"+string(rune('0'+len(in.w))))
+	if err := unix.Mkfifo(p, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Read-write: a FIFO with no reader yet would not open for writing.
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	in.w = append(in.w, f)
+	return p
 }
 
 func (in *fakeInput) key(t *testing.T, dev int, code uint16, value int32) {
@@ -160,5 +168,76 @@ func TestLongPressIsPerDevice(t *testing.T) {
 	w.handle(evKey, keySleep, 0)
 	if got := calls(t, log); !strings.Contains(got, " mem") {
 		t.Errorf("the press was lost with another keyboard's: %q", got)
+	}
+}
+
+// A device plugged in is followed when the uevent says so, not at the
+// next routine rescan, whether or not another is followed already: the
+// power key of a keyboard just plugged in did nothing for ten seconds.
+func TestPluggedInDeviceIsFollowedAtOnce(t *testing.T) {
+	for _, others := range []int{0, 1} {
+		t.Run(fmt.Sprintf("%d others", others), func(t *testing.T) {
+			in := newFakeInput(t, others, keyPower)
+			buttonRescanEvery = time.Hour
+			cfg := defaultButtonConfig()
+			cfg.PowerKey = actionSuspend
+			w, log := watcherWithStub(t, cfg)
+			w.m.lidWatcher.Store(w)
+			// A node that cannot be opened says when the first scan,
+			// whose list is made by then, is under way.
+			decoy := filepath.Join(in.dir, "eventx")
+			if err := os.WriteFile(decoy, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			scanned := make(chan struct{})
+			var once sync.Once
+			open := openInput
+			openInput = func(p string) (*os.File, error) {
+				if p == decoy {
+					once.Do(func() { close(scanned) })
+					return nil, os.ErrPermission
+				}
+				return open(p)
+			}
+			startWatcher(t, w)
+			<-scanned
+			in.plug(t)
+			seen := strings.Count(calls(t, log), "suspend")
+			in.key(t, others, keyPower, 1)
+
+			ueventPipe(t, w.m)(kernelMsg("add", "input", "MAJOR=13", "MINOR=70"))
+			waitUntil(t, 10*time.Second, "the new device's key", func() bool {
+				return strings.Count(calls(t, log), "suspend") > seen
+			})
+		})
+	}
+}
+
+// Ctrl and Alt already down when the device is opened: their press is
+// never reported, and Shift and Esc must still complete the sequence.
+func TestModifiersHeldWhenTheDeviceIsOpened(t *testing.T) {
+	in := newFakeInput(t, 1, keyEsc)
+	prev := keysDown
+	keysDown = func(*os.File) []byte {
+		b := make([]byte, evBitmapBytes)
+		b[keyLeftCtrl/8] |= 1 << (keyLeftCtrl % 8)
+		b[keyRightAlt/8] |= 1 << (keyRightAlt % 8)
+		return b
+	}
+	t.Cleanup(func() { keysDown = prev })
+	var sak atomic.Int32
+	sakHook = func(string) { sak.Add(1) }
+	t.Cleanup(func() { sakHook = nil })
+	onSeat0(t)
+	cfg := defaultButtonConfig()
+	cfg.SecureAttentionKey = actionSecureAttentionKey
+	w, _ := watcherWithStub(t, cfg)
+	startWatcher(t, w)
+	in.key(t, 0, keyEsc, 1)
+	in.key(t, 0, keyLeftShift, 1)
+	in.key(t, 0, keyEsc, 1)
+	waitUntil(t, 10*time.Second, "SecureAttentionKey", func() bool { return sak.Load() > 0 })
+	if n := sak.Load(); n != 1 {
+		t.Errorf("emitted %d times, want 1 (the first Esc came without Shift)", n)
 	}
 }

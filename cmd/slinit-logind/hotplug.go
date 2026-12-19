@@ -13,7 +13,8 @@
 // So a small listener follows the kernel's uevents (NETLINK_KOBJECT_UEVENT),
 // both groups: the kernel's own, which needs no udevd, for removals, and
 // udevd's, sent when its rules have run, for a graphics card that makes a
-// seat graphical (seatcaps.go).
+// seat graphical (seatcaps.go). Both have the button watcher look at an
+// input device that was added (button_linux.go).
 //
 // An event is only a hint. What it says is used to tell whether to look,
 // never to decide: a device is gone when sysfs says so (deviceGone). So a
@@ -121,6 +122,7 @@ func (m *manager) watchUevents() {
 		switch {
 		case err == nil:
 			m.dropGoneDevices() // what went while nobody listened
+			m.lookForButtons()  // and what came
 			err = m.readUevents(f)
 			_ = f.Close()
 		case errors.Is(err, unix.EPERM), errors.Is(err, unix.EACCES),
@@ -136,10 +138,18 @@ func (m *manager) watchUevents() {
 	}
 }
 
+// lookForButtons tells the button watcher that an input device appeared.
+func (m *manager) lookForButtons() {
+	if w := m.lidWatcher.Load(); w != nil {
+		w.lookForDevices()
+	}
+}
+
 // ueventHints is what a batch of messages gives reason to look at.
 type ueventHints struct {
 	removed  bool // a device a session may hold
 	graphics bool // a card or framebuffer, or anything that makes a seat graphical
+	input    bool // an input device that may have a key or switch to watch
 }
 
 // readUevents acts on what f receives until it fails.
@@ -166,6 +176,9 @@ func (m *manager) readUevents(f *os.File) error {
 		if h.graphics {
 			masterDeviceSeen.wake()
 		}
+		if h.input {
+			m.lookForButtons()
+		}
 		if rerr != nil {
 			return rerr
 		}
@@ -184,7 +197,7 @@ func recvUevents(fd int, buf, oob []byte) (h ueventHints, err error) {
 			return h, nil
 		case err == unix.ENOBUFS, err == nil && flags&unix.MSG_TRUNC != 0:
 			// Messages were lost, or the end of one: look at everything.
-			h = ueventHints{removed: true, graphics: true}
+			h = ueventHints{removed: true, graphics: true, input: true}
 			continue
 		case err != nil:
 			return h, err
@@ -195,6 +208,7 @@ func recvUevents(fd int, buf, oob []byte) (h ueventHints, err error) {
 		g := parseUevent(buf[:n])
 		h.removed = h.removed || g.removed
 		h.graphics = h.graphics || g.graphics
+		h.input = h.input || g.input
 	}
 	return h, nil
 }
@@ -268,7 +282,10 @@ func parseUevent(b []byte) (h ueventHints) {
 	if string(action) == "remove" {
 		return ueventHints{removed: h.removed}
 	}
-	return ueventHints{graphics: card || bytes.Contains(tags, []byte(":master-of-seat:"))}
+	return ueventHints{
+		graphics: card || bytes.Contains(tags, []byte(":master-of-seat:")),
+		input:    node && string(action) == "add" && string(subsystem) == "input",
+	}
 }
 
 // wakeup lets any number of goroutines wait for the next wake.

@@ -230,7 +230,9 @@ func TestParseUevent(t *testing.T) {
 		{"card unplugged", kernelMsg("remove", "drm", "MAJOR=226"), ueventHints{removed: true}},
 		{"security key unplugged, from udevd", udevMsg("ACTION=remove", "SUBSYSTEM=hidraw", "MAJOR=245"), ueventHints{removed: true}},
 		{"disk unplugged", kernelMsg("remove", "block", "MAJOR=8"), ueventHints{}},
-		{"keyboard plugged in", kernelMsg("add", "input", "MAJOR=13"), ueventHints{}},
+		{"keyboard plugged in", kernelMsg("add", "input", "MAJOR=13"), ueventHints{input: true}},
+		{"input parent", kernelMsg("add", "input"), ueventHints{}},
+		{"keyboard's LED changed", kernelMsg("change", "input", "MAJOR=13"), ueventHints{}},
 		{"card", cut, ueventHints{graphics: true}},
 		{"framebuffer", kernelMsg("add", "graphics", "MAJOR=29"), ueventHints{graphics: true}},
 		{"tagged display controller", udevMsg("ACTION=add", "SUBSYSTEM=pci", "TAGS=:seat:master-of-seat:"), ueventHints{graphics: true}},
@@ -452,7 +454,7 @@ func TestLostUeventsLookAtEverything(t *testing.T) {
 		return 0, 0, 0, nil, err
 	}
 	h, err := recvUevents(0, nil, nil)
-	if err != nil || h != (ueventHints{removed: true, graphics: true}) {
+	if err != nil || h != (ueventHints{removed: true, graphics: true, input: true}) {
 		t.Errorf("hints %+v, error %v; want everything looked at", h, err)
 	}
 }

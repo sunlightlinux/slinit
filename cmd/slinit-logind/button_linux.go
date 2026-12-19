@@ -134,6 +134,10 @@ type buttonWatcher struct {
 	// for the Secure Attention Key; touched only by the watcher's loop.
 	mods map[int]uint8
 
+	// look is sent to when an input device may have appeared: the loop
+	// scans at its next turn, at most a second later.
+	look chan struct{}
+
 	stop chan struct{}
 	// done is closed when run returns; nil when it never started.
 	done chan struct{}
@@ -147,7 +151,7 @@ type heldKey struct {
 }
 
 func newButtonWatcher(m *manager, cfg buttonConfig) *buttonWatcher {
-	w := &buttonWatcher{m: m, cfg: cfg, stop: make(chan struct{})}
+	w := &buttonWatcher{m: m, cfg: cfg, look: make(chan struct{}, 1), stop: make(chan struct{})}
 	w.readLid = w.readLidSwitch
 	return w
 }
@@ -250,17 +254,23 @@ func (w *buttonWatcher) inHoldoff() bool {
 	return time.Now().Before(w.holdoffUntil)
 }
 
-// buttonRescanEvery is how often run looks for devices that appeared.
-// A variable for the tests.
+// lookForDevices has the loop scan for devices that appeared without
+// waiting for the routine rescan.
+func (w *buttonWatcher) lookForDevices() {
+	select {
+	case w.look <- struct{}{}:
+	default: // one is waiting already
+	}
+}
+
+// buttonRescanEvery is how often run looks for devices that appeared when
+// nothing told it of one. A variable for the tests.
 var buttonRescanEvery = 10 * time.Second
 
-// run is the event loop. Devices are re-scanned periodically rather than
-// on a uevent: a USB keyboard with a power key, or a dock appearing, is
-// rare enough that noticing within a few seconds is indistinguishable
-// from instantly, and the rescan has to be there anyway for a system
-// without netlink. The listener in hotplug.go is for the devices a session
-// holds, where a late answer is a wrong one; an unplugged button wakes
-// this loop by itself (POLLHUP).
+// run is the event loop. Devices are re-scanned when the uevent listener
+// (hotplug.go) saw an input device appear, and periodically for a system
+// without netlink. A burst of uevents costs a scan a turn at the most. An
+// unplugged button wakes this loop by itself (POLLHUP).
 func (w *buttonWatcher) run() {
 	var (
 		files    []*os.File
@@ -277,6 +287,8 @@ func (w *buttonWatcher) run() {
 		select {
 		case <-w.stop:
 			return
+		case <-w.look:
+			lastScan = time.Time{}
 		default:
 		}
 
@@ -294,6 +306,8 @@ func (w *buttonWatcher) run() {
 			select {
 			case <-w.stop:
 				return
+			case <-w.look:
+				lastScan = time.Time{}
 			case <-time.After(buttonRescanEvery):
 			}
 			continue
@@ -467,6 +481,27 @@ func (w *buttonWatcher) secureAttentionKey(dev int, code uint16, value int32) bo
 		return true
 	}
 	return code == keyEsc
+}
+
+// readModifiers notes the modifiers already held down on a device as it is
+// opened, at start-up, on a reload or when it is plugged in: their press is
+// not reported again, and the Secure Attention Key went unnoticed until
+// they were let go and pressed once more. Only then: the kernel drops the
+// queued key events of a descriptor that asks.
+func (w *buttonWatcher) readModifiers(f *os.File) {
+	if w.cfg.SecureAttentionKey == actionIgnore {
+		return
+	}
+	down := keysDown(f)
+	if down == nil {
+		return
+	}
+	dev := int(f.Fd())
+	for _, code := range []uint16{keyLeftShift, keyRightShift, keyLeftCtrl, keyRightCtrl, keyLeftAlt, keyRightAlt} {
+		if bitSet(down, code) {
+			w.secureAttentionKey(dev, code, 1)
+		}
+	}
 }
 
 // keyBinding is what one key does, pressed and held.
@@ -805,6 +840,7 @@ func (w *buttonWatcher) rescanDevices() []*os.File {
 				continue
 			}
 			w.held[p] = f
+			w.readModifiers(f)
 		}
 		out = append(out, f)
 		// The lid's state now, as systemd's button_check_switches
@@ -890,6 +926,18 @@ func switchState(f *os.File, code uint16) (on bool, ok bool) {
 		return false, false
 	}
 	return bitSet(bitmap, code), true
+}
+
+// keysDown is the keys held down on the device now, via EVIOCGKEY; nil
+// when it cannot say. A variable for the tests.
+var keysDown = func(f *os.File) []byte {
+	bitmap := make([]byte, evBitmapBytes)
+	req := iocR('E', 0x18, uintptr(len(bitmap)))
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), req,
+		uintptr(unsafe.Pointer(&bitmap[0]))); errno != 0 {
+		return nil
+	}
+	return bitmap
 }
 
 func bitSet(bitmap []byte, bit uint16) bool {

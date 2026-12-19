@@ -64,6 +64,13 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   nothing to open, so the new login ran without a session. A session whose
   leader is gone no longer holds its VT.
 
+- slinit-logind: the power, sleep and lid handling follows an input device
+  within a second of its being plugged in. It was found by a look every ten
+  seconds, and a key pressed before that did nothing.
+
+- slinit-logind: Ctrl, Alt or Shift already held when the daemon starts,
+  reloads or finds the keyboard count towards the Secure Attention Key.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
