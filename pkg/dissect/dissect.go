@@ -56,6 +56,9 @@ var JournalSubpaths = []string{
 // tools without root.
 var geteuid = os.Geteuid
 
+// devDir is /dev; a var so tests can give a stub loop device partitions.
+var devDir = "/dev"
+
 // Attach opens the image at path, sets up a read-only loop device
 // (with partition scanning enabled), mounts the first filesystem
 // containing a recognised journal directory, and returns the
@@ -110,17 +113,27 @@ func Attach(path string, policy *Policy) (mountDir, journalDir string, detach fu
 		return "", "", nil, fmt.Errorf("dissect: tmpdir: %w", err)
 	}
 
-	for _, dev := range candidates {
-		// Skip encrypted / LVM / verity holders when policy is strict.
-		if policy != nil && policy.Strict {
-			if kind, err := probeDeviceKind(dev); err == nil && kind != "" {
-				_ = os.Remove(tmpMount)
-				_ = detachLoop()
-				return "", "", nil, fmt.Errorf(
-					"dissect: --image-policy=strict refuses %s device %s (LUKS/LVM/verity unsupported by slinit dissect)",
-					kind, dev)
+	// All of them before the first mount: a verity hash partition comes
+	// after the one it protects, which would be mounted unverified. One
+	// that cannot be probed is refused too, as it may be any of these.
+	if policy != nil && policy.Strict {
+		for _, dev := range candidates {
+			kind, err := probeDeviceKind(dev)
+			if err == nil && kind == "" {
+				continue
 			}
+			_ = os.Remove(tmpMount)
+			_ = detachLoop()
+			if err != nil {
+				return "", "", nil, fmt.Errorf("dissect: --image-policy=strict: cannot tell what %s holds: lsblk: %w", dev, err)
+			}
+			return "", "", nil, fmt.Errorf(
+				"dissect: --image-policy=strict refuses %s device %s (LUKS/LVM/verity unsupported by slinit dissect)",
+				kind, dev)
 		}
+	}
+
+	for _, dev := range candidates {
 		if err := mountRO(dev, tmpMount); err != nil {
 			continue // Filesystem probe failed — try next candidate.
 		}
@@ -174,7 +187,7 @@ func journalDirIn(mnt, sub string) (string, bool) {
 // GPT/MBR table.
 func loopPartitions(loopDev string) ([]string, error) {
 	base := filepath.Base(loopDev)
-	entries, err := os.ReadDir("/dev")
+	entries, err := os.ReadDir(devDir)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +195,7 @@ func loopPartitions(loopDev string) ([]string, error) {
 	for _, ent := range entries {
 		name := ent.Name()
 		if strings.HasPrefix(name, base+"p") {
-			parts = append(parts, filepath.Join("/dev", name))
+			parts = append(parts, filepath.Join(devDir, name))
 		}
 	}
 	return parts, nil
@@ -201,12 +214,11 @@ func mountRO(dev, mountpoint string) error {
 	return nil
 }
 
-// probeDeviceKind sniffs a device via `lsblk -no FSTYPE` and
-// returns "luks" / "lvm2" / "verity" / "" (unknown or plain fs).
-// Best-effort — a probe failure returns ("", err) so callers can
-// decide whether to skip or refuse.
+// probeDeviceKind sniffs a device via `lsblk -dno FSTYPE` (-d: without
+// the partitions below it) and returns "luks" / "lvm2" / "verity" / ""
+// (unknown or plain fs). A probe failure returns ("", err).
 func probeDeviceKind(dev string) (string, error) {
-	out, err := process.OutputAdhoc(exec.Command("lsblk", "-no", "FSTYPE", dev))
+	out, err := process.OutputAdhoc(exec.Command("lsblk", "-dno", "FSTYPE", dev))
 	if err != nil {
 		return "", err
 	}

@@ -148,3 +148,75 @@ func TestAttachFindsJournalDirInsideImage(t *testing.T) {
 		t.Errorf("journal dir = %s; want %s", jdir, filepath.Join(real, "data/j"))
 	}
 }
+
+// stub replaces one of stubTools' programs.
+func stub(t *testing.T, calls, name, body string) {
+	t.Helper()
+	script := "#!/bin/sh\necho \"" + name + " $*\" >> " + calls + "\n" + body + "\n"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(calls), name), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// attachStub runs Attach on an empty file as root would.
+func attachStub(t *testing.T, policy *Policy) error {
+	t.Helper()
+	t.Setenv("TMPDIR", t.TempDir())
+	origEUID := geteuid
+	geteuid = func() int { return 0 }
+	defer func() { geteuid = origEUID }()
+	img := filepath.Join(t.TempDir(), "disk.img")
+	if err := os.WriteFile(img, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, detach, err := Attach(img, policy)
+	if err == nil {
+		detach()
+	}
+	return err
+}
+
+// Under strict, nothing is mounted before every partition is known to be
+// one it takes: a verity hash partition follows the one it protects, and
+// a probe that fails says nothing about the device.
+func TestStrictProbesBeforeMounting(t *testing.T) {
+	journal := "mkdir -p \"$4/var/log/slinit-journal\""
+	for name, tc := range map[string]struct{ lsblk, want string }{
+		"verity after the filesystem": {"case \"$3\" in *p2) echo DM_verity_hash;; *) echo ext4;; esac", "refuses verity"},
+		"the probe fails":             {"exit 1", "cannot tell"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := stubTools(t, "")
+			stub(t, calls, "lsblk", tc.lsblk)
+			stub(t, calls, "mount", journal)
+			old := devDir
+			devDir = t.TempDir()
+			defer func() { devDir = old }()
+			for _, p := range []string{"loopSTUB9p1", "loopSTUB9p2"} {
+				if err := os.WriteFile(filepath.Join(devDir, p), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := attachStub(t, &Policy{Strict: true})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error %v, want one with %q", err, tc.want)
+			}
+			b, _ := os.ReadFile(calls)
+			if strings.Contains(string(b), "\nmount ") {
+				t.Errorf("mounted before the refusal:\n%s", b)
+			}
+			if !strings.Contains(string(b), "losetup --detach /dev/loopSTUB9") {
+				t.Errorf("loop device left attached:\n%s", b)
+			}
+		})
+	}
+}
+
+func TestPolicyNotEnforced(t *testing.T) {
+	for s, want := range map[string]bool{"": false, "strict": false, "loose": false, "root=verity+signed": true} {
+		p, err := ParsePolicy(s)
+		if err != nil || p.NotEnforced() != want {
+			t.Errorf("%q: %v, want %v (%v)", s, p.NotEnforced(), want, err)
+		}
+	}
+}

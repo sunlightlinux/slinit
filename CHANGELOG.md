@@ -49,6 +49,16 @@ verified with `git tag -v`.
   address, and the filter let it through without looking at the rules, as
   systemd's does. Compat: a port `socket-bind-allow` lists is bound as before.
 
+- `slinit-journalctl --image-policy=strict` looks at every partition before it
+  mounts one, and refuses an image it cannot probe (no `lsblk`, or it
+  failed). It mounted the first filesystem with a journal without looking at
+  the partitions after it, such as the verity hashes of that filesystem, and
+  took a failed probe for a plain filesystem. A policy in systemd's
+  per-partition form (`root=verity+signed`) was accepted and not applied; it
+  still is not, and a warning now says so. Compat: an image with a plain root
+  and, say, an encrypted home is now refused under *strict*; leave the option
+  out to read it.
+
 ### Changed
 
 - `slinit-logind`: *ReleaseDevice* and *PauseDeviceComplete* for a device

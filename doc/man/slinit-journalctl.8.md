@@ -481,7 +481,11 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 
 **--image-policy=**\ *POLICY*
 :   **loose** (default) | **strict** | **full** colon-separated
-    systemd form. **strict** refuses LUKS/LVM/verity partitions.
+    systemd form. **strict** refuses an image with a LUKS, LVM or verity
+    partition, or one **lsblk**(8) cannot probe, before anything of it is
+    mounted. The systemd form is read and not enforced, with a warning
+    (since 4.22.0): use **strict** for an image that must not be mounted
+    unverified.
 
 ## FSS (Forward-Secure Sealing)
 
