@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -174,4 +176,59 @@ func TestSystemdUnitNamesFollowTheDirectory(t *testing.T) {
 	if got := names(); len(got) != 0 {
 		t.Errorf("after its removal: %q", got)
 	}
+}
+
+// What is kept of a directory is not used for one that was changed and given
+// its old time back, as rsync and tar do, nor for another of the same time
+// that a symlink of its name now leads to.
+func TestUnitDirectoryWithItsOldTime(t *testing.T) {
+	root := t.TempDir()
+	at := time.Now().Add(-time.Hour)
+	fill := func(dir, alias string) {
+		t.Helper()
+		writeTree(t, filepath.Join(dir, "a.service"), "[Service]\nExecStart=/bin/true\n")
+		link(t, "a.service", filepath.Join(dir, alias+".service"))
+		writeTree(t, filepath.Join(dir, alias+".timer"), "[Timer]\nUnit=a.service\n")
+		if err := os.Chtimes(dir, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(root, "dir")
+	check := func(when string, want ...string) {
+		t.Helper()
+		if _, got, err := systemdUnitNames([]string{dir}, "a.service"); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: other names %q, %v; want %q", when, got, err, want)
+		}
+		if got := len(triggerLinksIn(dir)); got != len(want) {
+			t.Errorf("%s: %d timers, want %d", when, got, len(want))
+		}
+	}
+	fill(filepath.Join(root, "one"), "b")
+	fill(filepath.Join(root, "two"), "x")
+	link(t, "one", dir)
+	check("at first", "b.service")
+	// The change time moves in ticks of the clock, some milliseconds.
+	was := changeTime(t, dir)
+	link(t, "a.service", filepath.Join(dir, "c.service"))
+	writeTree(t, filepath.Join(dir, "c.timer"), "[Timer]\nUnit=a.service\n")
+	for now := was; now == was; now = changeTime(t, dir) {
+		if err := os.Chtimes(dir, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("with a link and a timer more", "b.service", "c.service")
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	link(t, "two", dir)
+	check("led to another directory", "x.service")
+}
+
+func changeTime(t *testing.T, dir string) syscall.Timespec {
+	t.Helper()
+	fi, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi.Sys().(*syscall.Stat_t).Ctim
 }

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -89,16 +90,34 @@ func aliasedUnit(path string, dirs []string) string {
 	return filepath.Base(path)
 }
 
-// The links of a directory, kept while its modification time stands, which
-// making, removing or replacing a link changes: every unit that is loaded
-// asks for them.
+// dirStamp tells a directory as it was listed from a later state of it, and
+// from another directory of the same name. The modification time is not
+// enough: tar, rsync and cp -p put an old one back after they have added a
+// file, and an image may have the same for every directory. No program sets
+// the change time.
+type dirStamp struct {
+	dev, ino     uint64
+	mtime, ctime syscall.Timespec
+}
+
+func stampDir(fi fs.FileInfo) dirStamp {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return dirStamp{}
+	}
+	return dirStamp{uint64(st.Dev), st.Ino, st.Mtim, st.Ctim}
+}
+
+// The links of a directory, kept while its stamp stands, which making,
+// removing or replacing a link changes: every unit that is loaded asks for
+// them.
 var unitLinks struct {
 	sync.Mutex
 	dirs map[string]unitLinkDir
 }
 
 type unitLinkDir struct {
-	mtime time.Time
+	stamp dirStamp
 	links []unitLink
 	files map[string]bool // unit names that are no link
 }
@@ -118,14 +137,14 @@ func unitLinksIn(dir string) (unitLinkDir, error) {
 	}
 	unitLinks.Lock()
 	defer unitLinks.Unlock()
-	if d, ok := unitLinks.dirs[dir]; ok && d.mtime.Equal(fi.ModTime()) {
+	if d, ok := unitLinks.dirs[dir]; ok && d.stamp == stampDir(fi) {
 		return d, nil
 	}
 	entries, err := readDropinDir(dir)
 	if err != nil {
 		return none(err)
 	}
-	d := unitLinkDir{mtime: fi.ModTime(), files: map[string]bool{}}
+	d := unitLinkDir{stamp: stampDir(fi), files: map[string]bool{}}
 	for _, e := range entries {
 		name := e.Name()
 		if !sdUnitTypes[strings.TrimPrefix(filepath.Ext(name), ".")] {

@@ -423,6 +423,12 @@ Since 4.22.0:
   The look-up is given up after 30 seconds, and a stop ends it. A listener
   opened again after a `shutdown`(2) keeps the address it had.
 
+- systemd units: a symlink, a timer or a socket that `rsync`, `tar` or
+  `cp -p` put into a unit directory was not seen at a reload when the
+  directory got its old modification time back. A symlink to a unit
+  directory that was pointed at another one with the same time, as in an
+  image, was not either.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

@@ -29,7 +29,7 @@ type triggerLink struct {
 	vals []string
 }
 
-// The links of a directory, kept while its modification time stands, so
+// The links of a directory, kept while its stamp stands (dirStamp), so
 // that a boot that loads a hundred units reads its timers once. A unit
 // edited in place is seen when the directory next changes: the links are
 // used for a warning only.
@@ -39,7 +39,7 @@ var triggerLinks struct {
 }
 
 type triggerLinkDir struct {
-	mtime time.Time
+	stamp dirStamp
 	links []triggerLink
 }
 
@@ -50,7 +50,7 @@ func triggerLinksIn(dir string) []triggerLink {
 	}
 	triggerLinks.Lock()
 	defer triggerLinks.Unlock()
-	if d, ok := triggerLinks.dirs[dir]; ok && d.mtime.Equal(fi.ModTime()) {
+	if d, ok := triggerLinks.dirs[dir]; ok && d.stamp == stampDir(fi) {
 		return d.links
 	}
 	entries, err := os.ReadDir(dir)
@@ -92,7 +92,7 @@ func triggerLinksIn(dir string) []triggerLink {
 		if triggerLinks.dirs == nil {
 			triggerLinks.dirs = map[string]triggerLinkDir{}
 		}
-		triggerLinks.dirs[dir] = triggerLinkDir{fi.ModTime(), links}
+		triggerLinks.dirs[dir] = triggerLinkDir{stampDir(fi), links}
 	}
 	return links
 }
