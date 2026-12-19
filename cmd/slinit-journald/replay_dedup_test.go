@@ -2,6 +2,7 @@ package main
 
 import (
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -184,5 +185,24 @@ func TestReplaySkipsOlderFiles(t *testing.T) {
 	}
 	if got := msgs(sink.got); !sameMsgs(got, []string{"b"}) {
 		t.Fatalf("replayed %q, want [b]", got)
+	}
+}
+
+// One file that cannot be read, here one whose header was never written,
+// used to have the whole backlog written again at every start, though the
+// other files still say what is there.
+func TestReplayPassesOverADamagedFile(t *testing.T) {
+	dir := t.TempDir()
+	writeJournal(t, dir, ev(100, "a"), ev(200, "b"))
+	if err := os.WriteFile(filepath.Join(dir, "2020-01-01.journal"), make([]byte, 4096), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	var sink collectSink
+	ring := []*journal.Event{ev(100, "a"), ev(200, "b"), ev(300, "c")}
+	if _, err := replayBacklog(fakeRing(t, ring), &sink, dedupAgainstDisk(dir, testBoot)); err != nil {
+		t.Fatal(err)
+	}
+	if got := msgs(sink.got); !sameMsgs(got, []string{"c"}) {
+		t.Errorf("replayed %q, want c alone", got)
 	}
 }

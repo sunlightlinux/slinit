@@ -23,6 +23,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -855,8 +856,8 @@ func byteSize(n int64) string {
 // unit and message, each entry standing for one event. Only entries
 // whose times some backlog event has are decoded, and the walk ends once
 // every backlog event is found, so startup does not grow with the size
-// of the journal. Anything that cannot be read leaves the backlog whole,
-// and says so: a duplicate is better than a lost event.
+// of the journal. A file that cannot be read is passed over, and the
+// daemon says so: a duplicate is better than a lost event.
 func dedupAgainstDisk(dir, boot string) func([]*journal.Event) []*journal.Event {
 	type key struct {
 		ts, mts           int64
@@ -913,24 +914,47 @@ func dedupAgainstDisk(dir, boot string) func([]*journal.Event) []*journal.Event 
 		if ours == 0 {
 			return ring
 		}
-		giveUp := func(err error) []*journal.Event {
-			fmt.Fprintf(os.Stderr, "slinit-journald: replay: cannot read %s to skip what is already there (%v); writing the whole backlog\n", dir, err)
+		// A file that cannot be read says nothing about what it holds and
+		// is passed over; the others are still compared. One damaged file
+		// in the directory used to have the whole backlog written again at
+		// every start, until it was vacuumed.
+		skip := func(path string, err error) {
+			fmt.Fprintf(os.Stderr, "slinit-journald: replay: cannot read %s (%v); events it holds may be written again\n", path, err)
+		}
+		type dayFile struct {
+			*journalbin.Reader
+			path string
+		}
+		var readers []dayFile
+		defer func() {
+			for _, r := range readers {
+				r.Close()
+			}
+		}()
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				skip(dir, err)
+			}
 			return ring
 		}
-		mr, err := journalbin.OpenDir(dir)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return ring
+		for _, ent := range entries {
+			if !strings.HasSuffix(ent.Name(), ".journal") {
+				continue
 			}
-			return giveUp(err)
+			path := filepath.Join(dir, ent.Name())
+			r, err := journalbin.OpenReader(path)
+			if err != nil {
+				skip(path, err)
+				continue
+			}
+			readers = append(readers, dayFile{r, path})
 		}
-		defer mr.Close()
 		have := map[key]int{}
 		found := 0
 		// Newest file first, and none whose last entry is older than the
 		// oldest backlog event: rotated files of earlier days would
 		// otherwise each be listed in full to read one entry.
-		readers := append([]*journalbin.Reader(nil), mr.Readers()...)
 		sort.Slice(readers, func(i, j int) bool {
 			return readers[i].Header().TailEntryRealtime > readers[j].Header().TailEntryRealtime
 		})
@@ -941,12 +965,14 @@ func dedupAgainstDisk(dir, boot string) func([]*journal.Event) []*journal.Event 
 			}
 			offs, err := r.EntryOffsets()
 			if err != nil {
-				return giveUp(err)
+				skip(r.path, err)
+				continue
 			}
 			for i := len(offs) - 1; i >= 0; i-- {
 				rt, mono, b, err := r.EntryKey(offs[i])
 				if err != nil {
-					return giveUp(err)
+					skip(r.path, err)
+					break
 				}
 				// Appends are in arrival order: past an earlier boot, or
 				// before the oldest backlog event, nothing can match.
@@ -958,7 +984,8 @@ func dedupAgainstDisk(dir, boot string) func([]*journal.Event) []*journal.Event 
 				}
 				e, err := r.ReadEntryAt(offs[i])
 				if err != nil {
-					return giveUp(err)
+					skip(r.path, err)
+					break
 				}
 				if k := keyOf(e); have[k] < want[k] {
 					have[k]++
