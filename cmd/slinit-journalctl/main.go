@@ -128,6 +128,7 @@ type options struct {
 	limit       int
 	oldest      int  // -n +N: the first N matches instead of the last
 	oldestSet   bool // +0 is none of them, where limit 0 is all
+	noLines     bool // -n 0: no entry at all (with -f, only what is logged from now on)
 	format      outputFormat
 	socketPath  string
 	systemMode  bool
@@ -286,7 +287,7 @@ func parseArgs(args []string) (options, error) {
 			// journalctl's -n takes the next word only when it is a
 			// count; with none, or with the matches next, it is 10.
 			if len(args) < 2 || startsMatches(args[1]) {
-				opts.limit, opts.oldest, opts.oldestSet = 10, 0, false
+				opts.limit, opts.oldest, opts.oldestSet, opts.noLines = 10, 0, false, false
 				args = args[1:]
 				break
 			}
@@ -1176,7 +1177,7 @@ func (o *options) listWindow(n int) (from, to int) {
 // setLines reads the value of -n as journalctl's parse_lines: a count
 // (the last N), "all" (no limit) or +N (the first N, oldest first).
 func (o *options) setLines(v string) error {
-	o.limit, o.oldest, o.oldestSet = 0, 0, false
+	o.limit, o.oldest, o.oldestSet, o.noLines = 0, 0, false, false
 	if v == "all" {
 		return nil
 	}
@@ -1189,6 +1190,7 @@ func (o *options) setLines(v string) error {
 		o.oldest, o.oldestSet = n, true
 	} else {
 		o.limit = n
+		o.noLines = n == 0
 	}
 	return nil
 }
@@ -1797,6 +1799,9 @@ func runQuery(opts options) error {
 		if opts.fieldName != "" {
 			return runFieldValues(opts, os.Stdout)
 		}
+		if opts.noLines {
+			return nil
+		}
 		return runFromFile(opts)
 	}
 
@@ -1813,6 +1818,9 @@ func runQuery(opts options) error {
 		}
 		if opts.fieldName != "" {
 			return runFieldValues(opts, os.Stdout)
+		}
+		if opts.noLines {
+			return nil
 		}
 		return runFromDirectory(opts)
 	}
@@ -1845,11 +1853,17 @@ func runQuery(opts options) error {
 			if opts.follow {
 				return errors.New("-b <past-boot> and --follow are mutually exclusive (past boots don't emit new events)")
 			}
+			if opts.noLines {
+				return nil
+			}
 			return runFromDirectory(opts)
 		}
 	}
 	if opts.follow {
 		return runFollow(conn, opts)
+	}
+	if opts.noLines {
+		return nil
 	}
 	return runOneShot(conn, opts)
 }
@@ -4276,6 +4290,11 @@ func runFollow(conn net.Conn, opts options) error {
 	pos, err := applyCursor(&req, opts)
 	if err != nil {
 		return err
+	}
+	if opts.noLines {
+		// journalctl -f -n 0: nothing of the backlog, only what is logged
+		// from now on. The server sends the ring whole when Limit is 0.
+		req.Since = max(req.Since, time.Now().UnixNano())
 	}
 	payload, err := json.Marshal(req)
 	if err != nil {

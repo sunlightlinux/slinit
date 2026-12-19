@@ -94,6 +94,11 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   none while a service with a hard dependency on it is up, or while it is
   pinned.
 
+- `slinit-journalctl -n 0` shows no entry, as journalctl's does, and
+  `-f -n 0` follows from now on without the backlog. It used to show every
+  entry. Compatibility: a script that used `-n 0` for "all" must say
+  `-n all`, which has been accepted since 4.21.0.
+
 ### Added
 
 - `slinit-journald --vacuum-keep-free BYTES` prunes the oldest rotated

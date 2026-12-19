@@ -97,3 +97,31 @@ func TestShortDelta(t *testing.T) {
 		}
 	}
 }
+
+// -n 0 asks for no entry at all, as journalctl's does (journalctl -f -n 0
+// shows only what is logged from then on); it is not "all".
+func TestLinesZeroIsNone(t *testing.T) {
+	for _, c := range []struct {
+		arg  []string
+		none bool
+	}{
+		{[]string{"-n", "0"}, true},
+		{[]string{"--lines=0"}, true},
+		{[]string{"-n0"}, true},
+		{[]string{"-n", "all"}, false},
+		{[]string{"-n", "5"}, false},
+		{[]string{"-n", "+0"}, false},
+		{[]string{"-n", "0", "-n"}, false},
+		{[]string{"-n", "0", "-n", "7"}, false},
+		{[]string{"-f", "-n", "0"}, true},
+	} {
+		o, err := parseArgs(c.arg)
+		if err != nil {
+			t.Errorf("%q: %v", c.arg, err)
+			continue
+		}
+		if o.noLines != c.none {
+			t.Errorf("%q: noLines %v, want %v", c.arg, o.noLines, c.none)
+		}
+	}
+}

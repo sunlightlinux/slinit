@@ -132,8 +132,9 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 ## Event selection
 
 **-n**, **--lines=**\ *N*
-:   Show only the last *N* matching events. **0**, the default, shows
-    all of them. Without *N* (at the end, or followed by a match), 10,
+:   Show only the last *N* matching events. The default is all of
+    them. **0** shows none, as in journalctl, so **-f -n 0** follows
+    from now on; it showed all of them before 4.23.0 (use **all**). Without *N* (at the end, or followed by a match), 10,
     as journalctl (since 4.15.0). *N* may also be **all** (every match)
     or **+**\ *N* (the first *N* matches, oldest first, and none for
     **+0**; since 4.21.0). **+**\ *N* is refused with **--follow** and

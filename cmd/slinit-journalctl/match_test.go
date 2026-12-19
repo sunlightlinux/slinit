@@ -235,7 +235,7 @@ func TestMatchesFieldValuesOldServer(t *testing.T) {
 // the matches.
 func TestMatchesFollowOldServer(t *testing.T) {
 	sock := serveOldJournalBuffer(t, matchRing())
-	got, err := queryLive(t, sock, "-f", "-n", "0", "_PID=100")
+	got, err := queryLive(t, sock, "-f", "-n", "all", "_PID=100")
 	if err != nil || got != "msg 0\nmsg 1\nmsg 2\nmsg 3\n" {
 		t.Errorf("-f _PID=100 from an old server: %q, %v", got, err)
 	}
@@ -299,5 +299,19 @@ func TestLoginctlUserStatusArgv(t *testing.T) {
 	if !opts.systemMode || opts.limit != 3 || opts.since != 1795899165000000000 ||
 		!reflect.DeepEqual(opts.matches, [][]string{{"_UID=1000"}}) {
 		t.Errorf("parsed %+v", opts)
+	}
+}
+
+// -n 0 prints no entry from the live journal, and from a directory.
+func TestLinesZeroPrintsNothing(t *testing.T) {
+	sock := serveJournalBuffer(t, matchRing())
+	for _, args := range [][]string{{"-n", "0"}, {"--lines=0", "_PID=100"}} {
+		got, err := queryLive(t, sock, args...)
+		if err != nil || got != "" {
+			t.Errorf("%q: got %q, %v; want nothing", args, got, err)
+		}
+	}
+	if got, err := queryLive(t, sock, "-n", "all", "_PID=100"); err != nil || got == "" {
+		t.Errorf("-n all printed %q, %v", got, err)
 	}
 }
