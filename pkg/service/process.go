@@ -3906,7 +3906,11 @@ func (s *ProcessService) dropStartOutput(outputPipe, errorPipe *os.File) {
 		s.logRotator.Close()
 		s.logRotator = nil
 	}
-	s.stopLoggerCommands() // the stderr rotator and logger, the forwarder
+	if s.stderrRotator != nil {
+		s.stderrRotator.Close()
+		s.stderrRotator = nil
+	}
+	s.stopLoggerCommands() // the stderr logger, the forwarder
 }
 
 // watchReadyPipe monitors the read-end of the readiness notification pipe.
@@ -5265,10 +5269,10 @@ func (s *ProcessService) stopLoggerCommands() {
 			s.logRotator.closeSink()
 		}
 	}
-	if s.stderrRotator != nil {
-		s.stderrRotator.Close()
-		s.stderrRotator = nil
-	}
+	// The stderr-logfile's rotator is left to its reader, which ends at
+	// the end of the pipe, and to the next start, as logRotator is: to
+	// close it here dropped what the process had written last, all of it
+	// for a process that ended at once.
 	if s.errLoggerSup != nil {
 		s.errLoggerSup.Stop()
 		s.errLoggerSup = nil

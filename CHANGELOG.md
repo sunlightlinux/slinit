@@ -1651,6 +1651,10 @@ verified with `git tag -v`.
   only a process that had left the group was waited for. It is now the
   service until it ends, as with systemd's `ExitType=cgroup`.
 
+- `stderr-logfile`: what a process writes to stderr just before it ends
+  reaches the file. It could be cut off by the stop, so the error message
+  of a service that failed at once was often missing.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
