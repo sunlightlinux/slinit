@@ -522,10 +522,21 @@ func parseLine(line string) (entry, error) {
 			if e.idOrGid == "-" {
 				e.idOrGid = ""
 			}
-			if _, err := strconv.ParseUint(gid, 10, 32); err != nil && !validName(gid) {
+			if !validID(gid) && !validName(gid) {
 				return entry{}, fmt.Errorf("failed to parse GID: '%s'", gid)
 			}
 		}
+	}
+	// The ID of a u or g line is a number the kernel can have, or a path
+	// (resolved below); anything else was passed to useradd, which then
+	// failed with its own message, after the group of the user had been
+	// made. systemd-sysusers refuses the line: "Failed to parse UID".
+	if (e.kind == "u" || e.kind == "g") && e.idOrGid != "" && !strings.HasPrefix(e.idOrGid, "/") && !validID(e.idOrGid) {
+		what := "UID"
+		if e.kind == "g" {
+			what = "GID"
+		}
+		return entry{}, fmt.Errorf("failed to parse %s: '%s'", what, e.idOrGid)
 	}
 	if e.kind == "m" && !validName(e.idOrGid) {
 		return entry{}, fmt.Errorf("'%s' is not a valid user or group name", e.idOrGid)
@@ -1195,4 +1206,11 @@ func readFile(path string) ([]byte, error) {
 		}
 	}
 	return os.ReadFile(path)
+}
+
+// validID is a decimal UID or GID: 32 bits, but neither (uid_t) -1 nor
+// the 16-bit one, which systemd's uid_is_valid() refuses too.
+func validID(s string) bool {
+	n, err := strconv.ParseUint(s, 10, 32)
+	return err == nil && n != 0xFFFF && n != 0xFFFFFFFF
 }

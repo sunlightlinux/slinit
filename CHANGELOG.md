@@ -359,6 +359,12 @@ Since 4.22.0:
   them stopped. It leaves the service alone now while one of them is up, as
   it does a scripted job.
 
+- `slinit-sysusers` refuses a `u` or `g` line whose ID is not a number the
+  kernel can have (`9999999999`, `abc`, `65535`), as `systemd-sysusers`
+  does: the line is reported with its file and line and skipped, and the
+  rest still applies. The ID used to go to `useradd`, which failed with
+  its own message after the user's group had been made.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

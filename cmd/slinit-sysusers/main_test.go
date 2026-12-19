@@ -833,3 +833,32 @@ func TestRootTree(t *testing.T) {
 		t.Errorf("statInRoot /srv: %v", err)
 	}
 }
+
+// An ID that is no number is refused when the line is read, as
+// systemd-sysusers does (its test unhappy-1), not left to useradd.
+func TestParseLineRefusesBadID(t *testing.T) {
+	for _, l := range []string{
+		"u u1 9999999999 - -", "u u1 abc", "u u1 65535", "u u1 4294967295", "u u1 -5",
+		"g g1 99999999999", "g g1 xyz", "u u1 100:65535", "u u1 100:-7",
+	} {
+		if _, err := parseLine(l); err == nil || !strings.Contains(err.Error(), "failed to parse") {
+			t.Errorf("%q: %v, want a parse failure", l, err)
+		}
+	}
+	for _, l := range []string{"u u1 100", "u u1 -", "u u1 100:wheel", "u u1 -:7", "g g1 0", "u u1 /nonexistent/path"} {
+		if _, err := parseLine(l); err != nil {
+			t.Errorf("%q: %v", l, err)
+		}
+	}
+}
+
+// One bad ID costs its line, not the file.
+func TestBadIDKeepsTheRest(t *testing.T) {
+	rc, cmds, stderr := runConfs(t, map[string]string{"a.conf": "u u1 9999999999\ng good 77\n"})
+	if rc != 1 || !strings.Contains(stderr, "a.conf:1: failed to parse UID") {
+		t.Errorf("rc=%d stderr=%s", rc, stderr)
+	}
+	if strings.Join(cmds, "|") != "groupadd --system --gid 77 good" {
+		t.Errorf("cmds=%q", cmds)
+	}
+}
