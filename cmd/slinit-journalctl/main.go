@@ -2340,6 +2340,10 @@ func runFromImage(opts options) error {
 	if err != nil {
 		return fmt.Errorf("--image-policy: %w", err)
 	}
+	if policy.NotEnforced() {
+		fmt.Fprintln(os.Stderr, "slinit-journalctl: WARN --image-policy: the per-partition form is not enforced; "+
+			"strict refuses LUKS, LVM and verity partitions")
+	}
 	_, journalDir, detach, err := dissect.Attach(opts.image, policy)
 	if err != nil {
 		return err
@@ -4573,8 +4577,9 @@ Flags:
                               journal or run/slinit-journal), query it,
                               detach on exit
       --image-policy=POLICY   loose (default) | strict | full colon-
-                              separated systemd form. strict refuses
-                              LUKS/LVM/verity partitions
+                              separated systemd form (read, not
+                              enforced). strict refuses an image with a
+                              LUKS/LVM/verity partition
 
   FSS (Forward-Secure Sealing):
       --setup-keys            Mint a fresh sealing key; save to --fss-key

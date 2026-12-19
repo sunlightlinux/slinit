@@ -20,7 +20,8 @@ import (
 //	"strict"      → refuse encrypted / LVM / verity outright
 //	"loose"       → same as ""
 //	full-syntax   → parsed, Strict=false, PerPartition preserved for
-//	                future use; unsupported constraints ignored
+//	                future use; not enforced (NotEnforced says so, and
+//	                slinit-journalctl warns)
 type Policy struct {
 	Strict bool
 	// PerPartition captures the full parsed policy tokens keyed by
@@ -30,6 +31,10 @@ type Policy struct {
 	// rules without a wire change.
 	PerPartition map[string][]string
 }
+
+// NotEnforced reports a policy in systemd's per-partition form, which is
+// read and not applied: an image it would refuse is mounted.
+func (p *Policy) NotEnforced() bool { return len(p.PerPartition) > 0 }
 
 // ParsePolicy accepts the shorthand keywords + systemd's full
 // colon-separated per-partition form. Empty string is the loose
