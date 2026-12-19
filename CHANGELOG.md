@@ -135,8 +135,8 @@ verified with `git tag -v`.
 - `tty-reset` and `tty-vt-disallocate` act after the service stops too, as
   systemd's `TTYReset=` and `TTYVTDisallocate=` do, and `tty-reset` also
   resets the line settings, a VT's graphics mode and its keyboard mode. A
-  program killed in raw mode left a terminal without echo, and one that
-  died in graphics mode a blank VT. What `tty-vt-disallocate` cannot free
+  program killed in raw mode left a terminal that something else holds open
+  without echo, and one that died in graphics mode a blank VT. What `tty-vt-disallocate` cannot free
   after a stop (the VT on the screen, a serial line) is cleared with its
   scrollback. *Compatibility:* line settings made with `stty` before such a
   service starts are no longer kept; serial speed and parity are. Since

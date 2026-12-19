@@ -54,6 +54,7 @@ func (j *journalOutput) openJournalRun(sr *ServiceRecord, path string, perms, ui
 		return nil, err
 	}
 	if r.w, err = r.lr.CreatePipe(); err != nil {
+		r.lr.Close() // the logfile
 		return nil, err
 	}
 	return r, nil
