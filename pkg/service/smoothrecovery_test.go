@@ -561,3 +561,77 @@ func TestSmoothRecoveryCrashIsNotAWatchdogMiss(t *testing.T) {
 			first, second, svc.State(), set.WatchdogMisses())
 	}
 }
+
+// A start that cancels a stop keeps the process, and still waits for a
+// service it is ordered after that is starting. The readiness of a process
+// smooth recovery had just launched came in between, and ended the start
+// before that one was up.
+func TestReadyOfAKeptProcessDoesNotSkipTheDependencies(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name string) string { return dir + "/" + name }
+	touch := func(name string) {
+		if err := os.WriteFile(file(name), nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	readyOnce := func(name string) []string { // ready once the file is there
+		return []string{"/bin/sh", "-c", "while [ ! -e " + file(name) + " ]; do sleep 0.02; done; echo ready >&3; exec sleep 60"}
+	}
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "kept")
+	svc.SetCommand(readyOnce("go"))
+	svc.SetReadyNotification(3, "")
+	svc.SetSmoothRecovery(true)
+	svc.SetRestartDelay(0)
+	set.AddService(svc)
+	slow := NewProcessService(set, "slow")
+	slow.SetCommand(readyOnce("slow"))
+	slow.SetReadyNotification(3, "")
+	set.AddService(slow)
+	dependent := slowDependentOf(t, set, svc)
+	t.Cleanup(func() {
+		touch("go")
+		touch("slow")
+		for _, s := range []Service{dependent, svc, slow} {
+			set.StopService(s)
+			waitState(t, s, StateStopped, 5*time.Second)
+		}
+	})
+
+	touch("go")
+	set.StartService(dependent)
+	mustReachState(t, dependent, StateStarted)
+	if err := os.Remove(file("go")); err != nil {
+		t.Fatal(err)
+	}
+	first := lockedPID(set, svc)
+	killIfAlive(first)
+	second := waitForNewPID(set, svc, first, 5*time.Second)
+	if second == 0 {
+		t.Fatalf("no recovery: %v", svc.State())
+	}
+	if err := set.AddDependency(svc, slow, DepAfter); err != nil {
+		t.Fatal(err)
+	}
+	set.StartService(slow)
+	set.StopService(svc) // which waits for the dependent
+	set.StartService(svc)
+	if st := svc.State(); st != StateStarting || lockedPID(set, svc) != second {
+		t.Fatalf("setup: %v with process %d, want STARTING with %d", st, lockedPID(set, svc), second)
+	}
+
+	touch("go")
+	waitUntil(t, "the readiness to be taken up", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		return svc.readyCh == nil
+	})
+	if st := svc.State(); st != StateStarting {
+		t.Errorf("%v with its dependency still %v", st, slow.State())
+	}
+	touch("slow")
+	mustReachState(t, svc, StateStarted)
+	if pid := lockedPID(set, svc); pid != second {
+		t.Errorf("process %d, want %d kept", pid, second)
+	}
+}

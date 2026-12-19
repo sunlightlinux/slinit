@@ -1770,6 +1770,11 @@ verified with `git tag -v`.
   `oom-kill`, as under systemd. It was `signal`, which any kill gives.
   `Result` in `slinitctl show` still says `signal`.
 
+- A start that cancels a stop waits for a service it is ordered after that
+  is still starting, also when its process, just relaunched by
+  `smooth-recovery`, says that it is ready meanwhile. That ended the start
+  at once.
+
 - `oom-policy = kill` acts at once when the kernel's OOM killer took the main
   process itself: the rest of the cgroup is killed. It was noticed at the
   next look, up to a second later, which with `smooth-recovery` killed the
