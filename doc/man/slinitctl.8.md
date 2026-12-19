@@ -649,9 +649,14 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     exited, 2 killed, 3 dumped, and the exit status or signal; 0 and 0
     while one runs or when none ran), *UnitFileState* (the word
     **is-enabled** prints, from the same directories, so **-d** chooses
-    them; left out when it has none) and *Names* (the service's name).
-    *NRestarts* comes from the daemon, so an older one does not print
-    it; the others from the status replies, which a dinit daemon does
+    them; left out when it has none), *Names* (the service's name) and
+    *NeedDaemonReload* (since 4.23.0): *yes* when the service's file
+    (*FragmentPath*) was changed or removed since it was loaded, so that
+    **reload** would read something else. systemd counts its drop-ins
+    too; here a changed one does not show. *FreezerState* (since 4.23.0), after *NRestarts*, is
+    *frozen* or *running*, as the service's cgroup has it.
+    *NRestarts* and *FreezerState* come from the daemon, so an older one
+    does not print them; the others from the status replies, which a dinit daemon does
     not give.
 
     Known differences from systemd's values: a run that slinit itself

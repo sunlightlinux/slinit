@@ -36,6 +36,13 @@ func TestStopThawsAFrozenService(t *testing.T) {
 			}
 			want = "0"
 		}
+		shown := "running"
+		if freeze != "" {
+			shown = "frozen"
+		}
+		if _, kv := showKV(t, svc); kv["FreezerState"] != shown {
+			t.Errorf("frozen by %q: FreezerState=%q, want %q", freeze, kv["FreezerState"], shown)
+		}
 		set.StopService(svc)
 		if svc.State() != StateStopped {
 			t.Fatalf("state %v, want STOPPED", svc.State())

@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/posixglob"
@@ -108,7 +109,7 @@ func execMain(st control.ServiceStatusInfo5) (code, status int32) {
 // not have: they are worked out here, from the status replies and, for
 // UnitFileState, from the files on disk as is-enabled reads them.
 var systemdShowKeys = []string{"ActiveState", "SubState", "LoadState", "Result",
-	"MainPID", "ExecMainCode", "ExecMainStatus", "UnitFileState", "Names"}
+	"MainPID", "ExecMainCode", "ExecMainStatus", "UnitFileState", "Names", "NeedDaemonReload"}
 
 // systemdShowLines renders systemdShowKeys. pid is the v1 status's main
 // PID (0 for none); unitFile is is-enabled's word, "" when it could not
@@ -130,6 +131,39 @@ func systemdShowLines(w io.Writer, id string, st control.ServiceStatusInfo5, pid
 		fmt.Fprintf(w, "UnitFileState=%s\n", unitFile)
 	}
 	fmt.Fprintf(w, "Names=%s\n", id)
+}
+
+// needDaemonReload is systemd's NeedDaemonReload for a show body: yes when
+// the service's own file is not the one it was loaded from any more, by its
+// modification time, or is gone; no when it is the same, or the service has
+// no file. "" when that cannot be told: a file this user may not look at, or
+// a daemon that did not say when it read it.
+func needDaemonReload(body string) string {
+	var file, loaded string
+	for _, line := range strings.Split(body, "\n") {
+		if v, ok := strings.CutPrefix(line, "FragmentPath="); ok {
+			file = v
+		} else if v, ok := strings.CutPrefix(line, "LoadModTimestamp="); ok {
+			loaded = v
+		}
+	}
+	if file == "" {
+		return "no"
+	}
+	at, err := time.Parse(time.RFC3339, loaded)
+	if err != nil {
+		return ""
+	}
+	fi, err := os.Stat(file)
+	switch {
+	case os.IsNotExist(err):
+		return "yes"
+	case err != nil:
+		return ""
+	case fi.ModTime().Unix() != at.Unix(): // the daemon's has no fraction
+		return "yes"
+	}
+	return "no"
 }
 
 // wantsSystemdKeys says whether a show filter asks for any of

@@ -3907,6 +3907,9 @@ func showText(conn net.Conn, name string, f showFilter) (string, error) {
 			}
 			unitFile, _, _ := isEnabledVerdict(maskSearchDirs, "", id)
 			systemdShowLines(&out, id, st5, pid, unitFile)
+			if v := needDaemonReload(body); v != "" {
+				fmt.Fprintf(&out, "NeedDaemonReload=%s\n", v)
+			}
 		}
 	}
 	return f.apply(out.String()), nil

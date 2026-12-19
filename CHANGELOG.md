@@ -126,6 +126,9 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   the new command `CmdSignalMain` (72); an older daemon answers that it does
   not know it, and nothing is signalled.
 
+- `slinitctl show` prints `FreezerState=` and `NeedDaemonReload=`, which
+  scripts written for `systemctl show -p` read.
+
 ### Fixed
 
 - `slinit-mount` did not look at the oldest protocol version the server
