@@ -374,8 +374,8 @@ func userScopeLoader(t *testing.T, scope *ManagerScope) (dl *DirLoader, userUnit
 // unprivileged; and it never looked in /usr/lib/systemd/user.
 func TestUserLoaderDoesNotResolveSystemUnits(t *testing.T) {
 	scope := testUserScope(t, nil)
-	dl, userUnits := userScopeLoader(t, scope)
-	if !slices.Equal(dl.systemdDirs, []string{userUnits}) || len(dl.initDirs) != 0 {
+	dl, _ := userScopeLoader(t, scope)
+	if !slices.Equal(dl.systemdDirs, scope.UnitDirs) || len(dl.initDirs) != 0 {
 		t.Fatalf("user loader searches %q and init.d %q", dl.systemdDirs, dl.initDirs)
 	}
 	for _, name := range []string{"sysd", "legacy"} {

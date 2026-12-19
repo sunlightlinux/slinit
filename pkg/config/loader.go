@@ -75,14 +75,15 @@ func chrootMountConflicts(desc *ServiceDescription) []string {
 }
 
 // EnableDefaultFallbackDirs sets the loader's scope (SetScope) and turns
-// on the fallbacks that scope searches, those of its directories that
-// exist. For the system instance (scope nil) they are the init.d
+// on the fallbacks that scope searches. For the system instance (scope nil) they are the init.d
 // scripts of DefaultInitDDirs and the units of DefaultSystemdDirs, as
 // PID 1 does. A user instance gets the user unit search path of its
 // scope (ManagerScope.UnitDirs) and no init.d fallback: an init.d script
 // and a unit in /usr/lib/systemd/system are system services, and a user
 // instance that resolved a name against them ran a system daemon under
-// the user's name. init.d scripts are auto-detected; systemd units are
+// the user's name. init.d scripts are auto-detected, in the directories
+// that exist now; the unit directories are all searched at each load, as
+// one may be made later (/run/systemd/system). systemd units are
 // searched last, after native descriptions and init.d scripts, and only
 // for a name something already asked for: a unit directory is never
 // enumerated, so nothing is pulled into the boot graph just by being
@@ -95,9 +96,7 @@ func (dl *DirLoader) EnableDefaultFallbackDirs(scope *ManagerScope) {
 			dl.SetInitDDirs(d)
 		}
 	}
-	if d := scope.ExistingUnitDirs(); len(d) > 0 {
-		dl.SetSystemdDirs(d)
-	}
+	dl.SetSystemdDirs(scope.UnitSearchPath())
 }
 
 // SetScope sets the service manager the loader serves; nil, the

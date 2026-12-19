@@ -347,6 +347,11 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- A unit in a systemd unit directory that was made after slinit started
+  (`/run/systemd/system`, `/etc/systemd/system`, or the
+  `~/.config/systemd/user` of a user instance) was "not found" until the
+  next boot: only the directories that existed at the start were searched.
+
 - A service suspended with `slinitctl pause` is no longer ended by its
   `watchdog-timeout`, nor one suspended with `pause` or `freeze` by its
   `healthcheck-command`: neither is judged until it runs again.
