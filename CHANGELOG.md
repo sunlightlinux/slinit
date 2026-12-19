@@ -687,6 +687,11 @@ verified with `git tag -v`.
   `consumer-of` of that consumer on a service that is not loaded. Once the
   producer did load, its output did not reach the consumer.
 
+- A reload did not look for a dependency loop in what `depends-on.d`,
+  `waits-for.d` and the like add. One that goes through a `wants:` was
+  accepted: each of its services held the next, and none of them could be
+  stopped. It is refused, as one in the description itself is.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

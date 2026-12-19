@@ -570,6 +570,9 @@ func (dl *DirLoader) reloadStopped(svc service.Service, desc *ServiceDescription
 		if err != nil {
 			return nil, err
 		}
+		if err := dl.checkResolvedCycle(svc, deps); err != nil {
+			return nil, err
+		}
 		// As in loadServiceImpl: the shared-logger and consumer-of
 		// lookups below are not dependencies and must not see a cycle.
 		delete(dl.loading, svc.Name())
@@ -1084,6 +1087,9 @@ func (dl *DirLoader) updateDependencies(svc service.Service, desc *ServiceDescri
 	if err != nil {
 		return err
 	}
+	if err := dl.checkResolvedCycle(svc, wanted); err != nil {
+		return err
+	}
 
 	// Apply as a diff, adding before removing.
 	//
@@ -1299,6 +1305,27 @@ func (dl *DirLoader) checkCycle(svc service.Service, desc *ServiceDescription) e
 		return err
 	}
 	return dl.checkCycleOf(svc, append(required, desc.Wants...), service.DependencyType.Holds)
+}
+
+// checkResolvedCycle is checkCycle for the dependencies once they are
+// resolved: those a dependency directory gives are known only now, and
+// so is the service behind another name of it, and the dependencies of
+// one the reload has just loaded.
+func (dl *DirLoader) checkResolvedCycle(svc service.Service, deps []resolvedDep) error {
+	var waits, holds []string
+	for _, d := range deps {
+		// A before: is held by its target; checkBeforeCycles has it.
+		if d.depType.Holds() {
+			holds = append(holds, d.to.Name())
+		}
+		if d.depType.Waits() && (d.depType.Holds() || d.depType == service.DepAfter && !dl.systemdLoaded[svc.Name()]) {
+			waits = append(waits, d.to.Name())
+		}
+	}
+	if err := dl.checkCycleOf(svc, waits, service.DependencyType.Waits); err != nil {
+		return err
+	}
+	return dl.checkCycleOf(svc, holds, service.DependencyType.Holds)
 }
 
 // checkCycleOf is checkCycle for the edges of the types follow admits,

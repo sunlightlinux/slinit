@@ -73,3 +73,33 @@ func TestRefusedDepthKeepsDependencyUp(t *testing.T) {
 	}
 	checkHolds(t, ss)
 }
+
+// A dependency loop closed by an entry of a dependency directory is refused
+// at a reload as one closed by the description is. Nothing waits along a
+// wants:, so the depth limit does not find this one; its services held
+// each other up and could not be stopped.
+func TestReloadRefusesLoopThroughDir(t *testing.T) {
+	for _, typ := range []string{"internal", "triggered"} {
+		dir, ss := newLoaderSet(t)
+		if err := os.Mkdir(filepath.Join(dir, "b.d"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeServiceFile(t, dir, "b", "type = internal\ndepends-on.d: b.d\n")
+		writeServiceFile(t, dir, "d", "type = internal\nwants: b\n")
+		d := loadLocked(t, ss, "d")
+		b := ss.FindService("b", false)
+		writeServiceFile(t, dir, "b", "type = "+typ+"\ndepends-on.d: b.d\n")
+		writeServiceFile(t, dir, filepath.Join("b.d", "d"), "")
+		if _, err := reloadLocked(ss, b); err == nil {
+			t.Errorf("type %s: the loop was accepted", typ)
+		}
+		if ss.FindService("b", false) != b || len(b.Record().Dependencies()) != 0 {
+			t.Errorf("type %s: the refused reload changed b", typ)
+		}
+		ss.StartService(d)
+		ss.StopService(d)
+		if n := ss.CountActiveServices(); n != 0 {
+			t.Errorf("type %s: %d services still up after the stop", typ, n)
+		}
+	}
+}
