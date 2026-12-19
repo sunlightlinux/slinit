@@ -1760,6 +1760,10 @@ verified with `git tag -v`.
   logged. slinit still does not read the links; a warning now names each one
   and the line to add for it.
 
+- The result of a run that `oom-policy = kill` ended (`$SERVICE_RESULT`, and
+  `Result` in `slinitctl show`) is `oom-kill`, as under systemd. It was
+  `signal`, which any kill gives.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

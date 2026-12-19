@@ -114,6 +114,33 @@ func TestOOMWatcherStopsServiceOnPolicyStop(t *testing.T) {
 	}
 }
 
+// The result of a run oom-policy = kill ended was "signal", as if anything
+// had killed the process.
+func TestOOMWatcherKillResult(t *testing.T) {
+	restore := setOOMPollIntervalForTesting(10 * time.Millisecond)
+	defer restore()
+	set, _ := newTestSet()
+	svc := NewInternalService(set, "oomkill")
+	set.AddService(svc)
+	cgDir := t.TempDir() // no process in it: nothing is killed
+	eventsPath := filepath.Join(cgDir, "memory.events")
+	writeMemoryEvents(t, eventsPath, 0, 0)
+	svc.Record().SetCgroupPath(cgDir)
+	svc.Record().SetOOMPolicy(OOMKill)
+	set.StartService(svc)
+
+	writeMemoryEvents(t, eventsPath, 1, 0)
+	result := ""
+	for end := time.Now().Add(5 * time.Second); result == "" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		set.queueMu.Lock()
+		result = svc.Record().failedBySlinitResult
+		set.queueMu.Unlock()
+	}
+	if result != "oom-kill" {
+		t.Errorf("result %q, want oom-kill", result)
+	}
+}
+
 func TestOOMWatcherInactiveOnPolicyContinue(t *testing.T) {
 	set, _ := newTestSet()
 	svc := NewInternalService(set, "oomcont")

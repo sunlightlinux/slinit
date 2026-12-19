@@ -2005,7 +2005,8 @@ the orderly one for them, with a note.
 
     *kill* — slinit SIGKILLs every process in the cgroup subtree
     using **cgroup.kill** when available (kernel ≥ 5.14) and a
-    PID walk as fallback.
+    PID walk as fallback. The run's **SERVICE_RESULT** is then
+    *oom-kill* (since 4.22.0; before, *signal*).
 
     The watcher samples **<cgroup>/memory.events** once per second
     while the service is STARTED; *continue* is a no-op and arms no

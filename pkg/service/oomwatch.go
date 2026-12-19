@@ -98,6 +98,9 @@ func (sr *ServiceRecord) armOOMWatcher() {
 				set.propagateStop(svc)
 				set.processQueuesLocked()
 			case OOMKill:
+				// systemd's word for this end; "signal" said only
+				// that slinit's own SIGKILL had reached the process.
+				sr.markFailedBySlinitAs("oom-kill")
 				_ = process.KillCgroup(cgPath, syscall.SIGKILL)
 				// The subsequent ChildExit (group leader killed)
 				// drives the service through its normal failure path;
