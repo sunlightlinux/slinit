@@ -202,3 +202,25 @@ func TestAlertFileThatCannotBeWritten(t *testing.T) {
 	}
 	wantFile(t, lr.filePath, "line\nline\nline\n")
 }
+
+// Room that log-min-files makes for a line completes that line only: the
+// part of an earlier one the file ends in stays a line of its own.
+func TestLogfileDrainDoesNotJoinAnEarlierLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	lr, _, _ := shortageRotator(t, path)
+	lr.minFiles = 1
+	old := func(stamp string) {
+		if err := os.WriteFile(path+"."+stamp, []byte("old\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old("20260101-000000")
+	lr.writeFile = shortWrites(syscall.ENOSPC, 2, 0)
+	lr.processLine([]byte("one\n")) // nothing to remove: cut off for good
+	old("20260102-000000")
+	lr.processLine([]byte("two\n"))
+	wantFile(t, path, "on\ntwo\n")
+	if lr.currentSize != 7 {
+		t.Errorf("the size is taken for %d, want 7", lr.currentSize)
+	}
+}

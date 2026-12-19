@@ -881,7 +881,7 @@ func (lr *LogRotator) flushPendLocked() {
 		case end <= n:
 			lr.fileWrites.failed = false
 		case start <= n: // the line whose write the error came from
-			lr.writeFailedLocked(line[n-start:], err)
+			lr.writeFailedLocked(line, n-start, err)
 		default:
 			lr.writeLineLocked(line)
 		}
@@ -942,13 +942,13 @@ func (lr *LogRotator) rawFileWrite(b []byte) (int, error) {
 // mu held.
 func (lr *LogRotator) writeLineLocked(out []byte) {
 	if n, err := lr.fileWrite(out); err != nil {
-		lr.writeFailedLocked(out[n:], err)
+		lr.writeFailedLocked(out, n, err)
 	}
 }
 
-// writeFailedLocked handles a line whose write failed with err; rest is
-// what the file did not get of it. Must be called with mu held.
-func (lr *LogRotator) writeFailedLocked(rest []byte, err error) {
+// writeFailedLocked handles a line whose write failed with err after the
+// file got done bytes of it. Must be called with mu held.
+func (lr *LogRotator) writeFailedLocked(line []byte, done int, err error) {
 	// svlogd Nmin analogue: if the filesystem is full, or the files'
 	// owner is over quota, and we have rotated files we can sacrifice,
 	// drain oldest ones down to minFiles and retry the write once. Better a shorter log history
@@ -959,12 +959,14 @@ func (lr *LogRotator) writeFailedLocked(rest []byte, err error) {
 	if lr.minFiles > 0 && (errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)) &&
 		lr.freeSpaceLocked() {
 		torn := lr.fileWrites.torn
-		lr.fileWrites.torn = false // the rest of the line goes after its start
-		n, err2 := lr.fileWrite(rest)
+		if done > 0 {
+			lr.fileWrites.torn = false // the rest of the line goes after its start
+		} // else the part the file ends in is an earlier line's
+		n, err2 := lr.fileWrite(line[done:])
 		if err2 == nil {
 			return
 		}
-		if n == 0 {
+		if n == 0 && done > 0 {
 			lr.fileWrites.torn = torn
 		}
 		err = err2
