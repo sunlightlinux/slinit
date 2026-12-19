@@ -59,3 +59,29 @@ func TestStopInRestartDelayCancelsTheStart(t *testing.T) {
 		t.Errorf("events of the stop = %v, want %v among them", l.got, EventStartCancelled)
 	}
 }
+
+// So do the descriptors the service stored, unless
+// file-descriptor-store-preserve keeps them past a stop.
+func TestStopInRestartDelayEndsTheDescriptorStore(t *testing.T) {
+	for preserve, want := range map[string]int{"no": 0, "yes": 1} {
+		t.Run(preserve, func(t *testing.T) {
+			set, svc, _ := parkedRestart(t)
+			f, err := os.Open(os.DevNull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			set.queueMu.Lock()
+			svc.Record().SetFDStoreMax(1)
+			svc.Record().SetFDStorePreserve(preserve)
+			err = svc.Record().FDStore().Add(process.FDStoreEntry{Name: "kept", File: f})
+			set.queueMu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			set.StopService(svc)
+			if got := svc.Record().FDStore().Len(); got != want {
+				t.Errorf("%d descriptors stored after the stop, want %d", got, want)
+			}
+		})
+	}
+}

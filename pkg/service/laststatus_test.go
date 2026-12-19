@@ -62,3 +62,19 @@ func TestFailedAssertionForgetsTheLastExit(t *testing.T) {
 		t.Errorf("exit status of a start that had no process = %+v, want none", es)
 	}
 }
+
+// A bgprocess service too.
+func TestFailedBGProcessStartForgetsTheLastExit(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewBGProcessService(set, "p")
+	svc.SetCommand([]string{"/bin/true"})
+	svc.SetPIDFile(filepath.Join(t.TempDir(), "pid"))
+	svc.exitStatus = ExitStatus{HasStatus: true, WaitStatus: 9} // a run before
+	svc.Record().SetPredicates([]Predicate{{Kind: PredPathExists, Param: "/nonexistent/slinit-test", IsAssert: true}})
+	set.AddService(svc)
+	set.StartService(svc)
+	mustReachState(t, svc, StateStopped)
+	if es := svc.GetExitStatus(); es.HasStatus {
+		t.Errorf("exit status of a start that had no process = %+v, want none", es)
+	}
+}
