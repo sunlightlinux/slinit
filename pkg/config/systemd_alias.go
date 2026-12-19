@@ -20,9 +20,74 @@ import (
 // drop-ins of the others, where `systemctl edit dbus` writes them, were
 // left out with nothing said, what they confine included.
 
-// unitLink is a symlink named as a unit in a unit directory, and the last
-// component of what it leads to.
+// unitLink is a symlink named as a unit in a unit directory, and the path
+// it leads to (linkPath).
 type unitLink struct{ name, to string }
+
+// linkPath is the absolute path that the symlink at path leads to in one
+// step, not cleaned: after a symlink, ".." is not the directory before it.
+func linkPath(path string) (string, error) {
+	to, err := os.Readlink(path)
+	if err == nil && !filepath.IsAbs(to) {
+		to = filepath.Dir(path) + "/" + to
+	}
+	return to, err
+}
+
+// unitDirSet tells what is in the unit directories, however they are
+// reached (/lib/systemd/system and /usr/lib/systemd/system).
+type unitDirSet struct {
+	dirs []string
+	real map[string]string // directory -> without symlinks
+}
+
+func (u *unitDirSet) resolve(dir string) string {
+	real, ok := u.real[dir]
+	if !ok {
+		var err error
+		if real, err = filepath.EvalSymlinks(dir); err != nil {
+			real = filepath.Clean(dir)
+		}
+		if u.real == nil {
+			u.real = map[string]string{}
+		}
+		u.real[dir] = real
+	}
+	return real
+}
+
+// has reports whether path, the last component not followed, is in a unit
+// directory. A link to there makes another name of that unit; one that
+// leads elsewhere (systemctl link) is a unit of its own, whatever the file
+// is called there (unit_file_resolve_symlink).
+func (u *unitDirSet) has(path string) bool {
+	parent := path[:strings.LastIndexByte(path, '/')+1]
+	if !strings.Contains(parent, "..") && slices.Contains(u.dirs, filepath.Clean(parent)) {
+		return true
+	}
+	real := u.resolve(parent) + "/"
+	return slices.ContainsFunc(u.dirs, func(d string) bool {
+		return strings.HasPrefix(real, u.resolve(d)+"/")
+	})
+}
+
+// aliasedUnit follows the link at path for as long as it stays in the unit
+// directories dirs, and returns the name of the .service file it comes to
+// there; "" when there is no such file.
+func aliasedUnit(path string, dirs []string) string {
+	if real, err := filepath.EvalSymlinks(path); err != nil || filepath.Ext(real) != ".service" {
+		return ""
+	}
+	u := unitDirSet{dirs: dirs}
+	for range maxAliasHops {
+		to, err := linkPath(path)
+		if err != nil || !u.has(to) {
+			break
+		}
+		path = to
+	}
+	return filepath.Base(path)
+}
 
 // The links of a directory, kept while its modification time stands, which
 // making, removing or replacing a link changes: every unit that is loaded
@@ -67,8 +132,8 @@ func unitLinksIn(dir string) (unitLinkDir, error) {
 			continue
 		}
 		if e.Type()&os.ModeSymlink != 0 {
-			if to, err := os.Readlink(filepath.Join(dir, name)); err == nil && filepath.Base(to) != name {
-				d.links = append(d.links, unitLink{name, filepath.Base(to)})
+			if to, err := linkPath(filepath.Join(dir, name)); err == nil && filepath.Base(to) != name {
+				d.links = append(d.links, unitLink{name, to})
 				continue
 			}
 		}
@@ -94,7 +159,8 @@ const maxAliasNames = 64
 // of the link's name (autovt@.service: autovt@tty1.service).
 func systemdUnitNames(unitDirs []string, unit string) (id string, aliases []string, err error) {
 	ext := filepath.Ext(unit)
-	links := map[string]*[2]string{} // name -> where it leads, the link's path
+	links := map[string]*[2]string{} // name -> the name it leads to, the link's path
+	in := unitDirSet{dirs: unitDirs}
 	for i, dir := range unitDirs {
 		if slices.Contains(unitDirs[:i], dir) {
 			continue
@@ -106,7 +172,10 @@ func systemdUnitNames(unitDirs []string, unit string) (id string, aliases []stri
 		for _, l := range d.links {
 			// The directory of the higher priority decides for a name.
 			if _, seen := links[l.name]; !seen && filepath.Ext(l.name) == ext {
-				links[l.name] = &[2]string{l.to, filepath.Join(dir, l.name)}
+				links[l.name] = &[2]string{}
+				if in.has(l.to) {
+					*links[l.name] = [2]string{filepath.Base(l.to), filepath.Join(dir, l.name)}
+				}
 			}
 		}
 		for f := range d.files {

@@ -41,6 +41,14 @@ func TestSystemdUnitNames(t *testing.T) {
 	link(t, "broker.service", filepath.Join(lib, "wrong.socket"))
 	link(t, "broker.service", filepath.Join(lib, "wrong@x.service"))
 	link(t, filepath.Join(root, "opt", "outside.service"), filepath.Join(etc, "linked.service"))
+	// What it is called there may be a unit of these directories, too.
+	writeTree(t, filepath.Join(root, "opt", "other.service"), unit)
+	link(t, filepath.Join(root, "opt", "other.service"), filepath.Join(etc, "mine.service"))
+	link(t, "../opt/other.service", filepath.Join(etc, "mine-rel.service"))
+	link(t, "mine.service", filepath.Join(etc, "mine-too.service"))
+	// The unit directory by another path.
+	link(t, "lib", filepath.Join(root, "lib64"))
+	link(t, "../lib64/broker.socket", filepath.Join(etc, "bus.socket"))
 	link(t, "getty@.service", filepath.Join(lib, "autovt@.service"))
 	link(t, filepath.Join(lib, "getty@.service"), filepath.Join(etc, "console@tty1.service"))
 	link(t, "loop-b.service", filepath.Join(lib, "loop-a.service"))
@@ -59,13 +67,53 @@ func TestSystemdUnitNames(t *testing.T) {
 		{"getty@tty1.service", "getty@tty1.service", []string{"autovt@tty1.service", "console@tty1.service"}},
 		{"getty@tty2.service", "getty@tty2.service", []string{"autovt@tty2.service"}},
 		{"autovt@tty2.service", "getty@tty2.service", []string{"autovt@tty2.service"}},
-		{"broker.socket", "broker.socket", nil},
+		{"mine.service", "mine.service", []string{"mine-too.service"}},
+		{"mine-rel.service", "mine-rel.service", nil},
+		{"broker.socket", "broker.socket", []string{"bus.socket"}},
 		{"loop-a.service", "loop-a.service", nil},
 		{"none.service", "none.service", nil},
 	} {
 		id, aliases, err := systemdUnitNames([]string{etc, lib, etc}, tc.unit)
 		if err != nil || id != tc.id || !slices.Equal(aliases, tc.aliases) {
 			t.Errorf("%s: %s, other names %q, %v; want %s, %q", tc.unit, id, aliases, err, tc.id, tc.aliases)
+		}
+	}
+}
+
+// A link out of the unit directories is a service of its own, loaded under
+// the link's name from the file it leads to, though a unit of that file's
+// name is there as well.
+func TestSystemdLinkedUnitIsNoAlias(t *testing.T) {
+	root := t.TempDir()
+	etc, lib := filepath.Join(root, "etc"), filepath.Join(root, "lib")
+	writeTree(t, filepath.Join(lib, "app.service"), "[Unit]\nDescription=packaged\n[Service]\nExecStart=/bin/true\n")
+	writeTree(t, filepath.Join(lib, "app@.service"), "[Unit]\nDescription=packaged\n[Service]\nExecStart=/bin/true\n")
+	for _, n := range []string{"app.service", "app@.service"} {
+		writeTree(t, filepath.Join(root, "opt", n), "[Unit]\nDescription=mine\n[Service]\nExecStart=/bin/true\n")
+	}
+	link(t, filepath.Join(root, "opt", "app.service"), filepath.Join(etc, "mine.service"))
+	link(t, filepath.Join(root, "opt", "app@.service"), filepath.Join(etc, "mine@.service"))
+	link(t, "mine.service", filepath.Join(etc, "also.service"))
+	writeTree(t, filepath.Join(etc, "mine.service.d", "x.conf"), "[Service]\nNoNewPrivileges=yes\n")
+
+	ss := service.NewServiceSet(&testConsumerLogger{})
+	dl := NewDirLoader(ss, []string{filepath.Join(root, "slinit.d")})
+	dl.SetSystemdDirs([]string{etc, lib})
+	ss.SetLoader(dl)
+	for _, tc := range []struct{ ask, name, desc, nnp string }{
+		{"mine", "mine", "mine", "yes"},
+		{"also", "mine", "mine", "yes"},
+		{"mine@x", "mine@x", "mine", "no"},
+		{"app", "app", "packaged", "no"},
+	} {
+		svc, err := dl.LoadService(tc.ask)
+		if err != nil {
+			t.Fatal(err)
+		}
+		show := service.RenderShow(svc)
+		if svc.Name() != tc.name || !strings.Contains(show, "Description="+tc.desc+"\n") ||
+			strings.Contains(show, "NoNewPrivileges=yes\n") != (tc.nnp == "yes") {
+			t.Errorf("%s was loaded as %s:\n%s", tc.ask, svc.Name(), show)
 		}
 	}
 }

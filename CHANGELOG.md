@@ -280,6 +280,12 @@ Since 4.22.0:
   same; it is told nothing now. What ends the old run (`stop-command`,
   `finish-command`) goes on finding the old run's.
 
+- A systemd unit that is a link to a file outside the unit directories
+  (`systemctl link /opt/app.service`, a link under another name) was taken
+  for another name of the unit those directories have under the file's name,
+  if there is one: `mine.service`, a link to `/opt/app.service`, started the
+  packaged `app.service`. It is a service of its own, as in systemd.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

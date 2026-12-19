@@ -55,11 +55,7 @@ func cutInstance(name string) (prefix, instance string, ok bool) {
 // instance. A link to the unit's own template is no other name.
 func systemdInstanceAlias(path, name string, dirs []string) string {
 	prefix, instance, _ := cutInstance(strings.TrimSuffix(name, ".service"))
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return ""
-	}
-	target, ok := strings.CutSuffix(filepath.Base(real), ".service")
+	target, ok := strings.CutSuffix(aliasedUnit(path, dirs), ".service")
 	p, i, isInst := cutInstance(target)
 	if !ok || !isInst || p == prefix || i != "" && i != instance ||
 		findUnitFile(target+".service", dirs) == "" {

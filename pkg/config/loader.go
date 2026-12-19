@@ -432,8 +432,8 @@ func (e *systemdAliasError) Error() string {
 
 // systemdAliasTarget reports the unit an alias symlink at path names,
 // when it is another .service unit found under that name in dirs; ""
-// otherwise (a plain file, a link to the same name, a template, or a
-// target the search path would not find by its name).
+// otherwise (a plain file, a link to the same name or out of dirs, a
+// template, or a target the search path would not find by its name).
 func systemdAliasTarget(path, name string, dirs []string) string {
 	fi, err := os.Lstat(path)
 	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
@@ -442,11 +442,7 @@ func systemdAliasTarget(path, name string, dirs []string) string {
 	if systemdTemplate(name) != "" {
 		return systemdInstanceAlias(path, name, dirs)
 	}
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return ""
-	}
-	target, ok := strings.CutSuffix(filepath.Base(real), ".service")
+	target, ok := strings.CutSuffix(aliasedUnit(path, dirs), ".service")
 	base := strings.TrimSuffix(name, ".service")
 	if !ok || target == base || strings.Contains(target, "@") || strings.Contains(base, "@") {
 		return ""
