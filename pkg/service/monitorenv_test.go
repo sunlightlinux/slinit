@@ -142,3 +142,58 @@ func TestMonitorEnvOfAHandlerThatWasStopping(t *testing.T) {
 	set.StopService(h)
 	mustReachState(t, h, StateStopped)
 }
+
+// The variables change only with a run: not for a request that is refused,
+// finds the handler up, or only calls its stop off.
+func TestMonitorEnvFollowsTheRequestThatStartsTheRun(t *testing.T) {
+	set, _ := newTestSet()
+	h := NewProcessService(set, "handler")
+	h.SetCommand([]string{"/bin/sleep", "60"})
+	h.SetRestartDelay(time.Hour)
+	h.Record().SetAutoRestart(RestartAlways)
+	set.AddService(h)
+	ask := func(from string, pinned bool) string {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		h.Record().pinnedStopped = pinned
+		set.onFailureQueue = append(set.onFailureQueue, onFailureStart{from: from, name: "handler", env: []string{"MONITOR_UNIT=" + from}})
+		set.processQueuesLocked()
+		h.Record().pinnedStopped = false
+		return strings.Join(h.Record().withMonitorEnv(nil), " ")
+	}
+	if e := ask("a", true); e != "" {
+		t.Errorf("refused while stopped: %q", e)
+	}
+	if e := ask("a", false); e != "MONITOR_UNIT=a" {
+		t.Errorf("first: %q", e)
+	}
+	mustReachState(t, h, StateStarted)
+	if e := ask("b", false); e != "MONITOR_UNIT=a" {
+		t.Errorf("already up: %q", e)
+	}
+	killIfAlive(h.PID())
+	waitUntil(t, "the restart-delay", func() bool { return set.RestartPending(h) })
+	if e := ask("c", false); e != "MONITOR_UNIT=c" {
+		t.Errorf("parked: %q", e)
+	}
+	mustReachState(t, h, StateStarted)
+	// A stop still waiting for a dependent, called off by the request
+	pid := h.PID()
+	set.queueMu.Lock()
+	h.Record().desired.Store(StateStopped)
+	h.Record().state.Store(StateStopping)
+	h.Record().waitingForDeps = true
+	set.queueMu.Unlock()
+	if e := ask("d", false); e != "MONITOR_UNIT=c" {
+		t.Errorf("stop called off: %q", e)
+	}
+	mustReachState(t, h, StateStarted)
+	if h.PID() != pid {
+		t.Error("not the same run")
+	}
+	set.StopService(h)
+	mustReachState(t, h, StateStopped)
+	if e := strings.Join(h.Record().withMonitorEnv(nil), " "); e != "" {
+		t.Errorf("after the stop: %q", e)
+	}
+}
