@@ -113,3 +113,39 @@ func TestRebootParamIsTheFirstLine(t *testing.T) {
 		}
 	}
 }
+
+// A kexec the kernel refuses ends in a reboot, and that reboot carries
+// the stored parameter, as systemd-shutdown's reboot_with_parameter does
+// after a failed kexec. The file used to be read for a reboot only, so
+// the fallback ignored it and left it for the next, plain, reboot.
+func TestKexecFallbackKeepsRebootParam(t *testing.T) {
+	prev, origReboot, origRestart2 := rebootParamPath, rebootFunc, restart2Func
+	rebootParamPath = filepath.Join(t.TempDir(), "reboot-param")
+	t.Cleanup(func() {
+		rebootParamPath, rebootFunc, restart2Func = prev, origReboot, origRestart2
+		SetRebootArgument("")
+	})
+	if err := os.WriteFile(rebootParamPath, []byte("bootloader\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	SetRebootArgument("")
+	var with []string
+	var plain []int
+	rebootFunc = func(cmd int) error {
+		plain = append(plain, cmd)
+		if cmd == 0x45584543 {
+			return syscall.EINVAL // no kernel loaded
+		}
+		return nil
+	}
+	restart2Func = func(arg string) error { with = append(with, arg); return nil }
+
+	loadRebootParam(service.ShutdownKexec)
+	rebootOrFallBack(service.ShutdownKexec, testLogger())
+	if len(with) != 1 || with[0] != "bootloader" {
+		t.Errorf("the fallback reboot: RESTART2 %q (plain %v), want \"bootloader\"", with, plain)
+	}
+	if _, err := os.Stat(rebootParamPath); !os.IsNotExist(err) {
+		t.Error("the parameter was left for the next reboot")
+	}
+}

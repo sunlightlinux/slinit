@@ -1380,6 +1380,12 @@ verified with `git tag -v`.
   logged again after every holdoff; it is said with the failure it
   belongs to, once.
 
+- A kexec the kernel refuses and that falls back to a reboot now carries
+  the stored reboot parameter (`/run/systemd/reboot-param`, from
+  `SetRebootParameter`), as `systemd-shutdown` does; the file was read for
+  a plain reboot only, so the fallback ignored it and the next plain
+  reboot used it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

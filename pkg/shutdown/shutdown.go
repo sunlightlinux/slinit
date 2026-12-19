@@ -830,7 +830,9 @@ var rebootParamPath = "/run/systemd/reboot-param"
 // not ride along with every later reboot — /run survives a soft-reboot,
 // and a plain `reboot` days later must not boot into "recovery".
 func loadRebootParam(st service.ShutdownType) {
-	if st != service.ShutdownReboot {
+	// A kexec is read too: one the kernel refuses ends in a reboot (see
+	// rebootOrFallBack), which carries the parameter as systemd's does.
+	if st != service.ShutdownReboot && st != service.ShutdownKexec {
 		return
 	}
 	b, err := os.ReadFile(rebootParamPath)
