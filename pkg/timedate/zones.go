@@ -1,7 +1,7 @@
 // timezones.go — enumerate + validate IANA timezones.
 //
-// Preferred source is /usr/share/zoneinfo/zone1970.tab (POSIX 2015
-// replaced zone.tab with this superset); fall back to zone.tab, then
+// Preferred source is /usr/share/zoneinfo/tzdata.zi, which names every
+// zone and alias; fall back to zone1970.tab, to zone.tab, then
 // to walking /usr/share/zoneinfo/ recursively as a last resort. The
 // walk is scoped to files whose first four bytes are "TZif" — the
 // tzfile(5) magic — so we do not surface pseudo-entries like
@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -32,7 +33,26 @@ var (
 // names available on the host. Empty result with err=nil means the
 // zone directory exists but is genuinely empty (should never happen
 // on a real host, but the tests rely on it being non-fatal).
+//
+// As systemd's get_timezones it prefers tzdata.zi, which has the aliases
+// too: zone1970.tab leaves out every zone that has had another's time
+// since 1970, Europe/Amsterdam and Europe/Stockholm among them. UTC, in
+// neither table, is always listed.
 func ListTimezones() ([]string, error) {
+	zones, err := listTimezones()
+	if err != nil {
+		return nil, err
+	}
+	if i := sort.SearchStrings(zones, "UTC"); i == len(zones) || zones[i] != "UTC" {
+		zones = slices.Insert(zones, i, "UTC")
+	}
+	return zones, nil
+}
+
+func listTimezones() ([]string, error) {
+	if zones, ok := readTzdataZi(filepath.Join(ZoneinfoDir, "tzdata.zi")); ok {
+		return zones, nil
+	}
 	if zones, ok := readZoneTab(filepath.Join(ZoneinfoDir, "zone1970.tab")); ok {
 		return zones, nil
 	}
@@ -40,6 +60,37 @@ func ListTimezones() ([]string, error) {
 		return zones, nil
 	}
 	return walkZoneinfo(ZoneinfoDir)
+}
+
+// readTzdataZi reads the zones and links of tzdata.zi, zic's compact
+// source: "Z NAME ..." and "L TARGET NAME", the keywords at any length.
+// What is not installed is left out.
+func readTzdataZi(path string) ([]string, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	var zones []string
+	s := bufio.NewScanner(f)
+	for s.Scan() {
+		fs := strings.Fields(s.Text())
+		name := ""
+		switch {
+		case len(fs) >= 2 && (fs[0] == "Z" || fs[0] == "Zone"):
+			name = fs[1]
+		case len(fs) >= 3 && (fs[0] == "L" || fs[0] == "Link"):
+			name = fs[2]
+		}
+		if name != "" && ValidateZone(name) == nil {
+			zones = append(zones, name)
+		}
+	}
+	if s.Err() != nil || len(zones) == 0 {
+		return nil, false
+	}
+	sort.Strings(zones)
+	return slices.Compact(zones), true
 }
 
 // readZoneTab parses zone1970.tab / zone.tab. Both files have the
@@ -141,24 +192,34 @@ func isTZif(path string) bool {
 // the tzfile magic. Rejects path-escape attempts (../..) and absolute
 // paths so a hostile caller cannot symlink /etc/localtime out of the
 // zoneinfo tree.
+//
+// The rules are systemd's verify_timezone: letters, digits, '-', '_', '+'
+// and single slashes between them, so that a zone has one spelling and is
+// safe in the shell files it is written to; and UTC is always valid, with
+// no zone installed too.
 func ValidateZone(name string) error {
 	if name == "" {
 		return errors.New("timezone is empty")
 	}
-	if strings.HasPrefix(name, "/") || strings.Contains(name, "..") {
+	if name == "UTC" {
+		return nil
+	}
+	if strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") || strings.Contains(name, "//") {
 		return fmt.Errorf("invalid timezone %q", name)
+	}
+	for _, c := range []byte(name) {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+			c == '-' || c == '_' || c == '+' || c == '/') {
+			return fmt.Errorf("invalid timezone %q", name)
+		}
 	}
 	full := filepath.Join(ZoneinfoDir, name)
-	rel, err := filepath.Rel(ZoneinfoDir, full)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return fmt.Errorf("invalid timezone %q", name)
-	}
 	fi, err := os.Stat(full)
 	if err != nil {
 		return fmt.Errorf("unknown timezone %q", name)
 	}
-	if fi.IsDir() {
-		return fmt.Errorf("timezone %q is a directory", name)
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("timezone %q is not a regular file", name)
 	}
 	if !isTZif(full) {
 		return fmt.Errorf("timezone %q is not a valid tzfile", name)
@@ -167,10 +228,14 @@ func ValidateZone(name string) error {
 }
 
 // CurrentZone returns the IANA zone name for the running system,
-// derived from /etc/localtime's symlink target. Empty string when
-// the symlink is missing or points outside the zoneinfo tree.
+// derived from /etc/localtime's symlink target. Without the link it is
+// UTC, as glibc and systemd take it. Empty string when it is not a
+// symlink or points outside the zoneinfo tree.
 func CurrentZone() string {
 	target, err := os.Readlink(LocaltimePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return "UTC"
+	}
 	if err != nil {
 		return ""
 	}
