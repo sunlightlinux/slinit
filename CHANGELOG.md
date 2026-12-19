@@ -58,6 +58,12 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   also shows that vacuum removes only files of the journal directory,
   never what a link inside it points to.
 
+- slinit-logind: `NAutoVTs=` and `ReserveVT=` in `logind.conf`, login
+  prompts on demand as systemd-logind's: a terminal switched to that
+  nothing uses gets the service *autovt@ttyN*, from a template the system
+  provides. Both are off by default, since a slinit system starts its own
+  gettys.
+
 ### Fixed
 
 - `slinit-mount` did not look at the oldest protocol version the server

@@ -161,6 +161,9 @@ type buttonConfig struct {
 	RuntimeDirectoryInodesMax uint64
 	runtimeDirInodesSet       bool
 
+	// NAutoVTs= and ReserveVT= (autovt.go); 0 is none, the default here.
+	NAutoVTs, ReserveVT uint32
+
 	// explicitExternalPower records whether the file set
 	// HandleLidSwitchExternalPower, so an operator who wrote "ignore"
 	// there on purpose is not overridden by the rule that otherwise
@@ -359,6 +362,20 @@ func (c *buttonConfig) parseFile(text, path string) {
 				c.Warnings = append(c.Warnings, fmt.Sprintf(
 					"%s: %s=%q is not supported: slinit-logind makes sessions at the cgroup root; ignored",
 					where, key, value))
+			}
+		case "NAutoVTs":
+			if n, err := strconv.ParseUint(value, 10, 32); err != nil || n > maxAutoVTs {
+				c.Warnings = append(c.Warnings, fmt.Sprintf(
+					"%s: %s=%q is not a number from 0 to %d; keeping %d", where, key, value, maxAutoVTs, c.NAutoVTs))
+			} else {
+				c.NAutoVTs = uint32(n)
+			}
+		case "ReserveVT":
+			if n, err := strconv.ParseUint(value, 10, 32); err != nil || n > 63 {
+				c.Warnings = append(c.Warnings, fmt.Sprintf(
+					"%s: %s=%q is not a terminal number from 0 to 63; keeping %d", where, key, value, c.ReserveVT))
+			} else {
+				c.ReserveVT = uint32(n)
 			}
 		}
 	}

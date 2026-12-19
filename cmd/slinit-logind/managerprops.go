@@ -112,11 +112,10 @@ var managerPropSpec = []managerProp{
 		},
 	},
 
-	// NAutoVTs is how many VTs logind pre-allocates getties on. slinit
-	// manages getty services itself via its own service files, so we
-	// allocate none — and report none.
+	// How many VTs get a login prompt when they are switched to
+	// (autovt.go): none unless logind.conf says so.
 	{Name: "NAutoVTs", Sig: "u", Emit: "const",
-		Get: func(m *manager) any { return uint32(0) }},
+		Get: func(m *manager) any { return m.buttonCfg().NAutoVTs }},
 
 	// What a logout cleans up, as logind.conf set it (cleanup.go).
 	{Name: "KillOnlyUsers", Sig: "as", Emit: "const",

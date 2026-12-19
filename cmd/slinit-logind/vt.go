@@ -291,6 +291,7 @@ func (m *manager) foregroundVTSeen(vt uint32) {
 		sessionMu.Unlock()
 	}
 	m.syncDevicesToVT()
+	m.spawnAutoVT(vt)
 }
 
 // activateVT asks the kernel to bring vt to the foreground. The switch

@@ -228,6 +228,8 @@ type manager struct {
 	// the property getters as well as the watcher.
 	buttons buttonConfig
 
+	autoVTs autoVTs // autovt.go
+
 	// inhibitors holds the Inhibit() locks. Its own mutex rather than
 	// m.mu: a delay wait holds the registry for seconds while the
 	// manager keeps answering property reads.
@@ -1301,6 +1303,7 @@ func main() {
 	// no-op unless configured, so a machine with no logind.conf holds no
 	// input descriptors and polls nothing.
 	m.startWatchers()
+	m.prepareAutoVTs()
 	// Session state lives in /run, so it outlives us. Drop whatever
 	// belongs to a leader that is already gone, and watch the leaders
 	// that are still alive.

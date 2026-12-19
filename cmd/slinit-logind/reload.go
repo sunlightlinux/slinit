@@ -38,6 +38,7 @@ func (m *manager) reloadConfig() {
 	m.mu.Unlock()
 	m.stopWatchers()
 	m.startWatchers()
+	m.prepareAutoVTs()
 	fmt.Fprintln(os.Stderr, "slinit-logind: configuration reloaded")
 }
 

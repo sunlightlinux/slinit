@@ -564,8 +564,27 @@ nothing read them.
     never stops it). A user's JSON user record can set their own
     (*stopDelayUSec*, since 4.11.0). See **User service manager**.
 
-**ReserveVT**=
-:   Not used: slinit has no autovt service to reserve a terminal for.
+**NAutoVTs**=, **ReserveVT**=
+:   Login prompts on demand, as systemd-logind's (since 4.23.0). When one
+    of the terminals 1 to **NAutoVTs** (0 to 15) comes to the front and
+    nothing uses it, the service *autovt@ttyN* is started, an instance of
+    the template the system provides as the service file *autovt* (or of
+    the unit *autovt@.service* among the systemd units slinit reads), for
+    example:
+
+        type = process
+        restart = yes
+        command = /sbin/agetty $1 linux
+
+    A terminal that a getty, a display server or a session already holds
+    is left alone. Terminal 1 is never started this way, as in systemd:
+    it needs a getty or a display manager of its own. **ReserveVT** names
+    one more terminal, which is kept in use so that a display server
+    looking for a free one does not take it, and gets its prompt unless a
+    session is on it.
+    Both are 0, off, by default, unlike systemd's 6: a slinit system
+    brings its own gettys up. The *NAutoVTs* property reports the number.
+    Without an *autovt* service the attempt is logged once per terminal.
 
 ## User records
 
