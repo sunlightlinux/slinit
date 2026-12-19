@@ -429,6 +429,8 @@ func (s *BGProcessService) BringUp() bool {
 
 	s.lastStartTime = time.Now()
 	s.stopIssued = false
+	// The deadline of an earlier interrupted start is not this run's.
+	s.interruptedStopBy = time.Time{}
 	s.exitStatus = ExitStatus{}
 	s.daemonPID = 0
 	s.publishPID()
