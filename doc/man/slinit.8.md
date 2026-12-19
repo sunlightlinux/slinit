@@ -928,7 +928,10 @@ what they depend on. A service with **options = stops-last**
 depends on, until every other service has stopped (since 3.22.0). If
 the services have not all stopped within **\--emergency-timeout**, the
 rest are killed. slinit then sends every remaining process SIGTERM and,
-after **\--shutdown-grace**, SIGKILL; writes the part of the journal
+after **\--shutdown-grace**, SIGKILL, except a process of root's whose
+*argv[0]* starts with **@**, the mark of a daemon the root file system
+depends on (since 4.22.0; see https://systemd.io/ROOT_STORAGE_DAEMONS);
+writes the part of the journal
 logged after **slinit-journald**(8) stopped into a *shutdown-\*.journal*
 file beside its own (since 3.22.0); runs the shutdown hook (waited for until it
 exits; a process it leaves running in the background is not waited

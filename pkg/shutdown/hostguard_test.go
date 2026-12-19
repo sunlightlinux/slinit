@@ -24,8 +24,9 @@ func TestRealCallsRefuseOutsidePID1(t *testing.T) {
 	if err := pid1Kill(-1, 0); err != syscall.EPERM {
 		t.Errorf("pid1Kill(-1, 0) = %v, want EPERM", err)
 	}
-	if err := pid1Kill(os.Getpid(), 0); err != nil {
-		t.Errorf("pid1Kill(self, 0) = %v; only the sweep is refused", err)
+	// The sweep goes process by process when a storage daemon stays.
+	if err := pid1Kill(os.Getpid(), 0); err != syscall.EPERM {
+		t.Errorf("pid1Kill(self, 0) = %v, want EPERM", err)
 	}
 	if err := pid1Unmount(missing, 0); err != syscall.EPERM {
 		t.Errorf("pid1Unmount = %v, want EPERM", err)
