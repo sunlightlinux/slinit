@@ -4274,6 +4274,12 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	// kill-mode = process leaves what the main process left behind
 	// running, as systemd's KillMode=process does.
 	killMode := s.Record().KillMode()
+	// With exit-type = cgroup the rest of the group is the service now,
+	// and its exit waits for them (dispatchExitLocked).
+	outlived := false
+	if s.outlivesMainLocked() {
+		outlived, _ = cgroupProcesses(s.OwnCgroupPath())
+	}
 	inittabID, inittabLine := s.inittabID, s.inittabLine
 	// An adopted main process (MAINPID=): its group is swept member by
 	// member instead (adoptedExitSweep).
@@ -4290,7 +4296,7 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	s.stopWatchdogWatcherLocked()
 	s.services.queueMu.Unlock()
 
-	if !flags.SignalProcessOnly && killMode != KillModeProcess {
+	if !flags.SignalProcessOnly && killMode != KillModeProcess && !outlived {
 		if adopted {
 			for _, g := range sweep {
 				process.KillGroupMembers(g.id, g.session)
@@ -4431,8 +4437,7 @@ func (s *ProcessService) dispatchExitLocked(exit process.ChildExit) {
 	// stopped-transition until the cgroup drains. StateStarting keeps
 	// the immediate-failure path — a start-time failure is not
 	// "waiting for a healthy workload to finish".
-	if s.exitType == ExitTypeCgroup && state != StateStarting &&
-		s.cgroupMissed.Load() == 0 { // else nothing told them to go: cgroupTreeHold
+	if s.outlivesMainLocked() {
 		if cgPath := s.OwnCgroupPath(); cgPath != "" {
 			if populated, _ := cgroupProcesses(cgPath); populated {
 				s.services.logger.Info(
@@ -4445,6 +4450,15 @@ func (s *ProcessService) dispatchExitLocked(exit process.ChildExit) {
 	}
 
 	s.dispatchAfterExitLocked(state, exit)
+}
+
+// outlivesMainLocked reports whether the service goes on in its cgroup
+// after its main process (exit-type = cgroup): not while it starts, and not
+// when a signal of its stop missed part of the cgroup, as then nothing told
+// those to go (cgroupTreeHold). Caller holds queueMu.
+func (s *ProcessService) outlivesMainLocked() bool {
+	return s.exitType == ExitTypeCgroup && s.state.Load() != StateStarting &&
+		s.cgroupMissed.Load() == 0 && s.OwnCgroupPath() != ""
 }
 
 // dispatchAfterExitLocked runs the state-machine tail of handleChildExit

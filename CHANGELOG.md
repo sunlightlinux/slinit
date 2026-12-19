@@ -1645,6 +1645,12 @@ verified with `git tag -v`.
   was killed: `/etc/hostname` was written, but the announcement waited for a
   lock the call itself held.
 
+- **`exit-type = cgroup` waits for a worker in the main process's process
+  group too.** What a shell started with `&` before it exited was killed
+  with the process group at that exit, and the service stopped at once;
+  only a process that had left the group was waited for. It is now the
+  service until it ends, as with systemd's `ExitType=cgroup`.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
