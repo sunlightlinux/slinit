@@ -30,7 +30,7 @@ func TestSleepIsOverWhenPrepareForSleepFalseIsWritten(t *testing.T) {
 		if name == iface+".PrepareForSleep" && reflect.DeepEqual(values, []any{false}) {
 			// What a locker's Inhibit("sleep", ..., "delay") and a
 			// second Suspend meet on receiving it.
-			atFalse = append(atFalse, m.inhibitDelayBusy("sleep"))
+			atFalse = append(atFalse, m.inhibitBusy("sleep"))
 			busyAtFalse = append(busyAtFalse, m.busy())
 			close(written)
 		}
@@ -100,7 +100,7 @@ func TestSleepReturningDoesNotEndTheNextSleep(t *testing.T) {
 	if !m.busy() {
 		t.Error("the first sleep, returning, ended the second: no operation is marked in progress")
 	}
-	if derr := m.inhibitDelayBusy("sleep"); derr == nil {
+	if derr := m.inhibitBusy("sleep"); derr == nil {
 		t.Error("a delay lock on sleep is granted while the second sleep is under way")
 	}
 }

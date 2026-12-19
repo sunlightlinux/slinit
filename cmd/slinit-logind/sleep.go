@@ -212,7 +212,7 @@ const announceFloor = 250 * time.Millisecond
 // PrepareForSleep(false) ends the operation: m.sleeping is cleared with
 // it, and the signal queued, under the lock a request reads the flag
 // under. A locker takes its delay lock again on that signal, and a
-// sleep still marked in progress would refuse it (inhibitDelayBusy);
+// sleep still marked in progress would refuse it (inhibitBusy);
 // cleared first and queued after, a second sleep could put its
 // PrepareForSleep(true) ahead of this false. systemd does both in one
 // turn of its loop (match_job_removed).

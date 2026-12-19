@@ -938,17 +938,16 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 		return -1, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{err.Error()})
 	}
 	if mode == "delay" {
-		// As systemd: delay locks exist for shutdown and sleep only, and
-		// none is taken on the one already under way.
+		// As systemd: delay locks exist for shutdown and sleep only.
 		for _, w := range strings.Split(what, ":") {
 			if w != "" && w != "shutdown" && w != "sleep" {
 				return -1, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
 					[]any{"Delay inhibitors only supported for shutdown and sleep"})
 			}
 		}
-		if err := m.inhibitDelayBusy(what); err != nil {
-			return -1, err
-		}
+	}
+	if err := m.inhibitBusy(what); err != nil {
+		return -1, err
 	}
 	interactive := msg.Flags&dbus.FlagAllowInteractiveAuthorization != 0
 	if err := m.mayInhibit(sender, what, mode, interactive); err != nil {
@@ -957,17 +956,17 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 	// polkitd may have taken its time (up to its 25 s bound): the
 	// operation may have begun meanwhile. systemd re-runs method_inhibit
 	// from the top on polkit's reply, so checks again too.
-	if mode == "delay" {
-		if err := m.inhibitDelayBusy(what); err != nil {
-			return -1, err
-		}
+	if err := m.inhibitBusy(what); err != nil {
+		return -1, err
 	}
-	var uid, pid uint32
-	if p, err := m.callerPID(string(sender)); err == nil {
-		pid = p
-	}
-	if u, err := m.callerUID(string(sender)); err == nil {
-		uid = u
+	// The lock is recorded under the caller's uid and pid, which decide
+	// what it covers (block-weak, handle-*). A caller the bus no longer
+	// knows gets none, as in systemd; it was recorded as root's.
+	uid, uerr := senderUID(m, sender)
+	pid, perr := senderPID(m, sender)
+	if err := errors.Join(uerr, perr); err != nil {
+		m.dbgf("Inhibit: refused %s: %v", sender, err)
+		return -1, errAccessDenied("Inhibit: cannot identify the caller")
 	}
 
 	clientEnd, in, err := m.inhibitors.add(what, who, why, mode, uid, pid)
@@ -998,13 +997,13 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 	return fd, nil
 }
 
-// inhibitDelayBusy refuses a delay lock on what while the operation it
-// would delay is already under way, as systemd does (method_inhibit:
-// delayed_action->inhibit_what & w): a lock on shutdown during a
-// shutdown, one on sleep during a sleep. A lock on the other is taken;
-// it was refused too, so a program taking its shutdown lock while the
-// machine went to sleep or woke was told OperationInProgress.
-func (m *manager) inhibitDelayBusy(what string) *dbus.Error {
+// inhibitBusy refuses a lock on what, whatever its mode, while the
+// operation it would hold back is already under way, as systemd does
+// (method_inhibit: delayed_action->inhibit_what & w): a lock on shutdown
+// during a shutdown, one on sleep during a sleep. A lock on the other is
+// taken; it was refused too, so a program taking its shutdown lock while
+// the machine went to sleep or woke was told OperationInProgress.
+func (m *manager) inhibitBusy(what string) *dbus.Error {
 	var shutdown, sleep bool
 	for _, w := range strings.Split(what, ":") {
 		shutdown = shutdown || w == "shutdown"

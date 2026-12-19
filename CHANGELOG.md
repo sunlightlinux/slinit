@@ -740,6 +740,11 @@ verified with `git tag -v`.
   instead, so the machine went down over the one and stayed up for the
   other.
 
+- `slinit-logind`: *Inhibit* refuses a lock of any mode on a shutdown or
+  sleep that is already under way, as systemd does; a block lock was
+  given then and held nothing back. A caller the bus can no longer
+  identify gets no lock; it was recorded under uid 0 and pid 0.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
