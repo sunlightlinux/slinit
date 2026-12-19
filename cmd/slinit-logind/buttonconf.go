@@ -233,9 +233,9 @@ func (c *buttonConfig) parse(text, path string) {
 }
 
 // parseFile reads the [Login] section of one file. Keys outside it are
-// ignored, as are unknown keys inside it — logind.conf carries plenty
-// this daemon has no opinion on, and warning about each would bury the
-// warnings that matter.
+// ignored. One inside it that neither systemd nor elogind has is
+// reported, as they report it: a misspelt HandleLidSwitch did nothing,
+// silently. The few of theirs that mean nothing here are not.
 func (c *buttonConfig) parseFile(text, path string) {
 	inLogin := false
 	for n, raw := range strings.Split(text, "\n") {
@@ -377,6 +377,11 @@ func (c *buttonConfig) parseFile(text, path string) {
 			} else {
 				c.ReserveVT = uint32(n)
 			}
+		case "UserTasksMax", "DelegateSessionCgroups":
+			// Keys systemd or elogind know and nothing here acts on:
+			// systemd dropped the first itself.
+		default:
+			c.Warnings = append(c.Warnings, fmt.Sprintf("%s: unknown key %q in section [Login]; ignored", where, key))
 		}
 	}
 }

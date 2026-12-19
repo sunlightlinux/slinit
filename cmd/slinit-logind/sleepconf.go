@@ -213,6 +213,8 @@ func (c *sleepConfig) parse(text, path string) {
 			if legacySleepKeys[key] {
 				c.Warnings = append(c.Warnings, fmt.Sprintf(
 					"%s: support for option %s= has been removed and it is ignored", where, key))
+			} else {
+				c.Warnings = append(c.Warnings, fmt.Sprintf("%s: unknown key %q in section [Sleep]; ignored", where, key))
 			}
 		}
 	}

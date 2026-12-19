@@ -184,3 +184,24 @@ func TestFallsBackToElogindConfig(t *testing.T) {
 		t.Errorf("slinit's own config should win, got %q", got)
 	}
 }
+
+// A key nobody knows is a typing error and reported; one systemd or
+// elogind has is not, whether or not it does anything here.
+func TestUnknownConfigKeysAreReported(t *testing.T) {
+	c := defaultButtonConfig()
+	c.parse("[Login]\nHandleLidSwich=suspend\nUserTasksMax=33%\nNAutoVTs=16\nReserveVT=64\nDelegateSessionCgroups=yes\n[Other]\nFoo=1\n", "t")
+	if got := strings.Join(c.Warnings, "\n"); len(c.Warnings) != 3 ||
+		!strings.Contains(got, `t:2: unknown key "HandleLidSwich"`) ||
+		!strings.Contains(got, "NAutoVTs") || !strings.Contains(got, "ReserveVT") {
+		t.Errorf("warnings:\n%s", got)
+	}
+	if c.NAutoVTs != 0 || c.ReserveVT != 0 {
+		t.Errorf("NAutoVTs %d, ReserveVT %d from values out of range", c.NAutoVTs, c.ReserveVT)
+	}
+	s := defaultSleepConfig()
+	s.parse("[Sleep]\nAllowSuspnd=no\nSuspendMode=x\n", "t")
+	if got := strings.Join(s.Warnings, "\n"); !strings.Contains(got, `t:2: unknown key "AllowSuspnd"`) ||
+		strings.Contains(got, `unknown key "SuspendMode"`) {
+		t.Errorf("sleep.conf warnings:\n%s", got)
+	}
+}

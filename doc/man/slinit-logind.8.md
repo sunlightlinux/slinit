@@ -586,6 +586,14 @@ nothing read them.
     brings its own gettys up. The *NAutoVTs* property reports the number.
     Without an *autovt* service the attempt is logged once per terminal.
 
+**UserTasksMax**=, **DelegateSessionCgroups**=
+:   Read and not used. The first was removed from systemd too; the second
+    is elogind's.
+
+A key in *[Login]* or *[Sleep]* that neither systemd, elogind nor slinit
+has is logged as unknown, with its file and line, and ignored (since
+4.23.0; before, a misspelt key was ignored silently).
+
 ## User records
 
 Two settings come per user from a systemd JSON user record, as

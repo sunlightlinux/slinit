@@ -64,6 +64,10 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   provides. Both are off by default, since a slinit system starts its own
   gettys.
 
+- slinit-logind says so when `logind.conf` or `sleep.conf` has a key nobody
+  knows, with its file and line. A misspelt `HandleLidSwitch=` was ignored
+  without a word.
+
 ### Fixed
 
 - `slinit-mount` did not look at the oldest protocol version the server
