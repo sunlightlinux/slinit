@@ -105,7 +105,13 @@ func TestFailedStartKeepsNoDescriptors(t *testing.T) {
 			before := openPipesAndFiles(t, dir)
 			opened := 0
 			swapVar(t, &newPipe, func() (*os.File, *os.File, error) {
-				opened = len(openPipesAndFiles(t, dir)) - len(before)
+				// New ones only: a pipe an earlier test left can be
+				// closed meanwhile, and the totals then come out even.
+				for l := range openPipesAndFiles(t, dir) {
+					if before[l] == 0 {
+						opened++
+					}
+				}
 				return noDescriptors()
 			})
 			set.StartService(svc)
