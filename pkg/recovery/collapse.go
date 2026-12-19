@@ -116,7 +116,9 @@ func PresentCollapse(opts CollapseOptions) CollapseAction {
 	if opts.ResumeBootConsoleFn != nil {
 		defer opts.ResumeBootConsoleFn()
 	}
-	return presentCollapseInterruptible(tty, tty, opts.Timeout, opts.Interrupt)
+	out, closeOut := openMenuConsole(tty, opts.ConsolePath)
+	defer closeOut()
+	return presentCollapseInterruptible(tty, out, opts.Timeout, opts.Interrupt)
 }
 
 // presentCollapse is the testable core — takes explicit reader/

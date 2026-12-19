@@ -188,7 +188,9 @@ func Present(opts Options) Action {
 		fn()
 		orig = setRawMode(tty)
 	}
-	return present(tty, tty, opts)
+	out, closeOut := openMenuConsole(tty, opts.ConsolePath)
+	defer closeOut()
+	return present(tty, out, opts)
 }
 
 // present is the testable core — takes explicit reader/writer so

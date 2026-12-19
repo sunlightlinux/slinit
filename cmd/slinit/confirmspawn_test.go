@@ -3,8 +3,11 @@
 package main
 
 import (
+	"os"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/pkg/logging"
 )
@@ -46,5 +49,32 @@ func TestConfirmSpawnHonoursAnAnswer(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("the prompt did not take the answer")
+	}
+}
+
+// On a console that has stopped (Ctrl-S, Scroll Lock, XOFF) the prompt
+// itself could not be written, and the timeout, which is for the answer,
+// was never reached.
+func TestConfirmSpawnProceedsOnAStoppedConsole(t *testing.T) {
+	con := newPtyConsole(t)
+	ctl, err := os.OpenFile(con.path, os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctl.Close()
+	if err := unix.IoctlSetInt(int(ctl.Fd()), unix.TCXONC, unix.TCOOFF); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.IoctlSetInt(int(ctl.Fd()), unix.TCXONC, unix.TCOON)
+	ask := makeConfirmSpawnPrompt(logging.New(logging.LevelError), con.path, 200*time.Millisecond)
+	answer := make(chan bool, 1)
+	go func() { answer <- ask("svc") }()
+	select {
+	case yes := <-answer:
+		if !yes {
+			t.Error("an unanswered prompt skipped the service")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the prompt is still being written, with the scheduling lock held")
 	}
 }

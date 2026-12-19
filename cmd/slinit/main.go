@@ -2588,6 +2588,15 @@ func makeConfirmSpawnPrompt(logger *logging.Logger, path string, timeout time.Du
 		}
 		defer tty.Close()
 		fd := int(tty.Fd())
+		// Written to through a descriptor that cannot block: the
+		// scheduling lock is held here, and a stopped console would
+		// hold it, and the boot, for good.
+		out, err := logging.OpenConsole(path)
+		if err != nil {
+			logger.Warn("confirm-spawn: open %s: %v; auto-proceeding for %q", path, err, name)
+			return true
+		}
+		defer out.Close()
 
 		// Switch to cbreak. Falling back to canonical read if the fd
 		// is not a tty (test harness, redirected stdin) — the operator
@@ -2605,22 +2614,22 @@ func makeConfirmSpawnPrompt(logger *logging.Logger, path string, timeout time.Du
 			defer unix.IoctlSetTermios(fd, unix.TCSETS, orig)
 		}
 
-		fmt.Fprintf(tty, "\nconfirm-spawn: start service %q? [Y/n] ", name)
+		fmt.Fprintf(out, "\nconfirm-spawn: start service %q? [Y/n] ", name)
 		buf := make([]byte, 1)
 		n, err := readByteWithin(fd, buf, timeout)
-		fmt.Fprintln(tty) // cbreak swallows Enter, so print our own line-break
+		fmt.Fprintln(out) // cbreak swallows Enter, so print our own line-break
 		if errors.Is(err, os.ErrDeadlineExceeded) {
 			logger.Warn("confirm-spawn: no answer for %q within %v, starting it", name, timeout)
-			fmt.Fprintf(tty, "(no answer within %v, defaulting to yes)\n", timeout)
+			fmt.Fprintf(out, "(no answer within %v, defaulting to yes)\n", timeout)
 			return true
 		}
 		if err != nil || n == 0 {
-			fmt.Fprintf(tty, "(no input, defaulting to yes)\n")
+			fmt.Fprintf(out, "(no input, defaulting to yes)\n")
 			return true
 		}
 		switch buf[0] {
 		case 'n', 'N':
-			fmt.Fprintf(tty, "-> skipped\n")
+			fmt.Fprintf(out, "-> skipped\n")
 			return false
 		}
 		return true
