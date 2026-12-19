@@ -1141,6 +1141,11 @@ verified with `git tag -v`.
   now, as `_NAMESPACE`, which `-o export`, `-o verbose`, `-F` and matches
   know too. Entries written before have none.
 
+- `slinit-journald`: one file in the journal directory that could not be
+  read had the events PID 1 still holds written a second time at every
+  start. Such a file is passed over, with a message, and the others are
+  compared.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
