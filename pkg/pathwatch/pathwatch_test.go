@@ -819,3 +819,45 @@ func TestLostSpecRetriedOnIdleWatcher(t *testing.T) {
 		t.Error("the lost spec was never retried while the watcher was idle")
 	}
 }
+
+// RearmNext waits for the condition to be met anew: what holds already
+// does not fire, what comes after does.
+func TestRearmNextWaitsForTheNextChange(t *testing.T) {
+	for _, trig := range []Trigger{TriggerExists, TriggerDirNotEmpty, TriggerChanged} {
+		t.Run(trig.String(), func(t *testing.T) {
+			w := newWatcher(t)
+			dir := t.TempDir()
+			path, entry := dir+"/f", dir+"/f"
+			if trig == TriggerDirNotEmpty {
+				path = dir
+			}
+			touch := func() {
+				if err := os.WriteFile(entry, []byte("x"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if trig != TriggerChanged {
+				touch()
+			}
+			var fired atomic.Int32
+			r := add(t, w, path, trig, func() { fired.Add(1) })
+			if trig == TriggerChanged {
+				touch()
+			}
+			if !waitFire(t, &fired, 1, 5*time.Second) {
+				t.Fatal("did not fire at first")
+			}
+			r.RearmNext()
+			if n := fired.Load(); n != 1 {
+				t.Fatalf("fired %d times: at once for what holds already", n)
+			}
+			if err := os.Remove(entry); err != nil {
+				t.Fatal(err)
+			}
+			touch()
+			if !waitFire(t, &fired, 2, 5*time.Second) {
+				t.Error("did not fire for the next change")
+			}
+		})
+	}
+}

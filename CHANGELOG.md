@@ -132,6 +132,10 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   with them, and is left out when slinit cannot tell. It is asked with the
   new command `CmdServiceNeedsReload` (73).
 
+- `start-on-path-rerun = yes`: a watched path runs a scripted service's
+  finished job again, as a path unit does with a oneshot. Off by default,
+  since 4.23.0.
+
 ### Fixed
 
 - `slinit-mount` did not look at the oldest protocol version the server
@@ -317,6 +321,18 @@ Since 4.22.0:
   trigger limit let it when the process exited 0, and no client could
   connect. It is stopped as failed, with a message that says why, as
   systemd fails the socket; `restart = yes` then opens a new one.
+
+- A systemd oneshot with a path unit of `PathChanged=` or `PathModified=`
+  ran for the first change of the path and never again, until it was stopped
+  by hand. It runs at every change now, through the new
+  `start-on-path-rerun`; `RemainAfterExit=yes` keeps the single run. With
+  `PathExists=` or `DirectoryNotEmpty=` it still runs once, and a note at
+  load names the setting: a job that leaves its file behind would run over
+  and over.
+
+- A service with `start-on-path-*` whose start a condition had skipped did
+  not react to the path any more until it was stopped by hand. The next
+  change has its conditions checked again.
 
 ## [4.22.0] — 2026-12-19
 

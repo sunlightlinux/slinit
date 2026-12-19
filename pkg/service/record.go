@@ -544,6 +544,11 @@ type ServiceRecord struct {
 	startOnPaths []StartOnPathSpec
 	// startOnPathMkdir: start-on-path-make-directory's mode, 0 for none.
 	startOnPathMkdir uint32
+	// start-on-path-rerun, its last runs, and whether the stop being
+	// reported is the one between two runs (pathrerun.go).
+	startOnPathRerun bool
+	pathRuns         []time.Time
+	stoppedToRerun   bool
 	frozen           atomic.Bool // by Freeze
 
 	// AppArmor confinement. appArmorLoad is an absolute path to a
@@ -6026,6 +6031,7 @@ func (sr *ServiceRecord) Stopped() {
 	// them up, as it keeps dependents up.
 	rerun := sr.rerunJob
 	sr.rerunJob = false
+	pathRerun := rerun && willRestart && (sr.startSkipped || sr.runsJobAgain())
 	if (willRestart || sr.restarting) && sr.restartMode != RestartModeDirect && !rerun {
 		sr.partOfRestartOnStart = true
 	}
@@ -6161,7 +6167,9 @@ func (sr *ServiceRecord) Stopped() {
 			}
 		}
 	}
+	sr.stoppedToRerun = pathRerun
 	sr.notifyListeners(EventStopped)
+	sr.stoppedToRerun = false
 }
 
 // endRunStores drops what a stopped service keeps only over a restart: its

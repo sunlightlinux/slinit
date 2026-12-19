@@ -489,7 +489,8 @@ A timer that *starts the service itself*, a systemd `.timer` unit's
 counterpart, is `start-on-calendar` (`+=` adds another expression, since
 4.15.0), `start-on-active-sec` and `start-on-unit-inactive-sec` (both since
 4.15.0); a path unit's is `start-on-path-*`, with
-`start-on-path-make-directory` to create the watched directories. They are
+`start-on-path-make-directory` to create the watched directories and
+`start-on-path-rerun` to run a scripted job at every change. They are
 in [slinit-service(5)](man/slinit-service.5.md); `slinitctl analyze
 calendar` checks an expression.
 

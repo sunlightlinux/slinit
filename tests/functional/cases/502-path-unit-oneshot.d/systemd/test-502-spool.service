@@ -1,0 +1,6 @@
+[Unit]
+Description=takes the files of a spool directory
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'cd /run/test-502 && for f in *; do rm -f "$$f"; echo "$$f" >> /run/test-502.runs; done'

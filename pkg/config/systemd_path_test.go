@@ -362,3 +362,38 @@ func TestSystemdTimerStableAndChangeKeys(t *testing.T) {
 		t.Error("OnClockChange=no carried as yes")
 	}
 }
+
+// systemd starts a path unit's oneshot at every change; one that stays
+// active (RemainAfterExit=yes) once, and a daemon again when it has ended,
+// which needs nothing said.
+func TestSystemdPathOneshotRunsAgain(t *testing.T) {
+	const path = "[Path]\nPathChanged=/etc/foo.conf\n"
+	for _, tc := range []struct {
+		svc  string
+		want bool
+	}{
+		{"[Service]\nType=oneshot\nExecStart=/bin/true\n", true},
+		{"[Service]\nType=oneshot\nRemainAfterExit=no\nExecStart=/bin/true\n", true},
+		{"[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n", false},
+		{"[Service]\nExecStart=/bin/true\n", false},
+	} {
+		dir := t.TempDir()
+		writeUnit(t, dir, "foo.path", path)
+		if desc, warns := sockConvert(t, dir, tc.svc); desc.StartOnPathRerun != tc.want {
+			t.Errorf("%q: start-on-path-rerun %v, want %v (warns %v)", tc.svc, desc.StartOnPathRerun, tc.want, warns)
+		}
+	}
+	// A path that is still there would start it over and over: said, not set.
+	for _, p := range []string{"PathExists=/a", "DirectoryNotEmpty=/a", "PathChanged=/b\nPathExists=/a"} {
+		dir := t.TempDir()
+		writeUnit(t, dir, "foo.path", "[Path]\n"+p+"\n")
+		desc, warns := sockConvert(t, dir, "[Service]\nType=oneshot\nExecStart=/bin/true\n")
+		if desc.StartOnPathRerun || !sockWarned(warns, "with start-on-path-rerun = yes slinit does too") {
+			t.Errorf("%q: start-on-path-rerun %v, warns %v", p, desc.StartOnPathRerun, warns)
+		}
+	}
+	// Without a path unit it says nothing.
+	if desc, _ := sockConvert(t, t.TempDir(), "[Service]\nType=oneshot\nExecStart=/bin/true\n"); desc.StartOnPathRerun {
+		t.Error("start-on-path-rerun without a path unit")
+	}
+}

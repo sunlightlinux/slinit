@@ -1547,7 +1547,10 @@ func main() {
 			}
 			name := svc.Name()
 			makePathDirs(name, specs, svc.Record().StartOnPathMkdir(), logger)
-			reg, err := pathWatcher.Register(name, specs, func(spec pathwatch.Spec) {
+			var reg *pathwatch.Registration
+			var err error
+			registered := make(chan struct{}) // reg is set
+			reg, err = pathWatcher.Register(name, specs, func(spec pathwatch.Spec) {
 				// The whole body goes on a goroutine, not just the
 				// start. pathwatch calls fire() -> fn() synchronously,
 				// from three places that must not run arbitrary work:
@@ -1572,6 +1575,12 @@ func main() {
 					if s == nil {
 						return
 					}
+					if serviceSet.RerunOnPath(s, spec.Path, func() {
+						<-registered
+						reg.RearmNext()
+					}) {
+						return
+					}
 					// Not once a shutdown has begun: the shutdown's
 					// own stop of the service re-arms the watch, which
 					// fires at once while the path is still there.
@@ -1588,6 +1597,7 @@ func main() {
 				logger.Warn("Service '%s': path activation disabled: %v", name, err)
 				return
 			}
+			close(registered)
 			l := &pathRearmListener{reg: reg}
 			svc.Record().AddListener(l)
 			pathRearmsMu.Lock()
@@ -2811,21 +2821,25 @@ func pathSpecs(svc service.Service) []pathwatch.Spec {
 }
 
 // pathRearmListener re-arms a service's path-activation registration
-// each time the service becomes STOPPED. Registered per-service by the
+// each time the service becomes STOPPED, or is STARTED with nothing
+// running (service.PathRearmOn). Registered per-service by the
 // OnServiceLoaded hook above; gives the watcher one-shot semantics
 // (fires once per service-stopped cycle), matching systemd path units.
 type pathRearmListener struct {
 	reg *pathwatch.Registration
 }
 
-func (l *pathRearmListener) ServiceEvent(_ service.Service, event service.ServiceEvent) {
-	switch event {
-	case service.EventStarted:
+func (l *pathRearmListener) ServiceEvent(svc service.Service, event service.ServiceEvent) {
+	if event == service.EventStarted {
 		// A start the watch did not make (the operator's, or a
 		// dependent's) lifts a trigger limit; one it made cannot
 		// follow a refused fire. Lock only, no I/O.
 		l.reg.ResetLimit()
-	case service.EventStopped:
+	}
+	switch service.PathRearmOn(svc, event) {
+	case service.PathWatchNext:
+		crashguard.Go("slinit.ServiceEvent/RearmNext", l.reg.RearmNext)
+	case service.PathWatchAgain:
 		// Rearm stats, reads and watches the path, and this runs under
 		// the state machine's lock: a path on a hung NFS or FUSE mount
 		// froze every start and stop. Order does not matter: a stale

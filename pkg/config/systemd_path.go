@@ -25,8 +25,9 @@ import (
 // What differs is reported where it applies, and documented in
 // slinit.8: slinit has no globs, and counts hidden files in
 // DirectoryNotEmpty=. MakeDirectory= and DirectoryMode= are
-// start-on-path-make-directory. Every
-// path the unit names is carried, any one starting the service, and a
+// start-on-path-make-directory. A oneshot without RemainAfterExit=yes whose
+// paths are all PathChanged= or PathModified= gets start-on-path-rerun, or
+// it would run for the first change alone. Every path the unit names is carried, any one starting the service, and a
 // path that does not exist yet is waited for, as systemd does
 // (pkg/pathwatch).
 
@@ -133,7 +134,7 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 	// systemd starts the service when any one meets its condition, and
 	// so does slinit.
 	var what []string
-	creates := false
+	creates, levels := false, false
 	used := make(map[string]bool)
 	for _, s := range specs {
 		key := sdPathSpecs[s.key]
@@ -147,6 +148,7 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 		what = append(what, s.key+"="+s.path)
 		// systemd's MakeDirectory= creates every path but a PathExists='s.
 		creates = creates || s.key != "PathExists"
+		levels = levels || s.key == "PathExists" || s.key == "DirectoryNotEmpty"
 	}
 	switch {
 	case makeDir && creates && dirMode == 0:
@@ -157,6 +159,20 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 			"no, so they are not created; make them by hand", name)})
 	case makeDir && creates:
 		cfg.setMapped("start-on-path-make-directory", fmt.Sprintf("%04o", dirMode))
+	}
+	if cfg.svcType == "scripted" && !cfg.remainAfterExit {
+		// A oneshot is inactive once its command has run, so systemd
+		// starts it at every change; slinit's scripted service stays
+		// started, and was run for the first one alone.
+		if !levels {
+			cfg.setMapped("start-on-path-rerun", "yes")
+		} else {
+			// Not by itself: a job that leaves its file there, which ran
+			// once so far, would run over and over.
+			warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: the oneshot runs once, until it is stopped, "+
+				"where systemd starts it again whenever the condition holds; with start-on-path-rerun = yes slinit does too, "+
+				"at most 5 times in 10 s, so the job must remove what starts it", name)})
+		}
 	}
 	return append(warns, finishTriggerUnit(cfg, tu, "when "+strings.Join(what, " or "))...)
 }

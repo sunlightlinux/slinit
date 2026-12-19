@@ -273,6 +273,7 @@ var KnownSettings = map[string]OperatorType{
 
 	// path-based activation: lists, "+=" adds a path (any one fires)
 	"start-on-path-make-directory":         OpEquals,
+	"start-on-path-rerun":                  OpEquals,
 	"start-on-path-exists":                 OpEquals | OpPlusEqual,
 	"start-on-path-changed":                OpEquals | OpPlusEqual,
 	"start-on-path-modified":               OpEquals | OpPlusEqual,

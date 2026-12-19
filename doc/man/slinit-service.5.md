@@ -4564,7 +4564,12 @@ Each path must be absolute. **slinitctl show** reports them as
 *StartOnDirectoryNotEmpty* (the paths of each stanza, space-separated),
 and the first stanza as *StartOnPath* and *StartOnPathTrigger*, as
 before. Activation is one-shot: after the trigger fires the watch is
-re-armed only when the service returns to **STOPPED**.
+re-armed only when the service returns to **STOPPED**. A **scripted**
+service stays **STARTED** once its command has run, so it runs for the
+first change alone unless it has **start-on-path-rerun**. A service whose
+start a **condition-\*** skipped is watched for the next change, which
+has its conditions checked again (since 4.23.0; before, it was not
+watched again until it was stopped).
 
 Once a shutdown has begun, **start-on-path-\*** and **start-on-mount**
 start nothing (since 4.15.0; before, the shutdown's own stop of the
@@ -4822,6 +4827,23 @@ a second service naming a path another one watched got no watch).
     waited for; a file in its place is logged and waited on until it
     is replaced by a directory. Hidden files count, where systemd's
     **DirectoryNotEmpty=** ignores them.
+
+**start-on-path-rerun**=**yes**|**no** (since 4.23.0)
+:   For a **scripted** service: once its command has run, its paths are
+    watched again, and the next one to meet its condition runs the job
+    again, as a systemd path unit starts its oneshot at every change. The
+    run between is a stop and a start of the service that is not counted
+    as a restart; a **stop-command** runs in it. What the job itself does
+    to the paths while it runs does not fire them, but a path that exists,
+    or a directory with entries, once the job has finished does, so a file
+    that came meanwhile is not missed. At most 5 runs are started in 10
+    seconds, systemd's default start limit; further ones are held back,
+    not dropped. The job is not run again while a service with a hard
+    dependency on it is up, nor when it is pinned started. Other service
+    types ignore it. Default **no**; a systemd unit with **Type=oneshot**
+    and no **RemainAfterExit=yes** whose path unit has only
+    **PathChanged=** and **PathModified=** paths is read with **yes**.
+    **slinitctl show** reports it as *StartOnPathRerun*.
 
 **start-on-path-make-directory**=**yes**|**no**|*mode* (since 4.15.0)
 :   Creates the directories the **start-on-path-changed**,

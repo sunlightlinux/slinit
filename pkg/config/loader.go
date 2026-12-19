@@ -3123,6 +3123,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetUmask(desc.Umask)
 	rec.SetStartOnPaths(desc.StartOnPaths)
 	rec.SetStartOnPathMkdir(desc.StartOnPathMkdir)
+	rec.SetStartOnPathRerun(desc.StartOnPathRerun)
 	rec.SetAppArmor(desc.AppArmorLoad, desc.AppArmorSwitch)
 	rec.SetDebug(desc.Debug)
 	if dirs := resolveServiceDirs(desc, scope); len(dirs) > 0 {

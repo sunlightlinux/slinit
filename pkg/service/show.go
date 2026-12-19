@@ -584,6 +584,9 @@ func RenderShow(s Service) string {
 		for _, s := range sr.startOnPaths {
 			byKind[s.Trigger] = append(byKind[s.Trigger], s.Path)
 		}
+		if sr.startOnPathRerun {
+			p("StartOnPathRerun", "yes")
+		}
 		if sr.startOnPathMkdir != 0 {
 			p("MakeDirectory", "yes")
 			p("DirectoryMode", fmt.Sprintf("%04o", sr.startOnPathMkdir))

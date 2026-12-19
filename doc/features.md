@@ -517,6 +517,7 @@ a `slinit` row with a TODO note as "unclassified", not as "invented here".
 | `start-on-calendar-randomized-offset` | systemd | lifecycle | every calendar time moved by a stable offset under this (a timer's RandomizedOffsetSec=) |
 | `start-on-clock-change` | systemd | lifecycle | start the service when the wall clock is set (a timer's OnClockChange=) |
 | `start-on-path-make-directory` | systemd | lifecycle | create the watched directories first, with a mode (a path unit's MakeDirectory= and DirectoryMode=) |
+| `start-on-path-rerun` | systemd | lifecycle | a watched path runs a scripted service's finished job again (a path unit's oneshot) |
 | `start-on-timezone-change` | systemd | lifecycle | start the service when the time zone changes (a timer's OnTimezoneChange=) |
 | `start-on-unit-active-sec` | systemd | lifecycle | start that long after the service last started, repeatedly (a timer's OnUnitActiveSec=) |
 | `start-on-unit-inactive-sec` | systemd | lifecycle | start that long after the service last stopped, repeatedly (a timer's OnUnitInactiveSec=) |

@@ -734,7 +734,13 @@ service). Both re-arm alike: the path is checked again when the
 service stops, so a file still there starts it again, under the same
 trigger limit, 200 starts in 2 seconds, which is systemd's default
 (another **TriggerLimitIntervalSec=** or **TriggerLimitBurst=** is
-reported). Every path the unit names is carried, the first of each
+reported). A **Type=oneshot** service without **RemainAfterExit=yes**
+whose paths are all **PathChanged=** or **PathModified=** gets
+**start-on-path-rerun** (since 4.23.0; before, it ran for the first
+change alone). With a **PathExists=** or **DirectoryNotEmpty=** it runs
+once, until it is stopped, and a note says so: set
+**start-on-path-rerun** in an overlay if the job removes what starts it.
+Every path the unit names is carried, the first of each
 kind with **=** and the rest with **+=**, and any one starts the
 service (*ca-certificates.path* names four; until 4.14.0 only the first
 was kept). Where slinit differs, it says so when the unit loads:

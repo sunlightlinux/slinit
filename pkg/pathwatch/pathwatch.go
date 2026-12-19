@@ -325,7 +325,15 @@ func (r *Registration) arm(initial bool) {
 // the service can be activated again. Called when the service becomes
 // inactive. Safe to call concurrently; a no-op after Remove, while
 // armed, or once the trigger limit is hit.
-func (r *Registration) Rearm() {
+func (r *Registration) Rearm() { r.rearm(false) }
+
+// RearmNext is Rearm for a service that did not start, or would not: the
+// paths are watched for their next change, and a condition that holds
+// already (a path that exists, a directory with entries) does not fire
+// until it is met anew.
+func (r *Registration) RearmNext() { r.rearm(true) }
+
+func (r *Registration) rearm(next bool) {
 	w := r.w
 	w.mu.Lock()
 	if r.removed || !r.fired || r.limited {
@@ -344,6 +352,12 @@ func (r *Registration) Rearm() {
 		w.dropSpecLocked(s)
 	}
 	w.mu.Unlock()
+	if next {
+		for _, s := range r.specs {
+			w.watchSpec(s, false, true)
+		}
+		return
+	}
 	r.arm(false)
 }
 

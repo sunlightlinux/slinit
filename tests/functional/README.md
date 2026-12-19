@@ -560,6 +560,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 487 | login-vt-user | slinit-logind on a real system bus and real terminals: a free terminal gets its `autovt@ttyN` when it is switched to (`NAutoVTs=`), one past the number does not; twenty logins on a terminal each right behind the death of its last session's leader, none refused; the D-Bus object tree; `TerminateUser` takes a lingering user's service manager down, and enable-linger brings it back (4.23.0) |
 | 492 | trigger-env | a service its `.path` unit starts has `TRIGGER_UNIT` and `TRIGGER_PATH`, one started by hand has neither; `slinitctl kill --kill-whom=main` reaches the main process and not its child, a plain `kill` both; `show` has `NeedDaemonReload` and `FreezerState` (4.23.0) |
 | 493 | alias-dropins | `alias493.service` is a link to `real493.service`: the drop-ins of both names apply, whichever name starts it (4.23.0) |
+| 502 | path-unit-oneshot | a `.path` unit (`PathChanged=`) with a `Type=oneshot` service from `/etc/systemd/system` (4.23.0): loading starts nothing, and each of three files put in the directory one after the other runs the service, where only the first did |
 
 ## How It Works
 

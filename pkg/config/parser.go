@@ -541,6 +541,9 @@ type ServiceDescription struct {
 	// the watched directories with (MakeDirectory=, DirectoryMode=); 0
 	// creates none.
 	StartOnPathMkdir uint32
+	// StartOnPathRerun: start-on-path-rerun, the paths run a scripted
+	// service's finished job again.
+	StartOnPathRerun bool
 	NoNewPrivs         bool
 	IOPrio             string // "class:level" e.g. "be:4", "idle"
 	CgroupPath         string // run-in-cgroup path
@@ -3996,6 +3999,13 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			desc.StartOnPaths = kept
 		}
 		desc.StartOnPaths = append(desc.StartOnPaths, service.StartOnPathSpec{Path: value, Trigger: trigger})
+
+	case "start-on-path-rerun":
+		b, err := parseBool(value)
+		if err != nil {
+			return err
+		}
+		desc.StartOnPathRerun = b
 
 	case "start-on-path-make-directory":
 		// yes is systemd's default mode, 0755; no creates nothing; an
