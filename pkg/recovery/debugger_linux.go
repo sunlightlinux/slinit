@@ -175,6 +175,9 @@ type Debugger struct {
 	stopCh    chan struct{}
 	doneCh    chan struct{}
 	tty       *os.File
+	// out is where the menu is written; see menuConsole.
+	out      io.Writer
+	closeOut func()
 	// wakeFd is an eventfd in the reader's poll set. Stop writes to it
 	// so the reader wakes at once; closing the tty does not wake a
 	// poll(2) already parked on it.
@@ -243,6 +246,7 @@ func (d *Debugger) Start() error {
 		return fmt.Errorf("eventfd: %w", err)
 	}
 	d.tty = tty
+	d.out, d.closeOut = openMenuConsole(tty, d.opts.ConsolePath)
 	d.wakeFd = wakeFd
 	orig := setRawMode(tty)
 	d.termiosMu.Lock()
@@ -338,6 +342,7 @@ func (d *Debugger) finishStop() {
 	_, _ = unix.Write(d.wakeFd, one[:])
 	<-d.doneCh
 	if d.tty != nil {
+		d.closeOut()
 		d.tty.Close()
 	}
 	unix.Close(d.wakeFd)
@@ -439,6 +444,15 @@ func (d *Debugger) run(fd, wakeFd int) {
 	}
 }
 
+// console is what the menu is written to: out, or the tty where Start did
+// not run.
+func (d *Debugger) console() io.Writer {
+	if d.out != nil {
+		return d.out
+	}
+	return d.tty
+}
+
 // presentMenu is the outer menu loop: render + read + handle-shell.
 // Returns when the operator picks a non-shell action (or menu times
 // out). Runs on the reader goroutine; the tty is already in raw
@@ -490,7 +504,7 @@ func (d *Debugger) presentMenu() DebugAction {
 		snap := d.opts.StatusFn()
 		snap.Elapsed = time.Since(d.startTime)
 		renderedAt := time.Now()
-		bx := newBox(d.tty)
+		bx := newBox(d.console())
 		renderDebugMenu(bx, snap, d.opts.Timeout)
 		c, ok := readByteWithTimeout(d.menuIn, bx, d.opts.Timeout, "continue")
 		if !ok {
@@ -543,7 +557,7 @@ func (d *Debugger) runShell() {
 		d.termios = newOrig
 		d.termiosMu.Unlock()
 	}
-	forkShellOnConsole(d.tty, d.opts.ShellCandidates, d.opts.ConsolePath, runCanonical)
+	forkShellOnConsole(d.console(), d.opts.ShellCandidates, d.opts.ConsolePath, runCanonical)
 }
 
 // dispatch executes the operator's chosen action. Reboot/Poweroff
@@ -592,7 +606,7 @@ func (d *Debugger) forceFailFirst(age time.Duration) {
 			log.Warn("Debug menu: force-fail requested but no service is in progress now "+
 				"(the list shown was %s old)", age.Round(time.Millisecond))
 		}
-		fmt.Fprintf(d.tty, "\n[debug] nothing in progress now — everything listed "+
+		fmt.Fprintf(d.console(), "\n[debug] nothing in progress now — everything listed "+
 			"above finished while the menu was open (%s ago)\n",
 			age.Round(time.Millisecond))
 		return
@@ -608,13 +622,13 @@ func (d *Debugger) forceFailFirst(age time.Duration) {
 		if log != nil {
 			log.Error("Debug menu: force-fail %q failed: %v", target, err)
 		}
-		fmt.Fprintf(d.tty, "\n[debug] force-fail %q failed: %v\n", target, err)
+		fmt.Fprintf(d.console(), "\n[debug] force-fail %q failed: %v\n", target, err)
 		return
 	}
 	if log != nil {
 		log.Notice("Debug menu: force-failed service %q", target)
 	}
-	fmt.Fprintf(d.tty, "\n[debug] force-failed %q\n", target)
+	fmt.Fprintf(d.console(), "\n[debug] force-failed %q\n", target)
 }
 
 // renderDebugMenu writes the boxed debug menu on w. Uses the same

@@ -836,6 +836,11 @@ verified with `git tag -v`.
   them until the hooks were done or their time, the emergency timeout, was
   up, and no orphan was reaped meanwhile.
 
+- The boot-failure menus, the boot debugger and the `slinit.confirm-spawn`
+  prompt go on when the console has stopped (Ctrl-S, Scroll Lock, XOFF on a
+  serial line). slinit was held in the middle of writing them, so the
+  automatic reboot after 60 seconds never came.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

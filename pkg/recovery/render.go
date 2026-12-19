@@ -40,7 +40,7 @@ type box struct {
 // asking the terminal: see ttyColumns.
 func newBox(w io.Writer) *box {
 	b := &box{w: w, total: defaultBoxWidth}
-	if f, ok := w.(*os.File); ok {
+	if f := consoleFile(w); f != nil {
 		if cols := ttyColumns(f); cols > 0 {
 			b.total = clampInt(cols, minBoxWidth, maxBoxWidth)
 		}
@@ -88,8 +88,8 @@ func consoleIsCapable(w io.Writer) bool {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb") {
 		return false
 	}
-	f, ok := w.(*os.File)
-	if !ok {
+	f := consoleFile(w)
+	if f == nil {
 		return false
 	}
 	fi, err := f.Stat()
