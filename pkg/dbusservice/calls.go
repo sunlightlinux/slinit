@@ -22,7 +22,7 @@ type CallTracker struct {
 }
 
 // TrackCalls counts the calls of methods with these names, on any
-// interface, that want an answer.
+// interface, that want an answer; with no name, the calls of every method.
 func TrackCalls(members ...string) *CallTracker {
 	t := &CallTracker{members: map[string]bool{}}
 	for _, m := range members {
@@ -55,7 +55,7 @@ func (t *CallTracker) Wait(d time.Duration) bool {
 }
 
 func (t *CallTracker) add(member string) bool {
-	if t == nil || !t.members[member] {
+	if t == nil || len(t.members) > 0 && !t.members[member] {
 		return false
 	}
 	t.mu.Lock()

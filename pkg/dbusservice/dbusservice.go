@@ -38,7 +38,11 @@ type Service struct {
 	Get func(name string) (dbus.Variant, bool)
 	// Now is the clock; tests may replace it.
 	Now func() time.Time
+	// Calls counts the calls read from Conn and not answered yet, for
+	// WaitIdle: TrackCalls(), given to Conn when it was made.
+	Calls *CallTracker
 
+	busName  string // what Claim took
 	inflight atomic.Int32
 	lastUse  atomic.Int64
 
@@ -227,6 +231,7 @@ func (s *Service) Claim(busName string) error {
 	if reply != dbus.RequestNameReplyPrimaryOwner {
 		return fmt.Errorf("%s is already owned", busName)
 	}
+	s.busName = busName
 	s.lastUse.Store(s.now().UnixNano())
 	return nil
 }
@@ -235,6 +240,11 @@ func (s *Service) Claim(busName string) error {
 // idle zero it returns only when the bus connection is lost. Losing it
 // is an error, so the daemon exits non-zero and is started again rather
 // than staying up with nothing on the bus.
+//
+// Before it returns nil it gives up the bus name and answers the calls
+// that had come in by then, as systemd's bus_event_loop_with_idle does.
+// A call sent after that starts the service again; one sent just before
+// was lost with the process, and its caller got NoReply.
 func (s *Service) WaitIdle(idle time.Duration) error {
 	lost := s.Conn.Context().Done()
 	var tick <-chan time.Time
@@ -251,7 +261,26 @@ func (s *Service) WaitIdle(idle time.Duration) error {
 		}
 		last := time.Unix(0, s.lastUse.Load())
 		if s.inflight.Load() == 0 && time.Since(last) >= idle {
+			s.leave()
 			return nil
 		}
+	}
+}
+
+// leaveTimeout bounds how long a service that is leaving waits for the
+// calls it still has: two questions to polkitd and then some.
+const leaveTimeout = time.Minute
+
+// leave releases the bus name and waits for the answers to the calls that
+// came before the bus daemon had taken it back. The reader has counted
+// every one of them by the time ReleaseName's reply is here, since the bus
+// delivers in order.
+func (s *Service) leave() {
+	if s.busName == "" {
+		return
+	}
+	_, _ = s.Conn.ReleaseName(s.busName)
+	if s.Calls != nil {
+		s.Calls.Wait(leaveTimeout)
 	}
 }

@@ -40,12 +40,14 @@ func main() {
 }
 
 func run(idle time.Duration) error {
-	conn, err := dbus.ConnectSystemBus(dbusservice.CloseReceivedFDs()...)
+	calls := dbusservice.TrackCalls()
+	conn, err := dbus.ConnectSystemBus(calls.CloseReceivedFDs()...)
 	if err != nil {
 		return fmt.Errorf("connect to the system bus: %w", err)
 	}
 	defer conn.Close()
 	s := newServer(conn, polkit.New(conn))
+	s.svc.Calls = calls
 	s.svc.OpenSyslog()
 	if err := s.svc.Export(s); err != nil {
 		return err

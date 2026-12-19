@@ -1040,6 +1040,11 @@ verified with `git tag -v`.
   a server too old for it, or one that no longer accepts this client,
   was not refused. It now checks both, as `slinitctl` does.
 
+- `slinit-hostnamed`, `slinit-localed`, `slinit-timedated`: exiting after
+  `-exit-idle` gives up the bus name first and answers the calls that had
+  come in by then, as systemd's daemons do. A call sent at that moment was
+  lost with the process, and the caller got *NoReply*.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
