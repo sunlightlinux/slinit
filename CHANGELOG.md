@@ -1425,6 +1425,10 @@ verified with `git tag -v`.
   service whose output goes to the journal were noted as "the output is
   discarded". The note says it goes to the journal instead. Since 4.22.0.
 
+- Replaying the pins saved with `--persist-intent` skips an entry of the
+  intent directory that is not a regular file, and reads at most 256
+  bytes of a pin. A FIFO there made boot wait for ever for a writer.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -3,7 +3,9 @@ package persist
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // TestPinStoreDisabledIsNoop guards the empty-dir contract every call
@@ -199,5 +201,47 @@ func TestPinStoreLoadKeepsDotTmpServiceName(t *testing.T) {
 	}
 	if len(got) != 1 {
 		t.Errorf("Load = %v, want only backup.tmp (a temp file is not a pin)", got)
+	}
+}
+
+// A FIFO or a link in the intent directory is not a pin. Load read
+// every entry with os.ReadFile, which waits for a writer to open a
+// FIFO: boot replays the pins before anything starts.
+func TestLoadSkipsFifoAndSymlink(t *testing.T) {
+	dir := t.TempDir()
+	p := NewPinStore(dir)
+	if err := p.Set("web", IntentPinnedStopped); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A link to a good pin file is not followed either.
+	if err := os.Symlink(filepath.Join(dir, "web"), filepath.Join(dir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		got map[string]string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		got, err := p.Load()
+		done <- result{got, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if len(r.got) != 1 || r.got["web"] != IntentPinnedStopped {
+			t.Errorf("Load = %v, want only web", r.got)
+		}
+	case <-time.After(5 * time.Second):
+		// Let the blocked open finish so the goroutine ends.
+		if f, err := os.OpenFile(filepath.Join(dir, "fifo"), os.O_RDWR, 0); err == nil {
+			f.Close()
+		}
+		t.Fatal("Load blocked on a FIFO in the intent directory")
 	}
 }
