@@ -199,6 +199,10 @@ type ServiceRecord struct {
 	// for any other; the run's automatic restarts keep it.
 	// Written under queueMu, read by whatever builds an environment.
 	monitorEnv atomic.Pointer[[]string]
+	// nextEnv becomes monitorEnv when the next start begins (tellNext);
+	// nil: the next run keeps what this one was told, as a restart of
+	// slinit's own does. Under queueMu.
+	nextEnv *[]string
 
 	// invocationID is the 128-bit-hex identifier minted at each
 	// initiateStart. Rides on every journal event emitted during the
@@ -4571,7 +4575,11 @@ func (sr *ServiceRecord) CanInterruptStop() bool {
 // --- State machine methods ---
 
 // Start marks the service as explicitly started and initiates the start sequence.
-func (sr *ServiceRecord) Start() {
+func (sr *ServiceRecord) Start() { sr.startWith(nil) }
+
+// startWith is Start, and has the run that it starts find env (nil: nothing)
+// in its environment. Not one that goes on, as the stop was called off.
+func (sr *ServiceRecord) startWith(env []string) {
 	if sr.pinnedStopped {
 		return
 	}
@@ -4594,7 +4602,17 @@ func (sr *ServiceRecord) Start() {
 	// An ordinary start ends a `once` (StartOnce sets it again after).
 	sr.onceRun = false
 
+	was := sr.state.Load()
+	if was == StateStopped {
+		sr.tellNext(env)
+	}
 	sr.doStart()
+	switch {
+	case was == StateStopping && sr.state.Load() == StateStopping:
+		sr.tellNext(env) // the stop ends first
+	case was == StateStopped:
+		sr.nextEnv = nil // refused, if it is still there
+	}
 }
 
 // StartOnce starts the service, as Start does, for one run: when it
@@ -4928,6 +4946,7 @@ func (sr *ServiceRecord) Release(issueStop bool) {
 // same place later and by a different door — see abandonPendingRestart.
 func (sr *ServiceRecord) settleInactive() {
 	sr.monitorEnv.Store(nil)
+	sr.nextEnv = nil
 	sr.self.BecomingInactive()
 
 	if sr.startExplicit {
@@ -5254,8 +5273,14 @@ func (sr *ServiceRecord) doStart() {
 			return
 		}
 		if !sr.CanInterruptStop() {
+			if wasDesired == StateStopped {
+				// Not a restart of this run: a dependent asks for
+				// another, which is not told of what started this one.
+				sr.tellNext(nil)
+			}
 			return
 		}
+		sr.nextEnv = nil // this run goes on
 		sr.notifyListeners(EventStopCancelled)
 	} else {
 		if sr.restartPending {
@@ -5280,6 +5305,7 @@ func (sr *ServiceRecord) doStart() {
 }
 
 func (sr *ServiceRecord) initiateStart() {
+	sr.takeNextEnv()
 	sr.services.stopConflicting(sr.self)
 	wave := sr.inPartOfWave
 	sr.inPartOfWave = false

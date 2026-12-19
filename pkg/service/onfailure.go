@@ -120,7 +120,7 @@ func (ss *ServiceSet) startQueuedOnFailure() bool {
 		// The run this asks for is told of st.from: also the one that
 		// follows a stop under way, or a wait for restart-delay. One that
 		// is up already goes on with the environment it has.
-		startTold(h, st.env)
+		h.Record().startWith(st.env)
 	}
 	return true
 }

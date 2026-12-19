@@ -274,6 +274,12 @@ Since 4.22.0:
   watchdog. It now has `stop-timeout` from that message first, as it has
   `TimeoutStopSec=` in systemd.
 
+- A service started by `on-failure`, `on-success`, a timer or a watched path
+  has `MONITOR_*` or `TRIGGER_*` variables for that run. A start by hand, or
+  by a dependent, that came while the run was still stopping was told the
+  same; it is told nothing now. What ends the old run (`stop-command`,
+  `finish-command`) goes on finding the old run's.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

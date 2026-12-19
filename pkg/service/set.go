@@ -648,7 +648,7 @@ func (ss *ServiceSet) startActivated(svc Service, env []string) bool {
 	if ss.IsShuttingDown() {
 		return false
 	}
-	startTold(svc, env)
+	svc.Record().startWith(env)
 	ss.processQueuesLocked()
 	return true
 }
@@ -711,7 +711,7 @@ func (ss *ServiceSet) RestartService(svc Service) (gen uint64, ok bool) {
 	gen = r.startGen.Load()
 	// What a start by request does besides starting (Start, StartOnce).
 	r.onceRun = false
-	r.monitorEnv.Store(nil) // the new run is this request's
+	r.tellNext(nil) // the new run is this request's
 	if st == StateStopped {
 		r.backoffRestarts = 0
 		r.doStart()

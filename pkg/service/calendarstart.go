@@ -625,17 +625,17 @@ func (ss *ServiceSet) timerFire(s Service, what string, armed func(*ServiceRecor
 		// conditions again at every elapse, so start it over.
 		ss.logger.Info("Service '%s': %s fired; checking its conditions again", s.Name(), what)
 		r.rerunJob = true
-		r.monitorEnv.Store(&env)
+		r.tellNext(env)
 		r.Restart()
 	case st == StateStopped:
 		ss.logger.Info("Service '%s': %s fired", s.Name(), what)
-		startTold(s, env)
+		r.startWith(env)
 	case st == StateStopping && r.desired.Load() == StateStopped:
 		// On its way down for good: started once it is, as systemd
 		// queues the start behind the stop. Left alone, the run was
 		// lost until the next time.
 		ss.logger.Info("Service '%s': %s fired; starting it once it has stopped", s.Name(), what)
-		startTold(s, env)
+		r.startWith(env)
 	case st == StateStarted && scripted:
 		if r.IsStartPinned() {
 			ss.logger.Info("Service '%s': %s fired; pinned started, so the job is not run again", s.Name(), what)
@@ -653,7 +653,7 @@ func (ss *ServiceSet) timerFire(s Service, what string, armed func(*ServiceRecor
 		}
 		ss.logger.Info("Service '%s': %s fired; running the job again", s.Name(), what)
 		r.rerunJob = true
-		r.monitorEnv.Store(&env)
+		r.tellNext(env)
 		r.Restart()
 	default:
 		return false

@@ -44,20 +44,22 @@ func monitorEnvOf(svc Service, failed bool) []string {
 	return append(env, "MONITOR_INVOCATION_ID="+sr.invocationID, "MONITOR_UNIT="+svc.Name()+".service")
 }
 
-// startTold starts h, and has the run that follows find env (nil: nothing)
-// in its environment, unless the start is refused or only calls a stop off.
-// Caller holds queueMu.
-func startTold(h Service, env []string) {
-	r := h.Record()
-	was, had := h.State(), r.monitorEnv.Load()
-	fresh := env != nil && (was == StateStopped || was == StateStopping)
-	if fresh {
-		r.monitorEnv.Store(&env)
+// tellNext has the next run find env (nil: nothing) in its environment: not
+// before it begins, so that what ends this one (stop-command, finish-command)
+// still finds its own. Caller holds queueMu.
+func (sr *ServiceRecord) tellNext(env []string) { sr.nextEnv = &env }
+
+// takeNextEnv is the start of the run tellNext was for.
+func (sr *ServiceRecord) takeNextEnv() {
+	if sr.nextEnv == nil {
+		return
 	}
-	h.Start()
-	if fresh && (h.TargetState() != StateStarted || (was == StateStopping && h.State() != StateStopping)) {
-		r.monitorEnv.Store(had) // refused, or the stop called off
+	if *sr.nextEnv == nil {
+		sr.monitorEnv.Store(nil)
+	} else {
+		sr.monitorEnv.Store(sr.nextEnv)
 	}
+	sr.nextEnv = nil
 }
 
 // timerTriggerEnv and pathTriggerEnv are what a run of the service name
