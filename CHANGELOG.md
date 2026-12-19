@@ -1435,6 +1435,12 @@ verified with `git tag -v`.
   `single`, `rescue` or `emergency` in such a value is not taken for a
   boot-mode word.
 
+- `socket-activation = on-demand`: a service whose process ended while
+  slinit had no descriptor or memory left to watch its sockets stayed
+  STARTED and was never launched again; its clients waited until somebody
+  restarted it. slinit now tries again every second, and logs the reason
+  once.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

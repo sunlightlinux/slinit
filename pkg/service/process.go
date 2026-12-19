@@ -293,6 +293,7 @@ type ProcessService struct {
 	// and whether the last launch's process exited cleanly (code 0).
 	demandTriggers  []time.Time
 	demandLastClean bool
+	demandDeaf      bool // demandDeafLocked has logged why nothing watches
 
 	// Readiness notification
 	readyNotifyFD  int       // fd number child writes to (-1 if none)
@@ -2310,6 +2311,7 @@ func (s *ProcessService) bringUpCheckedLocked() bool {
 	if s.demandStart {
 		s.demandTriggers = nil
 		s.demandLastClean = false
+		s.demandDeaf = false
 		if err := s.armOnDemand(); err != nil {
 			s.services.logger.Error("Service '%s': socket activation: %v", s.serviceName, err)
 			return false
