@@ -4532,8 +4532,12 @@ mlockall       = current+future
     failed **pre-start-command**). Unlike systemd, after a launch whose
     process exited 0 the limit holds the next launch back until the
     window allows it instead of failing the service, so a process
-    serving one client per launch survives a burst of clients. From
-    there **restart** applies as to any failure.
+    serving one client per launch survives a burst of clients. A process
+    that calls **shutdown**(2) on the listening socket ends it for every
+    later process too: the service is stopped as failed (since 4.23.0;
+    before, processes were launched on it without end), as systemd fails
+    the socket. From there **restart** applies as to any failure, and
+    opens a new socket.
 
     Socket activation applies to **type**=*process* only.
 

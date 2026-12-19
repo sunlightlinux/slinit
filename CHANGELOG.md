@@ -312,6 +312,12 @@ Since 4.22.0:
   would have been confined or killed with it. The setting is now refused until
   that service has stopped or restarted.
 
+- An on-demand service whose process called *shutdown*(2) on the listening
+  socket was launched again and again, with no client, as often as the
+  trigger limit let it when the process exited 0, and no client could
+  connect. It is stopped as failed, with a message that says why, as
+  systemd fails the socket; `restart = yes` then opens a new one.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

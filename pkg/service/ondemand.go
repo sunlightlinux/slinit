@@ -103,6 +103,7 @@ func (s *ProcessService) watchOnDemand(poll func([]unix.PollFd) error, fds []int
 	}
 	pfds = append(pfds, unix.PollFd{Fd: int32(wakeFD), Events: unix.POLLIN})
 
+	hangup := false
 	for {
 		if err := poll(pfds); err != nil {
 			s.services.queueMu.Lock()
@@ -121,6 +122,7 @@ func (s *ProcessService) watchOnDemand(poll func([]unix.PollFd) error, fds []int
 			if p.Revents&(unix.POLLIN|unix.POLLERR|unix.POLLHUP) != 0 {
 				active = true
 			}
+			hangup = hangup || p.Revents&unix.POLLHUP != 0
 		}
 		if active {
 			break
@@ -135,7 +137,17 @@ func (s *ProcessService) watchOnDemand(poll func([]unix.PollFd) error, fds []int
 	s.demandWake.Close()
 	s.demandWake = nil
 	s.demandDeaf = false
-	s.activateOnDemandLocked()
+	if hangup && s.onDemandListening() {
+		// shutdown(2) on a listener reaches every descriptor of it: it
+		// takes no client any more and polls readable for good, so a
+		// process was launched over and over for nobody. systemd fails
+		// the socket too. The failure closes it, and a restart opens a
+		// new one.
+		s.services.logger.Error("Service '%s': a listening socket was shut down (by the service's own process, with shutdown(2)?), stopping", s.serviceName)
+		s.handleTerminationLocked(ReasonFailed)
+	} else {
+		s.activateOnDemandLocked()
+	}
 	s.services.processQueuesLocked()
 }
 
