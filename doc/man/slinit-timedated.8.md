@@ -92,7 +92,8 @@ Bus name *org.freedesktop.timedate1*, object
 **SetTime**(*x* usec_utc, *b* relative, *b* interactive)
 :   Set the system clock to *usec_utc* microseconds since the epoch, or
     move it by that much when *relative* is true, counted from when an
-    authorization prompt has been answered; the hardware clock
+    authorization prompt has been answered; to an absolute time the
+    time spent on the prompt is added (since 4.22.0). The hardware clock
     follows. Refused with *org.freedesktop.timedate1.AutomaticTimeSyncEnabled*
     while the time-sync service runs, and with *InvalidArgs* for a time
     before this release (a clock that far back is certainly wrong).
@@ -112,7 +113,10 @@ Bus name *org.freedesktop.timedate1*, object
     clock is rewritten from the system clock.
 
 **SetNTP**(*b* use_ntp, *b* interactive)
-:   Enable and start, or disable and stop, the time-sync service.
+:   Enable and start, or disable and stop, the time-sync service. Where
+    there are several, the one that runs is the one kept on, and turning
+    it off stops every one that runs; *NTP* is true while any does (since
+    4.22.0).
     *org.freedesktop.timedate1.NoNTPSupport* when there is none.
 
 **ListTimezones**() → *as*

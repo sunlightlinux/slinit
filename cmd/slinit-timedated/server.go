@@ -33,7 +33,7 @@ type machine struct {
 	systemFromRTC func(inLocal bool) error // hwclock --hctosys
 	readRTC       func() (time.Time, bool) // RTC fields read as UTC
 	findNTP       func() string
-	ntpRunning    func(svc string) bool
+	ntpRunning    func() bool
 	setNTP        func(bool) error
 	ntpSynced     func() bool
 	kernelTZ      func(*time.Location)
@@ -53,7 +53,7 @@ func realMachine() machine {
 			return *t, true
 		},
 		findNTP:    timedate.FindNTPService,
-		ntpRunning: timedate.ServiceRunning,
+		ntpRunning: timedate.NTPRunning,
 		setNTP:     timedate.SetNTP,
 		ntpSynced:  timedate.NTPSynchronized,
 		kernelTZ:   setKernelTimezone,
@@ -113,8 +113,12 @@ func (s *server) SetTimezone(sender dbus.Sender, zone string, interactive bool) 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := timedate.SetTimezone(zone); err != nil {
-		return dbusservice.Failed("Failed to set time zone: %v", err)
+	// A failure once /etc/localtime is replaced, such as an rc.conf that
+	// cannot be written, is reported at the end: the zone has changed, and
+	// the kernel, a local-time RTC and whoever watches Timezone must know.
+	setErr := timedate.SetTimezone(zone)
+	if setErr != nil && timedate.CurrentZone() != zone {
+		return dbusservice.Failed("Failed to set time zone: %v", setErr)
 	}
 	loc, err := time.LoadLocation(zone)
 	if err != nil {
@@ -130,6 +134,9 @@ func (s *server) SetTimezone(sender dbus.Sender, zone string, interactive bool) 
 	}
 	s.svc.Logf("Changed time zone to '%s'.", zone)
 	s.svc.Emit("Timezone")
+	if setErr != nil {
+		return dbusservice.Failed("The time zone was changed, but not everywhere: %v", setErr)
+	}
 	return nil
 }
 
@@ -171,23 +178,30 @@ func (s *server) SetLocalRTC(sender dbus.Sender, localRTC, fixSystem, interactiv
 // once it has answered, as systemd re-runs the method after an
 // asynchronous authorization: a prompt takes as long as the user does, so
 // a relative time is counted from when the clock is set, not from when it
-// was asked for, and NTP started in the meantime refuses it. Whether NTP
+// was asked for, and NTP started in the meantime refuses it. An absolute
+// time was right when it was asked for, so the time that has passed since
+// is added to it; a clock set with a password prompt in between was behind
+// by as long as that took. Whether NTP
 // runs is asked of slinitctl only once polkit has said yes, so a caller
 // who may not set the time cannot make the daemon run it.
 func (s *server) SetTime(sender dbus.Sender, usec int64, relative, interactive bool) *dbus.Error {
 	defer s.svc.Touch()()
-	if t, err := timeTarget(s.m.now(), usec, relative); err != nil || t.IsZero() {
+	asked := s.m.now()
+	if t, err := timeTarget(asked, usec, relative); err != nil || t.IsZero() {
 		return err
 	}
 	if err := s.pk.Authorize(sender, iface+".set-time", nil, interactive); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	t, err := s.setTimeTarget(usec, relative)
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if !relative {
+		t = t.Add(s.m.now().Sub(asked)) // by the monotonic clock
+	}
 	if err := s.m.setSystemTime(t); err != nil {
 		return dbusservice.Failed("Failed to set local time: %v", err)
 	}
@@ -205,7 +219,7 @@ func (s *server) SetTime(sender dbus.Sender, usec int64, relative, interactive b
 // setTimeTarget checks a SetTime request and returns the time to set,
 // the zero time for a relative change of nothing.
 func (s *server) setTimeTarget(usec int64, relative bool) (time.Time, *dbus.Error) {
-	if svc := s.m.findNTP(); svc != "" && s.m.ntpRunning(svc) {
+	if s.m.findNTP() != "" && s.m.ntpRunning() {
 		return time.Time{}, dbus.NewError(iface+".AutomaticTimeSyncEnabled", []any{"Automatic time synchronization is enabled"})
 	}
 	return timeTarget(s.m.now(), usec, relative)
@@ -275,8 +289,7 @@ func (s *server) property(name string) (dbus.Variant, bool) {
 	case "CanNTP":
 		return dbus.MakeVariant(s.m.findNTP() != ""), true
 	case "NTP":
-		svc := s.m.findNTP()
-		return dbus.MakeVariant(svc != "" && s.m.ntpRunning(svc)), true
+		return dbus.MakeVariant(s.m.findNTP() != "" && s.m.ntpRunning()), true
 	case "NTPSynchronized":
 		return dbus.MakeVariant(s.m.ntpSynced()), true
 	case "TimeUSec":

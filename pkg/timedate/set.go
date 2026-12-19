@@ -65,14 +65,40 @@ func WriteRTCFromSystem(inLocal bool) error {
 // returns the first one that has a config file under /etc/slinit.d/.
 // Probe order matches likelihood on a slinit host.
 func FindNTPService() string {
+	if all := FindNTPServices(); len(all) > 0 {
+		return all[0]
+	}
+	return ""
+}
+
+// FindNTPServices returns every time-sync service there is, in the same
+// order. A system can have the files of more than one, and the one it
+// uses need not be the first.
+func FindNTPServices() []string {
+	var out []string
 	for _, name := range ntpServices {
 		for _, dir := range SlinitServiceDirs {
 			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-				return name
+				out = append(out, name)
+				break
 			}
 		}
 	}
-	return ""
+	return out
+}
+
+// NTPRunning reports whether any time-sync service runs, as
+// systemd-timedated counts all of them.
+func NTPRunning() bool { return len(runningNTP()) > 0 }
+
+func runningNTP() []string {
+	var out []string
+	for _, name := range FindNTPServices() {
+		if ServiceRunning(name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // ServiceRunning asks slinitctl whether the named service is up. Any
@@ -208,18 +234,32 @@ func SystemFromRTC(inLocal bool) error {
 	return nil
 }
 
-// SetNTP enables and starts, or disables and stops, the time-sync service
-// FindNTPService finds.
+// SetNTP turns time synchronization on or off. On, it enables and starts
+// the time-sync service that already runs, else the one FindNTPService
+// finds. Off, it disables and stops that one and every other that runs.
 func SetNTP(enable bool) error {
-	svc := FindNTPService()
-	if svc == "" {
+	first := FindNTPService()
+	if first == "" {
 		return fmt.Errorf("no known time-sync service (%s) in %s",
 			strings.Join(ntpServices, ", "), strings.Join(SlinitServiceDirs, ", "))
 	}
-	en, act := "enable", "start"
-	if !enable {
-		en, act = "disable", "stop"
+	running := runningNTP()
+	if enable {
+		if len(running) > 0 {
+			first = running[0]
+		}
+		return switchNTP("enable", "start", first)
 	}
+	err := switchNTP("disable", "stop", first)
+	for _, svc := range running {
+		if svc != first {
+			err = errors.Join(err, switchNTP("disable", "stop", svc))
+		}
+	}
+	return err
+}
+
+func switchNTP(en, act, svc string) error {
 	if err := slinitctl(en, svc); err != nil {
 		return fmt.Errorf("slinitctl %s %s: %w", en, svc, err)
 	}
