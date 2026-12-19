@@ -1331,6 +1331,11 @@ verified with `git tag -v`.
   moved to a child cgroup of its session. It was refused as a process that
   is not in the session.
 
+- `slinit-logind`: *GetSeat* takes *auto* for the seat of the caller's session
+  or else of its user's display session, as *TerminateSeat* does. A program
+  outside any session, such as a service of the user's service manager, got
+  *NoSessionForPID*.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

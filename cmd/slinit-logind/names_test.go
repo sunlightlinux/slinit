@@ -133,3 +133,27 @@ func TestOwnUserAndSeatNames(t *testing.T) {
 		}
 	}
 }
+
+// GetSeat too takes "auto" for the seat of the caller's session or else
+// of its user's display session: it looked at the former alone, so a
+// service of the user's service manager got no answer.
+func TestGetSeatAuto(t *testing.T) {
+	m := usersBus(t)
+	if err := os.MkdirAll(filepath.Join(stateRoot, "seats"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSONAtomic(filepath.Join(stateRoot, "seats", "seat0.json"), Seat{ID: "seat0"}); err != nil {
+		t.Fatal(err)
+	}
+	m.callerSessionFn = func(_ dbus.Sender, name string) (SessionRecord, bool) {
+		return SessionRecord{ID: "c1", UserID: 1000, SeatID: "seat0"}, name == "auto"
+	}
+	if got, err := m.GetSeat(alice, "auto"); err != nil || got != seatPath("seat0") {
+		t.Errorf("GetSeat(auto) from outside a session = %q, %v; want seat0", got, err)
+	}
+	for _, id := range []string{"", "self"} {
+		if _, err := m.GetSeat(alice, id); err == nil || err.Name != "org.freedesktop.login1.NoSessionForPID" {
+			t.Errorf("GetSeat(%q) from outside a session: %v, want NoSessionForPID", id, err)
+		}
+	}
+}

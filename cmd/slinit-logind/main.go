@@ -427,16 +427,11 @@ func (m *manager) GetUser(sender dbus.Sender, uid uint32) (dbus.ObjectPath, *dbu
 // systemd (manager_get_seat_from_creds).
 func (m *manager) GetSeat(sender dbus.Sender, id string) (dbus.ObjectPath, *dbus.Error) {
 	if id == "" || id == "self" || id == "auto" {
-		rec, ok := m.resolveAlias(sender, "self")
-		if !ok {
-			return "/", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
-				[]interface{}{"caller is not part of any session"})
+		seat, err := m.namedSeat(sender, id)
+		if err != nil {
+			return "/", err
 		}
-		if rec.SeatID == "" {
-			return "/", dbus.NewError("org.freedesktop.login1.NoSuchSeat",
-				[]interface{}{"the caller's session has no seat"})
-		}
-		id = rec.SeatID
+		id = seat
 	}
 	if !validSeatName(id) || !fileExists(filepath.Join(stateRoot, "seats", id+".json")) {
 		return "/", dbus.NewError("org.freedesktop.login1.NoSuchSeat",
