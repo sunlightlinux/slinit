@@ -13,7 +13,7 @@ func TestMainPIDRefusalsAreBounded(t *testing.T) {
 	s := NewProcessService(set, "m")
 	set.AddService(s)
 	for pid := 1; pid <= 100; pid++ {
-		s.adoptMainPID(pid, 999999) // no launch: every one refused
+		s.adoptMainPID(pid, 999999, nil) // no launch: every one refused
 	}
 	logger.mu.Lock()
 	n := len(logger.errors)

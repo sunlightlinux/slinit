@@ -95,6 +95,11 @@ verified with `git tag -v`.
   `TRIGGER_TIMER_MONOTONIC_USEC` or `TRIGGER_PATH`, in their environment, as
   under systemd. A run started by hand has none of them.
 
+- sd_notify: `MAINPIDFDID=` beside `MAINPID=` ties the pid to one process, so
+  a pid that went to another process before slinit read the message is
+  refused, and `MAINPIDFD=1` names the new main process by a pidfd sent
+  along. Both were ignored.
+
 Three fixes that are in 4.22.0 and were left out of its notes:
 
 ### Fixed

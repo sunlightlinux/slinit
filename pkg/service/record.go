@@ -1635,9 +1635,12 @@ func (sr *ServiceRecord) OnNotify(msg process.NotifyMessage, fds []*os.File) {
 func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File) {
 	// MAINPID= first, as systemd takes it: a READY=1 in the same message
 	// is then the new main process's (mainpid.go).
-	if msg.HasMainPID {
-		if a, ok := sr.self.(interface{ adoptMainPID(pid, sender int) }); ok {
-			a.adoptMainPID(msg.MainPID, msg.SenderPID)
+	if msg.HasMainPID || msg.MainPIDFD {
+		if a, ok := sr.self.(interface {
+			adoptMainPID(pid, sender int, same func(pid int) error)
+		}); ok {
+			pid, same := sr.notifiedMainPID(msg, fds)
+			a.adoptMainPID(pid, msg.SenderPID, same)
 		}
 	}
 	// NOTIFYACCESS= governs the messages after this one.

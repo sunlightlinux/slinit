@@ -277,7 +277,7 @@ func (s *FDStore) Close() {
 // understands (READY, STATUS, FDSTORE, FDSTOREREMOVE, FDSTOREWIPE,
 // FDNAME, WATCHDOG (=1 and =trigger), WATCHDOG_USEC, STOPPING,
 // EXTEND_TIMEOUT_USEC, RESTART_RESET, ERRNO, BUSERROR, RELOADING,
-// MONOTONIC_USEC, MAINPID, NOTIFYACCESS). Unknown keys are ignored.
+// MONOTONIC_USEC, MAINPID, MAINPIDFDID, MAINPIDFD, NOTIFYACCESS). Unknown keys are ignored.
 type NotifyMessage struct {
 	Ready         bool
 	Stopping      bool
@@ -318,6 +318,13 @@ type NotifyMessage struct {
 	// when the value is not a pid (a positive decimal number).
 	MainPID    int
 	HasMainPID bool
+	// MainPIDFDID is MAINPIDFDID=, the pidfd inode id of the process
+	// MAINPID= names (HasMainPIDFDID: it came; 0 when it is no number).
+	// MainPIDFD is MAINPIDFD=1: the new main process is the one the pidfd
+	// sent with the message refers to.
+	MainPIDFDID    uint64
+	HasMainPIDFDID bool
+	MainPIDFD      bool
 	// NotifyAccess is NOTIFYACCESS=, the notify-access the service sets
 	// for itself until its next start; "" when absent.
 	NotifyAccess string
@@ -381,6 +388,11 @@ func ParseNotifyMessage(body []byte) NotifyMessage {
 			m.Status, m.HasStatus = string(val), true
 		case "MAINPID":
 			m.MainPID, m.HasMainPID = parseNotifyPID(string(val)), true
+		case "MAINPIDFDID":
+			m.MainPIDFDID, _ = strconv.ParseUint(string(val), 10, 64)
+			m.HasMainPIDFDID = true
+		case "MAINPIDFD":
+			m.MainPIDFD = string(val) == "1"
 		case "NOTIFYACCESS":
 			m.NotifyAccess = string(val)
 		case "EXTEND_TIMEOUT_USEC":

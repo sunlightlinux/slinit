@@ -65,7 +65,8 @@ Of a message longer than 4096 bytes, the lines that are whole in the first
 | `RELOADING=1`, `MONOTONIC_USEC=…` | with `reload-notify` (`Type=notify-reload`): `RELOADING=1` with a timestamp no older than the reload-signal, then `READY=1`, ends the reload `slinitctl reload-signal` waits for; `slinit-notify --reloading` adds the timestamp | 4.6.0 |
 | `READY=0` | ignored | — |
 | `MAINPID=…` | another process of the service becomes its main process: see below | 4.14.0 |
-| `MAINPIDFD=1`, `MAINPIDFDID=…` | ignored; `MAINPID=` in the same message is taken without the pidfd check | — |
+| `MAINPIDFDID=…` | with `MAINPID=`: the pidfd inode id (`st_ino`) of that process; a pid that has passed to another process is refused. On a kernel without such ids (before 6.9) and on 32-bit systems it is not checked | 4.23.0 |
+| `MAINPIDFD=1` | the process of the one pidfd sent with the message becomes the main process, under the rules of `MAINPID=`, which it goes before | 4.23.0 |
 | `NOTIFYACCESS=…` | sets `notify-access` until the next start (see *Who may send*) | 4.14.0 |
 | `FDPOLL=0` | ignored: slinit does not poll stored descriptors | — |
 | `EXIT_STATUS=…` | ignored, as systemd ignores it from a service (it is for a manager telling its container's manager how it ended); the service's exit status is the one its main process exits with | — |

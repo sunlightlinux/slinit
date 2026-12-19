@@ -363,6 +363,49 @@ func (l *NotifySocketListener) Sync(timeout time.Duration) bool {
 	return errors.Is(err, io.EOF)
 }
 
+// PidfdPid is the pid a pidfd refers to; 0 when the file is no pidfd, or
+// the process has been reaped.
+func PidfdPid(f *os.File) int {
+	pid := 0
+	if rc, err := f.SyscallConn(); err == nil {
+		_ = rc.Control(func(fd uintptr) { pid = pidfdPid(int(fd)) })
+	}
+	return pid
+}
+
+// pidfsMagic is the filesystem pidfds are on since Linux 6.9 (PID_FS_MAGIC);
+// the inode number of one is then the process's, never used again.
+const pidfsMagic = 0x50494446
+
+// PidfdID is the pidfd inode id of pid, what MAINPIDFDID= carries. ok is
+// false when the kernel has none.
+func PidfdID(pid int) (id uint64, ok bool) {
+	if strconv.IntSize < 64 {
+		return 0, false // the inode number is cut short
+	}
+	err := WithDescriptorReserve(func() error {
+		fd, err := unix.PidfdOpen(pid, 0)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(fd)
+		var sfs unix.Statfs_t
+		var st unix.Stat_t
+		if err := unix.Fstatfs(fd, &sfs); err != nil {
+			return err
+		}
+		if int64(sfs.Type) != pidfsMagic {
+			return unix.EOPNOTSUPP
+		}
+		if err := unix.Fstat(fd, &st); err != nil {
+			return err
+		}
+		id = st.Ino
+		return nil
+	})
+	return id, err == nil
+}
+
 // pidfdPid reads the pid a pidfd refers to from /proc/self/fdinfo; 0
 // when it cannot be read or the process is gone (the kernel shows -1).
 func pidfdPid(fd int) int {

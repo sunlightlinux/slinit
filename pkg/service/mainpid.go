@@ -124,9 +124,47 @@ const (
 	mainPIDRefusalWindow = 10 * time.Second
 )
 
+// notifiedMainPID is the process msg names as the main one, -1 for none,
+// and a check that the process with that pid is the one meant: the pid may
+// have passed to another by the time slinit reads the message. MAINPIDFD=1
+// brings a pidfd, and goes before MAINPID= as in systemd; MAINPIDFDID= is
+// the inode id of one, and counts where the kernel has them. The check is
+// for a process held by a pidfd (process.AdoptProcess).
+func (sr *ServiceRecord) notifiedMainPID(msg process.NotifyMessage, fds []*os.File) (pid int, same func(pid int) error) {
+	switch {
+	case msg.MainPIDFD:
+		if len(fds) != 1 {
+			sr.services.logger.Error("Service '%s': MAINPIDFD=1 came with %d descriptors, want one", sr.serviceName, len(fds))
+			return -1, nil
+		}
+		f := fds[0]
+		if pid = process.PidfdPid(f); pid == 0 {
+			return -1, nil
+		}
+		return pid, func(pid int) error {
+			if process.PidfdPid(f) != pid {
+				return errors.New("the process of the pidfd has ended")
+			}
+			return nil
+		}
+	case msg.HasMainPIDFDID:
+		return msg.MainPID, func(pid int) error {
+			if msg.MainPIDFDID == 0 {
+				return errors.New("MAINPIDFDID= is not a number")
+			}
+			if id, ok := process.PidfdID(pid); ok && id != msg.MainPIDFDID {
+				return fmt.Errorf("the pid is another process's now (pidfd id %d, MAINPIDFDID=%d)", id, msg.MainPIDFDID)
+			}
+			return nil
+		}
+	}
+	return msg.MainPID, nil
+}
+
 // adoptMainPID is MAINPID=, from sender, a sender notify-access allows.
-// pid is -1 when the value was not a pid.
-func (s *ProcessService) adoptMainPID(pid, sender int) {
+// pid is -1 when the value was not a pid; same, if any, says whether the
+// process is the one that was meant (notifiedMainPID).
+func (s *ProcessService) adoptMainPID(pid, sender int, same func(pid int) error) {
 	if !s.lockForNotify() {
 		return // the listener is being stopped under queueMu
 	}
@@ -142,7 +180,7 @@ func (s *ProcessService) adoptMainPID(pid, sender int) {
 	if s.mainPIDRefused >= mainPIDRefusalBurst {
 		return
 	}
-	err := s.adoptMainPIDLocked(pid, sender)
+	err := s.adoptMainPIDLocked(pid, sender, same)
 	if err == nil {
 		return
 	}
@@ -166,7 +204,7 @@ func (s *ProcessService) adoptMainPID(pid, sender int) {
 
 // adoptMainPIDLocked makes pid the main process if the rules above
 // allow it. Caller holds queueMu.
-func (s *ProcessService) adoptMainPIDLocked(pid, sender int) error {
+func (s *ProcessService) adoptMainPIDLocked(pid, sender int, same func(pid int) error) error {
 	if pid <= 0 {
 		return errors.New("not a pid")
 	}
@@ -187,6 +225,11 @@ func (s *ProcessService) adoptMainPIDLocked(pid, sender int) error {
 		return errors.New("it is the service manager")
 	}
 	if pid == s.launchPID && !s.launchGone.Load() {
+		if same != nil {
+			if err := same(pid); err != nil {
+				return err
+			}
+		}
 		// Back to the process slinit launched, which it still waits
 		// for itself.
 		s.releaseAdoptionLocked()
@@ -197,6 +240,11 @@ func (s *ProcessService) adoptMainPIDLocked(pid, sender int) error {
 	cgroup := s.OwnCgroupPath()
 	main := s.pid
 	check := func(p int) error {
+		if same != nil {
+			if err := same(p); err != nil {
+				return err
+			}
+		}
 		if cgroup != "" {
 			if !pidInCgroup(p, cgroup) {
 				return fmt.Errorf("it is not in the service's cgroup %s", cgroup)
