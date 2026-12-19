@@ -928,8 +928,9 @@ func TestSystemdProcessOnlyOrder(t *testing.T) {
 func TestSystemdTTYVHangupNote(t *testing.T) {
 	runExCases(t, []exCase{
 		{name: "vhangup", body: "TTYPath=/dev/tty3\nTTYVHangup=yes\n",
-			lines: map[string][]string{"tty-vhangup": {"yes"}},
-			warn:  []string{"NOTE", "TTYVHangup=yes", "slinit acts only on tty-path"}},
+			lines: map[string][]string{"tty-vhangup": {"yes"}}},
+		{name: "no tty", body: "TTYVHangup=yes\nTTYReset=yes\n",
+			warn: []string{"WARN", "TTYVHangup=yes", "slinit acts only on tty-path"}},
 	})
 	_, warns, _ := lcConvert(t, "TTYPath=/dev/tty3\nTTYVHangup=yes")
 	if lcWarned(warns, "NOTE", "before only") || lcWarned(warns, "NOTE", "TTYVHangup=yes: ;") {

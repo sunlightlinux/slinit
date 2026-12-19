@@ -725,6 +725,11 @@ verified with `git tag -v`.
   `SuccessAction=` does not run: making the start of a unit a reboot is left
   to the owner.
 
+- systemd units: `TTYReset=`, `TTYVHangup=` and `TTYVTDisallocate=` no longer
+  note "slinit acts only on tty-path" when the unit has one; a unit with the
+  setting and no tty-path (systemd acts on /dev/console then, slinit on
+  nothing) now gets a warning that it does nothing.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

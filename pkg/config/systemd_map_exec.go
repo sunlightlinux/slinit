@@ -329,11 +329,12 @@ func ttyBoolConv(key, diff string) func(string) (string, []SystemdWarning, error
 		if b == "no" {
 			return b, nil, nil
 		}
-		const only = "slinit acts only on tty-path (TTYPath=, or StandardInput=tty)"
+		// Whether slinit acts at all depends on a tty-path, known at
+		// the end (exFinishTTY).
 		if diff == "" {
-			return b, []SystemdWarning{exNote(key, v, only)}, nil
+			return b, nil, nil
 		}
-		return b, []SystemdWarning{exNote(key, v, diff+"; "+only)}, nil
+		return b, []SystemdWarning{exNote(key, v, diff)}, nil
 	}
 }
 
@@ -923,6 +924,17 @@ func exFinishStdio(cfg *SystemdConfig, st *exState) []SystemdWarning {
 			warns = append(warns, SystemdWarning{"NOTE", what + ": slinit connects stdin, stdout and stderr to it, where " +
 				"systemd connects only the streams StandardInput=/StandardOutput=/StandardError= set to tty " +
 				"(here " + exStreamNames(in, out, errS) + ")"})
+		}
+	}
+	if tty == "" {
+		// systemd resets, hangs up or deallocates /dev/console for these
+		// when no TTYPath= and no tty stream names another terminal;
+		// slinit acts on tty-path only, so without one they do nothing.
+		for _, k := range [][2]string{{"TTYReset", "tty-reset"}, {"TTYVHangup", "tty-vhangup"}, {"TTYVTDisallocate", "tty-vt-disallocate"}} {
+			if v, ok := cfg.hasMapped(k[1]); ok && v == "yes" {
+				warns = append(warns, exWarn(k[0], "yes", "systemd acts on /dev/console here, but slinit acts only on tty-path "+
+					"(TTYPath=, or StandardInput=tty) and the service has none: this does nothing; set TTYPath=/dev/console to get it"))
+			}
 		}
 	}
 	if st.utmpID != "" {
