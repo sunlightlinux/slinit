@@ -4737,6 +4737,7 @@ func (sr *ServiceRecord) Stop(bringDown bool) {
 
 	if bringDown || sr.requiredBy == 0 {
 		sr.wantStopped()
+		sr.dropDelayedNote()
 	}
 
 	if sr.IsStartPinned() {
@@ -4956,6 +4957,15 @@ func (sr *ServiceRecord) Require() {
 	}
 }
 
+// dropDelayedNote is for a stop for good of a service that is STOPPED: only
+// a restart-delay is left of its last run, and the start noted for what comes
+// after it is off. A start pin may keep the restart itself pending.
+func (sr *ServiceRecord) dropDelayedNote() {
+	if sr.state.Load() == StateStopped {
+		sr.nextEnv = nil
+	}
+}
+
 // Release decrements the required_by count and triggers stop if appropriate.
 func (sr *ServiceRecord) Release(issueStop bool) {
 	sr.requiredBy--
@@ -4969,6 +4979,7 @@ func (sr *ServiceRecord) Release(issueStop bool) {
 			sr.releasedStop = true
 		}
 		sr.desired.Store(StateStopped)
+		sr.dropDelayedNote()
 
 		if sr.IsStartPinned() {
 			return
@@ -5293,6 +5304,10 @@ func (sr *ServiceRecord) doStart() {
 	if sr.pinnedStopped {
 		if !wasActive {
 			sr.refuseStart(false)
+		} else if sr.state.Load() == StateStopping && wasDesired == StateStopped {
+			// The pin may be gone once the stop has ended: the run
+			// that comes then is another one, as below.
+			sr.tellNext(nil)
 		}
 		return
 	}

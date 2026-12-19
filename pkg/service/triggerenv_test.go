@@ -290,6 +290,76 @@ func TestTriggerEnvOfAPinnedRestartDelay(t *testing.T) {
 	}
 }
 
+// A path that changed during the stop before the restart-delay is noted for
+// the next run. A stop for good in the delay takes that back too, by hand or
+// by the last service that needed it.
+func TestTriggerEnvNotedBeforeAPinnedRestartDelay(t *testing.T) {
+	for _, by := range []string{"hand", "dependent"} {
+		t.Run(by, func(t *testing.T) { testNotedBeforePinnedDelay(t, by == "hand") })
+	}
+}
+
+func testNotedBeforePinnedDelay(t *testing.T, byHand bool) {
+	set, _ := newTestSet()
+	v := addTestSvcs(t, set, "j", "d")
+	s, d := v[0], v[1]
+	d.Record().AddDep(s, DepRegular)
+	s.Record().SetAutoRestart(RestartAlways)
+	s.delayRestart, s.autoStop = true, false
+	set.StartOnPath(s, "/x", func() {})
+	s.endProcess(ExitStatus{})
+	set.PinStartService(s)
+	set.StartOnPath(s, "/y", func() {})
+	set.WithGraphLock(func() { s.Stopped(); set.processQueuesLocked() })
+	if s.State() != StateStopped || !s.restartPending || s.nextEnv == nil {
+		t.Fatal("setup:", s.State(), s.restartPending, s.nextEnv)
+	}
+	if byHand {
+		set.StopService(s)
+	} else {
+		set.WithGraphLock(func() {
+			s.startExplicit = false // held by the service that now lets go
+			s.Release(true)
+			set.processQueuesLocked()
+		})
+	}
+	if s.TargetState() != StateStopped || !s.restartPending {
+		t.Fatal("setup:", s.TargetState(), s.restartPending)
+	}
+	set.StartService(d)
+	if s.State() != StateStarted {
+		t.Fatal("not started:", s.State())
+	}
+	if m := s.monitorEnv.Load(); m != nil {
+		t.Errorf("told %q, want nothing", *m)
+	}
+}
+
+// A dependent's start during a stop is for another run, also where a stop
+// pin refuses it until the pin is taken off.
+func TestTriggerEnvOfAStartAStopPinHolds(t *testing.T) {
+	set, _ := newTestSet()
+	v := addTestSvcs(t, set, "j", "d")
+	s, d := v[0], v[1]
+	d.Record().AddDep(s, DepRegular)
+	s.autoStop = false
+	set.StartOnPath(s, "/x", func() {})
+	set.PinStopService(s)
+	set.StopService(s)
+	set.StartService(d)
+	if s.State() != StateStopping {
+		t.Fatal("setup:", s.State())
+	}
+	set.UnpinService(s)
+	set.WithGraphLock(func() { s.Stopped(); set.processQueuesLocked() })
+	if s.State() != StateStarted {
+		t.Fatal("not started again:", s.State())
+	}
+	if m := s.monitorEnv.Load(); m != nil {
+		t.Errorf("told %q, want nothing", *m)
+	}
+}
+
 // A job run again for a path (start-on-path-rerun) is told of that path, not
 // of the one that started it first.
 func TestTriggerEnvOfAPathRerun(t *testing.T) {
