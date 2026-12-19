@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/journal"
@@ -143,7 +144,11 @@ func (s *BinarySink) Handle(evt *journal.Event) error {
 			return err
 		}
 	}
-	if _, err := s.w.Append(evt); err != nil {
+	_, err := s.w.Append(evt)
+	if err != nil && damagedFile(err) && s.replaceDamagedLocked(err) {
+		_, err = s.w.Append(evt)
+	}
+	if err != nil {
 		s.writeErrs.Add(1)
 		return err
 	}
@@ -166,6 +171,39 @@ func (s *BinarySink) Handle(evt *journal.Event) error {
 		return err
 	}
 	return nil
+}
+
+// damagedFile reports whether an append failed on what the file holds (an
+// object that is not where a link says, a file cut short under the writer)
+// and not because the system refused it, as a full disk does: those carry
+// the errno.
+func damagedFile(err error) bool {
+	var errno syscall.Errno
+	return !errors.As(err, &errno)
+}
+
+// replaceDamagedLocked rotates the current file away and starts a new one,
+// as systemd-journald does when an append finds its file damaged. An
+// append looks up each field in the file first, so damage in the chain of
+// a field that every entry has (the host name, the boot ID) refused every
+// event until the next rotation, up to a day later. At most once per
+// reopenInterval. It reports whether there is a new file. Caller holds
+// s.mu with s.w set.
+func (s *BinarySink) replaceDamagedLocked(cause error) bool {
+	if time.Now().Before(s.retryAt) {
+		return false
+	}
+	path := s.curPath
+	err := s.rotateLocked()
+	s.retryAt = time.Now().Add(reopenInterval)
+	if s.w == nil {
+		return false
+	}
+	fmt.Fprintf(os.Stderr, "slinit-journald: %s is damaged (%v); rotated it and started a new file\n", path, cause)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-journald: rotating %s: %v\n", path, err)
+	}
+	return true
 }
 
 // Close flushes the current writer and marks the sink shut. After
