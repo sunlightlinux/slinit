@@ -114,7 +114,11 @@ var retunable = map[string]bool{"cpu.weight": true, "io.weight": true, "cpuset.c
 // would be an OOM kill (systemd's ExecStop=/ExecReload= apply no cgroup
 // values either). They keep the plain settings ApplyProcessAttrs gives.
 func (sr *ServiceRecord) ApplyStartCgroups(params *process.ExecParams) {
-	params.CgroupSettings = sr.withLiftedCgroups(sr.spawnCgroupSettings())
+	settings := sr.spawnCgroupSettings()
+	params.CgroupSettings = sr.withLiftedCgroups(settings)
+	if cg := sr.OwnCgroupPath(); cg != "" {
+		params.CgroupWriting = func() { sr.cgroupWritten, sr.cgroupWrittenIn = settings, cg }
+	}
 }
 
 // spawnCgroupSettings are the cgroup values a start writes: the

@@ -66,42 +66,27 @@ func (k cgroupKey) lift() (process.CgroupSetting, bool) {
 	return s, true
 }
 
-// cgroupLiftFailed is for a start that failed to launch its process, and may
-// not have come to write the cgroup: what it was to lift is left to the next
-// one. Caller holds queueMu.
-func (sr *ServiceRecord) cgroupLiftFailed() {
-	sr.cgroupWritten = append(sr.cgroupWritten, sr.cgroupLifted...)
-	sr.cgroupLifted = nil
-}
-
 // withLiftedCgroups puts before settings, what a start is about to write,
 // the defaults of what earlier starts wrote into the same cgroup and
-// settings does not have, and notes settings for the next one. First, as
-// cpu.weight is refused while cpu.idle is set. Caller holds queueMu.
+// settings does not have. First, as cpu.weight is refused while cpu.idle is
+// set. What a start writes is noted only when it comes to that
+// (ApplyStartCgroups): one that fails before leaves the lifts to the next,
+// and no value of its own there to lift. Caller holds queueMu.
 func (sr *ServiceRecord) withLiftedCgroups(settings []process.CgroupSetting) []process.CgroupSetting {
-	sr.cgroupLifted = nil
 	cg := sr.OwnCgroupPath()
-	if cg == "" {
-		return settings
-	}
-	now := make([]cgroupKey, 0, len(settings))
-	for _, s := range settings {
-		now = append(now, keyOfSetting(s))
-	}
-	before := sr.cgroupWritten
-	sr.cgroupWritten = now
-	if cg != sr.cgroupWrittenIn {
-		sr.cgroupWrittenIn = cg
+	if cg == "" || cg != sr.cgroupWrittenIn {
 		return settings
 	}
 	var out []process.CgroupSetting
-	for _, k := range before {
-		if slices.Contains(now, k) {
+	for _, w := range sr.cgroupWritten {
+		k := keyOfSetting(w)
+		if hasCgroupKey(settings, k) {
 			continue
 		}
-		if s, ok := k.lift(); ok {
+		if s, ok := sr.othersCgroupSetting(cg, k); ok {
 			out = append(out, s)
-			sr.cgroupLifted = append(sr.cgroupLifted, k)
+		} else if s, ok := k.lift(); ok {
+			out = append(out, s)
 		}
 	}
 	if len(out) == 0 {
@@ -111,4 +96,26 @@ func (sr *ServiceRecord) withLiftedCgroups(settings []process.CgroupSetting) []p
 		return settings // removed since: a new one has the defaults
 	}
 	return append(out, settings...)
+}
+
+func hasCgroupKey(settings []process.CgroupSetting, k cgroupKey) bool {
+	return slices.ContainsFunc(settings, func(s process.CgroupSetting) bool { return keyOfSetting(s) == k })
+}
+
+// othersCgroupSetting is the value of k another service that is up has
+// written into cg, when the two name the same cgroup: the limit is that
+// service's then, and stays. Caller holds queueMu.
+func (sr *ServiceRecord) othersCgroupSetting(cg string, k cgroupKey) (process.CgroupSetting, bool) {
+	for _, svc := range sr.services.ListServices() {
+		r := svc.Record()
+		if r == sr || r.cgroupWrittenIn != cg || r.state.Load() == StateStopped {
+			continue
+		}
+		for _, s := range slices.Backward(r.cgroupWritten) { // the last one holds
+			if keyOfSetting(s) == k {
+				return s, true
+			}
+		}
+	}
+	return process.CgroupSetting{}, false
 }

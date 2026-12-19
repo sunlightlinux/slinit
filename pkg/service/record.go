@@ -479,10 +479,8 @@ type ServiceRecord struct {
 	// and so a weight changed since (set-property) is left alone.
 	startupWritten []process.CgroupSetting
 	// cgroupWritten: what the last start wrote into the cgroup
-	// cgroupWrittenIn (cgrouplift.go); cgroupLifted: what it was to undo
-	// there. Under queueMu.
-	cgroupWritten   []cgroupKey
-	cgroupLifted    []cgroupKey
+	// cgroupWrittenIn (cgrouplift.go). Under queueMu.
+	cgroupWritten   []process.CgroupSetting
 	cgroupWrittenIn string
 	// delegate: hand the service's own cgroup subtree to the service, for
 	// payloads that manage cgroups themselves. delegateControllers names

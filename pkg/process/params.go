@@ -249,6 +249,9 @@ type ExecParams struct {
 	// e.g., {"memory.max", "536870912"} or {"pids.max", "100"}.
 	// The cgroup directory is created if it does not exist.
 	CgroupSettings []CgroupSetting
+	// CgroupWriting, when set, is called before CgroupSettings are
+	// written; a start that fails earlier writes none.
+	CgroupWriting func()
 	// CgroupTop, CgroupInSlice, CgroupHeld and CgroupShared say which cgroups above
 	// CgroupPath may be told to hand controllers down: CgroupLevels.
 	CgroupTop     string

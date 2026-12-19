@@ -703,6 +703,9 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	// fall back to the post-fork attach in applyPostForkAttrs.
 	var cgroupFD *os.File
 	if params.CgroupPath != "" {
+		if params.CgroupWriting != nil {
+			params.CgroupWriting()
+		}
 		if fd, err := PrepareCgroupForFD(params.CgroupPath, params.CgroupSettings, params.cgroupLevels()); err == nil {
 			cgroupFD = fd
 			cmd.SysProcAttr.UseCgroupFD = true

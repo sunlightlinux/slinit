@@ -201,6 +201,14 @@ Since 4.22.0:
   its two ends slinit saw first. The recovery has failed in both cases, as in
   dinit.
 
+- A start that failed before it came to write the `cgroup-*` values was taken
+  to have written them, and one that failed after it wrote a dropped one's
+  default once more at the next start. Either could undo a value that an
+  administrator had put into the cgroup since.
+
+- A `cgroup-*` limit moved from one service to another with the same `cgroup`
+  was lifted when the first one restarted after the other.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

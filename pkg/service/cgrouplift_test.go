@@ -2,7 +2,10 @@ package service
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"syscall"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -20,9 +23,7 @@ func TestStartLiftsDroppedCgroupValues(t *testing.T) {
 	start := func() []cs {
 		set.queueMu.Lock()
 		defer set.queueMu.Unlock()
-		var p process.ExecParams
-		rec.ApplyStartCgroups(&p)
-		return p.CgroupSettings
+		return cgroupStart(rec)
 	}
 	want := func(what string, got, want []cs) {
 		t.Helper()
@@ -85,9 +86,11 @@ func TestFailedStartLeavesTheLiftToTheNext(t *testing.T) {
 	set.AddService(svc)
 	rec := svc.Record()
 	rec.SetCgroupPath(t.TempDir())
-	start := func() []process.CgroupSetting {
+	start := func() []process.CgroupSetting { return cgroupStart(rec) }
+	fails := func() []process.CgroupSetting {
 		var p process.ExecParams
 		rec.ApplyStartCgroups(&p)
+		noteStartExecFailure(rec, errors.New("lock-file already locked"))
 		return p.CgroupSettings
 	}
 	set.queueMu.Lock()
@@ -96,12 +99,9 @@ func TestFailedStartLeavesTheLiftToTheNext(t *testing.T) {
 	start()
 	rec.SetCgroupSettings(nil)
 	want := []process.CgroupSetting{{File: "memory.max", Value: "max"}}
-	for _, run := range []string{"the start that fails", "the next", "the one after two failures"} {
+	for i, start := range []func() []process.CgroupSetting{fails, fails, start} {
 		if got := start(); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s writes %v, want %v", run, got, want)
-		}
-		if run != "the one after two failures" {
-			noteStartExecFailure(rec, errors.New("lock-file already locked"))
+			t.Errorf("after %d failed starts: writes %v, want %v", i, got, want)
 		}
 	}
 	if got := start(); len(got) != 0 {
@@ -119,15 +119,12 @@ func TestStartupMemoryMaxIsLiftedAfterBoot(t *testing.T) {
 	rec := svc.Record()
 	rec.SetCgroupPath(t.TempDir())
 	rec.SetStartupCgroupSettings([]process.CgroupSetting{{File: "memory.max", Value: "100M"}})
-	var p process.ExecParams
-	rec.ApplyStartCgroups(&p)
-	if len(p.CgroupSettings) != 1 || p.CgroupSettings[0].Value != "100M" {
-		t.Fatalf("during the boot: %v", p.CgroupSettings)
+	if got := cgroupStart(rec); len(got) != 1 || got[0].Value != "100M" {
+		t.Fatalf("during the boot: %v", got)
 	}
 	set.bootDone.Store(true)
-	rec.ApplyStartCgroups(&p)
-	if len(p.CgroupSettings) != 1 || p.CgroupSettings[0].Value != "max" {
-		t.Errorf("after the boot: %v, want memory.max = max", p.CgroupSettings)
+	if got := cgroupStart(rec); len(got) != 1 || got[0].Value != "max" {
+		t.Errorf("after the boot: %v, want memory.max = max", got)
 	}
 }
 
@@ -140,9 +137,11 @@ func TestFailedStartWithNoCgroupKeepsNoLift(t *testing.T) {
 	set.AddService(svc)
 	rec := svc.Record()
 	cg := t.TempDir()
-	start := func() []process.CgroupSetting {
+	start := func() []process.CgroupSetting { return cgroupStart(rec) }
+	fails := func() []process.CgroupSetting {
 		var p process.ExecParams
 		rec.ApplyStartCgroups(&p)
+		noteStartExecFailure(rec, errors.New("lock-file already locked"))
 		return p.CgroupSettings
 	}
 	set.queueMu.Lock()
@@ -155,10 +154,94 @@ func TestFailedStartWithNoCgroupKeepsNoLift(t *testing.T) {
 		t.Fatalf("setup: writes %v, want the lift", got)
 	}
 	rec.SetCgroupPath("")
-	start()
-	noteStartExecFailure(rec, errors.New("lock-file already locked"))
+	fails()
 	rec.SetCgroupPath(cg)
 	if got := start(); len(got) != 0 {
 		t.Errorf("writes %v, want nothing", got)
+	}
+}
+
+// cgroupStart is a start that comes to write the cgroup, and what it writes.
+func cgroupStart(rec *ServiceRecord) []process.CgroupSetting {
+	var p process.ExecParams
+	rec.ApplyStartCgroups(&p)
+	if p.CgroupWriting != nil {
+		p.CgroupWriting()
+	}
+	return p.CgroupSettings
+}
+
+// A start whose launch fails for real notes what it wrote: nothing when a
+// lock-file held stops it first, so a value an administrator puts there
+// since is not lifted as slinit's; all of it when the fork fails, so a lift
+// it made is not made again over such a value.
+func TestFailedLaunchNotesWhatItWrote(t *testing.T) {
+	limit := []process.CgroupSetting{{File: "memory.max", Value: "100M"}}
+	for _, locked := range []bool{true, false} {
+		set, _ := newTestSet()
+		svc := NewProcessService(set, "p")
+		set.AddService(svc)
+		rec := svc.Record()
+		rec.SetCgroupPath(t.TempDir())
+		set.queueMu.Lock()
+		if locked {
+			lock := filepath.Join(t.TempDir(), "lock")
+			f, err := os.Create(lock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+				t.Fatal(err)
+			}
+			svc.SetLockFile(lock)
+			svc.SetCommand([]string{"/bin/true"})
+			rec.SetCgroupSettings(limit)
+		} else {
+			rec.SetCgroupSettings(limit)
+			cgroupStart(rec)
+			rec.SetCgroupSettings(nil) // to be lifted
+			svc.SetCommand([]string{"/nonexistent/command"})
+		}
+		if err := svc.startProcess(); err == nil {
+			t.Fatal("the launch did not fail")
+		}
+		rec.SetCgroupSettings(nil)
+		if got := cgroupStart(rec); len(got) != 0 {
+			t.Errorf("lock held %v: the next start writes %v, want nothing", locked, got)
+		}
+		set.queueMu.Unlock()
+	}
+}
+
+// A limit that moved from one service to another of the same cgroup is the
+// other's: the start of the first does not lift it.
+func TestLiftLeavesTheLimitOfAnotherServiceInTheCgroup(t *testing.T) {
+	set, _ := newTestSet()
+	a, b := NewProcessService(set, "a"), NewProcessService(set, "b")
+	set.AddService(a)
+	set.AddService(b)
+	cg := t.TempDir()
+	limit := []process.CgroupSetting{{File: "memory.max", Value: "100M"}}
+	set.queueMu.Lock()
+	defer set.queueMu.Unlock()
+	for _, up := range []bool{true, false} {
+		a.Record().SetCgroupPath(cg)
+		b.Record().SetCgroupPath(cg)
+		a.Record().SetCgroupSettings(limit)
+		cgroupStart(a.Record())
+		a.Record().SetCgroupSettings(nil)
+		b.Record().SetCgroupSettings(limit)
+		cgroupStart(b.Record())
+		want := "max"
+		if up {
+			b.state.Store(StateStarted)
+			want = "100M"
+		} else {
+			b.state.Store(StateStopped)
+		}
+		if got := cgroupStart(a.Record()); len(got) != 1 || got[0].Value != want {
+			t.Errorf("the other up %v: writes %v, want memory.max = %s", up, got, want)
+		}
 	}
 }
