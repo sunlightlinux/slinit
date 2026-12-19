@@ -1659,6 +1659,10 @@ verified with `git tag -v`.
   `slinitctl restart`. Only an automatic restart kept it, where systemd's
   `RuntimeDirectoryPreserve=restart` covers both.
 
+- A start that fails before it has a process (a socket that cannot be
+  bound, a missing `required-files` entry) no longer shows the exit status
+  of the run before it as its own in `slinitctl status` and `show`.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
