@@ -635,3 +635,83 @@ func TestReadyOfAKeptProcessDoesNotSkipTheDependencies(t *testing.T) {
 		t.Errorf("process %d, want %d kept", pid, second)
 	}
 }
+
+// So does a start that waits for a start slot or for the console: it ends
+// once it is given what it waits for, with the process it kept.
+func TestReadyOfAKeptProcessDoesNotSkipTheQueues(t *testing.T) {
+	for _, console := range []bool{false, true} {
+		set, _ := newTestSet()
+		dir := t.TempDir()
+		svc := NewProcessService(set, "kept")
+		svc.SetCommand([]string{"/bin/sh", "-c", "while [ ! -e " + dir + "/go ]; do sleep 0.02; done; echo ready >&3; exec sleep 60"})
+		svc.SetReadyNotification(3, "")
+		svc.SetSmoothRecovery(true)
+		svc.SetRestartDelay(0)
+		set.AddService(svc)
+		dependent := slowDependentOf(t, set, svc)
+		touch := func() {
+			if err := os.WriteFile(dir+"/go", nil, 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		touch()
+		set.StartService(dependent)
+		mustReachState(t, dependent, StateStarted)
+		if err := os.Remove(dir + "/go"); err != nil {
+			t.Fatal(err)
+		}
+		first := lockedPID(set, svc)
+		killIfAlive(first)
+		pid := waitForNewPID(set, svc, first, 5*time.Second)
+		if pid == 0 {
+			t.Fatalf("no recovery: %v", svc.State())
+		}
+
+		other := NewInternalService(set, "other")
+		set.AddService(other)
+		set.queueMu.Lock()
+		if console {
+			svc.Flags.StartsOnConsole = true
+			set.consoleHeld = true
+		} else {
+			set.SetStartLimiter(1, time.Hour)
+			set.startLimiter.Acquire(other)
+		}
+		set.queueMu.Unlock()
+		set.StopService(svc) // which waits for the dependent
+		set.StartService(svc)
+		waiting := func() bool {
+			set.queueMu.Lock()
+			defer set.queueMu.Unlock()
+			return svc.state.Load() == StateStarting && !svc.waitingForDeps &&
+				(svc.waitingForConsole && console || svc.waitingForStartSlot && !console)
+		}
+		waitUntil(t, "the start to be queued", waiting)
+		touch()
+		waitUntil(t, "the readiness to be taken up", func() bool {
+			set.queueMu.Lock()
+			defer set.queueMu.Unlock()
+			return svc.readyCh == nil
+		})
+		if !waiting() {
+			t.Errorf("console %v: %v, the start left the queue", console, svc.State())
+		}
+		set.queueMu.Lock()
+		if console {
+			set.consoleHeld = false
+			set.PullConsoleQueue()
+		} else {
+			set.startLimiter.Release(other)
+		}
+		set.processQueuesLocked()
+		set.queueMu.Unlock()
+		mustReachState(t, svc, StateStarted)
+		if got := lockedPID(set, svc); got != pid {
+			t.Errorf("console %v: process %d, want %d kept", console, got, pid)
+		}
+		for _, s := range []Service{dependent, svc} {
+			set.StopService(s)
+			mustReachState(t, s, StateStopped)
+		}
+	}
+}
