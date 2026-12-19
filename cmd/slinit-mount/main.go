@@ -342,6 +342,12 @@ func main() {
 		abandon: (*autofs.AutofsMount).Abandon,
 	}
 
+	// Claimed before the first mount: a signal that ended the daemon
+	// while it was setting them up left those already made behind, with
+	// nobody to answer them. The loop acts on it.
+	notifyCh := make(chan os.Signal, 4)
+	signal.Notify(notifyCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+
 	// Set up autofs mounts (or start waiting) and register pipe fds
 	for _, unit := range units {
 		d.addUnit(unit, "")
@@ -394,8 +400,6 @@ func main() {
 	if err := unix.EpollCtl(epfd, unix.EPOLL_CTL_ADD, sigFD, &sigEvent); err != nil {
 		fatal("epoll_ctl add eventfd: %v", err)
 	}
-	notifyCh := make(chan os.Signal, 2)
-	signal.Notify(notifyCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	sigCh := make(chan os.Signal, 2)
 	go func() {
 		one := []byte{1, 0, 0, 0, 0, 0, 0, 0}

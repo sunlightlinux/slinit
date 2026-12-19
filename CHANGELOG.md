@@ -1524,6 +1524,9 @@ verified with `git tag -v`.
   at once. Events could be missing from the journal, and so could what slinit
   logged during the shutdown that followed. A stop now keeps what has arrived.
 
+- `slinit-mount`: a stop that came while it was setting up its mounts ended it at
+  once and left the autofs mounts already made behind; access to them failed.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
