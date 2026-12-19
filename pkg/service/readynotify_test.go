@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 func TestProcessServiceWithReadyNotification(t *testing.T) {
@@ -284,5 +286,43 @@ func TestReadyNotificationLaterWritesAreDrained(t *testing.T) {
 	set.queueMu.Unlock()
 	if open {
 		t.Errorf("readiness pipe still open after the service stopped")
+	}
+}
+
+// A service that says it is ready and ends at once did start: the exit
+// can reach the monitor before the word of the goroutine reading the pipe.
+func TestReadySentBeforeTheExitCounts(t *testing.T) {
+	for _, tc := range []struct {
+		name, said string
+		started    bool
+	}{{"ready", "ready\n", true}, {"silent", "", false}, {"half a line", "rea", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			set, logger := newTestSet()
+			svc := NewProcessService(set, "svc")
+			svc.SetReadyNotification(3, "")
+			set.AddService(svc)
+			pr, pw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pw.Close() // open still, as a child of the service can keep it
+			set.queueMu.Lock()
+			svc.state.Store(StateStarting)
+			svc.pid = deadPID(t)
+			svc.readyPipeRead, svc.readyCh = pr, make(chan bool, 1)
+			set.queueMu.Unlock()
+			if _, err := pw.WriteString(tc.said); err != nil {
+				t.Fatal(err)
+			}
+			go svc.watchReadyPipe(pr, svc.readyCh)
+
+			svc.handleChildExit(process.ChildExit{PID: svc.pid})
+			if got := svc.State(); got != StateStopped {
+				t.Fatalf("state %v after the exit, want STOPPED", got)
+			}
+			if started := len(logger.started) == 1; started != tc.started {
+				t.Errorf("started: %v, want %v (failed: %v)", started, tc.started, logger.failed)
+			}
+		})
 	}
 }

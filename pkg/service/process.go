@@ -4193,9 +4193,63 @@ func (s *ProcessService) closeReadyPipe() {
 	s.setSDPipe(nil)
 }
 
+// settleReadinessBeforeExit takes up what the process reported before it
+// exited and the monitor has not heard yet: that it runs, and that it is
+// ready. The exit, the runner's word and the readiness pipe reach the
+// monitor through different goroutines, in any order, and a service that
+// said it was ready and then ended at once was a failed start or a
+// finished run by luck. Runs in the monitorProcess goroutine.
+func (s *ProcessService) settleReadinessBeforeExit() {
+	s.services.queueMu.Lock()
+	s.execSettledLocked()
+	// There is nothing left to signal for a watchdog failure it reported:
+	// the exit is acted on.
+	s.watchdogAsked = false
+	pipe, ch := s.readyPipeRead, s.readyCh
+	pending := pipe != nil && ch != nil && s.state.Load() == StateStarting
+	s.services.queueMu.Unlock()
+	if pending && readinessSent(pipe, ch) {
+		s.handleReadyNotification(true)
+	}
+}
+
+// readinessSent ends the watchReadyPipe that reports on ch, and says
+// whether the newline it waits for had been written to pipe.
+func readinessSent(pipe *os.File, ch <-chan bool) bool {
+	if pipe.SetReadDeadline(time.Unix(1, 0)) != nil {
+		return false // it cannot be woken
+	}
+	if <-ch {
+		return true
+	}
+	// Past its deadline the watcher reads no more: look at the rest here.
+	rc, err := pipe.SyscallConn()
+	if err != nil {
+		return false
+	}
+	sent := false
+	_ = rc.Control(func(fd uintptr) { // non-blocking: it took a deadline
+		buf := make([]byte, 128)
+		for !sent {
+			n, err := unix.Read(int(fd), buf)
+			if err == unix.EINTR {
+				continue
+			}
+			if n <= 0 {
+				return
+			}
+			sent = bytes.IndexByte(buf[:n], '\n') >= 0
+		}
+	})
+	return sent
+}
+
 // handleChildExit processes a child process termination.
 // Runs in the monitorProcess goroutine; acquires queueMu.
 func (s *ProcessService) handleChildExit(exit process.ChildExit) {
+	if exit.ExecErr == nil {
+		s.settleReadinessBeforeExit()
+	}
 	// Kill any remaining processes in the child's process group
 	// (e.g., orphaned sleep, background scripts spawned by the shell).
 	// The lead process is already reaped; wait4(-pgid) only targets
@@ -4248,10 +4302,6 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	s.services.queueMu.Lock()
 	defer s.services.queueMu.Unlock()
 
-	if exit.ExecErr == nil {
-		// It may have run and ended before the monitor heard that it runs.
-		s.execSettledLocked()
-	}
 	s.execPending = false
 
 	s.exitStatus = ExitStatus{

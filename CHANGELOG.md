@@ -1507,6 +1507,10 @@ verified with `git tag -v`.
 - `WATCHDOG=trigger` sent together with `READY=1`, or right after it, was
   ignored. It now counts as a watchdog failure once the service is started.
 
+- `ready-notification`: a service that said it was ready and ended at once
+  was reported as a failed start or as started and ended, by chance, and with
+  `slinit-runner` always as a failed start. Its readiness now counts.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
