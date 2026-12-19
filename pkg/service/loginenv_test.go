@@ -222,3 +222,32 @@ func TestRecordDefaultPathWhenInheritedFilteredOut(t *testing.T) {
 		t.Errorf("inherited PATH kept: env = %q, want nothing added", got)
 	}
 }
+
+// The service is told its directories as systemd tells them, in the process
+// and in its hooks alike; what the service sets itself wins.
+func TestServiceDirectoriesInTheEnvironment(t *testing.T) {
+	set, _ := newTestSet()
+	p := NewProcessService(set, "dirs")
+	p.Record().SetServiceDirs([]process.ServiceDir{
+		{Kind: "runtime", Path: "/run/b"}, {Kind: "runtime", Path: "/run/a/x"}, {Kind: "state", Path: "/var/lib/a"},
+		{Kind: "cache", Path: "/var/cache/a"}, {Kind: "logs", Path: "/var/log/a"}, {Kind: "configuration", Path: "/etc/a"},
+	}, 0)
+	p.Record().SetUnsetEnvironment([]string{"LOGS_DIRECTORY"})
+	params := process.ExecParams{Env: []string{"STATE_DIRECTORY=/mine"}}
+	p.Record().ApplyProcessAttrs(&params)
+	for from, env := range map[string][]string{
+		"process": params.Env, "hook": p.Record().withInheritedEnv([]string{"STATE_DIRECTORY=/mine"}),
+	} {
+		for name, want := range map[string]string{
+			"RUNTIME_DIRECTORY": "/run/a/x:/run/b", "STATE_DIRECTORY": "/mine", "CACHE_DIRECTORY": "/var/cache/a",
+			"LOGS_DIRECTORY": "", "CONFIGURATION_DIRECTORY": "/etc/a",
+		} {
+			if v, _ := envValue(env, name); v != want {
+				t.Errorf("%s: %s = %q, want %q", from, name, v, want)
+			}
+		}
+	}
+	if got := serviceDirEnv([]string{"A=b"}, nil, nil); len(got) != 1 {
+		t.Errorf("no directories: %q", got)
+	}
+}

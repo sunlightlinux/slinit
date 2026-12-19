@@ -1153,6 +1153,10 @@ confinement only.
       process would otherwise have no *PATH* at all, with or without
       **run-as**. A *PATH* from anywhere, slinit's own included, is left
       as it is.
+    * *RUNTIME_DIRECTORY*, *STATE_DIRECTORY*, *CACHE_DIRECTORY*,
+      *LOGS_DIRECTORY* and *CONFIGURATION_DIRECTORY*, for the kinds of
+      directory the service has (**runtime-directory** and the others):
+      the full paths, sorted, with a colon between two (since 4.22.0).
 
     These defaults rank lowest among the variables slinit sets: slinit's
     global environment (**\--env-file**, **slinitctl setenv-global**),

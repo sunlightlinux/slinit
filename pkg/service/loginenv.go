@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // defaultServicePath is the PATH a service gets when neither slinit's
@@ -62,7 +65,40 @@ func findPasswdEntry(sc *bufio.Scanner, uid uint32) (passwdEntry, error) {
 func (sr *ServiceRecord) withDefaultEnv(env []string, uid uint32, keep func(string) bool) []string {
 	_, inherited := os.LookupEnv("PATH")
 	inheritedPath := inherited && (keep == nil || keep("PATH"))
-	return defaultEnv(env, uid, inheritedPath, sr.UnsetEnvironment(), lookupPasswd)
+	env = defaultEnv(env, uid, inheritedPath, sr.UnsetEnvironment(), lookupPasswd)
+	return serviceDirEnv(env, sr.serviceDirs, sr.UnsetEnvironment())
+}
+
+// serviceDirVars names the variable each kind of service directory is told
+// to the service in.
+var serviceDirVars = [...][2]string{
+	{"runtime", "RUNTIME_DIRECTORY"}, {"state", "STATE_DIRECTORY"}, {"cache", "CACHE_DIRECTORY"},
+	{"logs", "LOGS_DIRECTORY"}, {"configuration", "CONFIGURATION_DIRECTORY"},
+}
+
+// serviceDirEnv adds $RUNTIME_DIRECTORY and the others, as systemd sets
+// them: the full paths of the directories of one kind, sorted, with a colon
+// between two. They rank as the other defaults do.
+func serviceDirEnv(env []string, dirs []process.ServiceDir, unset []string) []string {
+	var add []string
+	for _, v := range serviceDirVars {
+		var paths []string
+		for _, d := range dirs {
+			if d.Kind == v[0] {
+				paths = append(paths, d.Path)
+			}
+		}
+		if len(paths) == 0 || slices.Contains(unset, v[1]) ||
+			slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, v[1]+"=") }) {
+			continue
+		}
+		slices.Sort(paths)
+		add = append(add, v[1]+"="+strings.Join(slices.Compact(paths), ":"))
+	}
+	if len(add) == 0 {
+		return env
+	}
+	return append(add, env...)
 }
 
 // defaultEnv is withDefaultEnv with its impure inputs passed in.

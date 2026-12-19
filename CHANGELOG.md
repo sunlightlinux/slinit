@@ -319,6 +319,13 @@ verified with `git tag -v`.
   the entry is skipped when its path (the source, of a bind) does not
   exist when the service starts, as in systemd.
 
+- `$RUNTIME_DIRECTORY`, `$STATE_DIRECTORY`, `$CACHE_DIRECTORY`,
+  `$LOGS_DIRECTORY` and `$CONFIGURATION_DIRECTORY` in the environment of a
+  service that has such directories, and of its hooks, as systemd sets
+  them. A unit whose command line or program uses them
+  (`--state=$STATE_DIRECTORY`) got an empty string. A variable of the same
+  name the service sets itself wins.
+
 ### Fixed
 
 - A service suspended with `slinitctl pause` is no longer ended by its
