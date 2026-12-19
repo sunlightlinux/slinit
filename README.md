@@ -386,7 +386,7 @@ it escalates the shutdown instead.
 
 ```bash
 go test ./...                             # ~6350 unit tests and 37 benchmarks
-./tests/functional/run-tests.sh           # 410 cases, each in its own QEMU VM
+./tests/functional/run-tests.sh           # 411 cases, each in its own QEMU VM
 ./tests/functional/selftest.sh            # checks the harness can still fail a case
 ./tests/container/run.sh                  # 37 cases with slinit as a container's PID 1
 ./tests/udev/eudev.sh                     # the udev rules under Void's eudev, in a container
