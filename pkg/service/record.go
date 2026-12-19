@@ -5445,7 +5445,7 @@ func (sr *ServiceRecord) Started() {
 	// Auto-detect boot service reaching STARTED
 	if sr.services.bootServiceName != "" && sr.serviceName == sr.services.bootServiceName && sr.services.bootReadyTime.IsZero() {
 		sr.services.bootReadyTime = time.Now()
-		sr.services.bootDone.Store(true)
+		sr.services.bootOver()
 		// The boot is over: startup-* cgroup values give way to the
 		// steady ones, as systemd's do when it leaves MANAGER_STARTING.
 		sr.services.retuneStartupCgroups(false, sr.services.ListServices())
@@ -5957,7 +5957,7 @@ func (sr *ServiceRecord) failedToStart(depFailed bool, immediateStop bool) {
 	// when its job queue empties, failed jobs or not. Without this the
 	// startup-* values held for every later start, forever.
 	if sr.services.bootServiceName != "" && sr.serviceName == sr.services.bootServiceName && !sr.services.bootDone.Load() {
-		sr.services.bootDone.Store(true)
+		sr.services.bootOver()
 		sr.services.retuneStartupCgroups(false, sr.services.ListServices())
 	}
 	// A start that failed on its own is a failure, not a stop on

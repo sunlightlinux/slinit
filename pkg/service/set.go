@@ -62,6 +62,9 @@ type ServiceSet struct {
 	// set). Atomic, as ResetBootTiming clears it off the queue lock
 	// while starts read it (startup.go).
 	bootDone atomic.Bool
+	// bootWait is what WhenBooted holds until then.
+	bootWaitMu sync.Mutex
+	bootWait   []func()
 	// stopsLast holds the services StopAllServices pinned because they
 	// are marked stops-last; they are released once everything else has
 	// stopped (releaseStopsLastLocked).

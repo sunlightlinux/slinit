@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -47,6 +48,33 @@ func (ss *ServiceSet) inStartupPhase() bool {
 		return true
 	}
 	return ss.bootServiceName != "" && !ss.bootDone.Load()
+}
+
+// WhenBooted runs fn, on a goroutine of its own, once the boot is over:
+// the boot service reached STARTED or failed. At once if it is already,
+// or if there is no boot service. For what must not be decided before the
+// file systems the boot mounts are there.
+func (ss *ServiceSet) WhenBooted(fn func()) {
+	if ss != nil && ss.bootServiceName != "" {
+		ss.bootWaitMu.Lock()
+		defer ss.bootWaitMu.Unlock()
+		if !ss.bootDone.Load() {
+			ss.bootWait = append(ss.bootWait, fn)
+			return
+		}
+	}
+	crashguard.Go("service.WhenBooted", fn)
+}
+
+// bootOver marks the boot over and runs what WhenBooted held.
+func (ss *ServiceSet) bootOver() {
+	ss.bootWaitMu.Lock()
+	defer ss.bootWaitMu.Unlock()
+	ss.bootDone.Store(true)
+	for _, fn := range ss.bootWait {
+		crashguard.Go("service.WhenBooted", fn)
+	}
+	ss.bootWait = nil
 }
 
 // retunable are the knobs changed in a running cgroup: the weights and

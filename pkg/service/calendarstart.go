@@ -66,13 +66,21 @@ type CalendarStarter struct {
 	// until ClockChanged hands another.
 	zone atomic.Pointer[time.Location]
 	now  func() time.Time // for tests
+	// ran is the last start of each persistent service by its calendar,
+	// for when its record cannot be written: a reload would catch up the
+	// same missed time again.
+	ran map[string]time.Time
+	// ahead is a record found later than now, by a service whose clock
+	// was behind when it was armed (no battery-backed one): the last
+	// start, once the clock is set (rearmLocked).
+	ahead map[string]time.Time
 }
 
 // NewCalendarStarter returns a starter for the services of ss.
 func NewCalendarStarter(ss *ServiceSet, logger ServiceLogger) *CalendarStarter {
 	c := &CalendarStarter{set: ss, logger: logger, timers: map[string]*time.Timer{}, nominal: map[string]time.Time{},
 		stopped: map[string]stoppedRun{}, timings: map[string]calTiming{},
-		specs: map[string]*CalendarSpec{}, bases: map[string]time.Time{}, onChange: map[string]clockTriggers{}}
+		specs: map[string]*CalendarSpec{}, bases: map[string]time.Time{}, onChange: map[string]clockTriggers{}, ran: map[string]time.Time{}, ahead: map[string]time.Time{}}
 	c.zone.Store(time.Local)
 	c.now = func() time.Time { return time.Now().In(c.zone.Load()) }
 	return c
@@ -174,7 +182,7 @@ func (c *CalendarStarter) Add(svc Service) {
 // calendar is armed as usual. The record is read when this timer fires,
 // not at load, and the timer is the service's one, so a second Add
 // (a reload) replaces it rather than catch up twice. With no record
-// nothing is caught up, as in systemd.
+// nothing is caught up, as in systemd, and one is made (recordFirst).
 func (c *CalendarStarter) armCatchUpLocked(name string, spec *CalendarSpec, tm calTiming) {
 	var t *time.Timer
 	t = crashguard.AfterFunc("service.armCatchUpLocked timer", 0, func() {
@@ -183,13 +191,22 @@ func (c *CalendarStarter) armCatchUpLocked(name string, spec *CalendarSpec, tm c
 			c.mu.Unlock()
 			return
 		}
-		last, ok := c.set.readNameStamp(calendarStampPath, name)
+		last, ok := c.lastRunLocked(name)
 		missed := time.Time{}
 		if ok {
 			missed = c.missedSince(spec, last, tm.offsetFor(name))
 		}
 		c.armLocked(name, spec, tm)
+		if ok && last.After(c.now()) {
+			c.ahead[name] = last
+		} else {
+			delete(c.ahead, name)
+		}
 		c.mu.Unlock()
+		if !ok {
+			c.set.WhenBooted(func() { c.recordFirst(name) })
+			return
+		}
 		if missed.IsZero() || !missed.Before(c.now()) {
 			return
 		}
@@ -201,6 +218,58 @@ func (c *CalendarStarter) armCatchUpLocked(name string, spec *CalendarSpec, tm c
 	c.timers[name] = t
 	delete(c.specs, name)
 	delete(c.bases, name)
+}
+
+// lastRunLocked is the last calendar start of name: the one recorded, or
+// a later one whose record could not be written.
+func (c *CalendarStarter) lastRunLocked(name string) (time.Time, bool) {
+	last, ok := c.set.readNameStamp(calendarStampPath, name)
+	if ran := c.ran[name]; ran.After(last) && !ran.After(c.now()) {
+		return ran, true
+	}
+	return last, ok
+}
+
+// recordFirst makes the record of a persistent timer that has none, once
+// the boot is over, as systemd makes the stamp file of a timer that has
+// never run (timer_start): the times missed from now on are caught up.
+// Without it a job was caught up only after a first run at its own time,
+// which on a machine off at that time every night never came.
+//
+// Not at load: that may be before the file system with /var is mounted,
+// and the record made then is hidden by the mount, found again, ever
+// older, at each boot, and caught up at each. For the same reason a
+// record may be there now that was not at load: it is used now.
+func (c *CalendarStarter) recordFirst(name string) {
+	s := c.set.FindService(name, false)
+	if s == nil {
+		return
+	}
+	c.mu.Lock()
+	spec := c.specs[name]
+	if spec == nil || !c.ran[name].IsZero() {
+		// Removed, about to start, or started by its calendar since,
+		// which recorded it.
+		c.mu.Unlock()
+		return
+	}
+	last, ok := c.set.readNameStamp(calendarStampPath, name)
+	missed := time.Time{}
+	if ok {
+		missed = c.missedSince(spec, last, c.timings[name].offsetFor(name))
+	}
+	c.mu.Unlock()
+	if !ok {
+		c.record(name, c.now())
+		return
+	}
+	if missed.IsZero() || !missed.Before(c.now()) {
+		return
+	}
+	c.logger.Info("Service '%s': start-on-calendar catch-up (missed %v)", name, missed)
+	if c.set.calendarFire(s) {
+		c.stamp(s)
+	}
 }
 
 // missedSince is the first time spec names after the recorded run last, in
@@ -230,8 +299,16 @@ func (c *CalendarStarter) stamp(s Service) {
 	if !persistent {
 		return
 	}
-	if err := c.set.writeNameStamp(calendarStampPath, s.Name(), c.now()); err != nil {
-		c.logger.Error("Service '%s': start-on-calendar-persistent: %v", s.Name(), err)
+	c.mu.Lock()
+	now := c.now()
+	c.ran[s.Name()] = now
+	c.mu.Unlock()
+	c.record(s.Name(), now)
+}
+
+func (c *CalendarStarter) record(name string, t time.Time) {
+	if err := c.set.writeNameStamp(calendarStampPath, name, t); err != nil {
+		c.logger.Error("Service '%s': start-on-calendar-persistent: %v", name, err)
 	}
 }
 
@@ -250,6 +327,7 @@ func (c *CalendarStarter) Remove(name string) {
 	delete(c.onChange, name)
 	delete(c.specs, name)
 	delete(c.bases, name)
+	delete(c.ahead, name)
 }
 
 // armMissedLocked starts the service at once for missed, a time the
@@ -386,6 +464,11 @@ func (c *CalendarStarter) rearmLocked(startedNow map[string]bool) {
 			continue
 		}
 		from := c.bases[name]
+		if last := c.ahead[name]; last.After(from) && !last.After(now) {
+			// The step is the clock being set right: not due again
+			// for a time the job has run for.
+			from = last
+		}
 		if from.After(now) || startedNow[name] {
 			from = now
 		}

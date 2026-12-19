@@ -4576,11 +4576,17 @@ a second service naming a path another one watched got no watch).
     *service*) and, when the calendar is armed again — when the service
     is loaded, at boot or by a reload — start the service at once if a
     time it names went by since then: a daily job on a machine that was
-    off at midnight runs when it comes up. With no record nothing is
-    caught up. systemd's **Persistent=**. The record is read when the
-    service is loaded, which for a service of the boot graph is early:
-    with */var* on a file system of its own, mounted later, the record
-    is not there yet and nothing is caught up.
+    off at midnight runs when it comes up. systemd's **Persistent=**.
+    With no record nothing is caught up, and one with the time of then
+    is made, as systemd does, so that the times missed from there on are
+    (since 4.22.0; before, only a start at a time the calendar names made
+    the first record, and a machine off at that time every night never
+    ran the job). A record that is not there when the service is loaded
+    is looked for again, and made, only once the boot service has
+    started or failed: */var* may be a file system of its own, mounted
+    later (since 4.22.0; before, nothing was caught up then). One dated
+    in the future, on a machine whose clock is behind at boot, counts as
+    the last start once the clock is set (since 4.22.0).
 
 **start-on-calendar-fixed-random-delay**=*yes*|*no* (since 4.14.0)
 :   Take the delay of **start-on-calendar-randomized-delay** from a hash

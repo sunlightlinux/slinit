@@ -307,3 +307,157 @@ func TestTimerFireSkippedAndDown(t *testing.T) {
 		t.Error("a service marked down was started by its timer")
 	}
 }
+
+// timerStore points the records at a directory of the test's own.
+func timerStore(t *testing.T) {
+	t.Helper()
+	old := cronPersistDir
+	cronPersistDir = t.TempDir()
+	t.Cleanup(func() { cronPersistDir = old })
+}
+
+// recorded reports a start of name recorded after since.
+func recorded(name string, since time.Time) func() bool {
+	return func() bool {
+		last, ok := readStamp(calendarStampPath(name))
+		return ok && last.After(since)
+	}
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal(what)
+		}
+	}
+}
+
+// A persistent timer that has never run leaves a record once the boot is
+// over, so that the times a machine is off at are caught up from the
+// first boot on; not before, when /var may not be mounted.
+func TestCalendarPersistentFirstRecord(t *testing.T) {
+	timerStore(t)
+	set, logger := newTestSet()
+	set.SetBootServiceName("boot")
+	s := sleeper(set, "p")
+	s.Record().SetStartOnCalendar("*-*-* 03:00:00")
+	s.Record().SetStartOnCalendarPersistent(true)
+	cs := NewCalendarStarter(set, logger)
+	defer cs.Close()
+	cs.Add(s)
+	eventually(t, "nothing waits for the end of the boot", func() bool {
+		set.bootWaitMu.Lock()
+		defer set.bootWaitMu.Unlock()
+		return len(set.bootWait) > 0
+	})
+	if _, ok := readStamp(calendarStampPath("p")); ok {
+		t.Fatal("a record was made during the boot")
+	}
+	set.bootOver()
+	eventually(t, "no record after the boot of a timer that has never run", func() bool {
+		last, ok := readStamp(calendarStampPath("p"))
+		return ok && time.Since(last) < time.Minute
+	})
+	if st := s.State(); st != StateStopped {
+		t.Errorf("%v: the first record started the service", st)
+	}
+}
+
+// A record that comes into sight during the boot, /var being mounted
+// after the service was loaded, is caught up from once the boot is over.
+func TestCalendarPersistentRecordMountedLate(t *testing.T) {
+	timerStore(t)
+	set, logger := newTestSet()
+	set.SetBootServiceName("boot")
+	s := sleeper(set, "p")
+	s.Record().SetStartOnCalendar("*-*-* 03:00:00")
+	s.Record().SetStartOnCalendarPersistent(true)
+	cs := NewCalendarStarter(set, logger)
+	defer cs.Close()
+	defer set.StopService(s)
+	cs.Add(s)
+	eventually(t, "nothing waits for the end of the boot", func() bool {
+		set.bootWaitMu.Lock()
+		defer set.bootWaitMu.Unlock()
+		return len(set.bootWait) > 0
+	})
+	writeStamp(calendarStampPath("p"), time.Now().Add(-48*time.Hour))
+	set.bootOver()
+	eventually(t, "a 03:00 missed was not caught up after the boot", recorded("p", time.Now().Add(-time.Minute)))
+	if st := waitState(t, s, StateStarted, 10*time.Second); st != StateStarted {
+		t.Errorf("%v after the catch-up", st)
+	}
+}
+
+// A clock behind at boot and set right after: the job is not run again
+// for a time before its recorded run, and is for one after it.
+func TestCalendarPersistentClockBehindAtBoot(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  time.Time
+		runs bool
+	}{
+		{"ran", time.Date(2026, 12, 18, 4, 0, 0, 0, time.UTC), false},
+		{"due", time.Date(2026, 12, 19, 4, 0, 0, 0, time.UTC), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			timerStore(t)
+			set, logger := newTestSet()
+			s := sleeper(set, "p")
+			s.Record().SetStartOnCalendar("*-*-* 03:00:00 UTC")
+			s.Record().SetStartOnCalendarPersistent(true)
+			writeStamp(calendarStampPath("p"), time.Date(2026, 12, 18, 3, 0, 1, 0, time.UTC))
+			clk := &fakeClock{t: time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)}
+			cs := NewCalendarStarter(set, logger)
+			cs.now = clk.now
+			defer cs.Close()
+			defer set.StopService(s)
+			cs.Add(s)
+			nominal := func() time.Time {
+				cs.mu.Lock()
+				defer cs.mu.Unlock()
+				return cs.nominal["p"]
+			}
+			eventually(t, "not armed", func() bool { return !nominal().IsZero() })
+			clk.set(tc.set)
+			cs.ClockChanged(nil)
+			if !tc.runs {
+				if want := time.Date(2026, 12, 19, 3, 0, 0, 0, time.UTC); !nominal().Equal(want) {
+					t.Errorf("armed for %v, want %v", nominal(), want)
+				}
+				return
+			}
+			eventually(t, "a time after the recorded run did not start the job", recorded("p", tc.set.Add(-time.Second)))
+		})
+	}
+}
+
+// With a record that cannot be written the missed time is caught up once,
+// not again at each reload.
+func TestCalendarPersistentUnwritableRecord(t *testing.T) {
+	timerStore(t)
+	set, logger := newTestSet()
+	s := sleeper(set, "ro")
+	s.Record().SetStartOnCalendar("*-*-* 03:00:00")
+	s.Record().SetStartOnCalendarPersistent(true)
+	cs := NewCalendarStarter(set, logger)
+	defer cs.Close()
+	now := time.Now()
+	// The records' directory is a file: no record is written, by root
+	// either.
+	if err := os.WriteFile(cronPersistDir+"/calendar", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cs.stamp(s)
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if last, ok := cs.lastRunLocked("ro"); !ok || last.Before(now) {
+		t.Errorf("last run %v, %v, want the one just made", last, ok)
+	}
+	// Not one from a clock set back since.
+	cs.now = func() time.Time { return now.Add(-time.Hour) }
+	if last, ok := cs.lastRunLocked("ro"); ok {
+		t.Errorf("last run %v, later than now", last)
+	}
+}

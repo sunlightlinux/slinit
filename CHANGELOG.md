@@ -595,6 +595,17 @@ verified with `git tag -v`.
   away from the other one too, so it could not be found by it until it was
   loaded again.
 
+- `start-on-calendar-persistent`: a service that had never been started by
+  its calendar had no record of a last start, and so never caught up a
+  missed time: a daily job on a machine that is off at that hour every
+  night did not run at all. A record is made once the boot is over, as
+  systemd makes its stamp file. A record on a file system the boot mounts
+  after the service is loaded (`/var`) is found then, and caught up from;
+  it was not. On a machine whose clock is behind at boot, setting it no
+  longer starts a job again for times before its recorded start. With a
+  record that cannot be written, a missed time is caught up once, not
+  again at each reload.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
