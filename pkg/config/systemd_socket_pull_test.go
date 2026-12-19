@@ -2,6 +2,7 @@ package config
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -105,5 +106,35 @@ func TestSystemdQuotedUnitListNames(t *testing.T) {
 	}
 	if len(c.after) != 0 || !sockWarned(warns, "a quoted name is no unit name") || sockWarned(warns, "only .service and .socket") {
 		t.Errorf("after %v, warnings %v", c.after, warns)
+	}
+}
+
+// A unit without ExecStart= whose start would fail here must not run a
+// failure action or start on-failure services by that failure.
+func TestSystemdNoCommandActions(t *testing.T) {
+	dir := t.TempDir()
+	p := writeUnit(t, dir, "foo.service", "[Unit]\nSuccessAction=reboot-force\nFailureAction=poweroff\nOnFailure=bar.service\n[Service]\nRemainAfterExit=yes\n")
+	c, warns, err := ConvertSystemdUnitIn(p, []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	EmitSlinitFile(&out, c)
+	text := out.String()
+	if strings.Contains(text, "failure-action") || strings.Contains(text, "on-failure") {
+		t.Errorf("a failing start would run an action:\n%s", text)
+	}
+	for _, w := range []string{"FailureAction=poweroff left out", "OnFailure=bar left out", "SuccessAction=reboot will not run"} {
+		if !sockWarned(warns, w) {
+			t.Errorf("no %q in %v", w, warns)
+		}
+	}
+	// With a command, as before.
+	p = writeUnit(t, dir, "baz.service", "[Unit]\nFailureAction=poweroff\n[Service]\nExecStart=/bin/true\n")
+	c, _, err = ConvertSystemdUnitIn(p, []string{dir})
+	out.Reset()
+	EmitSlinitFile(&out, c)
+	if err != nil || !strings.Contains(out.String(), "failure-action = poweroff") {
+		t.Errorf("%v\n%s", err, out.String())
 	}
 }

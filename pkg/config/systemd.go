@@ -820,6 +820,7 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	// First: the finishers that need a cgroup of the service's own
 	// (device filters, managed-oom) see the one it gives.
 	warns := cgroupSlice(cfg)
+	warns = append(warns, noCommandActions(cfg)...)
 	for _, f := range sdFinishers {
 		warns = append(warns, f(cfg)...)
 	}
@@ -3807,4 +3808,39 @@ func expandSystemdSlice(val string) string {
 		segs = append(segs, seg+".slice")
 	}
 	return strings.Join(segs, "/")
+}
+
+// noCommandActions is for a unit with no ExecStart= that is not a
+// oneshot (systemd-reboot.service: SuccessAction=reboot-force and nothing
+// to run). systemd runs its SuccessAction= as soon as the unit is
+// started, and refuses the unit when it has none; it never runs the
+// FailureAction=, which needs a command (service_verify in
+// src/core/service.c). slinit has no service that does nothing and then
+// acts: its start of a process service without a command fails, and that
+// failure would run the failure-action and the on-failure services, which
+// systemd never would. They are left out, and the SuccessAction= is said
+// not to run: turning the start of such a unit into a reboot or a
+// poweroff is an owner's decision, not the loader's.
+func noCommandActions(cfg *SystemdConfig) []SystemdWarning {
+	if (cfg.svcType != "process" && cfg.svcType != "bgprocess") || cfg.command != "" || len(cfg.commandAll) > 0 {
+		return nil
+	}
+	var warns []SystemdWarning
+	if v, ok := cfg.hasMapped("failure-action"); ok {
+		cfg.dropMapped("failure-action")
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("FailureAction=%s left out: the unit has no ExecStart=, so its start fails here, "+
+			"and that failure would run the action; systemd never runs a FailureAction= for a unit without a command", v)})
+	}
+	if len(cfg.onFailure) > 0 {
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("OnFailure=%s left out: the unit has no ExecStart=, so its start fails here, "+
+			"and that failure would start them; systemd's start of such a unit does not fail", strings.Join(cfg.onFailure, " "))})
+		cfg.onFailure = nil
+	}
+	if v, ok := cfg.hasMapped("success-action"); ok && v != "none" {
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("SuccessAction=%s will not run: the unit has no ExecStart=, "+
+			"systemd runs the action as soon as the unit is started, and slinit's start of a service without a command fails instead. "+
+			"Nothing starts the action by loading or starting this unit; if it should, give it a command that exits with status 0 "+
+			"(slinit then runs the action when it ends), which is a decision for the owner", v)})
+	}
+	return warns
 }

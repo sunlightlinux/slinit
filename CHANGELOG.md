@@ -717,6 +717,14 @@ verified with `git tag -v`.
   is reported as what it is to systemd, a name with quotes in it that
   systemd logs and ignores, instead of as an unsupported unit type.
 
+- systemd units: a process service with no `ExecStart=` (systemd-reboot.service
+  and its kin carry only `SuccessAction=`) no longer takes a `FailureAction=`
+  or `OnFailure=` with it. Its start fails here for want of a command, and
+  that failure would have run the action or started the units, which systemd
+  never does for such a unit. The conversion also says that its
+  `SuccessAction=` does not run: making the start of a unit a reboot is left
+  to the owner.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
