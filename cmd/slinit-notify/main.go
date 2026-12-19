@@ -25,13 +25,32 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/pkg/getopt"
 )
+
+var notifyOptions = []getopt.Option{
+	{Long: "help", Short: 'h'},
+	{Long: "version"},
+	{Long: "ready"},
+	{Long: "reloading"},
+	{Long: "stopping"},
+	{Long: "pid", Arg: getopt.OptionalArg},
+	{Long: "status", Arg: getopt.RequiredArg},
+	{Long: "booted"},
+	{Long: "no-block"},
+	{Long: "exec"},
+	{Long: "fd", Arg: getopt.RequiredArg},
+	{Long: "fdname", Arg: getopt.RequiredArg},
+	{Long: "fdstore-wipe", Arg: getopt.RequiredArg},
+}
 
 var version = "dev"
 
@@ -48,66 +67,63 @@ func run(args []string, socket string, stdout, stderr io.Writer) int {
 	wipeSet := false
 	block, doExec := true, false
 	var cmdline []string
-	for i, a := range args {
-		if doExec && a == ";" {
-			// --exec: what follows the ";" is the command to run once
-			// the message is sent ("--" may come first, as in systemd).
-			cmdline = args[i+1:]
-			if len(cmdline) > 0 && cmdline[0] == "--" {
-				cmdline = cmdline[1:]
-			}
-			break
-		}
-		switch {
-		case a == "--exec":
+	// The command after ";" belongs to --exec, not to the option parser:
+	// its own options ("ls -l") must reach it untouched.
+	head := args
+	var tail []string
+	if semi := slices.Index(args, ";"); semi >= 0 {
+		head, tail = args[:semi], args[semi+1:]
+	}
+	found, plain, perr := getopt.Parse("slinit-notify", head, notifyOptions)
+	for _, f := range found {
+		switch f.Name {
+		case "exec":
 			doExec = true
-		case strings.HasPrefix(a, "--fd="):
-			n, err := strconv.Atoi(strings.TrimPrefix(a, "--fd="))
+		case "fd":
+			n, err := strconv.Atoi(f.Value)
 			var st unix.Stat_t
 			if err != nil || n < 0 || unix.Fstat(n, &st) != nil {
-				fmt.Fprintf(stderr, "slinit-notify: %s is not an open descriptor\n", a)
+				fmt.Fprintf(stderr, "slinit-notify: --fd=%s is not an open descriptor\n", f.Value)
 				return 1
 			}
 			fds = append(fds, n)
-		case strings.HasPrefix(a, "--fdname="):
-			fdName = strings.TrimPrefix(a, "--fdname=")
-		case strings.HasPrefix(a, "--fdstore-wipe="):
+		case "fdname":
+			fdName = f.Value
+		case "fdstore-wipe":
 			// An empty glob wipes everything, as systemd-notify says.
-			wipe, wipeSet = strings.TrimPrefix(a, "--fdstore-wipe="), true
+			wipe, wipeSet = f.Value, true
 			if wipe == "" {
 				wipe = "*"
 			}
-		case a == "--version":
+		case "version":
 			fmt.Fprintf(stdout, "slinit-notify %s\n", version)
 			return 0
-		case a == "-h" || a == "--help":
+		case "help":
 			usage(stdout)
 			return 0
-		case a == "--booted":
+		case "booted":
 			// systemd-notify --booted: is this system running systemd?
 			return 1
-		case a == "--ready":
+		case "ready":
 			lines = append(lines, "READY=1")
-		case a == "--reloading":
+		case "reloading":
 			// With the CLOCK_MONOTONIC time, as systemd-notify sends it:
 			// a reload-notify (Type=notify-reload) manager counts a
 			// RELOADING=1 only with a timestamp no older than its signal.
 			var ts unix.Timespec
 			_ = unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts)
 			lines = append(lines, "RELOADING=1", "MONOTONIC_USEC="+strconv.FormatInt(ts.Nano()/1000, 10))
-		case a == "--stopping":
+		case "stopping":
 			lines = append(lines, "STOPPING=1")
-		case a == "--no-block":
+		case "no-block":
 			// Return once the message is sent, without the barrier.
 			block = false
-		case strings.HasPrefix(a, "--status="):
-			lines = append(lines, "STATUS="+strings.TrimPrefix(a, "--status="))
-		case a == "--pid":
-			lines = append(lines, "MAINPID="+strconv.Itoa(os.Getppid()))
-		case strings.HasPrefix(a, "--pid="):
-			p := strings.TrimPrefix(a, "--pid=")
+		case "status":
+			lines = append(lines, "STATUS="+f.Value)
+		case "pid":
+			p := f.Value
 			switch p {
-			case "parent":
+			case "", "auto", "parent":
 				p = strconv.Itoa(os.Getppid())
 			case "self":
 				p = strconv.Itoa(os.Getpid())
@@ -117,18 +133,29 @@ func run(args []string, socket string, stdout, stderr io.Writer) int {
 				return 1
 			}
 			lines = append(lines, "MAINPID="+p)
-		case strings.HasPrefix(a, "-"):
-			fmt.Fprintf(stderr, "slinit-notify: unknown option %q\n", a)
-			usage(stderr)
-			return 1
-		default:
-			// VARIABLE=VALUE, sent as it is (WATCHDOG=1, ERRNO=5, ...).
-			if k, _, ok := strings.Cut(a, "="); !ok || k == "" || strings.ContainsAny(a, "\n") {
-				fmt.Fprintf(stderr, "slinit-notify: %q is not VARIABLE=VALUE\n", a)
-				return 1
-			}
-			lines = append(lines, a)
 		}
+	}
+	if perr != nil {
+		fmt.Fprintf(stderr, "%v\n", perr)
+		usage(stderr)
+		return 1
+	}
+	for _, a := range plain {
+		// VARIABLE=VALUE, sent as it is (WATCHDOG=1, ERRNO=5, ...).
+		if k, _, ok := strings.Cut(a, "="); !ok || k == "" || strings.ContainsAny(a, "\n") {
+			fmt.Fprintf(stderr, "slinit-notify: %q is not VARIABLE=VALUE\n", a)
+			return 1
+		}
+		lines = append(lines, a)
+	}
+	if doExec {
+		cmdline = tail
+		if len(cmdline) > 0 && cmdline[0] == "--" {
+			cmdline = cmdline[1:] // as before: "--" may open the command
+		}
+	} else if len(tail) > 0 || slices.Contains(args, ";") {
+		fmt.Fprintf(stderr, "slinit-notify: \";\" is not VARIABLE=VALUE\n")
+		return 1
 	}
 	if len(fds) > 0 && wipeSet {
 		fmt.Fprintln(stderr, "slinit-notify: --fdstore-wipe may not be combined with --fd")

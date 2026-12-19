@@ -84,6 +84,12 @@ func TestNotifyMessages(t *testing.T) {
 		{[]string{"--stopping"}, "STOPPING=1"},
 		{[]string{"--pid=1234"}, "MAINPID=1234"},
 		{[]string{"--pid=self"}, "MAINPID=" + strconv.Itoa(os.Getpid())},
+		// getopt_long forms systemd-notify takes: the value as the next
+		// word, "--" ending the options, a unique prefix of a name.
+		{[]string{"--status", "loading cache"}, "STATUS=loading cache"},
+		{[]string{"--ready", "--", "WATCHDOG=1"}, "READY=1\nWATCHDOG=1"},
+		{[]string{"--rea"}, "READY=1"},
+		{[]string{"--stat", "x", "--ready"}, "STATUS=x\nREADY=1"},
 	} {
 		var out, errb bytes.Buffer
 		if rc := run(tc.args, sock, &out, &errb); rc != 0 {

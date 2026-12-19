@@ -1219,6 +1219,11 @@ verified with `git tag -v`.
   interrupted were migrated twice, or the run failed when the `.jsonl.gz`
   was cut short. The `.jsonl.gz` is ignored while its `.jsonl` is there.
 
+- **slinit-notify** read its command line by hand, so `--status "text"`
+  (the value as the next word), `--` before a `VARIABLE=VALUE`, and an
+  abbreviated option (`--rea`) were refused, all of which systemd-notify
+  accepts. It now parses as glibc's getopt_long does, like slinit-escape.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
