@@ -1719,6 +1719,11 @@ verified with `git tag -v`.
 - `OnFailure=` in a systemd socket unit is left out with a warning. It was
   dropped without a word.
 
+- `exit-type = cgroup`: a start that is interrupted, by a stop or by its
+  `start-timeout`, sends the stop signal to what the main process left in
+  the cgroup, and the final kill after `stop-timeout`. Such processes got
+  no signal: the stop waited 30 s for them and left them running.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

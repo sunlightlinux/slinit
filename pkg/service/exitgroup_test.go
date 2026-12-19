@@ -102,3 +102,63 @@ func procStateOf(pid int) string {
 	_, rest, _ := strings.Cut(string(b), ") ")
 	return rest[:1]
 }
+
+// A start cut short, by a stop or by its start-timeout, ends what the main
+// process had started too. The interrupt goes to the process group, and a
+// shell's background job ignores it: exit-type = cgroup then waited 30 s for
+// it, sent it nothing, and left it running.
+func TestInterruptedStartEndsTheCgroup(t *testing.T) {
+	for _, timeout := range []bool{false, true} {
+		t.Run("timeout="+strconv.FormatBool(timeout), func(t *testing.T) {
+			set, _ := newTestSet()
+			dir := t.TempDir()
+			cg := filepath.Join(dir, "cg")
+			if err := os.Mkdir(cg, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			wf := filepath.Join(dir, "worker.pid")
+			script := filepath.Join(dir, "s.sh")
+			// A background job of a shell ignores SIGINT.
+			if err := os.WriteFile(script, []byte("sleep 300 &\necho $! > "+wf+"\nwait\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			svc := NewProcessService(set, "p")
+			svc.SetCommand([]string{"/bin/sh", script})
+			svc.SetExitType(ExitTypeCgroup)
+			svc.SetReadyNotification(3, "")
+			svc.SetStartTimeout(time.Hour)
+			set.AddService(svc)
+			set.StartService(svc)
+			worker := waitPIDFile(t, wf)
+			t.Cleanup(func() { killIfAlive(worker) })
+			if err := os.WriteFile(filepath.Join(cg, "cgroup.events"), []byte("populated 1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cg, "cgroup.procs"), []byte(strconv.Itoa(worker)+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			set.queueMu.Lock()
+			svc.Record().SetCgroupPath(cg)
+			if st := svc.State(); st != StateStarting {
+				t.Errorf("state %v, want STARTING", st)
+			}
+			if timeout {
+				svc.armTimer(time.Millisecond, timerStartTimeout)
+			}
+			set.queueMu.Unlock()
+			if !timeout {
+				set.StopService(svc)
+			}
+			waitUntil(t, "the main process to go", func() bool { return svc.PID() <= 0 })
+			ok := false
+			for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && !ok; time.Sleep(10 * time.Millisecond) {
+				ok = procStateOf(worker) == "" || procStateOf(worker) == "Z"
+			}
+			if !ok {
+				t.Errorf("state %v: what the interrupted start left runs on, unsignalled", svc.State())
+			}
+			_ = os.WriteFile(filepath.Join(cg, "cgroup.events"), []byte("populated 0\n"), 0o644)
+			mustReachState(t, svc, StateStopped)
+		})
+	}
+}

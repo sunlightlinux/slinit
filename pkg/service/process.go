@@ -273,6 +273,7 @@ type ProcessService struct {
 
 	// State tracking
 	stopIssued       bool
+	startCut         bool // the stop under way interrupted the start (stopInterruptedStart)
 	doingSmoothRecov bool
 	paused           atomic.Bool // the service is SIGSTOP'd (pause/continue); written under queueMu
 
@@ -3031,6 +3032,7 @@ func (s *ProcessService) stopInterruptedStart() {
 	} else {
 		s.cancelTimer()
 	}
+	s.stopIssued, s.startCut = true, true
 	s.state.Store(StateStopping)
 	// The service has left STARTING: give its start slot back.
 	s.dropStartSlot()
@@ -3348,7 +3350,7 @@ func (s *ProcessService) startProcess() error {
 	}
 	s.lastStartTime = time.Now()
 	s.startDelayDone = false
-	s.stopIssued = false
+	s.stopIssued, s.startCut = false, false
 	s.exitStatus = ExitStatus{}
 	// An exit parked for a stop hook belongs to the run before this one.
 	s.pendingExit = nil

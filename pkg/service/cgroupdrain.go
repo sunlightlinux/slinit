@@ -27,8 +27,9 @@ func (s *ProcessService) startDrainLocked(path string, exit process.ChildExit) {
 	s.drain = d
 	if s.state.Load() == StateStopping && s.stopIssued && !s.drainSpared() {
 		// The stop's timeout went with the main process: it is counted
-		// here for the rest, which may not have had the signal yet.
-		if len(s.stopCommand) == 0 && s.cgroupGetsSignal(false) {
+		// here for the rest, which may not have had the signal yet. The
+		// interrupt of a start went to the process group alone.
+		if !s.startCut && len(s.stopCommand) == 0 && s.cgroupGetsSignal(false) {
 			d.stopping = true
 			s.armDrainKillLocked(d, time.Now())
 		} else {
