@@ -8,7 +8,7 @@ script inside the guest via a virtio-serial channel, and validates the output.
 ## Usage
 
 ```bash
-# Run all tests (402 cases)
+# Run all tests (403 cases)
 ./tests/functional/run-tests.sh
 
 # Run a single test
@@ -537,6 +537,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 401 | soft-reboot | `slinitctl soft-reboot` for real: PID 1 executes itself on the same kernel boot, the old processes are gone, a service started by hand is up again, one that was not is not, and what was logged after `slinit-journald` had stopped is in the journal (4.21.1: lost at the exec) |
 | 402 | late-mounts | File systems the boot mounts after the services are loaded: a `start-on-path-exists` path on one starts its service, a time missed since the record of a `start-on-calendar-persistent` service on one is caught up, and one that has never run gets a record without being started (4.21.1: none of these) |
 | 403 | bounding-set-inherited | A root service with `capabilities =` does not get one that `capability-bounding-set` or `protect-clock` takes away: not in CapInh, CapAmb or CapEff; one left in the bounding set is passed on (4.21.1: it kept them) |
+| 405 | template-instance | `foo@bar` with only `foo@.service` on disk: the instance starts, its specifiers are its own, and so does the instance its `Wants=` names |
 
 ## How It Works
 
