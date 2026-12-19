@@ -1402,7 +1402,7 @@ verified with `git tag -v`.
   because slinit had not yet noted its process. A lost `READY=1` ended in the
   start timeout, a lost `MAINPID=` in a failed start once the launcher exited.
 
-- systemd units: five edges of the reader and converter, found by
+- systemd units: six edges of the reader and converter, found by
   converting the host's and systemd's own units. A unit whose lines end in
   a lone `\r` (or `\0`), as systemd's `read_line` allows, was one long line
   and became a service without a command and without a word. An empty
@@ -1415,8 +1415,11 @@ verified with `git tag -v`.
   and `RootDirectory=` beside a type other than `process` now refuse the
   unit at conversion, with the reason, instead of writing a file the loader
   refuses. A `%` followed by a letter systemd has no specifier for (`%z`) is
-  said to be that, not a specifier slinit lacks. *Compatibility:* the two
-  refusals concern units that did not load before either. Since 4.22.0.
+  said to be that, not a specifier slinit lacks. `SystemCallArchitectures=`
+  names slinit has no filter for (`s390x`, `x32`) are left out with a
+  warning, and a line with none it knows refuses the unit; the file was
+  refused when loaded. *Compatibility:* the refusals concern units that did
+  not load before either. Since 4.22.0.
 
 ## [4.21.1] — 2026-12-18
 

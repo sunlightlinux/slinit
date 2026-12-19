@@ -1572,7 +1572,34 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	// note, or a "not recognised" warning, while slinit implements each:
 	// a unit asking for them ran without them.
 	case "SystemCallArchitectures":
-		cfg.addOrReset("system-call-architectures", trimQuotes(val))
+		// An architecture slinit has no filter for (s390x, x32) is left
+		// out with a warning: the list only allows, so the service is
+		// confined the more. A line with none it knows would leave the
+		// service unconfined by it, and the loader refuses the name:
+		// the unit is refused.
+		v := trimQuotes(val)
+		if strings.TrimSpace(v) == "" {
+			cfg.addOrReset("system-call-architectures", v)
+			break
+		}
+		var kept, left []string
+		for _, a := range strings.Fields(v) {
+			if _, err := seccomp.ResolveArch(a); err != nil {
+				left = append(left, a)
+			} else {
+				kept = append(kept, a)
+			}
+		}
+		if len(left) > 0 {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+				"SystemCallArchitectures=%s: %s is no architecture slinit filters (native, x86-64, x86, arm64, arm), left out: "+
+					"the service may use fewer architectures than in systemd", val, strings.Join(left, " "))})
+		}
+		if len(kept) == 0 {
+			secRefuse(cfg, key, val, fmt.Errorf("none of its architectures is one slinit filters"))
+			break
+		}
+		cfg.addOrReset("system-call-architectures", strings.Join(kept, " "))
 	case "SystemCallErrorNumber":
 		// kill, or any errno name — slinit knows every one. The last one
 		// counts, and an empty one is the default, kill.

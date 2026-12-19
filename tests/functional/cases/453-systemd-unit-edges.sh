@@ -13,6 +13,8 @@
 #   - a system call filter slinit cannot read (uname:EILSEQ), and
 #     RootDirectory= beside Type=oneshot, refuse the unit at conversion
 #     instead of leaving a file that does not load;
+#   - SystemCallArchitectures=native s390x keeps native and says s390x is
+#     left out, and one with only s390x refuses the unit;
 #   - %z, which systemd has no specifier for, is not said to be one slinit
 #     lacks.
 
@@ -45,6 +47,14 @@ assert_contains "$_err" "SystemCallFilter" "a per-syscall errno refuses the unit
 printf '[Service]\nType=oneshot\nExecStart=/bin/true\nRootDirectory=/srv/jail\n' > "$WORK/ch.service"
 _err=$(slinit-systemd-convert "$WORK/ch.service" 2>&1 >/dev/null)
 assert_contains "$_err" "RootDirectory=/srv/jail" "RootDirectory= with Type=oneshot refuses the unit"
+
+printf '[Service]\nExecStart=/bin/true\nSystemCallArchitectures=native s390x\n' > "$WORK/ar.service"
+_out=$(slinit-systemd-convert "$WORK/ar.service" 2>/dev/null)
+assert_contains "$_out" "system-call-architectures = native" "SystemCallArchitectures= keeps the architecture slinit filters"
+assert_not_contains "$_out" "s390x" "SystemCallArchitectures= leaves s390x out"
+printf '[Service]\nExecStart=/bin/true\nSystemCallArchitectures=s390x\n' > "$WORK/ar2.service"
+_err=$(slinit-systemd-convert "$WORK/ar2.service" 2>&1 >/dev/null)
+assert_contains "$_err" "SystemCallArchitectures=s390x" "SystemCallArchitectures= with none known refuses the unit"
 
 printf '[Service]\nExecStart=/bin/echo %%z\n' > "$WORK/sp.service"
 _err=$(slinit-systemd-convert -verbose "$WORK/sp.service" 2>&1 >/dev/null)
