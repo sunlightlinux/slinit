@@ -1230,6 +1230,13 @@ verified with `git tag -v`.
   and eend. A script that relied on `EINFO_QUIET` to mute eerror must set
   `EERROR_QUIET` too.
 
+- **journalctl -x** and the message catalog read every `NAME.LANG.catalog`
+  of `/usr/lib/systemd/catalog` in name order, so the translation that
+  sorts last (zh_TW) replaced the English entries of a system with
+  systemd's catalogs installed. A translation is now read only when
+  `LC_ALL`, `LC_MESSAGES` or `LANG` names its language; run
+  `--update-catalog` again to rebuild a cache made before.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

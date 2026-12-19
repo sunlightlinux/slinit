@@ -34,6 +34,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -122,13 +123,36 @@ func LoadDirs(dirs ...string) (*Catalog, error) {
 			}
 			return nil, fmt.Errorf("catalog: read %s: %w", d, err)
 		}
+		// A file NAME.LANG.catalog is a translation (systemd.de.catalog):
+		// systemd picks the one for the locale and otherwise the plain
+		// file. Reading them all in name order let the last language
+		// replace every entry, so a log read in English came out in
+		// Chinese. The plain files go first, then the translations the
+		// locale asks for, the more specific one last.
+		var plain []string
+		translated := map[string][]string{}
 		for _, ent := range entries {
 			if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".catalog") {
 				continue
 			}
-			path := filepath.Join(d, ent.Name())
+			if lang, ok := fileLanguage(ent.Name()); ok {
+				translated[lang] = append(translated[lang], ent.Name())
+				continue
+			}
+			plain = append(plain, ent.Name())
+		}
+		for _, name := range plain {
+			path := filepath.Join(d, name)
 			if err := c.LoadFile(path); err != nil {
 				return nil, fmt.Errorf("catalog: %s: %w", path, err)
+			}
+		}
+		for _, lang := range wantedLanguages() {
+			for _, name := range translated[lang] {
+				path := filepath.Join(d, name)
+				if err := c.LoadFile(path); err != nil {
+					return nil, fmt.Errorf("catalog: %s: %w", path, err)
+				}
 			}
 		}
 	}
@@ -312,4 +336,56 @@ func titleCaseKey(k string) string {
 		parts[i] = strings.ToUpper(p[:1]) + strings.ToLower(p[1:])
 	}
 	return strings.Join(parts, "-")
+}
+
+var languageRE = regexp.MustCompile(`^[a-z]{2,3}(_[A-Z]{2})?(@[A-Za-z]+)?$`)
+
+// fileLanguage is the LANG of a NAME.LANG.catalog file name, as in
+// systemd.pt_BR.catalog or systemd.be@latin.catalog.
+func fileLanguage(file string) (string, bool) {
+	base := strings.TrimSuffix(file, ".catalog")
+	i := strings.LastIndexByte(base, '.')
+	if i <= 0 || !languageRE.MatchString(base[i+1:]) {
+		return "", false
+	}
+	return base[i+1:], true
+}
+
+// wantedLanguages is the translations the locale of the environment
+// asks for, least specific first: "de_AT.UTF-8" gives de, then de_AT.
+// None for an unset, C or POSIX locale.
+func wantedLanguages() []string {
+	loc := os.Getenv("LC_ALL")
+	if loc == "" {
+		loc = os.Getenv("LC_MESSAGES")
+	}
+	if loc == "" {
+		loc = os.Getenv("LANG")
+	}
+	mod := ""
+	if i := strings.IndexByte(loc, '@'); i >= 0 {
+		loc, mod = loc[:i], loc[i:]
+	}
+	if i := strings.IndexByte(loc, '.'); i >= 0 {
+		loc = loc[:i]
+	}
+	if loc == "" || loc == "C" || loc == "POSIX" {
+		return nil
+	}
+	out := []string{}
+	if i := strings.IndexByte(loc, '_'); i > 0 {
+		out = append(out, loc[:i])
+	} else {
+		out = append(out, loc)
+	}
+	if loc != out[0] {
+		out = append(out, loc)
+	}
+	if mod != "" {
+		out = append(out, out[0]+mod)
+		if loc != out[0] {
+			out = append(out, loc+mod)
+		}
+	}
+	return out
 }
