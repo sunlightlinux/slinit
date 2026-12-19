@@ -322,7 +322,8 @@ type ServiceRecord struct {
 	ioPrioClass    int
 	ioPrioLevel    int
 	cgroupPath     string
-	cgroupSettings []process.CgroupSetting // cgroup v2 resource limits
+	runCgroup      atomic.Pointer[runCgroupPaths] // set by enterCgroup, nil with no run
+	cgroupSettings []process.CgroupSetting        // cgroup v2 resource limits
 	// delegate: hand the service's own cgroup subtree to the service, for
 	// payloads that manage cgroups themselves. delegateControllers names
 	// which controllers; empty means whatever the parent can offer.
@@ -2883,11 +2884,48 @@ var removeCgroupTreeFunc = process.RemoveCgroupTree
 // delegating it - must use this: on the shared cgroup it reached every
 // other service in it (kill-mode = control-group SIGKILLed sshd and the
 // gettys; delegate = yes chowned the common ancestor to the service user).
+//
+// Both are the cgroup of the run while there is one, from the launch to the
+// end of the stop: a reload may have set another since, for the next start,
+// and the processes are still in the old one.
 func (sr *ServiceRecord) OwnCgroupPath() string {
-	if sr.cgroupPath == "" && sr.slice == "" {
-		return ""
+	if r := sr.runCgroup.Load(); r != nil {
+		return r.own
 	}
-	return sr.EffectiveCgroupPath()
+	return sr.configuredCgroup().own
+}
+
+// runCgroupPaths is where a run is: its own cgroup and the effective one.
+type runCgroupPaths struct {
+	own, effective string
+}
+
+// configuredCgroup is where the next start goes.
+func (sr *ServiceRecord) configuredCgroup() runCgroupPaths {
+	if sr.cgroupPath != "" {
+		return runCgroupPaths{own: sr.cgroupPath, effective: sr.cgroupPath}
+	}
+	if sr.slice != "" {
+		p := "/sys/fs/cgroup/" + sr.slice + "/" + sr.serviceName
+		return runCgroupPaths{own: p, effective: p}
+	}
+	return runCgroupPaths{effective: sr.services.DefaultCgroupPath()}
+}
+
+// ConfiguredCgroupPath is the effective cgroup of the next start.
+func (sr *ServiceRecord) ConfiguredCgroupPath() string { return sr.configuredCgroup().effective }
+
+// enterCgroup is for the launch of the main process (or start command): the
+// run is in the cgroup configured now, until Stopped. A process launched
+// again in a started service (a smooth recovery, on-demand) goes where the
+// last one was: the cgroup is watched, and the stop removes that one. Caller
+// holds queueMu.
+func (sr *ServiceRecord) enterCgroup() {
+	if sr.runCgroup.Load() != nil {
+		return
+	}
+	c := sr.configuredCgroup()
+	sr.runCgroup.Store(&c)
 }
 
 func (sr *ServiceRecord) removeOwnCgroup() {
@@ -2925,13 +2963,16 @@ func (sr *ServiceRecord) noteCgroupRemoval(path string, err error) {
 }
 
 // cgroupOfAnother reports whether a loaded service other than this one has
-// path as its own cgroup. Caller holds queueMu.
+// path as its own cgroup: that of its run, or the one configured for its
+// next start, where a reload has made them differ. Caller holds queueMu.
 func (sr *ServiceRecord) cgroupOfAnother(path string) bool {
 	path = filepath.Clean(path)
 	for _, svc := range sr.services.ListServices() {
 		if r := svc.Record(); r != sr {
-			if own := r.OwnCgroupPath(); own != "" && filepath.Clean(own) == path {
-				return true
+			for _, own := range []string{r.OwnCgroupPath(), r.configuredCgroup().own} {
+				if own != "" && filepath.Clean(own) == path {
+					return true
+				}
 			}
 		}
 	}
@@ -3070,13 +3111,10 @@ func (sr *ServiceRecord) cgroupTreeRemoved(path string, err error) {
 }
 
 func (sr *ServiceRecord) EffectiveCgroupPath() string {
-	if sr.cgroupPath != "" {
-		return sr.cgroupPath
+	if r := sr.runCgroup.Load(); r != nil {
+		return r.effective
 	}
-	if sr.slice != "" {
-		return "/sys/fs/cgroup/" + sr.slice + "/" + sr.serviceName
-	}
-	return sr.services.DefaultCgroupPath()
+	return sr.ConfiguredCgroupPath()
 }
 
 // ApplyProcessAttrs fills ExecParams with process attributes from this record.
@@ -4588,6 +4626,7 @@ func (sr *ServiceRecord) Stopped() {
 	}
 
 	sr.runUp = false
+	sr.runCgroup.Store(nil)
 	sr.state.Store(StateStopped)
 
 	if willRestart {

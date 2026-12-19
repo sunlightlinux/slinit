@@ -90,9 +90,7 @@ func TestAStoppingServiceIsNotFrozen(t *testing.T) {
 	svc.SetCommand(trappingMain(t, dir, "TERM:"))
 	startStopTest(t, set, svc, dir)
 	cg := t.TempDir()
-	set.queueMu.Lock()
-	svc.Record().SetCgroupPath(cg)
-	set.queueMu.Unlock()
+	runsIn(svc.Record(), cg)
 	set.StopService(svc)
 	mustReachState(t, svc, StateStopping)
 	if err := svc.Record().Freeze(); err == nil {

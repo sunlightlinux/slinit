@@ -390,6 +390,7 @@ func (s *ScriptedService) BringUp() bool {
 		OutputPipe:        outputPipe,
 		InputPipe:         inputPipe,
 	}
+	s.Record().enterCgroup()
 	s.Record().ApplyProcessAttrs(&params)
 
 	pid, exitCh, err := process.StartProcess(params)

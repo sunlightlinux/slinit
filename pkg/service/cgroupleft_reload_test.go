@@ -24,20 +24,15 @@ func TestStartRemovesTheCgroupTheRunLeft(t *testing.T) {
 		set.AddService(s)
 		set.StartService(s)
 		mustReachState(t, s, StateStarted)
-		// As if it ran in left: a stop on this line goes by the cgroup
-		// that is set.
+		runsIn(rec, left)
 		set.queueMu.Lock()
 		removeCgroupTreeFunc = func(string) error { return syscall.EBUSY }
 		rec.SetDelegate(true, nil)
-		rec.SetCgroupPath(left)
+		rec.SetCgroupPath(next)
 		set.queueMu.Unlock()
 		set.StopService(s)
 		mustReachState(t, s, StateStopped)
 
-		// A reload of the stopped service sets another cgroup.
-		set.queueMu.Lock()
-		rec.SetCgroupPath(next)
-		set.queueMu.Unlock()
 		leftPopulated(false)
 		want := []string{left}
 		if taken {

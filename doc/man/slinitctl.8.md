@@ -476,7 +476,9 @@ service name or rejected.
     service is **STARTING** or **STOPPING**. A **STOPPED** service is
     replaced outright, type changes included. A **STARTED** service is
     updated in place — the running process is not touched, and a new
-    command or similar takes effect on the next start — and the reload
+    command or similar takes effect on the next start (so does a new
+    **cgroup** or **slice**, since 4.0.7: a process relaunched by
+    **smooth-recovery** stays in the old one) — and the reload
     is refused if it would change the type, the console flags, the log
     type or (for **bgprocess**) the pid-file, or add a hard dependency
     that is not already **STARTED**.

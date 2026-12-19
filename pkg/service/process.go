@@ -3233,6 +3233,7 @@ func (s *ProcessService) startProcess() error {
 		CloseStdout:       s.closeStdout,
 		CloseStderr:       s.closeStderr,
 	}
+	s.Record().enterCgroup()
 	s.Record().ApplyProcessAttrs(&params)
 
 	// Notify anyone holding the console (e.g. the boot debugger's
