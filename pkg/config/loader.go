@@ -500,6 +500,12 @@ func (dl *DirLoader) ReloadService(svc service.Service) (reloaded service.Servic
 		}
 	}
 
+	// Its consumer reads its output pipe: it has to go on feeding one, as
+	// in dinit, or the consumer would wait for output that never comes.
+	if consumer := svc.Record().LogConsumer(); consumer != nil && !feedsConsumer(desc.Type, desc.LogType) {
+		return nil, &ServiceLoadError{ServiceName: name, Message: cannotFeed(consumer)}
+	}
+
 	state := svc.State()
 	switch state {
 	case service.StateStopped:
@@ -562,11 +568,18 @@ func (dl *DirLoader) reloadStopped(svc service.Service, desc *ServiceDescription
 
 		// Set up consumer-of for the new service. Last of the checks: on
 		// success it links the producer to newSvc. A producer link the
-		// old record already has is moved by transferConsumerOf instead,
-		// as updateInPlace leaves an existing one in place.
-		if desc.ConsumerOf != "" && svc.Record().ConsumerFor() == nil {
-			if err := dl.setupConsumerOf(newSvc, desc); err != nil {
-				return nil, err
+		// old record already has and keeps is moved by transferConsumerOf.
+		if changed, err := dl.consumerOfChanged(svc, desc); err != nil {
+			return nil, err
+		} else if changed {
+			if desc.ConsumerOf != "" {
+				if err := dl.setupConsumerOf(newSvc, desc); err != nil {
+					return nil, err
+				}
+			}
+			if p := svc.Record().ConsumerFor(); p != nil {
+				svc.Record().SetConsumerFor(nil)
+				dl.dropConsumer(p)
 			}
 		}
 
@@ -690,35 +703,45 @@ func (dl *DirLoader) updateInPlace(svc service.Service, desc *ServiceDescription
 	// before the dependency diff and undone if it fails: made after it, a
 	// failure left the new dependencies installed on the old settings.
 	rec := svc.Record()
-	newConsumer := false
-	if desc.ConsumerOf != "" && rec.ConsumerFor() == nil {
+	consumerChanged, err := dl.consumerOfChanged(svc, desc)
+	if err != nil {
+		return nil, err
+	}
+	oldProducer := rec.ConsumerFor()
+	if consumerChanged && desc.ConsumerOf != "" {
 		if err := dl.setupConsumerOf(svc, desc); err != nil {
 			return nil, err
 		}
-		newConsumer = true
 	}
 	undoConsumer := func() {
-		if newConsumer {
-			rec.ConsumerFor().Record().SetLogConsumer(nil)
-			rec.SetConsumerFor(nil)
+		if consumerChanged && desc.ConsumerOf != "" {
+			unlinkProducer(svc)
+			rec.SetConsumerFor(oldProducer)
 		}
 	}
-	newLogger := false
-	if desc.SharedLogger != "" && rec.SharedLoggerName() == "" {
+	// A running service goes on writing to the logger it started with
+	// and takes the new one at its next start.
+	oldLogger := rec.SharedLoggerName()
+	if desc.SharedLogger == "" {
+		rec.SetSharedLoggerName("")
+	} else if desc.SharedLogger != oldLogger {
 		if err := dl.setupSharedLogger(svc, desc); err != nil {
 			undoConsumer()
 			return nil, err
 		}
-		newLogger = true
 	}
 
 	// Update dependencies — this can fail (e.g. missing dep) and has rollback
 	if err := dl.updateDependencies(svc, desc, filePath); err != nil {
 		undoConsumer()
-		if newLogger {
-			rec.SetSharedLoggerName("")
-		}
+		rec.SetSharedLoggerName(oldLogger)
 		return nil, err
+	}
+	if consumerChanged && oldProducer != nil {
+		if desc.ConsumerOf == "" {
+			rec.SetConsumerFor(nil)
+		}
+		dl.dropConsumer(oldProducer)
 	}
 
 	// Nothing below can fail. The hooks see the old configuration
@@ -768,6 +791,42 @@ func (dl *DirLoader) updateInPlace(svc service.Service, desc *ServiceDescription
 	}
 
 	return svc, nil
+}
+
+// consumerOfChanged reports whether desc names another producer than the
+// one svc consumes, or none any more. Changing the one it has is refused
+// for a service that is not stopped, as dinit refuses it: the process
+// reads the old one's pipe.
+func (dl *DirLoader) consumerOfChanged(svc service.Service, desc *ServiceDescription) (bool, error) {
+	if svc.Record().ConsumerFor() == nil {
+		return desc.ConsumerOf != "", nil
+	}
+	if desc.ConsumerOf != "" {
+		if dl.set.FindService(desc.ConsumerOf, true) == svc.Record().ConsumerFor() {
+			return false, nil
+		}
+		// Loaded under another name, or standing in for the producer as
+		// a placeholder, which loading it replaces. What is wrong with
+		// one that does not load, setupConsumerOf reports.
+		if p, err := dl.loadServiceLocked(desc.ConsumerOf); err == nil && p == svc.Record().ConsumerFor() {
+			return false, nil
+		}
+	}
+	if svc.State() != service.StateStopped {
+		return false, &ServiceLoadError{ServiceName: svc.Name(),
+			Message: "cannot change consumer-of for running service"}
+	}
+	return true, nil
+}
+
+// dropConsumer tells producer p that nothing consumes it any more. A
+// placeholder that stood in for a producer has nothing left to keep.
+func (dl *DirLoader) dropConsumer(p service.Service) {
+	p.Record().SetLogConsumer(nil)
+	if p.Type() == service.TypePlaceholder {
+		p.Record().CloseOutputPipe()
+		dl.set.RemoveService(p)
+	}
 }
 
 // watchChanged reports whether desc changes the watches the
@@ -1404,8 +1463,7 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 		if consumer := p.Record().LogConsumer(); consumer != nil && !canFeedConsumer(svc) {
 			return nil, &ServiceLoadError{
 				ServiceName: name,
-				Message: fmt.Sprintf("'%s' is consumer-of this service, so it must be process, bgprocess "+
-					"or scripted with log-type = pipe", consumer.Name()),
+				Message:     cannotFeed(consumer),
 			}
 		}
 	}
@@ -2033,11 +2091,21 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 // process, bgprocess or scripted, with log-type = pipe (setupConsumerOf's
 // rule).
 func canFeedConsumer(svc service.Service) bool {
-	switch svc.Type() {
+	return feedsConsumer(svc.Type(), svc.GetLogType())
+}
+
+func feedsConsumer(t service.ServiceType, log service.LogType) bool {
+	switch t {
 	case service.TypeProcess, service.TypeBGProcess, service.TypeScripted:
-		return svc.GetLogType() == service.LogToPipe
+		return log == service.LogToPipe
 	}
 	return false
+}
+
+// cannotFeed is the refusal for a service that consumer is consumer-of.
+func cannotFeed(consumer service.Service) string {
+	return fmt.Sprintf("'%s' is consumer-of this service, so it must be process, bgprocess "+
+		"or scripted with log-type = pipe", consumer.Name())
 }
 
 func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, error) {
@@ -3363,6 +3431,9 @@ func (dl *DirLoader) setupSharedLogger(producer service.Service, desc *ServiceDe
 		Lossy:     logger.Record().SharedLoggerLossy(),
 		QueueSize: logger.Record().SharedLoggerQueueSize(),
 	}
+	// The logger looks its mux up under its own name, which an alias in
+	// the description (logger.service, a provides name) is not.
+	loggerName = logger.Name()
 	if _, err := dl.set.GetOrCreateSharedLogMux(loggerName, muxOpts); err != nil {
 		return &ServiceLoadError{
 			ServiceName: producer.Name(),

@@ -65,6 +65,16 @@ verified with `git tag -v`.
   down, and started the other two. Compat: a script that used `once` to
   start a service with `refuse-manual-start` now gets an error.
 
+- A reload follows `consumer-of` and `shared-logger`. A changed or removed
+  value was accepted and ignored until the service was unloaded, even
+  across a restart of it. `shared-logger` is taken over at the service's
+  next start. As in dinit, a reload is now refused when it changes or
+  removes the `consumer-of` a service that is not stopped already has, and
+  when it gives a service that another one consumes a type or `log-type`
+  that feeds no pipe. *Compatibility:* only descriptions changed in these
+  two ways are affected; stop the consumer, or remove its `consumer-of`,
+  first.
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine
@@ -571,6 +581,10 @@ verified with `git tag -v`.
 - A reload refused because its dependencies would nest too deep could stop
   a service: what the new description no longer names was let go before the
   check, and taken back too late. It is held until the change is accepted.
+
+- `shared-logger` may name the logger by another name (`NAME.service`, its
+  `provides`): the logger got none of the output, as it looked under its
+  own name.
 
 ## [4.21.1] — 2026-12-18
 
