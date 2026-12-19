@@ -83,7 +83,7 @@ func killLeader(rec SessionRecord, sig int32) error {
 	}
 	defer unix.Close(pidfd)
 	want := strings.TrimPrefix(filepath.Clean(rec.Scope), "/sys/fs/cgroup")
-	if got := procCgroup(rec.LeaderPID); got != want {
+	if got := procCgroup(rec.LeaderPID); got != want && !strings.HasPrefix(got, want+"/") {
 		return fmt.Errorf("pid %d is not in the session (cgroup %q)", rec.LeaderPID, got)
 	}
 	return unix.PidfdSendSignal(pidfd, unix.Signal(sig), nil, 0)

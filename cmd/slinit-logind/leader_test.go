@@ -2,6 +2,7 @@ package main
 
 import (
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -100,6 +101,31 @@ func TestKillSessionLeaderSignalsOnlyTheLeader(t *testing.T) {
 	}
 	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || !ws.Signaled() || ws.Signal() != syscall.SIGTERM {
 		t.Errorf("leader ended with %v, want killed by SIGTERM", cmd.ProcessState)
+	}
+}
+
+// A leader that has moved to a child cgroup made in the scope is still
+// the session's, as it is to Kill(who="all").
+func TestKillSessionLeaderInAChildCgroup(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Skipf("cannot start sleep: %v", err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	// The parent of the test's own cgroup stands in for the scope.
+	parent := filepath.Dir(procCgroup(uint32(cmd.Process.Pid)))
+	if parent == "." || parent == "/" {
+		t.Skip("the test's cgroup has no parent below the root")
+	}
+	rec := SessionRecord{ID: "c1", UserID: 1000, LeaderPID: uint32(cmd.Process.Pid), Scope: "/sys/fs/cgroup" + parent}
+	// A scope whose name only begins the same is another one's.
+	other := rec
+	other.Scope = rec.Scope[:len(rec.Scope)-1]
+	if err := killLeader(other, int32(syscall.SIGTERM)); err == nil {
+		t.Errorf("Kill(leader) took a process outside %s for the session's", other.Scope)
+	}
+	if err := killLeader(rec, int32(syscall.SIGTERM)); err != nil {
+		t.Errorf("Kill(leader) of a leader in a child cgroup: %v", err)
 	}
 }
 
