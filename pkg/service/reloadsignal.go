@@ -72,7 +72,8 @@ func (ss *ServiceSet) reloadSignalOne(svc Service) (ReloadOutcome, error) {
 	rec.beginReloadCommand()
 	hasPID, err := ss.RunReloadCommand(svc)
 	ended := rec.endReloadCommand()
-	if !errors.Is(err, ErrNoReloadCommand) {
+	commandRan := !errors.Is(err, ErrNoReloadCommand)
+	if commandRan {
 		if !hasPID {
 			rec.ForgetReload()
 			return ReloadNoPID, nil
@@ -100,6 +101,9 @@ func (ss *ServiceSet) reloadSignalOne(svc Service) (ReloadOutcome, error) {
 		return ReloadNotConfigured, nil
 	}
 	if hasPID, err := ss.SignalService(svc, sig); !hasPID || err != nil {
+		if !hasPID && commandRan && ss.goesOnWithoutMain(svc) {
+			return ss.reloadPost(svc) // the command was the reload
+		}
 		rec.ForgetReload()
 		if !hasPID {
 			return ReloadNoPID, nil
@@ -107,6 +111,19 @@ func (ss *ServiceSet) reloadSignalOne(svc Service) (ReloadOutcome, error) {
 		return ReloadFailed, err
 	}
 	return ss.reloadPost(svc)
+}
+
+// goesOnWithoutMain reports whether svc is up with its main process gone
+// (exit-type = cgroup). With signal-process-only a signal has nobody to go
+// to then.
+func (ss *ServiceSet) goesOnWithoutMain(svc Service) bool {
+	ps, ok := svc.(*ProcessService)
+	if !ok {
+		return false
+	}
+	ss.queueMu.Lock()
+	defer ss.queueMu.Unlock()
+	return ps.state.Load() == StateStarted && ps.pid <= 0 && ps.drain != nil
 }
 
 // reloadPost ends a reload that reached the service with its

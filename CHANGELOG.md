@@ -1821,7 +1821,9 @@ verified with `git tag -v`.
 
 - `slinitctl reload-signal` runs the `reload-command` of an `exit-type =
   cgroup` service whose main process has ended. It said that the service was
-  not running.
+  not running. With `signal-process-only`, a `reload-signal` set as well
+  has nobody to go to then: the reload is done with the command, and the
+  `reload-post-command` follows.
 
 - `healthcheck-command` stops an unhealthy `exit-type = cgroup` service whose
   main process has ended. The verdict was dropped, and no check followed.

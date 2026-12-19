@@ -540,3 +540,31 @@ func TestHealthCheckGoesOnAfterAStopTakenBack(t *testing.T) {
 		t.Errorf("state %v: the unhealthy service goes on, unchecked", got)
 	}
 }
+
+// With signal-process-only a reload-signal has nobody to go to once the main
+// process has ended. The reload-command before it was the reload, and the
+// reload-post-command follows it.
+func TestReloadOfADrainingServiceWithNobodyToSignal(t *testing.T) {
+	post := filepath.Join(t.TempDir(), "post")
+	set, svc, _, _, empty := drainFixture(t, func(s *ProcessService) {
+		s.SetReloadCommand([]string{"/bin/true"})
+		s.SetReloadPostCommand([]string{"/bin/sh", "-c", "echo > " + post})
+		s.Record().SetReloadSignal(syscall.SIGHUP)
+		s.Flags.SignalProcessOnly = true
+	})
+	waitUntil(t, "the wait for the cgroup", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		return svc.drain != nil
+	})
+	out, err := set.ReloadSignal(svc)
+	if out != ReloadDone || err != nil {
+		t.Errorf("outcome %v, %v; want done", out, err)
+	}
+	if _, err := os.Stat(post); err != nil {
+		t.Errorf("reload-post-command: %v", err)
+	}
+	set.StopService(svc)
+	empty()
+	mustReachState(t, svc, StateStopped)
+}
