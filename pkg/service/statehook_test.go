@@ -650,6 +650,8 @@ func TestSmoothRecoveryEnvGeneratorRunsOffQueueMu(t *testing.T) {
 	if got := strings.Join(strings.Fields(string(b)), " "); got != "1 2" {
 		t.Errorf("runs saw GENV %q, want \"1 2\"", got)
 	}
+	// The process can write its line before slinit has noted its pid.
+	waitMP(t, 5*time.Second, func() bool { return s.PID() > 0 })
 	if st := s.State(); st != StateStarted || s.PID() <= 0 {
 		t.Errorf("after the recovery: state %v pid %d, want STARTED with a process", st, s.PID())
 	}
