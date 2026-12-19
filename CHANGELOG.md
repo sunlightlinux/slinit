@@ -968,6 +968,12 @@ verified with `git tag -v`.
   chroot entered before `slinit-runner` ran, which then had no privilege to
   set the capabilities, or was not found, and the daemon did not start.
 
+- `slinit-checkpath` reads its command line as OpenRC's does: options may
+  follow a path, one-letter ones may be joined, and `-q`, `-v`, `-C` and
+  `-s` are accepted. `slinit-checkpath -d /run/foo -m 0700` made
+  directories called `-m` and `0700`, and left `/run/foo` at 0755. Compat:
+  a path that begins with a dash needs `--` before it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -72,7 +72,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: slinit-checkpath [-d|-D|-f|-F|-p] [-m MODE] [-o USER[:GROUP]] [-W] PATH...")
 		flag.PrintDefaults()
 	}
-	flag.Parse()
+	flag.CommandLine.Parse(getoptArgs(os.Args[1:])) // exits on an error
 
 	paths := flag.Args()
 	if len(paths) == 0 {
