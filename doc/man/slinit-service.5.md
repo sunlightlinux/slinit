@@ -4570,7 +4570,8 @@ service stays **STARTED** once its command has run, so it runs for the
 first change alone unless it has **start-on-path-rerun**. A service whose
 start a **condition-\*** skipped is watched for the next change, which
 has its conditions checked again (since 4.23.0; before, it was not
-watched again until it was stopped).
+watched again until it was stopped), at most 5 times in 10 seconds, and
+not while a service with a hard dependency on it is up.
 
 Once a shutdown has begun, **start-on-path-\*** and **start-on-mount**
 start nothing (since 4.15.0; before, the shutdown's own stop of the

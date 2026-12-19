@@ -54,7 +54,7 @@ func TestTriggerEnv(t *testing.T) {
 		mustReachState(t, job, StateStopped)
 	}
 
-	set.StartPathActivated(job, "/srv/in")
+	set.StartOnPath(job, "/srv/in", func() {})
 	check("started by a path", []string{"PATH=/srv/in", "UNIT=job.path"})
 	if !set.calendarFire(job) {
 		t.Fatal("the timer did not run the job again")
@@ -92,7 +92,7 @@ func TestTriggerEnvOfAStartWhileStopping(t *testing.T) {
 		{"once, by hand", true, func(set *ServiceSet, s, _ Service) { set.StartOnceService(s) }, nil},
 		{"by a mount", true, func(set *ServiceSet, s, _ Service) { set.StartActivated(s) }, nil},
 		{"by a dependent", true, func(set *ServiceSet, _, holder Service) { set.StartService(holder) }, nil},
-		{"by another path", true, func(set *ServiceSet, s, _ Service) { set.StartPathActivated(s, "/y") }, pathTriggerEnv("j", "/y")},
+		{"by another path", true, func(set *ServiceSet, s, _ Service) { set.StartOnPath(s, "/y", func() {}) }, pathTriggerEnv("j", "/y")},
 		{"by on-failure", true, func(set *ServiceSet, s, _ Service) {
 			set.WithGraphLock(func() { s.Record().startWith(byOther) })
 		}, byOther},
@@ -102,10 +102,10 @@ func TestTriggerEnvOfAStartWhileStopping(t *testing.T) {
 		}, nil},
 		{"by hand, then by a path", true, func(set *ServiceSet, s, _ Service) {
 			set.StartService(s)
-			set.StartPathActivated(s, "/y")
+			set.StartOnPath(s, "/y", func() {})
 		}, pathTriggerEnv("j", "/y")},
 		{"by a path, then by hand", true, func(set *ServiceSet, s, _ Service) {
-			set.StartPathActivated(s, "/y")
+			set.StartOnPath(s, "/y", func() {})
 			set.StartService(s)
 		}, nil},
 		{"by itself", false, func(*ServiceSet, Service, Service) {}, byPath},
@@ -122,7 +122,7 @@ func TestTriggerEnvOfAStartWhileStopping(t *testing.T) {
 				}
 				return nil
 			}
-			set.StartPathActivated(s, "/x")
+			set.StartOnPath(s, "/x", func() {})
 			s.autoStop = false
 			if tc.final {
 				set.StopService(s)
@@ -159,7 +159,7 @@ func TestTriggerEnvOfAStopCalledOff(t *testing.T) {
 		want  []string
 	}{
 		{"by hand", func(set *ServiceSet, s, _ Service) { set.StartService(s) }, nil},
-		{"by another path", func(set *ServiceSet, s, _ Service) { set.StartPathActivated(s, "/y") }, []string{"PATH=/y", "UNIT=job.path"}},
+		{"by another path", func(set *ServiceSet, s, _ Service) { set.StartOnPath(s, "/y", func() {}) }, []string{"PATH=/y", "UNIT=job.path"}},
 		{"by a dependent", func(set *ServiceSet, _, holder Service) { set.StartService(holder) }, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -173,7 +173,7 @@ func TestTriggerEnvOfAStopCalledOff(t *testing.T) {
 			holder.Record().AddDep(job, DepRegular)
 			other.Record().AddDep(job, DepRegular)
 			holder.autoStop = false
-			set.StartPathActivated(job, "/x")
+			set.StartOnPath(job, "/x", func() {})
 			if got := triggerVars(t, out); len(got) != 2 {
 				t.Fatalf("started by a path: %q", got)
 			}
@@ -199,7 +199,7 @@ func TestTriggerEnvOfAStopCalledOff(t *testing.T) {
 		holder := addTestSvcs(t, set, "holder")[0]
 		holder.Record().AddDep(s, DepRegular)
 		holder.autoStop = false
-		set.StartPathActivated(s, "/x")
+		set.StartOnPath(s, "/x", func() {})
 		mustReachState(t, s, StateStarted)
 		pid := s.PID()
 		set.StartService(holder)
@@ -222,7 +222,7 @@ func TestTriggerEnvOfARestartAPinCalledOff(t *testing.T) {
 	s := addTestSvcs(t, set, "j")[0]
 	s.autoStart = false
 	s.Record().SetAutoRestart(RestartAlways)
-	set.StartPathActivated(s, "/x")
+	set.StartOnPath(s, "/x", func() {})
 	if _, ok := set.RestartService(s); !ok || s.State() != StateStarting {
 		t.Fatal("setup:", s.State())
 	}
@@ -240,4 +240,24 @@ func TestTriggerEnvOfARestartAPinCalledOff(t *testing.T) {
 	if m := s.monitorEnv.Load(); m == nil || !slices.Equal(*m, pathTriggerEnv("j", "/x")) {
 		t.Error("the automatic restart was not told of the path")
 	}
+}
+
+// A job run again for a path (start-on-path-rerun) is told of that path, not
+// of the one that started it first.
+func TestTriggerEnvOfAPathRerun(t *testing.T) {
+	set, _ := newTestSet()
+	out := filepath.Join(t.TempDir(), "env")
+	job := NewScriptedService(set, "job")
+	job.SetStartCommand([]string{"/bin/sh", "-c", "env > " + out + ".tmp; mv " + out + ".tmp " + out})
+	job.SetStartOnPathRerun(true)
+	set.AddService(job)
+	for i, path := range []string{"/x", "/y"} {
+		set.StartOnPath(job, path, func() {})
+		if got, want := triggerVars(t, out), []string{"PATH=" + path, "UNIT=job.path"}; !slices.Equal(got, want) {
+			t.Errorf("run %d: TRIGGER_ variables %q, want %q", i+1, got, want)
+		}
+		waitRun(t, job, uint64(i+1))
+	}
+	set.StopService(job)
+	mustReachState(t, job, StateStopped)
 }

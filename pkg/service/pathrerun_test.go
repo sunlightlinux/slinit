@@ -35,28 +35,33 @@ func pathJob(set *ServiceSet, name string, argv ...string) (*ScriptedService, *r
 	s := NewScriptedService(set, name)
 	s.SetStartCommand(argv)
 	s.SetStartOnPathRerun(true)
+	s.SetStartOnPaths([]StartOnPathSpec{{Path: "/p", Trigger: 1}})
 	set.AddService(s)
 	l := &recordRearm{}
 	s.AddListener(l)
 	return s, l
 }
 
-// rerunOnPath is RerunOnPath, with next whether it had the paths watched
-// for the next change. They are asked for before it returns, on another
-// goroutine.
-func rerunOnPath(set *ServiceSet, s Service, path string) (handled, next bool) {
+// startOnPath is StartOnPath; it returns whether it had the paths watched
+// for the next change, which a refused activation does on another goroutine
+// before it can be seen.
+func startOnPath(t *testing.T, set *ServiceSet, s Service, path string) (next bool) {
+	t.Helper()
 	asked := make(chan struct{})
 	var refused bool
 	set.WithGraphLock(func() { refused = set.pathRunRefusedLocked(s, path) })
-	handled = set.RerunOnPath(s, path, func() { close(asked) })
-	if handled && refused {
+	if !set.StartOnPath(s, path, func() { close(asked) }) {
+		t.Fatal("refused as in a shutdown")
+	}
+	if refused {
 		select {
 		case <-asked:
-			next = true
+			return true
 		case <-time.After(10 * time.Second):
+			t.Error("refused, and the paths not watched again")
 		}
 	}
-	return handled, next
+	return false
 }
 
 // waitRun waits for start number gen of s to have reached STARTED.
@@ -81,8 +86,8 @@ func TestPathRerunWatchesAfterTheRun(t *testing.T) {
 	if got := l.take(set); !samePathRearms(got, []PathRearm{PathWatchAgain}) {
 		t.Errorf("first run: %v, want watched again at its end", got)
 	}
-	if handled, next := rerunOnPath(set, s, "/p"); !handled || next {
-		t.Fatalf("a finished job: handled %v next %v, want run again", handled, next)
+	if startOnPath(t, set, s, "/p") {
+		t.Fatal("refused")
 	}
 	waitRun(t, s, 2)
 	if got := l.take(set); !samePathRearms(got, []PathRearm{PathKeep, PathWatchAgain}) {
@@ -108,7 +113,7 @@ func TestPathRerunOffLeavesTheJob(t *testing.T) {
 	if got := l.take(set); !samePathRearms(got, []PathRearm{PathKeep}) {
 		t.Errorf("%v, want the watch kept as it is", got)
 	}
-	if handled, _ := rerunOnPath(set, s, "/p"); handled {
+	if startOnPath(t, set, s, "/p") || s.startGen.Load() != 1 || s.State() != StateStarted {
 		t.Error("run again without start-on-path-rerun")
 	}
 }
@@ -121,15 +126,15 @@ func TestPathRerunIsHeldToALimit(t *testing.T) {
 	set.StartActivated(s)
 	waitRun(t, s, 1)
 	for i := range uint64(pathRerunBurst) {
-		if handled, next := rerunOnPath(set, s, "/p"); !handled || next {
-			t.Fatalf("run %d refused", i+2)
+		if startOnPath(t, set, s, "/p") {
+			t.Fatal("refused")
 		}
 		waitRun(t, s, i+2)
 	}
 	// The oldest leaves the window in a moment.
 	set.WithGraphLock(func() { s.pathRuns[0] = time.Now().Add(200*time.Millisecond - pathRerunInterval) })
-	if handled, next := rerunOnPath(set, s, "/p"); !handled || next {
-		t.Fatalf("at the limit: handled %v next %v, want held back", handled, next)
+	if startOnPath(t, set, s, "/p") {
+		t.Fatal("refused")
 	}
 	if g := s.startGen.Load(); g != pathRerunBurst+1 {
 		t.Errorf("start %d already, past the limit", g)
@@ -148,10 +153,7 @@ func TestPathRerunFailingJobIsHeldToALimit(t *testing.T) {
 	set, _ := newTestSet()
 	s, l := pathJob(set, "job", "/bin/false")
 	for i := range uint64(pathRerunBurst) {
-		if handled, _ := rerunOnPath(set, s, "/p"); handled {
-			t.Fatalf("run %d not left to an ordinary start", i+1)
-		}
-		set.StartActivated(s)
+		startOnPath(t, set, s, "/p")
 		for end := time.Now().Add(10 * time.Second); ; time.Sleep(2 * time.Millisecond) {
 			if s.startGen.Load() == i+1 && s.State() == StateStopped {
 				break
@@ -164,8 +166,8 @@ func TestPathRerunFailingJobIsHeldToALimit(t *testing.T) {
 			t.Fatalf("a failed run: %v, want watched again once", got)
 		}
 	}
-	if handled, next := rerunOnPath(set, s, "/p"); !handled || next {
-		t.Errorf("at the limit: handled %v next %v, want held back", handled, next)
+	if startOnPath(t, set, s, "/p") {
+		t.Error("refused")
 	}
 }
 
@@ -178,7 +180,7 @@ func TestPathRerunThatFailsWatchesAgain(t *testing.T) {
 	waitRun(t, s, 1)
 	s.SetStartCommand([]string{"/bin/false"})
 	l.take(set)
-	rerunOnPath(set, s, "/p")
+	startOnPath(t, set, s, "/p")
 	waitState(t, s, StateStopped, 10*time.Second)
 	for end := time.Now().Add(10 * time.Second); s.startGen.Load() != 2 || s.State() != StateStopped; time.Sleep(2 * time.Millisecond) {
 		if time.Now().After(end) {
@@ -205,20 +207,20 @@ func TestPathActivationChecksASkippedServiceAgain(t *testing.T) {
 	if got := l.take(set); !samePathRearms(got, []PathRearm{PathWatchNext}) {
 		t.Errorf("skipped: %v, want watched for the next change", got)
 	}
-	if handled, next := rerunOnPath(set, s, "/p"); !handled || next {
-		t.Fatalf("skipped: handled %v next %v, want its conditions checked again", handled, next)
+	if startOnPath(t, set, s, "/p") {
+		t.Fatal("refused")
 	}
 	waitRun(t, s, 2)
 	if got := l.take(set); !samePathRearms(got, []PathRearm{PathKeep, PathWatchNext}) {
 		t.Errorf("skipped again: %v, want watched for the next change", got)
 	}
 	set.WithGraphLock(func() { s.SetPredicates([]Predicate{{Kind: PredPathExists, Param: gate}}) })
-	rerunOnPath(set, s, "/p")
+	startOnPath(t, set, s, "/p")
 	waitRun(t, s, 3)
 	if s.PID() <= 0 {
 		t.Error("not running though its condition holds now")
 	}
-	if handled, _ := rerunOnPath(set, s, "/p"); handled {
+	if startOnPath(t, set, s, "/p") || s.startGen.Load() != 3 || s.State() != StateStarted {
 		t.Error("an activation of a running service was not left alone")
 	}
 }
@@ -232,15 +234,15 @@ func TestPathRerunRefused(t *testing.T) {
 	user.Record().AddDep(s, DepRegular)
 	set.StartService(user)
 	waitState(t, user, StateStarted, 10*time.Second)
-	if handled, next := rerunOnPath(set, s, "/p"); !handled || !next {
-		t.Errorf("needed by a running service: handled %v next %v, want refused", handled, next)
+	if !startOnPath(t, set, s, "/p") {
+		t.Error("needed by a running service: not refused")
 	}
 	set.StopService(user)
 	waitState(t, user, StateStopped, 10*time.Second)
 	waitState(t, s, StateStopped, 10*time.Second)
 	set.WithGraphLock(s.PinStop)
-	if handled, next := rerunOnPath(set, s, "/p"); !handled || !next {
-		t.Errorf("pinned stopped: handled %v next %v, want refused", handled, next)
+	if !startOnPath(t, set, s, "/p") {
+		t.Error("pinned stopped: not refused")
 	}
 	if g := s.startGen.Load(); g != 1 {
 		t.Errorf("start %d, want none after the first", g)
@@ -260,9 +262,7 @@ func TestPathRerunPinnedDuringTheWait(t *testing.T) {
 		}
 	})
 	asked := make(chan struct{})
-	if !set.RerunOnPath(s, "/p", func() { close(asked) }) {
-		t.Fatal("not held back")
-	}
+	set.StartOnPath(s, "/p", func() { close(asked) })
 	set.WithGraphLock(s.PinStart)
 	select {
 	case <-asked:
@@ -271,5 +271,69 @@ func TestPathRerunPinnedDuringTheWait(t *testing.T) {
 	}
 	if g := s.startGen.Load(); g != 1 {
 		t.Errorf("start %d of a pinned job", g)
+	}
+}
+
+// A service a condition skipped is left alone while another that needs it
+// is up: that one would be stopped, and not started again.
+func TestPathActivationLeavesASkippedServiceSomethingNeeds(t *testing.T) {
+	set, _ := newTestSet()
+	s := sleeper(set, "gated")
+	s.SetPredicates([]Predicate{{Kind: PredPathExists, Param: t.TempDir() + "/no"}})
+	user := sleeper(set, "user")
+	user.Record().AddDep(s, DepRegular)
+	set.StartService(s)
+	waitRun(t, s, 1)
+	set.StartService(user)
+	waitState(t, user, StateStarted, 10*time.Second)
+	if !startOnPath(t, set, s, "/p") {
+		t.Error("not refused")
+	}
+	if st := user.State(); st != StateStarted {
+		t.Errorf("the service that needs it is %v", st)
+	}
+	set.StopService(user)
+	waitState(t, user, StateStopped, 10*time.Second)
+	if startOnPath(t, set, s, "/p") {
+		t.Error("refused with that one stopped")
+	}
+	waitRun(t, s, 2)
+	set.StopService(s)
+}
+
+// A reload that changes the type while a run is held back: the new record
+// has the fired watch, so the run is made on it. One that takes the path
+// away calls the run off.
+func TestPathRerunReplacedDuringTheWait(t *testing.T) {
+	for _, keeps := range []bool{true, false} {
+		set, _ := newTestSet()
+		s, _ := pathJob(set, "job", "/bin/false")
+		set.WithGraphLock(func() {
+			for range pathRerunBurst {
+				s.notePathRerun(time.Now().Add(200*time.Millisecond - pathRerunInterval))
+			}
+		})
+		set.StartOnPath(s, "/p", func() {})
+		n := NewProcessService(set, "job")
+		n.SetCommand([]string{"/bin/sleep", "60"})
+		if keeps {
+			n.SetStartOnPaths([]StartOnPathSpec{{Path: "/p/", Trigger: 1}})
+		}
+		if !set.ReplaceService(s, n) {
+			t.Fatal("not replaced")
+		}
+		if keeps {
+			waitRun(t, n, 1)
+			set.StopService(n)
+			waitState(t, n, StateStopped, 10*time.Second)
+			continue
+		}
+		// A run held back after it, for a path it still has, marks the time.
+		mark, _ := pathJob(set, "mark", "/bin/true")
+		set.WithGraphLock(func() { set.holdPathRunLocked(mark, "/p", 300*time.Millisecond, func() {}) })
+		waitRun(t, mark, 1)
+		if g := n.Record().startGen.Load(); g != 0 {
+			t.Error("started for a path that is no longer its own")
+		}
 	}
 }

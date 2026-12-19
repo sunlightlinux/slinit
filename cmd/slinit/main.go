@@ -1575,22 +1575,16 @@ func main() {
 					if s == nil {
 						return
 					}
-					if serviceSet.RerunOnPath(s, spec.Path, func() {
-						<-registered
-						reg.RearmNext()
-					}) {
-						return
-					}
 					// Not once a shutdown has begun: the shutdown's
 					// own stop of the service re-arms the watch, which
 					// fires at once while the path is still there.
-					if !serviceSet.StartPathActivated(s, spec.Path) {
+					if !serviceSet.StartOnPath(s, spec.Path, func() {
+						<-registered
+						reg.RearmNext()
+					}) {
 						logger.Debug("Service '%s': path activation (%s on %s) ignored, shutting down",
 							name, spec.Trigger, spec.Path)
-						return
 					}
-					logger.Info("Service '%s': path activation fired (%s on %s)",
-						name, spec.Trigger, spec.Path)
 				})
 			})
 			if err != nil {

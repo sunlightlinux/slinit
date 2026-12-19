@@ -78,6 +78,22 @@ verified with `git tag -v`.
 
 Three fixes that are in 4.22.0 and were left out of its notes:
 
+- A systemd oneshot with a path unit of `PathChanged=` or `PathModified=`
+  runs at every change of the path, as in systemd, through the new
+  `start-on-path-rerun`. It ran for the first change and never again, until
+  it was stopped by hand. Compat: at most 5 runs start in 10 seconds, and
+  the next waits; a drop-in with `RemainAfterExit=yes` keeps the single run.
+  With `PathExists=` or `DirectoryNotEmpty=` it still runs once, and a note
+  at load names the setting: a job that leaves its file behind would run
+  over and over.
+
+- A service with `start-on-path-*` whose start a condition had skipped has
+  its conditions checked again at the next change of the path, and starts
+  when they hold. It did not react to the path any more until it was stopped
+  by hand. Compat: at most 5 checks in 10 seconds, the next one waits; and
+  none while a service with a hard dependency on it is up, or while it is
+  pinned.
+
 ### Added
 
 - `slinit-journald --vacuum-keep-free BYTES` prunes the oldest rotated
@@ -323,18 +339,6 @@ Since 4.22.0:
   systemd fails the socket; `restart = yes` then opens that socket again.
   Any automatic restart does so now, with `socket-activation = immediate`
   too, where each new process was handed the dead socket.
-
-- A systemd oneshot with a path unit of `PathChanged=` or `PathModified=`
-  ran for the first change of the path and never again, until it was stopped
-  by hand. It runs at every change now, through the new
-  `start-on-path-rerun`; `RemainAfterExit=yes` keeps the single run. With
-  `PathExists=` or `DirectoryNotEmpty=` it still runs once, and a note at
-  load names the setting: a job that leaves its file behind would run over
-  and over.
-
-- A service with `start-on-path-*` whose start a condition had skipped did
-  not react to the path any more until it was stopped by hand. The next
-  change has its conditions checked again.
 
 - A timer (`start-on-calendar`, `start-on-*-sec`) of a service whose start a
   condition had skipped stopped the services that depend on it, and left

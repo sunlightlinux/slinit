@@ -1,6 +1,8 @@
 package service
 
 import (
+	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
@@ -83,59 +85,77 @@ func PathRearmOn(svc Service, event ServiceEvent) PathRearm {
 	return PathKeep
 }
 
-// RerunOnPath acts on a path activation of svc that StartActivated would
-// do nothing for, or too often. It returns false when the activation is an
-// ordinary start, left to the caller. When nothing was started nor will be,
-// no event has the paths watched again (PathRearmOn), so it calls watchNext
-// to have them watched for the next change, on a goroutine of its own:
-// that does file I/O. path is the one that met its condition.
-func (ss *ServiceSet) RerunOnPath(svc Service, path string, watchNext func()) bool {
+// StartOnPath acts on a path activation of svc, for path: it starts the
+// service, checks the conditions of a skipped one again, runs a finished
+// job again, or, past the limit, does so later. Once a shutdown has begun
+// it does nothing and returns false (see StartActivated). All under one
+// hold of queueMu, so that no pin or stop comes between the decision and
+// the start.
+//
+// When nothing was started nor will be, no event has the paths watched
+// again (PathRearmOn), so it calls watchNext to have them watched for the
+// next change, on a goroutine of its own: that does file I/O.
+func (ss *ServiceSet) StartOnPath(svc Service, path string, watchNext func()) bool {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
 	if ss.IsShuttingDown() {
-		return false // StartActivated refuses it
-	}
-	r := svc.Record()
-	st := r.state.Load()
-	skipped := st == StateStarted && r.startSkipped
-	if !r.pinnedStopped && !skipped && (!r.runsJobAgain() || (st != StateStarted && st != StateStopped)) {
 		return false
 	}
+	r := svc.Record()
 	if ss.pathRunRefusedLocked(svc, path) {
-		crashguard.Go("service.RerunOnPath/watchNext", watchNext)
+		crashguard.Go("service.StartOnPath/watchNext", watchNext)
 		return true
 	}
-	now := time.Now()
-	if wait := r.pathRerunWait(now); wait > 0 {
-		ss.logger.Info("Service '%s': path activation (%s): %d runs in %v, the next one waits %v",
-			svc.Name(), path, pathRerunBurst, pathRerunInterval, wait.Round(time.Millisecond))
-		// The watch stays fired meanwhile, so one wait at a time. A start
-		// or stop of the service in between takes its place: its own end
-		// has the paths watched again.
-		gen := r.startGen.Load()
-		crashguard.AfterFunc("service.RerunOnPath timer", wait, func() {
-			ss.queueMu.Lock()
-			defer ss.queueMu.Unlock()
-			if ss.IsShuttingDown() || ss.FindService(svc.Name(), false) != svc ||
-				r.startGen.Load() != gen || r.state.Load() != st {
-				return
-			}
-			// A pin or a dependent may have come during the wait.
-			if ss.pathRunRefusedLocked(svc, path) {
-				crashguard.Go("service.RerunOnPath/watchNext", watchNext)
-				return
-			}
-			r.notePathRerun(time.Now())
-			ss.runPathJobLocked(svc, path)
-		})
-		return true
-	}
-	r.notePathRerun(now)
-	if st == StateStopped {
-		return false // an ordinary start, now counted
+	st := r.state.Load()
+	skipped := st == StateStarted && r.startSkipped
+	if skipped || (r.runsJobAgain() && (st == StateStarted || st == StateStopped)) {
+		now := time.Now()
+		if wait := r.pathRerunWait(now); wait > 0 {
+			ss.holdPathRunLocked(svc, path, wait, watchNext)
+			return true
+		}
+		r.notePathRerun(now)
 	}
 	ss.runPathJobLocked(svc, path)
 	return true
+}
+
+// holdPathRunLocked runs svc for path once wait is over. The watch stays
+// fired meanwhile, so there is one wait at a time. A start or stop of the
+// service in between takes its place: its own end has the paths watched
+// again. Caller holds queueMu.
+func (ss *ServiceSet) holdPathRunLocked(svc Service, path string, wait time.Duration, watchNext func()) {
+	ss.logger.Info("Service '%s': path activation (%s): %d runs in %v, the next one waits %v",
+		svc.Name(), path, pathRerunBurst, pathRerunInterval, wait.Round(time.Millisecond))
+	name, gen, st := svc.Name(), svc.Record().startGen.Load(), svc.State()
+	crashguard.AfterFunc("service.holdPathRunLocked timer", wait, func() {
+		ss.queueMu.Lock()
+		defer ss.queueMu.Unlock()
+		// By name: a reload that changed the type has another record in
+		// its place, with the start count (CarryState) and the watch of
+		// the old one, which is as fired as before.
+		svc := ss.FindService(name, false)
+		if svc == nil || ss.IsShuttingDown() {
+			return
+		}
+		r := svc.Record()
+		if r.startGen.Load() != gen || r.state.Load() != st || !r.startsOnPath(path) {
+			return
+		}
+		// A pin or a dependent may have come during the wait.
+		if ss.pathRunRefusedLocked(svc, path) {
+			crashguard.Go("service.holdPathRunLocked/watchNext", watchNext)
+			return
+		}
+		r.notePathRerun(time.Now())
+		ss.runPathJobLocked(svc, path)
+	})
+}
+
+// startsOnPath: path, as the watch has it, is still one of the service's. A
+// reload that changed the paths has made new watches for them.
+func (sr *ServiceRecord) startsOnPath(path string) bool {
+	return slices.ContainsFunc(sr.startOnPaths, func(s StartOnPathSpec) bool { return filepath.Clean(s.Path) == path })
 }
 
 // pathRunRefusedLocked reports, and logs, that svc is not to be started or
@@ -146,42 +166,43 @@ func (ss *ServiceSet) pathRunRefusedLocked(svc Service, path string) bool {
 		ss.logger.Info("Service '%s': path activation (%s); pinned stopped, so not started", svc.Name(), path)
 		return true
 	}
-	if r.state.Load() != StateStarted {
+	if r.state.Load() != StateStarted || (!r.startSkipped && !r.runsJobAgain()) {
 		return false
 	}
 	if r.IsStartPinned() {
 		ss.logger.Info("Service '%s': path activation (%s); pinned started, so not run again", svc.Name(), path)
 		return true
 	}
-	if r.startSkipped {
-		return false
-	}
-	for _, d := range r.dependents {
-		if d.IsHard() && d.From.State() != StateStopped {
-			// As for a timer (timerFire): the job's stop would wait for
-			// that service, or take it down.
-			ss.logger.Info("Service '%s': path activation (%s); '%s' depends on it and is up, so the job is not run again",
-				svc.Name(), path, d.From.Name())
-			return true
-		}
+	if dept := r.hardDependentUp(); dept != "" {
+		// As for a timer (timerFire): the stop would wait for that
+		// service, or take it down for good.
+		ss.logger.Info("Service '%s': path activation (%s); '%s' depends on it and is up, so it is not run again",
+			svc.Name(), path, dept)
+		return true
 	}
 	return false
 }
 
-// runPathJobLocked starts svc for path, over again when it is STARTED.
+// runPathJobLocked starts svc for path, over again when it is STARTED
+// with nothing running, and tells the run which path it was ($TRIGGER_PATH).
 // Caller holds queueMu.
 func (ss *ServiceSet) runPathJobLocked(svc Service, path string) {
 	r := svc.Record()
-	if r.state.Load() == StateStarted {
-		if r.startSkipped {
-			ss.logger.Info("Service '%s': path activation (%s); checking its conditions again", svc.Name(), path)
-		} else {
-			ss.logger.Info("Service '%s': path activation (%s); running the job again", svc.Name(), path)
-		}
+	env := pathTriggerEnv(svc.Name(), path)
+	switch {
+	case r.state.Load() == StateStarted && r.startSkipped:
+		ss.logger.Info("Service '%s': path activation (%s); checking its conditions again", svc.Name(), path)
 		r.rerunJob = true
+		r.tellNext(env)
 		r.Restart()
-	} else {
-		svc.Start()
+	case r.state.Load() == StateStarted && r.runsJobAgain():
+		ss.logger.Info("Service '%s': path activation (%s); running the job again", svc.Name(), path)
+		r.rerunJob = true
+		r.tellNext(env)
+		r.Restart()
+	default:
+		ss.logger.Info("Service '%s': path activation fired (%s)", svc.Name(), path)
+		r.startWith(env)
 	}
 	ss.processQueuesLocked()
 }

@@ -636,22 +636,12 @@ func (ss *ServiceSet) StartServiceUnlessShuttingDown(svc Service, pin bool) bool
 // stop fired it whenever the path was still there. Checked under the
 // same hold of queueMu as the start (see StartServiceUnlessShuttingDown).
 func (ss *ServiceSet) StartActivated(svc Service) bool {
-	return ss.startActivated(svc, nil)
-}
-
-// StartPathActivated is StartActivated for a watched path: the run it
-// starts is told which one ($TRIGGER_UNIT, $TRIGGER_PATH).
-func (ss *ServiceSet) StartPathActivated(svc Service, path string) bool {
-	return ss.startActivated(svc, pathTriggerEnv(svc.Name(), path))
-}
-
-func (ss *ServiceSet) startActivated(svc Service, env []string) bool {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
 	if ss.IsShuttingDown() {
 		return false
 	}
-	svc.Record().startWith(env)
+	svc.Start()
 	ss.processQueuesLocked()
 	return true
 }
