@@ -1,0 +1,7 @@
+type = scripted
+# The base system-init plus a cgroup2 mount: the default VM leaves
+# /sys/fs/cgroup unmounted, which made the cgroup cases SKIP on every run.
+# Nothing is enabled in the root cgroup: slinit has to do it, on every
+# level down to the service.
+command = /bin/sh -c "mount -t proc proc /proc 2>/dev/null; mount -t sysfs sysfs /sys 2>/dev/null; mount -t devtmpfs devtmpfs /dev 2>/dev/null; mkdir -p /dev/pts && mount -t devpts devpts /dev/pts 2>/dev/null; mkdir -p /run; mount -t cgroup2 cgroup2 /sys/fs/cgroup"
+stop-command = /bin/true
