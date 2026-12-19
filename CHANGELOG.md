@@ -1327,6 +1327,10 @@ verified with `git tag -v`.
   PID 1 refused can no longer be sent after the *true* of the next one,
   which left programs believing that the machine stays up.
 
+- `slinit-logind`: *KillSession* with *leader* also signals a leader that has
+  moved to a child cgroup of its session. It was refused as a process that
+  is not in the session.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
