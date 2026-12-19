@@ -1479,6 +1479,10 @@ verified with `git tag -v`.
 - The boot and machine id files leave no `.tmp` file behind on a filesystem
   with no room for them.
 
+- `alert-file`, `log-processor` or `log-forward-udp` on a service that is not
+  `type = process` is reported when the service is loaded. They do nothing
+  there, and nothing said so.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
