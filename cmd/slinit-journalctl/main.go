@@ -2280,9 +2280,14 @@ func selectFromSet(set *fileSet, opts options) ([]entryRef, error) {
 	skipSeq := -1
 	// bootFiles is which files hold entries of which boot.
 	bootFiles := map[string]map[string]bool{}
+	// at is the cursor's entry, when the files still hold it. The
+	// entries past it are those later by the monotonic clock: the wall
+	// clock can be set back during a boot, and what was logged until it
+	// had caught up with the cursor was left out.
+	var at *entryRef
+	cursorUsec := cursorTs - cursorTs%1000 // what a binary file keeps of it
 	// A boot named by its ID alone needs no list of them.
 	if (opts.bootSet || opts.bootID != "") && bootIDForFilter(opts.bootID) == "" || token != "" {
-		var at *entryRef
 		seq := 0
 		err := set.each(nil, func(file string, r entryRef) bool {
 			addToBoot(byID, r.boot, r.mts, r.ts)
@@ -2290,9 +2295,12 @@ func selectFromSet(set *fileSet, opts options) ([]entryRef, error) {
 				bootFiles[r.boot] = map[string]bool{}
 			}
 			bootFiles[r.boot][file] = true
-			if mode == cursorResume && r.ts == cursorTs && r.boot == cursorBoot &&
+			if token != "" && r.boot == cursorBoot && (r.ts == cursorTs || r.bin != nil && r.ts == cursorUsec) &&
 				(at == nil || earlier(r.mts, r.ts, at.mts, at.ts)) {
-				at, skipSeq = &r, seq
+				at = &r
+				if mode == cursorResume {
+					skipSeq = seq
+				}
 			}
 			seq++
 			return false
@@ -2338,6 +2346,19 @@ func selectFromSet(set *fileSet, opts options) ([]entryRef, error) {
 	tails := map[string]*entryTail{}
 	var kept []seqEntry
 	seq := -1
+	// pastCursor judges an entry of the cursor's boot.
+	pastCursor := func(r entryRef) bool {
+		switch {
+		case at != nil && at.mts > 0 && r.mts > 0 && at.mts/1000 != r.mts/1000:
+			return r.mts > at.mts
+		case r.bin != nil && r.ts == cursorUsec && cursorUsec != cursorTs:
+			// The cursor is from the ring, which keeps nanoseconds:
+			// its entry, or one the ring had before or after it.
+			return mode == cursorInclusive
+		default:
+			return r.ts > cursorTs || r.ts == cursorTs && mode != cursorAfter
+		}
+	}
 	// pick judges an entry by its times and boot, which a binary file
 	// gives without reading its fields.
 	pick := func(_ string, r entryRef) bool {
@@ -2349,7 +2370,7 @@ func selectFromSet(set *fileSet, opts options) ([]entryRef, error) {
 				if bootRank(byID, r.boot) < byID[cursorBoot].rank {
 					return false
 				}
-			} else if r.ts < cursorTs || (mode == cursorAfter && r.ts == cursorTs) || seq == skipSeq {
+			} else if seq == skipSeq || !pastCursor(r) {
 				return false
 			}
 		}
@@ -4144,6 +4165,11 @@ func applyCursor(req *control.JournalQueryRequest, opts options) (cursorPos, err
 	}
 	if mode == cursorAfter {
 		req.Since = ts + 1
+		if ts%1000 == 0 {
+			// Read from a binary journal, which keeps microseconds:
+			// the ring has the entry itself somewhere in that one.
+			req.Since = ts + 1000
+		}
 	} else {
 		req.Since = ts
 	}
@@ -4153,12 +4179,16 @@ func applyCursor(req *control.JournalQueryRequest, opts options) (cursorPos, err
 // dropCursorEntry removes the first event at the cursor's time and boot:
 // the entry the previous --cursor-file run printed last.
 func dropCursorEntry(events []*journal.Event, pos cursorPos) []*journal.Event {
-	for i, e := range events {
-		if e.Ts == pos.ts && e.BootID == pos.boot {
-			return append(events[:i:i], events[i+1:]...)
-		}
+	i := slices.IndexFunc(events, func(e *journal.Event) bool { return e.Ts == pos.ts && e.BootID == pos.boot })
+	if i < 0 && pos.ts%1000 == 0 {
+		// The cursor may have been read from a binary journal, which
+		// keeps microseconds; the ring has the entry's nanoseconds.
+		i = slices.IndexFunc(events, func(e *journal.Event) bool { return e.Ts-e.Ts%1000 == pos.ts && e.BootID == pos.boot })
 	}
-	return events
+	if i < 0 {
+		return events
+	}
+	return append(events[:i:i], events[i+1:]...)
 }
 
 // cursorMode discriminates inclusive (--cursor) vs exclusive

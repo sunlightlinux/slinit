@@ -1186,6 +1186,12 @@ verified with `git tag -v`.
   MB), `--list-boots`, `-b -1 -n 3` and `--since` take a tenth of the time,
   and printing all of it a third of the memory. The output is the same.
 
+- `slinit-journalctl`: after the clock was set back during a boot, `-c`,
+  `--after-cursor` and `--cursor-file` left out what was logged until it
+  had caught up with the cursor. The entries past the cursor are found by
+  the monotonic clock now, in the journal on disk. `--follow` still goes by
+  the wall clock.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
