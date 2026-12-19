@@ -73,6 +73,12 @@ verified with `git tag -v`.
   the service ran without that protection when the path was there at its
   start.
 
+- The shells slinit opens on a console itself (rescue and emergency mode,
+  `slinit.debug-shell`, `slinit.crash-shell`, the boot menus, a failed
+  switch-root) are `sulogin`, and where that is missing there is none. A
+  plain root shell took its place. Compat: an image without `sulogin` that
+  wants one puts `slinit.passwordless-shell` on the kernel command line.
+
 ### Changed
 
 - `slinit-logind`: *ReleaseDevice* and *PauseDeviceComplete* for a device

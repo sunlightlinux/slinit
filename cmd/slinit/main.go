@@ -948,6 +948,11 @@ func main() {
 					kOpts.Mode, kOpts.DebugShell, kOpts.ConfirmSpawn,
 					kOpts.CrashShell, kOpts.LogLevel)
 			}
+			if kOpts.PasswordlessShell {
+				recovery.AllowPasswordlessShell(true)
+				logger.Notice("%s: a root shell opens without a password where sulogin is missing",
+					recovery.PasswordlessShellOption)
+			}
 			if kOpts.RebootWatchdog {
 				shutdown.SetWatchdogReboot(true)
 				logger.Notice("slinit.reboot-watchdog: hardware WDT will drive final reset")
@@ -2506,7 +2511,9 @@ func main() {
 			// why there is a bare shell prompt and that leaving it
 			// reboots. At Notice an operator who booted `single` got
 			// "slinit booting..." and a prompt, nothing else.
-			logger.Warn("bootmode=%s: shell active on /dev/console (exit shell or `slinitctl shutdown` to reboot)", kOpts.Mode)
+			if _, err := recovery.FindShell(); err == nil {
+				logger.Warn("bootmode=%s: shell active on /dev/console (exit shell or `slinitctl shutdown` to reboot)", kOpts.Mode)
+			}
 			label := fmt.Sprintf("bootmode=%s", kOpts.Mode)
 			crashguard.Go("slinit.main rescue shell", func() {
 				runRescueShell(label, logger)
@@ -2981,16 +2988,9 @@ func readByteWithin(fd int, buf []byte, timeout time.Duration) (int, error) {
 // closes — PID 1 slinit typically never triggers that (main.go blocks
 // forever), but non-PID-1 modes with DebugShell enabled will.
 func runDebugShellRespawnLoop(ttyPath string, logger *logging.Logger, stopCh <-chan struct{}) {
-	candidates := []string{"/sbin/sulogin", "/bin/sulogin", "/bin/bash", "/usr/bin/bash", "/bin/sh", "/usr/bin/sh"}
-	var shell string
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
-			shell = p
-			break
-		}
-	}
-	if shell == "" {
-		logger.Warn("debug-shell: no sulogin or /bin/sh found; skipping")
+	shell, err := recovery.FindShell()
+	if err != nil {
+		logger.Warn("debug-shell: skipped: %v", err)
 		return
 	}
 	// One-shot probe: if the tty doesn't open now it won't open later
@@ -3095,10 +3095,10 @@ func mountLocalFsBestEffort(logger *logging.Logger) {
 }
 
 // runRescueShell spawns a shell on /dev/console and blocks until it
-// exits. Tries `/sbin/sulogin` first for root-password gated access,
-// falls back to `/bin/sh` when sulogin is unavailable (e.g. minimal
-// container image). This is the systemd rescue.target / sysvinit S
-// mode analogue.
+// exits. recovery.FindShell picks it: sulogin, or a plain shell where
+// that is missing and the kernel command line allows one. With neither,
+// it says why and returns after noShellPause. This is the systemd
+// rescue.target / sysvinit S mode analogue.
 //
 // label is the operator-visible prefix in log lines ("bootmode=rescue",
 // "bootmode=emergency", etc.) so the same helper serves both boot modes
@@ -3139,17 +3139,15 @@ func rebootOnSignalWhileBlocked(logger *logging.Logger) func() {
 	}
 }
 
+// noShellPause leaves the reason on the console before the reboot that
+// follows.
+const noShellPause = 10 * time.Second
+
 func runRescueShell(label string, logger *logging.Logger) {
-	candidates := []string{"/sbin/sulogin", "/bin/sulogin", "/bin/bash", "/usr/bin/bash", "/bin/sh", "/usr/bin/sh"}
-	var shell string
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
-			shell = p
-			break
-		}
-	}
-	if shell == "" {
-		logger.Error("%s: no shell found in %v; halting", label, candidates)
+	shell, err := recovery.FindShell()
+	if err != nil {
+		logger.Error("%s: no shell: %v; rebooting in %v", label, err, noShellPause)
+		time.Sleep(noShellPause)
 		return
 	}
 	logger.Notice("%s: exec %s (exit to reboot)", label, shell)
@@ -3167,7 +3165,7 @@ func runRescueShell(label string, logger *logging.Logger) {
 	cmd.Env = recovery.WithTermDumbEnv(os.Environ())
 	// setsid so the shell owns its own controlling tty.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-	err := cmd.Run()
+	err = cmd.Run()
 	if err == nil {
 		return
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/bootmode"
 	"github.com/sunlightlinux/slinit/pkg/process"
+	"github.com/sunlightlinux/slinit/pkg/recovery"
 	"github.com/sunlightlinux/slinit/pkg/service"
 	"github.com/sunlightlinux/slinit/pkg/watchdog"
 	"golang.org/x/sys/unix"
@@ -494,11 +495,11 @@ func openCrashConsole(path string) (*os.File, error) {
 	return os.NewFile(uintptr(fd), path), nil
 }
 
-// spawnCrashShell forks sulogin (or /bin/sh) on /dev/console and
+// spawnCrashShell forks the shell recovery.FindShell picks on /dev/console and
 // returns the function that blocks until the operator exits it, nil
 // when no shell was started. Used from the CrashRecovery path when
 // slinit.crash-shell is on the kernel cmdline (systemd.crash_shell
-// parity). Best-effort: no shell binary → nil → emergency
+// parity). Best-effort: no shell → nil → emergency
 // reboot proceeds. Never returns an error since we're already on the
 // last-resort crash path.
 //
@@ -506,16 +507,9 @@ func openCrashConsole(path string) (*os.File, error) {
 // operator's time: everything up to the started shell runs under the
 // crash path's deadline.
 func spawnCrashShell() (wait func()) {
-	candidates := []string{"/sbin/sulogin", "/bin/sulogin", "/bin/sh", "/usr/bin/sh"}
-	var shell string
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
-			shell = p
-			break
-		}
-	}
-	if shell == "" {
-		writeConsole("slinit: crash-shell: no sulogin or /bin/sh found; skipping\n")
+	shell, err := recovery.FindShell()
+	if err != nil {
+		writeConsole(fmt.Sprintf("slinit: crash-shell: skipped: %v\n", err))
 		return nil
 	}
 	// Freeze the service state machine so restart=yes services (tty

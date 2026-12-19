@@ -1106,6 +1106,13 @@ Recognised **slinit.**-prefixed selectors:
   A prompt left unanswered for 30 seconds starts the service.
 * **slinit.crash-shell** — on a panic of PID 1, on any goroutine, drop
   to sulogin on the console before the emergency reboot.
+* **slinit.passwordless-shell** (since 4.22.0) — where **sulogin**(8) is
+  missing, let the shells slinit opens itself be a root shell that asks
+  for no password: rescue and emergency mode, the debug and crash shells,
+  the shell of the boot menus and the one after a failed switch-root.
+  Without it there is no such shell then, and slinit says why; rescue and
+  emergency mode reboot. For an image without accounts, or a console
+  only its owner can reach.
 * **slinit.debug** — verbose console logging: debug level, with the
   compact boot console replaced by the full timestamped log stream.
 * **slinit.quiet**, or the bare token **splash** — a quiet boot: no

@@ -59,7 +59,8 @@ MEMORY="${MEMORY:-384}"
 
 # Base kernel cmdline: unchanged from the pre-refactor demo so a plain
 # `./run.sh` behaves as before.
-APPEND="console=ttyS0 rdinit=/sbin/init loglevel=4 i6300esb.heartbeat=60"
+# The demo image has no sulogin, so its rescue shells ask for no password.
+APPEND="console=ttyS0 rdinit=/sbin/init loglevel=4 i6300esb.heartbeat=60 slinit.passwordless-shell"
 
 # QEMU serial mode. Default keeps the monitor-multiplexed stdio channel
 # (Ctrl+A, X exits the VM); --no-monitor peels the mux off — see the

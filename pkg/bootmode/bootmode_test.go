@@ -41,6 +41,7 @@ func TestParse(t *testing.T) {
 		{"slinit.debug-shell", "slinit.debug-shell", Options{DebugShell: true}},
 		{"slinit.confirm-spawn", "slinit.confirm-spawn", Options{ConfirmSpawn: true}},
 		{"slinit.crash-shell", "slinit.crash-shell", Options{CrashShell: true}},
+		{"slinit.passwordless-shell", "slinit.passwordless-shell", Options{PasswordlessShell: true}},
 		{"slinit.debug legacy", "slinit.debug", Options{Debug: true}},
 		{"slinit.reboot-watchdog", "slinit.reboot-watchdog", Options{RebootWatchdog: true}},
 		{"slinit.reboot-delay=5", "slinit.reboot-delay=5", Options{RebootDelaySec: 5}},
