@@ -4084,9 +4084,11 @@ func (dl *DirLoader) cgroupFilterShared(name string, desc *ServiceDescription) s
 		if s.Name() == name {
 			continue
 		}
-		if ep := filepath.Clean(s.Record().ConfiguredCgroupPath()); ep != "." && (ep == p || strings.HasPrefix(ep, p+"/")) {
-			return fmt.Sprintf("a device or IP filter on cgroup = %s would confine service '%s', whose cgroup is %s; "+
-				"give this service a cgroup of its own", desc.CgroupPath, s.Name(), ep)
+		for _, ep := range s.Record().CgroupPaths() {
+			if ep = filepath.Clean(ep); ep != "." && (ep == p || strings.HasPrefix(ep, p+"/")) {
+				return fmt.Sprintf("a device or IP filter on cgroup = %s would confine service '%s', whose cgroup is %s; "+
+					"give this service a cgroup of its own", desc.CgroupPath, s.Name(), ep)
+			}
 		}
 	}
 	return ""

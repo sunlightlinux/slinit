@@ -4098,6 +4098,16 @@ func (sr *ServiceRecord) configuredCgroup() runCgroupPaths {
 // ConfiguredCgroupPath is the effective cgroup of the next start.
 func (sr *ServiceRecord) ConfiguredCgroupPath() string { return sr.configuredCgroup().effective }
 
+// CgroupPaths are the cgroups the service has a claim on: the effective one of
+// the next start and, where a reload has set that since, the one of the run.
+func (sr *ServiceRecord) CgroupPaths() []string {
+	paths := []string{sr.ConfiguredCgroupPath()}
+	if p := sr.EffectiveCgroupPath(); p != paths[0] {
+		paths = append(paths, p)
+	}
+	return paths
+}
+
 // enterCgroup is for the launch of the main process (or start command): the
 // run is in the cgroup configured now, until Stopped. A process launched
 // again in a started service (a smooth recovery, on-demand) goes where the

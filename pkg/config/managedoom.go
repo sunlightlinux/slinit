@@ -86,9 +86,11 @@ func (dl *DirLoader) managedOOMCgroupProblem(name string, desc *ServiceDescripti
 		if s.Name() == name {
 			continue
 		}
-		if ep := s.Record().ConfiguredCgroupPath(); holds(ep) {
-			return fmt.Sprintf("%s on cgroup = %s would kill service '%s' too, whose cgroup is %s; "+
-				"give this service a cgroup of its own", what, desc.CgroupPath, s.Name(), filepath.Clean(ep))
+		for _, ep := range s.Record().CgroupPaths() {
+			if holds(ep) {
+				return fmt.Sprintf("%s on cgroup = %s would kill service '%s' too, whose cgroup is %s; "+
+					"give this service a cgroup of its own", what, desc.CgroupPath, s.Name(), filepath.Clean(ep))
+			}
 		}
 	}
 	return ""

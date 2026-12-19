@@ -306,6 +306,12 @@ Since 4.22.0:
   service another `cgroup` or `slice`, it removed what it found in the new one,
   which could be an administrator's, and the old one stayed.
 
+- A device, IP or bind filter, or `managed-oom-*` = kill, on an explicit
+  `cgroup` is refused where another service has its cgroup. One that a reload
+  had given another cgroup, and that still ran in this one, was not seen, and
+  would have been confined or killed with it. The setting is now refused until
+  that service has stopped or restarted.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
