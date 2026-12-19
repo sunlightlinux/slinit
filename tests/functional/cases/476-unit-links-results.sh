@@ -12,6 +12,11 @@
 prop() { timeout 10 slinitctl --system show -P "$2" "$1" 2>/dev/null; }
 log=/run/slinit/catch-all.log
 
+# Made here and not kept in the .d directory: its target is no file, and
+# GitHub cannot unpack a repository with such a link for a workflow that uses
+# an action of it.
+ln -s yu476@3.service /etc/systemd/system/al476@3.service
+
 assert_exit_code "timeout 20 slinitctl --system start al476@3" 0 "the linked instance starts"
 m=$(prop yu476@3 MainPID)
 assert_contains "$(tr '\0' ' ' < "/proc/${m:-0}/cmdline" 2>/dev/null)" "sleep 4761" "and is the instance the link names"
