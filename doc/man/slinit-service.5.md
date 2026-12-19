@@ -2625,9 +2625,8 @@ the service's user can write where you can; **slinit-check** warns
 about one that is not.
 
 **Paths that may be missing** (since 4.22.0). A path of
-**read-only-paths**, **read-write-paths**, **no-exec-paths** or
-**exec-paths** that does not exist when the service starts fails the
-start, and so does a missing source of **bind-paths** or
+**read-only-paths**, **read-write-paths**, **no-exec-paths** or **exec-paths**
+that does not exist when the service starts fails the start, and so does a missing source of **bind-paths** or
 **bind-read-only-paths**. With a "-" before it (`-/srv/data`,
 `-/srv/data:/mnt`) the entry is skipped then, as in systemd; a path that
 exists and cannot be used, for a link or otherwise, still fails the
