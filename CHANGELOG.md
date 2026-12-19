@@ -1311,6 +1311,12 @@ verified with `git tag -v`.
 - When the reboot system call fails, Ctrl+Alt+Del resets the machine again.
   It did nothing in that state.
 
+- Shutdown: the file systems are also synced before the remaining processes
+  are killed, as systemd does. With much unwritten data a process that had
+  to write out its own could be killed while it waited for the rest, and
+  a later step that hung until the hardware watchdog reset the machine lost
+  all of it. `--no-sync` and `slinit-shutdown --system` are not affected.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

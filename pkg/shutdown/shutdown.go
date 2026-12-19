@@ -423,6 +423,17 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 		writeShutdownRecords(logger)
 	}
 
+	// Write out what is dirty before the sweep, as systemd's shutdown
+	// does: a process with data to fsync then has its grace period for
+	// its own, not for what others left in the page cache, before the
+	// SIGKILL. And a step after this one that hangs until the hardware
+	// watchdog resets the machine no longer costs unwritten data. In a
+	// child, as a sync that hangs on a thread would hold up the exec of
+	// the fresh image; only slinit itself can be that child.
+	if syncEnabled && freshImageAllowed.Load() && !inContainerFunc() {
+		SyncInChild(logger)
+	}
+
 	// Kill all remaining processes
 	KillAllProcesses(logger)
 

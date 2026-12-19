@@ -927,7 +927,8 @@ what they depend on. A service with **options = stops-last**
 (**slinit-service**(5)) — the log daemon — is held, with what it
 depends on, until every other service has stopped (since 3.22.0). If
 the services have not all stopped within **\--emergency-timeout**, the
-rest are killed. slinit then sends every remaining process SIGTERM and,
+rest are killed. slinit then syncs the file systems, for as long as the
+sync makes progress (since 4.22.0), and sends every remaining process SIGTERM and,
 after **\--shutdown-grace**, SIGKILL, except a process of root's whose
 *argv[0]* starts with **@**, the mark of a daemon the root file system
 depends on (since 4.22.0; see https://systemd.io/ROOT_STORAGE_DAEMONS);
