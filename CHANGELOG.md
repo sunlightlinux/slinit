@@ -1764,6 +1764,11 @@ verified with `git tag -v`.
   `Result` in `slinitctl show`) is `oom-kill`, as under systemd. It was
   `signal`, which any kill gives.
 
+- A link from one instance to another that has no file of its own,
+  `al@3.service -> yu@3.service` with only `yu@.service` there, was passed
+  over: `al@3` was started from `al@.service`, another unit, or not found.
+  It is the instance `yu@3`, as under systemd.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

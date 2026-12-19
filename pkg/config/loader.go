@@ -2323,6 +2323,9 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 					Err:         ErrServiceMasked,
 				}
 			}
+			if target := danglingInstanceAlias(path, name, dl.systemdDirs); target != "" {
+				return nil, "", &systemdAliasError{name: name, target: target}
+			}
 			if IsSystemdUnit(path) {
 				if target := systemdAliasTarget(path, name, dl.systemdDirs); target != "" {
 					return nil, "", &systemdAliasError{name: name, target: target}

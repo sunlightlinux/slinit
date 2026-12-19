@@ -1,8 +1,11 @@
 package config
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sunlightlinux/slinit/pkg/unitname"
@@ -65,6 +68,37 @@ func systemdInstanceAlias(path, name string, dirs []string) string {
 	return p + "@" + instance
 }
 
+// danglingInstanceAlias is the instance that path, a link foo@bar.service in
+// a unit directory, names, when that instance has no file of its own and is
+// read from its template: the link then leads nowhere, and systemd, which
+// goes by the names, has foo@bar as another name of it. "" otherwise.
+func danglingInstanceAlias(path, name string, dirs []string) string {
+	prefix, instance, isInst := cutInstance(strings.TrimSuffix(name, ".service"))
+	if !isInst || instance == "" || filepath.Base(path) != prefix+"@"+instance+".service" {
+		return ""
+	}
+	to, err := os.Readlink(path)
+	if err != nil {
+		return ""
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	if !filepath.IsAbs(to) {
+		to = filepath.Join(filepath.Dir(path), to)
+	}
+	p, i, _ := cutInstance(strings.TrimSuffix(filepath.Base(to), ".service"))
+	target := p + "@" + instance
+	if filepath.Ext(to) != ".service" || i != instance || p == prefix ||
+		!slices.Contains(dirs, filepath.Dir(to)) && filepath.Dir(to) != filepath.Dir(path) {
+		return ""
+	}
+	if tmpl := systemdTemplate(target); tmpl == "" || findUnitFile(tmpl, dirs) == "" {
+		return ""
+	}
+	return target
+}
+
 // findOwnUnit is the socket, timer or path unit of the service
 // name: NAME.socket, or for an instance that has none foo@.socket. first
 // finds one name in the unit directories.
@@ -91,7 +125,7 @@ func systemdUnitState(name string, dirs []string) (found, masked bool) {
 			if systemdUnitMasked(p) {
 				return true, true
 			}
-			if IsSystemdUnit(p) {
+			if IsSystemdUnit(p) || danglingInstanceAlias(p, name, dirs) != "" {
 				return true, false
 			}
 		}

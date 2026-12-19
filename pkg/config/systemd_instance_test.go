@@ -203,3 +203,40 @@ func TestSystemdInstanceNewlineEverywhere(t *testing.T) {
 		t.Error("no unit was converted")
 	}
 }
+
+// A link to an instance that only its template describes leads nowhere, and
+// names that instance all the same.
+func TestSystemdInstanceLinkWithoutFile(t *testing.T) {
+	etc, lib := t.TempDir(), t.TempDir()
+	for _, n := range []string{"yu", "al"} {
+		writeUnit(t, lib, n+"@.service", "[Service]\nExecStart=/bin/"+n+" %i\n")
+	}
+	for name, to := range map[string]string{
+		"al@3":    "yu@3.service",
+		"bare@3":  filepath.Join(lib, "yu@3.service"),
+		"al@4":    "yu@5.service",              // another instance
+		"al@6":    "none@6.service",            // no such template
+		"al@7":    "/nonexistent/yu@7.service", // not in a unit directory
+		"gone@8":  "none@8.service",
+		"other@9": "yu@9.timer",
+	} {
+		if err := os.Symlink(to, filepath.Join(etc, name+".service")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dl := instanceLoader(t, etc, lib)
+	for name, want := range map[string]string{
+		"al@3": "yu@3", "bare@3": "yu@3", "al@4": "al@4", "al@6": "al@6", "al@7": "al@7", "gone@8": "", "other@9": "",
+	} {
+		if got := dl.DescriptionExists(name); got != (want != "") {
+			t.Errorf("DescriptionExists(%s) = %v", name, got)
+		}
+		svc, err := dl.LoadService(name)
+		switch {
+		case want == "" && err == nil:
+			t.Errorf("%s loaded as %s", name, svc.Name())
+		case want != "" && (err != nil || svc.Name() != want):
+			t.Errorf("%s: %v, %v, want %s", name, svc, err, want)
+		}
+	}
+}
