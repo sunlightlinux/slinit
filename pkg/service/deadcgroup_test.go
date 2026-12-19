@@ -71,7 +71,9 @@ func TestStartRemovesADeadDelegatedCgroup(t *testing.T) {
 			}
 			set.queueMu.Lock()
 			svc.Record().state.Store(c.state)
-			svc.Record().cgroupLeft = c.left
+			if c.left {
+				svc.Record().cgroupLeft = dir
+			}
 			svc.BringUp()
 			got := removed
 			svc.Record().state.Store(StateStopped)
@@ -190,7 +192,7 @@ func TestRealStartOverADeadTree(t *testing.T) {
 			svc.SetCommand([]string{"/bin/sleep", "60"})
 			svc.Record().SetCgroupPath(cg)
 			svc.Record().SetDelegate(delegate, nil)
-			svc.Record().cgroupLeft = true
+			svc.Record().cgroupLeft = cg
 			set.AddService(svc)
 			set.StartService(svc)
 			want := StateStarted
