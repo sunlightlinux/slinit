@@ -433,7 +433,25 @@ func checkProtocolVersion(conn net.Conn) error {
 	if rply != control.RplyCPVersion {
 		return fmt.Errorf("unexpected reply to version query: %d", rply)
 	}
-	if len(payload) >= 2 {
+	return checkVersionPayload(payload)
+}
+
+// checkVersionPayload reads the reply to a version query: the server's
+// minimum compatible version, then its own (as slinitctl reads it). The
+// first of the two used to be taken for the server's version, so a
+// server too old for this client, or one that no longer accepts it,
+// passed.
+func checkVersionPayload(payload []byte) error {
+	if len(payload) >= 4 {
+		serverMin := uint16(payload[0]) | uint16(payload[1])<<8
+		serverActual := uint16(payload[2]) | uint16(payload[3])<<8
+		if serverActual < control.MinCompatVersion {
+			return fmt.Errorf("server protocol version %d too old (need >= %d)", serverActual, control.MinCompatVersion)
+		}
+		if control.CPVersion < serverMin {
+			return fmt.Errorf("client protocol version %d is too old for server (server needs >= %d)", control.CPVersion, serverMin)
+		}
+	} else if len(payload) >= 2 {
 		serverVer := uint16(payload[0]) | uint16(payload[1])<<8
 		if serverVer < control.MinCompatVersion {
 			return fmt.Errorf("server protocol version %d too old (need >= %d)", serverVer, control.MinCompatVersion)

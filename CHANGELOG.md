@@ -1035,6 +1035,11 @@ verified with `git tag -v`.
   (`rc-service --system start`, `rc-service -e --help`): it was passed
   on to `slinitctl` as an option instead of being looked up as a name.
 
+- `slinit-shutdown` read the reply to its version query wrongly: it
+  took the server's minimum compatible version for the server's own, so
+  a server too old for it, or one that no longer accepts this client,
+  was not refused. It now checks both, as `slinitctl` does.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
