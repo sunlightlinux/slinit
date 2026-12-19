@@ -672,6 +672,8 @@ verified with `git tag -v`.
   a very large environment, `activate-profile` with thousands of services)
   closed the connection without a reason. It is refused with one, and the
   connection goes on.
+- slinit-journald says so when it cannot compress a rotated file. The file was
+  left uncompressed without a message.
 
 ## [4.21.1] — 2026-12-18
 

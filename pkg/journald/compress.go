@@ -133,15 +133,18 @@ func isCompressed(path string) bool { return strings.HasSuffix(path, compressedS
 // composes with VacuumingHook by chaining hooks manually:
 //
 //	RotatedHook: func(rp, cp string) {
-//	    journald.CompressingRotationHook()(rp, cp)
+//	    journald.CompressingRotationHook(nil)(rp, cp)
 //	    journald.VacuumingHook(dir, vac, nil)(rp, cp)
 //	}
 //
-// Kept as a factory (rather than a bare function) so future options
-// (level, algorithm) can be added without changing every callsite.
-func CompressingRotationHook() func(rotatedPath, currentPath string) {
+// report, when not nil, is given a failure: the file stays as it was,
+// uncompressed, and is still read. Every rotation is another file, so each
+// failure is reported.
+func CompressingRotationHook(report func(error)) func(rotatedPath, currentPath string) {
 	return func(rotatedPath, _ string) {
-		_, _ = CompressFile(rotatedPath)
+		if _, err := CompressFile(rotatedPath); err != nil && report != nil {
+			report(err)
+		}
 	}
 }
 

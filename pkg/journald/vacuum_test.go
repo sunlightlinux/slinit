@@ -200,7 +200,7 @@ func TestVacuumingHookViaFileSink(t *testing.T) {
 func TestVacuumPrunesCompressedRotations(t *testing.T) {
 	dir := t.TempDir()
 	s, err := NewFileSinkWithOptions(dir, FileSinkOptions{FsyncEvery: 1,
-		RotatedHook: ChainHooks(CompressingRotationHook(), VacuumingHook(dir, VacuumOptions{MaxFiles: 2}, nil))})
+		RotatedHook: ChainHooks(CompressingRotationHook(nil), VacuumingHook(dir, VacuumOptions{MaxFiles: 2}, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

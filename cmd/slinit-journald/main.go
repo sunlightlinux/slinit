@@ -285,7 +285,8 @@ type sinkFactory struct {
 	tagEvery    int                // binary only
 }
 
-// vacuumErrors is where a failed prune is reported; a test replaces it.
+// vacuumErrors is where a failed prune or compression is reported; a test
+// replaces it.
 var vacuumErrors io.Writer = os.Stderr
 
 // vacuumHook prunes dir, the directory the sink was actually opened in;
@@ -301,6 +302,14 @@ func (f sinkFactory) vacuumHook(dir string) func(string, string) {
 	})
 }
 
+// compressHook compresses each rotated file. One that could not be is kept
+// as it is.
+func (f sinkFactory) compressHook() func(string, string) {
+	return journald.CompressingRotationHook(func(err error) {
+		fmt.Fprintf(vacuumErrors, "slinit-journald: WARN a rotated journal file stays uncompressed: %v\n", err)
+	})
+}
+
 // jsonl opens a FileSink at target, or at the volatile dir when target
 // is unwritable. The third return is nil on a degraded open; the
 // caller compares the returned dir with target to tell.
@@ -308,7 +317,7 @@ func (f sinkFactory) jsonl(target string) (journald.Sink, string, error) {
 	fs, actualDir, degraded := journald.OpenWithFallback(target, f.volatileDir, func(dir string) (*journald.FileSink, error) {
 		var hooks []func(string, string)
 		if f.compress {
-			hooks = append(hooks, journald.CompressingRotationHook())
+			hooks = append(hooks, f.compressHook())
 		}
 		hooks = append(hooks, f.vacuumHook(dir))
 		opts := f.fileOpts

@@ -114,3 +114,16 @@ func TestVacuumFailureIsReported(t *testing.T) {
 		t.Errorf("stderr %q does not say that the journal is not pruned", out.String())
 	}
 }
+
+// A rotated file that cannot be compressed is reported, not only left.
+func TestCompressHookReportsFailure(t *testing.T) {
+	var out strings.Builder
+	was := vacuumErrors
+	vacuumErrors = &out
+	defer func() { vacuumErrors = was }()
+	gone := filepath.Join(t.TempDir(), "gone.jsonl")
+	sinkFactory{}.compressHook()(gone, "")
+	if !strings.Contains(out.String(), "stays uncompressed") || !strings.Contains(out.String(), gone) {
+		t.Errorf("stderr %q does not name the file that was not compressed", out.String())
+	}
+}

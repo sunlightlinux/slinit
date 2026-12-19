@@ -87,7 +87,7 @@ func TestCompressingRotationHookEndToEnd(t *testing.T) {
 		MaxAge:     0, // disable age
 		RotatedHook: ChainHooks(
 			func(rp, cp string) { rotated = rp },
-			CompressingRotationHook(),
+			CompressingRotationHook(nil),
 		),
 	})
 	if err != nil {
