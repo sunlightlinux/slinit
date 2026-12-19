@@ -528,7 +528,8 @@ func ExecuteImmediate(shutdownType service.ShutdownType, logger *logging.Logger)
 
 // KillAllProcesses sends SIGTERM to all processes, waits for the configured
 // grace period, then sends SIGKILL. This mirrors dinit's process cleanup in
-// shutdown.cc. kill(-1, sig) sends the signal to every process except PID 1.
+// shutdown.cc. The storage daemons of the root file system are left running
+// (Sweep).
 func KillAllProcesses(logger *logging.Logger) {
 	// kill(-1, ...) signals every process the caller may signal. From
 	// PID 1 that is the system, which is the intent; from anything else
@@ -548,21 +549,12 @@ func KillAllProcesses(logger *logging.Logger) {
 	grace := killGracePeriod
 
 	logger.Info("Sending SIGTERM to all processes (grace %v)...", grace)
-	if err := killFunc(-1, syscall.SIGTERM); err != nil {
-		// ESRCH means no processes to signal - that's fine
-		if err != syscall.ESRCH {
-			logger.Debug("kill(-1, SIGTERM): %v", err)
-		}
-	}
+	sweep().Signal(syscall.SIGTERM, logger)
 
 	waitForExit(grace)
 
 	logger.Info("Sending SIGKILL to remaining processes...")
-	if err := killFunc(-1, syscall.SIGKILL); err != nil {
-		if err != syscall.ESRCH {
-			logger.Debug("kill(-1, SIGKILL): %v", err)
-		}
-	}
+	sweep().Signal(syscall.SIGKILL, logger)
 
 	// SIGKILL is not instant, and nothing else reaps any more: the event
 	// loop that did has returned. Without this the shutdown hook was
@@ -621,30 +613,8 @@ func reapExited() {
 // cannot be read or does not show us, the answer is yes, which keeps the whole
 // grace: a process cut short is worse than a slow shutdown.
 func userProcessesLeft() bool {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return true
-	}
-	self := getpidFunc()
-	sawSelf := false
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		if pid == self {
-			sawSelf = true
-			continue
-		}
-		stat, err := os.ReadFile("/proc/" + e.Name() + "/stat")
-		if err != nil {
-			continue // gone between the listing and the read
-		}
-		if statNeedsWait(string(stat)) {
-			return true
-		}
-	}
-	return !sawSelf
+	pids, _, ok := sweep().Processes()
+	return !ok || len(pids) > 0
 }
 
 // pfKthread is the kernel's PF_KTHREAD, in the flags field of /proc/PID/stat.
