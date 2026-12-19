@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -57,6 +59,11 @@ func discover(dirs []string) []string {
 	sort.Strings(names)
 	out := make([]string, 0, len(names))
 	for _, n := range names {
+		// A symlink to nothing overrides its namesakes and is empty, as in
+		// systemd.
+		if _, err := os.Stat(seen[n]); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		out = append(out, seen[n])
 	}
 	return out

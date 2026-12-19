@@ -977,6 +977,10 @@ verified with `git tag -v`.
 - `slinit-binfmt --unregister` names the formats it could not remove and
   exits 1, as its man page says. It was silent and exited 0.
 
+- `slinit-sysctl`, `slinit-binfmt`: a symbolic link to nothing in
+  `sysctl.d` or `binfmt.d` hides the files of its name in the directories
+  below and is otherwise skipped, as in systemd. It made the exit status 1.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

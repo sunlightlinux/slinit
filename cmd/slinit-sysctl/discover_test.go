@@ -74,3 +74,21 @@ func TestDiscoverSkipsNonConf(t *testing.T) {
 		t.Errorf("count=%d, want 1: %v", len(got), got)
 	}
 }
+
+// A symlink to nothing hides the file of that name below it, and is not
+// an error that fails the boot service.
+func TestDiscoverDanglingSymlinkMasks(t *testing.T) {
+	lib, etc := t.TempDir(), t.TempDir()
+	for _, p := range []string{filepath.Join(lib, "a.conf"), filepath.Join(lib, "b.conf")} {
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("/nonexistent/a.conf", filepath.Join(etc, "a.conf")); err != nil {
+		t.Fatal(err)
+	}
+	got := discover([]string{lib, etc}, "")
+	if len(got) != 1 || got[0] != filepath.Join(lib, "b.conf") {
+		t.Errorf("discovered %v, want only %s", got, filepath.Join(lib, "b.conf"))
+	}
+}
