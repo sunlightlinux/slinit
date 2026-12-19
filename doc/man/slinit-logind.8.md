@@ -641,6 +641,13 @@ and a stop cannot overtake each other. A stop still waiting when
 slinit-logind restarts is lost: the manager then stays until the user's
 next logout.
 
+*TerminateUser* and the user object's *Terminate* stop the manager too, at
+once and whether or not the user lingers, as systemd-logind's do (since
+4.23.0; before, it was left to **UserStopDelaySec**, and a lingering
+user's ran on). Linger stays enabled: the manager starts again at the
+user's next login, on **loginctl enable-linger**, or when slinit-logind
+starts.
+
 The lingering users' managers are started four at a time (since
 4.15.0): at start-up each lingering user's start is a **slinitctl**
 process and a request to PID 1, and with hundreds of lingering users all

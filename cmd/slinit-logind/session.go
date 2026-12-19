@@ -1629,8 +1629,8 @@ func killScope(scope string, procs func(string) []int, remove func(string)) {
 	remove(scope)
 }
 
-// TerminateUser tears down every session owned by the uid then drops
-// the user record. Called by loginctl terminate-user.
+// TerminateUser ends every session of the user and their service manager
+// (terminateUser). Called by loginctl terminate-user.
 func (m *manager) TerminateUser(sender dbus.Sender, uid uint32) *dbus.Error {
 	uid, derr := m.namedUser(sender, uid)
 	if derr != nil {
@@ -1639,13 +1639,7 @@ func (m *manager) TerminateUser(sender dbus.Sender, uid uint32) *dbus.Error {
 	if err := m.authorizeUserVerb(sender, uid, "terminate", "TerminateUser"); err != nil {
 		return err
 	}
-	files, _ := filepath.Glob(filepath.Join(stateRoot, "sessions", "*.json"))
-	for _, f := range files {
-		var rec SessionRecord
-		if readJSON(f, &rec) && rec.UserID == uid {
-			_ = m.terminateSession(rec.ID)
-		}
-	}
+	m.terminateUser(uid)
 	return nil
 }
 

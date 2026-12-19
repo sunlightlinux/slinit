@@ -33,6 +33,17 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   does not trust could inherit the descriptor of a directory on the way. It
   is closed on exec now. (In 4.22.0.)
 
+### Changed
+
+- `loginctl terminate-user` (*TerminateUser*, and *Terminate* on the user
+  object) ends the user's service manager as well as their sessions, at
+  once, as systemd-logind does. It was left to **UserStopDelaySec**, so a
+  lingering user's services ran on, and everyone's with *infinity*. Linger
+  stays enabled. Compat: after `terminate-user`, a lingering user's
+  *user-manager* service stays down, and the user is not listed, until
+  their next login, `loginctl enable-linger` or a restart of slinit-logind;
+  `terminate-session` ends sessions alone, as before.
+
 ### Fixed
 
 - `slinit-mount` did not look at the oldest protocol version the server

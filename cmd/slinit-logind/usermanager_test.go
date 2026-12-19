@@ -430,3 +430,59 @@ func TestSetClassStartsTheUserManager(t *testing.T) {
 		t.Errorf("calls %q", got)
 	}
 }
+
+// TerminateUser, on the manager and on the user object, ends the user's
+// service manager as well, at once: the sessions alone went, and a
+// lingering user's services ran on, as did everyone's with
+// UserStopDelaySec=infinity.
+func TestTerminateUserStopsTheManager(t *testing.T) {
+	fakeBus(t, map[dbus.Sender]uint32{root: 0})
+	for _, tc := range []struct {
+		name  string
+		delay time.Duration
+		calls func(m *manager) *dbus.Error
+	}{
+		{"lingering", time.Hour, func(m *manager) *dbus.Error { return m.TerminateUser(root, 1000) }},
+		{"infinity", -1, func(m *manager) *dbus.Error { return (&userObject{m: m, uid: 1000}).Terminate(root) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _, _ := lingerUserWorld(t, tc.delay)
+			c := recordCtl(t)
+			if tc.name == "lingering" {
+				linger(t, "alice")
+			}
+			sessionMu.Lock()
+			m.ensureLingerUserLocked(1000, "alice", "/run/user/1000")
+			sessionMu.Unlock()
+			putSession(t, SessionRecord{ID: "c1", UserID: 1000, UserName: "alice"})
+			if err := tc.calls(m); err != nil {
+				t.Fatal(err)
+			}
+			if got := c.wait(1); !slices.Equal(got, []string{"stop user-manager@1000"}) {
+				t.Errorf("calls %q, want the stop", got)
+			}
+			m.userMgrs.inflight.Wait()
+			if got := listUIDs(t, m); len(got) != 0 {
+				t.Errorf("users still listed: %v", got)
+			}
+			if tc.name == "lingering" && !userLingers("alice") {
+				t.Error("linger was switched off")
+			}
+		})
+	}
+}
+
+// A session opened while the termination was under way keeps the manager.
+func TestTerminateUserSparesANewLogin(t *testing.T) {
+	m := userMgrWorld(t, time.Hour)
+	c := recordCtl(t)
+	l := m.userMgrs.userLock(1000)
+	l.Lock()
+	m.terminateUser(1000)
+	putSession(t, SessionRecord{ID: "c2", UserID: 1000})
+	l.Unlock()
+	m.userMgrs.inflight.Wait()
+	if got := c.get(); len(got) != 0 {
+		t.Errorf("calls %q, want none", got)
+	}
+}

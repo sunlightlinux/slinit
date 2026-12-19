@@ -938,11 +938,7 @@ func (u *userObject) Terminate(sender dbus.Sender) *dbus.Error {
 	if err := u.m.authorizeUserVerb(sender, u.uid, "terminate", "Terminate"); err != nil {
 		return err
 	}
-	// Terminate every session owned by this UID. Iterate over a
-	// snapshot because terminateSession mutates the session file set.
-	for _, ref := range u.m.userSessions(u.uid) {
-		_ = u.m.terminateSession(ref.ID)
-	}
+	u.m.terminateUser(u.uid)
 	return nil
 }
 func (u *userObject) Kill(sender dbus.Sender, sig int32) *dbus.Error {

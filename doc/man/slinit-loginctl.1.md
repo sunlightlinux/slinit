@@ -87,7 +87,9 @@ command on the seat of the caller's session, or *seat0*.
     **Linger**).
 
 **terminate-user** *USER*..., **kill-user** *USER*...
-:   End every session of the user, or signal all their processes.
+:   End every session of the user and stop their service manager, also
+    when they linger (since 4.23.0; see **User service manager** in
+    **slinit-logind**(8)), or signal all their sessions' processes.
 
 A *USER* is a name or a uid.
 

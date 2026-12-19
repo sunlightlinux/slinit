@@ -346,28 +346,63 @@ func (m *manager) userManagerLastSessionGone(uid uint32, name string) {
 		}
 		delete(um.stops, uid)
 		um.mu.Unlock()
-		l := um.userLock(uid)
-		l.Lock()
-		defer l.Unlock()
-		sessionMu.Lock()
-		gone := !userHasOtherSessionsLocked(uid, "") && !userLingers(name)
-		if gone {
-			m.dropUserLocked(uid)
-		}
-		sessionMu.Unlock()
-		if !gone {
-			return
-		}
-		if err := runSlinitctl("stop", userManagerService(uid)); err != nil {
-			um.mu.Lock()
-			quiet := um.failed[uid]
-			um.mu.Unlock()
-			if !quiet {
-				fmt.Fprintf(os.Stderr, "slinit-logind: stopping %s: %v\n", userManagerService(uid), err)
-			}
-		}
+		m.stopUserManager(uid, name, false)
 	})
 	um.stops[uid] = t
+}
+
+// stopUserManager removes a user with no session left and stops their
+// service manager, under the user's lock. A lingering user keeps both,
+// except when they are being terminated.
+func (m *manager) stopUserManager(uid uint32, name string, terminate bool) {
+	um := &m.userMgrs
+	l := um.userLock(uid)
+	l.Lock()
+	defer l.Unlock()
+	sessionMu.Lock()
+	gone := !userHasOtherSessionsLocked(uid, "") && (terminate || !userLingers(name))
+	if gone {
+		m.dropUserLocked(uid)
+	}
+	sessionMu.Unlock()
+	if !gone {
+		return
+	}
+	if err := runSlinitctl("stop", userManagerService(uid)); err != nil {
+		um.mu.Lock()
+		quiet := um.failed[uid]
+		um.mu.Unlock()
+		if !quiet {
+			fmt.Fprintf(os.Stderr, "slinit-logind: stopping %s: %v\n", userManagerService(uid), err)
+		}
+	}
+}
+
+// terminateUser is systemd's user_stop(force): every session of the user
+// ends, and their service manager with them, at once, whatever
+// UserStopDelaySec says and whether or not they linger. Ending the
+// sessions alone left a lingering user's services running, or all of them
+// with UserStopDelaySec=infinity. Linger itself is kept, as in systemd:
+// the next boot, login or enable-linger starts the manager again.
+func (m *manager) terminateUser(uid uint32) {
+	for _, rec := range loadSessionRecords() {
+		if rec.UserID == uid {
+			_ = m.terminateSession(rec.ID)
+		}
+	}
+	name := lookupUsername(uid)
+	um := &m.userMgrs
+	um.mu.Lock()
+	if t := um.stops[uid]; t != nil && t.Stop() {
+		um.inflight.Done()
+	}
+	delete(um.stops, uid)
+	um.inflight.Add(1)
+	um.mu.Unlock()
+	go func() {
+		defer um.inflight.Done()
+		m.stopUserManager(uid, name, true)
+	}()
 }
 
 // userRuntimeRoot holds the users' runtime directories; a variable for
