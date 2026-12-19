@@ -24,6 +24,24 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+Three fixes that are in 4.22.0 and were left out of its notes:
+
+### Security
+
+- On a kernel before 5.6, or under a seccomp filter that refuses `openat2`,
+  a program started while slinit was opening a path inside a directory it
+  does not trust could inherit the descriptor of a directory on the way. It
+  is closed on exec now. (In 4.22.0.)
+
+### Fixed
+
+- Each `slinitctl run` left the name of its service in the daemon's memory
+  for good, also after the service was unloaded. (In 4.22.0.)
+
+- The time limit of a `stop-command` was read without the lock a reload
+  sets it under, so a stop at that moment could take a wrong one. It is
+  read before the command runs. (In 4.22.0.)
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
