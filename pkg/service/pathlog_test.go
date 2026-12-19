@@ -83,3 +83,29 @@ func TestPathStartsPastANumberAreNotLogged(t *testing.T) {
 		})
 	}
 }
+
+// A run begun when the path's runs are left out, and which stays up, has its
+// end logged as any other.
+func TestEndOfALongPathRunIsLogged(t *testing.T) {
+	for _, long := range []bool{false, true} {
+		log := &infoLogger{}
+		set := NewServiceSet(log)
+		s := addTestSvcs(t, set, "j")[0]
+		r := s.Record()
+		set.WithGraphLock(func() { r.pathLogFrom, r.pathLogCount = time.Now(), pathLogBurst })
+		set.StartOnPath(s, "/p", func() {})
+		if s.State() != StateStarted || len(log.started) != 0 {
+			t.Fatalf("setup: %v, started %q", s.State(), log.started)
+		}
+		if long {
+			set.WithGraphLock(func() { r.pathLogFrom = r.pathLogFrom.Add(-pathLogInterval) })
+		}
+		s.endProcess(ExitStatus{})
+		if s.State() != StateStopped {
+			t.Fatal("setup:", s.State())
+		}
+		if got := len(log.stopped) != 0; got != long {
+			t.Errorf("past the interval %v: end logged %v", long, got)
+		}
+	}
+}

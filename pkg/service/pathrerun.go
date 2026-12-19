@@ -293,9 +293,11 @@ func (sr *ServiceRecord) notePathStart(path string, now time.Time) {
 }
 
 // runLogger is where a run of the service logs its start, its end and its
-// failure: nowhere for one notePathStart leaves out. Caller holds queueMu.
+// failure: nowhere for one notePathStart leaves out, until the interval is
+// over. A run that lasts longer is not one of those that fill the log, and
+// how it ends must be told. Caller holds queueMu.
 func (sr *ServiceRecord) runLogger() ServiceLogger {
-	if sr.quietRun {
+	if sr.quietRun && time.Since(sr.pathLogFrom) < pathLogInterval {
 		return noLogger{}
 	}
 	return sr.services.logger
