@@ -117,3 +117,20 @@ func TestSystemdWhatConvertsLoads(t *testing.T) {
 		{name: "filter is fine", service: "SystemCallFilter=@system-service\nSystemCallFilter=~@mount\n"},
 	})
 }
+
+// Where the unit's output goes to the journal because the unit names no
+// destination slinit has, StandardOutput=socket is not said to be
+// discarded.
+func TestSystemdOutputSocketMessage(t *testing.T) {
+	for _, svc := range []string{"Type=oneshot\nStandardOutput=socket\n", "Type=oneshot\nStandardOutput=fd:foo\n",
+		"StandardOutput=socket\n", "Type=forking\nStandardOutput=fd:foo\n"} {
+		out, warns, err, _ := secConvertIn(t, svc, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "\nlog-type = journal\n") || !secWarned(warns, "NOTE", "goes to the journal (log-type = journal) instead") ||
+			secWarned(warns, "NOTE", "is discarded") {
+			t.Errorf("%q: warnings %+v\n%s", svc, warns, out)
+		}
+	}
+}

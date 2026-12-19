@@ -1421,6 +1421,10 @@ verified with `git tag -v`.
   refused when loaded. *Compatibility:* the refusals concern units that did
   not load before either. Since 4.22.0.
 
+- systemd units: `StandardOutput=socket`, `fd:NAME` and `broker` on a
+  service whose output goes to the journal were noted as "the output is
+  discarded". The note says it goes to the journal instead. Since 4.22.0.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

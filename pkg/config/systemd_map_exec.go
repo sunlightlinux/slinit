@@ -717,6 +717,8 @@ func exOutputGap(key, val, v string, toJournal bool) ([]SystemdWarning, bool) {
 	case v == "kmsg" || v == "journal+console" || v == "kmsg+console" || v == "syslog+console":
 		return []SystemdWarning{exNote(key, val, "has no slinit equivalent: slinit sends a service's output to a logfile "+
 			"(StandardOutput=append:) or discards it")}, true
+	case toJournal && (v == "socket" || v == "fd" || strings.HasPrefix(v, "fd:") || v == "broker" || v == "broker-log"):
+		return []SystemdWarning{exNote(key, val, "has no slinit equivalent: the output goes to the journal (log-type = journal) instead")}, true
 	case v == "socket" || v == "fd" || strings.HasPrefix(v, "fd:") || v == "broker" || v == "broker-log":
 		return []SystemdWarning{exNote(key, val, "has no slinit equivalent: the output is discarded")}, true
 	}
