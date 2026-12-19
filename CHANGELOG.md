@@ -1441,6 +1441,10 @@ verified with `git tag -v`.
   restarted it. slinit now tries again every second, and logs the reason
   once.
 
+- A service with a virtual terminal (`vtty`) does not start when that
+  cannot be opened for it: it ran on `/dev/null`, and nothing said why an
+  attach showed no output.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
