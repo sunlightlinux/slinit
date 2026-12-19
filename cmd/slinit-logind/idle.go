@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -333,12 +334,39 @@ func idleUSec(since, now time.Time) (uint64, uint64) {
 		return 0, 0
 	}
 	real := since.UnixMicro()
-	var ts unix.Timespec
-	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts) != nil {
+	mono, ok := monoOffset(now)
+	if !ok {
 		return uint64(max(real, 0)), 0
 	}
-	mono := ts.Nano()/1000 - now.Sub(since).Microseconds()
-	return uint64(max(real, 0)), uint64(max(mono, 0))
+	return uint64(max(real, 0)), uint64(max(real+mono, 0))
+}
+
+// monoOffsetKept is the distance between the two clocks monoOffset last
+// answered, in microseconds; monoOffsetSet that there is one.
+var (
+	monoOffsetMu   sync.Mutex
+	monoOffsetKept int64
+	monoOffsetSet  bool
+)
+
+// monoOffset is CLOCK_MONOTONIC minus the realtime clock, which reads now.
+// The two are read one after the other, so it comes out some microseconds
+// different each time; the last answer is given again until it is off by
+// more than a millisecond (the clock was set, or slewed that far).
+// Without that the same "since" had another monotonic value at every look,
+// and each look announced it with PropertiesChanged.
+func monoOffset(now time.Time) (int64, bool) {
+	var ts unix.Timespec
+	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts) != nil {
+		return 0, false
+	}
+	off := ts.Nano()/1000 - now.UnixMicro()
+	monoOffsetMu.Lock()
+	defer monoOffsetMu.Unlock()
+	if d := off - monoOffsetKept; !monoOffsetSet || d > 1000 || d < -1000 {
+		monoOffsetKept, monoOffsetSet = off, true
+	}
+	return monoOffsetKept, true
 }
 
 // publishIdle brings the idle properties of every session, user and seat

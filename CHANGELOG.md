@@ -1605,6 +1605,21 @@ verified with `git tag -v`.
   `echo 0 > cgroup.pressure`. slinit took a processor for itself then, logging
   a crossed threshold over and over.
 
+- `slinit-logind`: the `Timestamp` and `TimestampMonotonic` of a user stay
+  what they were at the first login. Every later session of the user
+  recorded its own time, which showed after the daemon was restarted, and
+  in `/run/systemd/users`. Both, and those of a session, have microseconds
+  now instead of whole seconds, and the monotonic one is recorded at the
+  login: worked out later, it was wrong once the clock had been set.
+
+- `slinit-logind` announced `IdleSinceHintMonotonic` of terminal sessions,
+  users and seats as changed at every look, a few microseconds apart, with
+  nothing having changed.
+
+- `slinit-logind`: a later session of a user whose primary group is not
+  numbered like the user gave the runtime directory to the group with the
+  number of the uid. It stays with the primary group.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -233,7 +233,7 @@ func sessionPropValues(rec SessionRecord) map[string]any {
 		"LockedHint":             rec.LockedHint,
 		"CanIdle":                classCanIdle(rec.Class),
 		"CanLock":                classCanLock(rec.Class),
-		"TimestampMonotonic":     createdAtMonotonic(rec.CreatedAt),
+		"TimestampMonotonic":     createdAtMonotonic(rec.CreatedAt, rec.CreatedMono),
 		"LeaderPIDFDId":          rec.leaderPIDFDID(),
 		"Scope":                  rec.Scope,
 		"Desktop":                rec.Desktop,
@@ -252,8 +252,13 @@ func createdAtUS(s string) uint64 {
 }
 
 // createdAtMonotonic is Timestamp on CLOCK_MONOTONIC, as systemd's
-// TimestampMonotonic: the session's age taken from now. 0 when unknown.
-func createdAtMonotonic(s string) uint64 {
+// TimestampMonotonic: recorded at the creation (CreatedMono), and for a
+// record from before 4.22.0, which has none, the age taken from now,
+// wrong once the clock was set. 0 when unknown.
+func createdAtMonotonic(s string, recorded uint64) uint64 {
+	if recorded != 0 {
+		return recorded
+	}
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil || t.Unix() <= 0 {
 		return 0
@@ -384,7 +389,7 @@ func (m *manager) userPropsSpec(rec UserRecord) map[string]map[string]*prop.Prop
 			"GID":                    {Value: lookupGID(rec.UID), Emit: prop.EmitConst},
 			"Name":                   {Value: rec.Name, Emit: prop.EmitConst},
 			"Timestamp":              {Value: createdAtUS(rec.CreatedAt), Emit: prop.EmitConst},
-			"TimestampMonotonic":     {Value: createdAtMonotonic(rec.CreatedAt), Emit: prop.EmitConst},
+			"TimestampMonotonic":     {Value: createdAtMonotonic(rec.CreatedAt, rec.CreatedMono), Emit: prop.EmitConst},
 			"RuntimePath":            {Value: rec.RuntimePath, Emit: prop.EmitConst},
 			"Service":                {Value: "", Emit: prop.EmitConst},
 			"Slice":                  {Value: rec.Slice, Emit: prop.EmitConst},

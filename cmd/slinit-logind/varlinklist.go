@@ -168,12 +168,12 @@ func vlStamp(t, now time.Time) *vlTimestamp {
 
 // createdStamp is a record's created_at as a Timestamp, as the D-Bus
 // Timestamp and TimestampMonotonic properties give it.
-func createdStamp(createdAt string) *vlTimestamp {
+func createdStamp(createdAt string, mono uint64) *vlTimestamp {
 	real := createdAtUS(createdAt)
 	if real == 0 {
 		return nil
 	}
-	return &vlTimestamp{Realtime: real, Monotonic: createdAtMonotonic(createdAt)}
+	return &vlTimestamp{Realtime: real, Monotonic: createdAtMonotonic(createdAt, mono)}
 }
 
 // process is a ProcessId for pid, with the pidfd inode and the boot ID
@@ -263,7 +263,7 @@ func (x *vlListCtx) session(rec SessionRecord) vlSession {
 			ID:            rec.ID,
 			Scope:         rec.Scope,
 			Audit:         auditOrNil(rec.Audit),
-			Timestamp:     createdStamp(rec.CreatedAt),
+			Timestamp:     createdStamp(rec.CreatedAt, rec.CreatedMono),
 			State:         sessionState(rec),
 			Active:        sessionIsActive(rec),
 			IdleHint:      idle,
@@ -306,7 +306,7 @@ func (x *vlListCtx) user(u UserRecord, recs []SessionRecord) vlUser {
 			Display:       display,
 			State:         userState(mine, u.UID, userLingers(name)),
 			Sessions:      ids,
-			Timestamp:     createdStamp(u.CreatedAt),
+			Timestamp:     createdStamp(u.CreatedAt, u.CreatedMono),
 			IdleHint:      idle,
 			IdleSinceHint: x.idleStamp(idle, since),
 		},

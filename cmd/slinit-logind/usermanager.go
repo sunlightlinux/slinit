@@ -304,7 +304,8 @@ func (m *manager) ensureLingerUserLocked(uid uint32, name, runtime string) {
 		Name:        name,
 		Slice:       fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice", uid),
 		RuntimePath: runtime,
-		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
+		CreatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
+		CreatedMono: monotonicUSec(),
 	}
 	if writeJSONAtomic(userFile(uid), rec) != nil {
 		return

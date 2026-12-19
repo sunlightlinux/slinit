@@ -70,6 +70,8 @@ type SessionRecord struct {
 	Scope       string `json:"scope"`
 	RuntimePath string `json:"runtime_path"`
 	CreatedAt   string `json:"created_at"`
+	// CreatedMono is CreatedAt on CLOCK_MONOTONIC, in microseconds.
+	CreatedMono uint64 `json:"created_monotonic,omitempty"`
 	// Limits are what CreateSession's properties asked for (limits.go).
 	Limits *sessionLimits `json:"limits,omitempty"`
 	// ExtraDeviceAccess are the udev "xaccess-<ID>" tag IDs the session
@@ -120,6 +122,7 @@ type UserRecord struct {
 	Slice       string `json:"slice"`
 	RuntimePath string `json:"runtime_path"`
 	CreatedAt   string `json:"created_at"`
+	CreatedMono uint64 `json:"created_monotonic,omitempty"`
 }
 
 // sessionMu serialises the id-allocation + file-write race between
@@ -622,7 +625,8 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 		Desktop:     desktop,
 		Scope:       sessionScope,
 		RuntimePath: runtimePath,
-		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
+		CreatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
+		CreatedMono: monotonicUSec(),
 
 		ExtraDeviceAccess: req.ExtraDeviceAccess,
 		LeaderPIDFDID:     pidfdID(pid),
@@ -654,8 +658,15 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 		Slice:       userSlice,
 		RuntimePath: runtimePath,
 		CreatedAt:   rec.CreatedAt,
+		CreatedMono: rec.CreatedMono,
 	}
+	// A user who is here already, with another session, lingering or
+	// closing, is the same user still: the time they came stays.
 	firstSessionForUser := !fileExists(userFile(uid))
+	var known UserRecord
+	if !firstSessionForUser && readJSON(userFile(uid), &known) && known.CreatedAt != "" {
+		userRec.CreatedAt, userRec.CreatedMono = known.CreatedAt, known.CreatedMono
+	}
 	_ = writeJSONAtomic(userFile(uid), userRec)
 
 	// Register per-object D-Bus surfaces so `loginctl show-session`
@@ -833,8 +844,11 @@ func makeRuntimeDir(path string, uid uint32, first bool, size, inodes uint64) {
 			fmt.Fprintf(os.Stderr, "slinit-logind: cannot mount a tmpfs on %s: %v; user runtime directories stay plain directories on /run\n", path, err)
 		})
 	}
-	_ = os.Chown(path, int(uid), int(uid))
+	_ = chownRuntimeDir(path, int(uid), int(lookupGID(uid)))
 }
+
+// chownRuntimeDir is os.Chown, replaceable in tests.
+var chownRuntimeDir = os.Chown
 
 // dirEmpty reports whether the directory at path has no entries.
 func dirEmpty(path string) bool {
