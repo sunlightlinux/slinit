@@ -1107,7 +1107,12 @@ signal-process-only** is signalled in its main process alone, and so is
     command or similar takes effect on the next start — and the reload
     is refused if it would change the type, the console flags, the log
     type or (for **bgprocess**) the pid-file, or add a hard dependency
-    that is not already **STARTED**.
+    that is not already **STARTED**. Since 4.22.0 it is also refused if
+    it would change or remove the **consumer-of** of a service that is
+    not **STOPPED**, if it would leave a service that another one
+    consumes without its output pipe, and if it would change the type of
+    a service that is waiting for its **restart-delay**. A refused reload
+    changes nothing.
 
     Either way the service ends up configured exactly as a fresh load
     of the new file would configure it: a setting removed from the file
