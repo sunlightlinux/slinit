@@ -111,3 +111,12 @@ func TestParseFileStripsTrailingWhitespace(t *testing.T) {
 		t.Errorf("line[1]=%q, want %q", specs[1].line, want)
 	}
 }
+
+// A line over bufio's 64 KiB does not take the lines after it along.
+func TestParseFileLongLine(t *testing.T) {
+	in := ":a:E::" + strings.Repeat("x", 200<<10) + "::/bin/a:\n:b:E::y::/bin/b:\n"
+	specs, err := parseFile(strings.NewReader(in), "t.conf")
+	if err != nil || len(specs) != 2 || specs[1].name != "b" {
+		t.Errorf("specs=%d err=%v", len(specs), err)
+	}
+}

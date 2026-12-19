@@ -365,6 +365,10 @@ Since 4.22.0:
   rest still applies. The ID used to go to `useradd`, which failed with
   its own message after the user's group had been made.
 
+- `slinit-sysctl` and `slinit-binfmt` read lines up to 1 MiB, as systemd
+  does. A line over 64 KiB stopped the file there, and every line after it
+  was silently not applied.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

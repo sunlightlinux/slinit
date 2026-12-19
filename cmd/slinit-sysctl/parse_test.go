@@ -161,3 +161,12 @@ func TestParseLineRejectsDotElements(t *testing.T) {
 		}
 	}
 }
+
+// A line over bufio's 64 KiB does not take the lines after it along.
+func TestParseFileLongLine(t *testing.T) {
+	in := "a.b = " + strings.Repeat("x", 200<<10) + "\nc.d = 1\n"
+	specs, errs := parseFile(strings.NewReader(in), "t.conf")
+	if len(errs) != 0 || len(specs) != 2 || specs[1].key != "c/d" {
+		t.Errorf("specs=%d errs=%v", len(specs), errs)
+	}
+}

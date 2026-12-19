@@ -25,6 +25,9 @@ func parseFile(r io.Reader, source string) ([]spec, error) {
 	var out []spec
 	var errs []error
 	sc := bufio.NewScanner(r)
+	// systemd reads lines up to 1 MiB (LONG_LINE_MAX); the default 64 KiB
+	// stopped at a longer one and dropped every line after it.
+	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	lineNo := 0
 	for sc.Scan() {
 		lineNo++
