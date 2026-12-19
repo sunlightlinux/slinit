@@ -80,3 +80,16 @@ func TestSystemdSocketSymlinksPerUnit(t *testing.T) {
 		t.Errorf("symlinks %q, warnings %v", desc.SocketOpts.Symlinks, warns)
 	}
 }
+
+// XAttr* of a socket unit set user.* attributes slinit does not set:
+// said, with the value, never dropped silently.
+func TestSystemdSocketXAttrWarns(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/foo.sock\nXAttrEntryPoint=user.entry=1\nXAttrListen=user.l=x\nXAttrAccept=user.a=y\n")
+	_, warns := sockConvert(t, dir, sockSvc)
+	for _, k := range []string{"XAttrEntryPoint=user.entry=1 not carried", "XAttrListen=user.l=x not carried", "XAttrAccept=user.a=y not carried"} {
+		if !sockWarned(warns, k) {
+			t.Errorf("no %q in %v", k, warns)
+		}
+	}
+}

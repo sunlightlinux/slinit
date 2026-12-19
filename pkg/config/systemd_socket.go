@@ -696,6 +696,13 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					continue
 				}
 				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s has no slinit equivalent", name, key, val)})
+			case "XAttrEntryPoint", "XAttrListen", "XAttrAccept":
+				// They label the listening (and, for XAttrAccept=, the
+				// accepted) socket's inode with a user.* attribute, for
+				// programs that read it from the descriptor; slinit sets
+				// no extended attribute on its sockets, and a service
+				// that needs the label has to set it itself.
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s not carried: slinit sets no extended attribute on its sockets", name, key, val)})
 			case "PassFileDescriptorsToExec",
 				"SmackLabel", "SmackLabelIPIn", "SmackLabelIPOut", "SELinuxContextFromNet", "BindToDevice",
 				"ExecStartPre", "ExecStopPre", "ExecStopPost", "TCPCongestion", "ReusePortGroup":

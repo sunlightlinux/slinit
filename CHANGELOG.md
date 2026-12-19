@@ -709,6 +709,10 @@ verified with `git tag -v`.
   several such nodes the links are left out with a warning that names the
   node systemd would have used and what to do instead.
 
+- systemd units: `XAttrEntryPoint=`, `XAttrListen=` and `XAttrAccept=` of a
+  socket unit are reported as not carried over (slinit sets no extended
+  attribute on its sockets); they were a generic note.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
