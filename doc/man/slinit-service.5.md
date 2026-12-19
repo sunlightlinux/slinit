@@ -1285,6 +1285,18 @@ error. Repeat the line for several targets.
     them out when several units name the same handler; slinit knows which
     one started it.
 
+    In the same way a run that a timer started (the **start-on-calendar**,
+    **start-on-boot-sec**, **start-on-active-sec**, **start-on-unit-**\*,
+    **start-on-clock-change** and **start-on-timezone-change** settings) or
+    a watched path (**start-on-path-**\*) finds in its environment what
+    started it, as a service started by a timer or path unit of systemd
+    does (since 4.23.0): **TRIGGER_UNIT** is the service's name with
+    *.timer* or *.path*, whether or not there is a unit file of that name;
+    **TRIGGER_TIMER_REALTIME_USEC** and **TRIGGER_TIMER_MONOTONIC_USEC**
+    are when the timer elapsed, in microseconds on either clock;
+    **TRIGGER_PATH** is the path as the setting names it. They are there
+    under the same conditions as the **MONITOR_** ones.
+
 **on-success**: *service* (since 4.7.0)
 :   The other half: start *service* when this one ends without failing,
     systemd's **OnSuccess=** (it fires when a unit enters *inactive*

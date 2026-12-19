@@ -1,6 +1,13 @@
 package service
 
-import "github.com/sunlightlinux/slinit/pkg/process"
+import (
+	"strconv"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
+)
 
 // monitorEnvOf is what a service started by svc's on-failure or on-success
 // is told about the run that ended, systemd's $MONITOR_SERVICE_RESULT,
@@ -37,9 +44,45 @@ func monitorEnvOf(svc Service, failed bool) []string {
 	return append(env, "MONITOR_INVOCATION_ID="+sr.invocationID, "MONITOR_UNIT="+svc.Name()+".service")
 }
 
+// startTold starts h, and has the run that follows find env (nil: nothing)
+// in its environment, unless the start is refused or only calls a stop off.
+// Caller holds queueMu.
+func startTold(h Service, env []string) {
+	r := h.Record()
+	was, had := h.State(), r.monitorEnv.Load()
+	fresh := env != nil && (was == StateStopped || was == StateStopping)
+	if fresh {
+		r.monitorEnv.Store(&env)
+	}
+	h.Start()
+	if fresh && (h.TargetState() != StateStarted || (was == StateStopping && h.State() != StateStopping)) {
+		r.monitorEnv.Store(had) // refused, or the stop called off
+	}
+}
+
+// timerTriggerEnv and pathTriggerEnv are what a run of the service name
+// that a timer or a watched path started is told, systemd's $TRIGGER_UNIT,
+// $TRIGGER_TIMER_REALTIME_USEC, $TRIGGER_TIMER_MONOTONIC_USEC and
+// $TRIGGER_PATH (systemd.exec(5)). slinit has no trigger units: the one
+// named is the namesake, which is the unit the directives are read from
+// when the service comes from systemd's.
+func timerTriggerEnv(name string) []string {
+	env := []string{"TRIGGER_UNIT=" + name + ".timer"}
+	var ts unix.Timespec
+	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts) == nil {
+		env = append(env, "TRIGGER_TIMER_REALTIME_USEC="+strconv.FormatInt(time.Now().UnixMicro(), 10),
+			"TRIGGER_TIMER_MONOTONIC_USEC="+strconv.FormatInt(ts.Nano()/1000, 10))
+	}
+	return env
+}
+
+func pathTriggerEnv(name, path string) []string {
+	return []string{"TRIGGER_UNIT=" + name + ".path", "TRIGGER_PATH=" + path}
+}
+
 // withMonitorEnv adds to env, last so that they win, the variables about
-// the service this run was started for (monitorEnvOf). env is the
-// caller's own.
+// what this run was started for (monitorEnvOf, timerTriggerEnv,
+// pathTriggerEnv). env is the caller's own.
 func (sr *ServiceRecord) withMonitorEnv(env []string) []string {
 	if m := sr.monitorEnv.Load(); m != nil {
 		return append(env, *m...)

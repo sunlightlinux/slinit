@@ -1575,7 +1575,7 @@ func main() {
 					// Not once a shutdown has begun: the shutdown's
 					// own stop of the service re-arms the watch, which
 					// fires at once while the path is still there.
-					if !serviceSet.StartActivated(s) {
+					if !serviceSet.StartPathActivated(s, spec.Path) {
 						logger.Debug("Service '%s': path activation (%s on %s) ignored, shutting down",
 							name, spec.Trigger, spec.Path)
 						return

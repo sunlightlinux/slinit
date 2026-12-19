@@ -24,8 +24,6 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
-Three fixes that are in 4.22.0 and were left out of its notes:
-
 ### Security
 
 - On a kernel before 5.6, or under a seccomp filter that refuses `openat2`,
@@ -91,6 +89,13 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   go on, and the rest when lines pass again after a quiet interval or the
   log closes. The limit itself is as before, and still off unless the
   service sets it. Since 4.23.0.
+
+- A service that a timer or a watched path started can tell: its commands
+  find `TRIGGER_UNIT`, and `TRIGGER_TIMER_REALTIME_USEC` with
+  `TRIGGER_TIMER_MONOTONIC_USEC` or `TRIGGER_PATH`, in their environment, as
+  under systemd. A run started by hand has none of them.
+
+Three fixes that are in 4.22.0 and were left out of its notes:
 
 ### Fixed
 

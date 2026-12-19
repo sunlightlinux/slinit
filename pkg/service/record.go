@@ -195,7 +195,8 @@ type ServiceRecord struct {
 	failureConditions FailureConditions
 
 	// monitorEnv is the $MONITOR_* of a run on-failure or on-success
-	// started, nil for any other; the run's automatic restarts keep it.
+	// started, or the $TRIGGER_* of one a timer or a watched path did, nil
+	// for any other; the run's automatic restarts keep it.
 	// Written under queueMu, read by whatever builds an environment.
 	monitorEnv atomic.Pointer[[]string]
 
