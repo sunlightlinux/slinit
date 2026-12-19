@@ -1336,6 +1336,12 @@ verified with `git tag -v`.
   outside any session, such as a service of the user's service manager, got
   *NoSessionForPID*.
 
+- `tty-path`: starting a service no longer waits for its terminal. A serial
+  line without carrier, or with `tty-reset` one whose output was stalled
+  (Ctrl-S, flow control), held every other start and stop, and so the whole
+  init. Compat: such a service starts at once instead of when the line gets a
+  carrier.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

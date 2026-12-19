@@ -55,7 +55,7 @@ func resolveConsolePath() (string, error) {
 //  1. VT_DISALLOCATE first — the ioctl works on /dev/tty0 (parent
 //     of every VT); disallocation FREES the VT number, and the
 //     subsequent open reallocates a fresh one with clean state.
-//  2. Open the TTY (O_RDWR|O_NOCTTY so we don't accidentally
+//  2. Open the TTY (O_NONBLOCK, see openServiceTTY; O_NOCTTY so we don't accidentally
 //     steal it as controlling terminal — the caller does that
 //     later via Setctty).
 //  3. Hang up any prior session (TIOCVHANGUP on the fd), then reopen:
@@ -79,7 +79,7 @@ func setupTTY(p ExecParams) (*os.File, error) {
 	if p.TTYVTDisallocate {
 		vtDisallocate(ttyPath)
 	}
-	fd, err := os.OpenFile(ttyPath, os.O_RDWR|syscall.O_NOCTTY, 0)
+	fd, err := openServiceTTY(ttyPath)
 	if err != nil {
 		return nil, err
 	}
@@ -90,23 +90,24 @@ func setupTTY(p ExecParams) (*os.File, error) {
 		// slinit's own (or none), not tty-path. Best-effort like
 		// systemd: without CAP_SYS_ADMIN the ioctl fails and the
 		// service still gets its tty.
-		if unix.IoctlSetInt(int(fd.Fd()), unix.TIOCVHANGUP, 0) == nil {
+		if unix.IoctlSetInt(fd, unix.TIOCVHANGUP, 0) == nil {
 			// Our fd is hung up too; reads now see EOF and writes
 			// fail. Reopen for the service.
-			fd.Close()
-			fd, err = os.OpenFile(ttyPath, os.O_RDWR|syscall.O_NOCTTY, 0)
+			unix.Close(fd)
+			fd, err = openServiceTTY(ttyPath)
 			if err != nil {
 				return nil, err
 			}
 		}
 	}
 	if p.TTYReset {
-		resetTTYModes(int(fd.Fd()))
+		resetTTYModes(fd)
 		// ESC c = RIS (Reset to Initial State) — full terminal
 		// reset per ECMA-48. Ignored errors are fine: on a device
 		// that doesn't understand the sequence, the bytes are
-		// discarded harmlessly.
-		_, _ = fd.Write([]byte("\033c"))
+		// discarded harmlessly, and where the output is stalled they
+		// are lost.
+		_, _ = unix.Write(fd, []byte("\033c"))
 	}
 	if p.TTYColumns > 0 && p.TTYRows > 0 {
 		var ws struct {
@@ -114,10 +115,34 @@ func setupTTY(p ExecParams) (*os.File, error) {
 		}
 		ws.Row = p.TTYRows
 		ws.Col = p.TTYColumns
-		_, _, _ = unix.Syscall(unix.SYS_IOCTL, fd.Fd(),
+		_, _, _ = unix.Syscall(unix.SYS_IOCTL, uintptr(fd),
 			uintptr(unix.TIOCSWINSZ), uintptr(unsafe.Pointer(&ws)))
 	}
-	return fd, nil
+	// Only for slinit: the service gets a terminal it can wait on.
+	if err := unix.SetNonblock(fd, false); err != nil {
+		unix.Close(fd)
+		return nil, &os.PathError{Op: "fcntl", Path: ttyPath, Err: err}
+	}
+	return os.NewFile(uintptr(fd), ttyPath), nil
+}
+
+// ttyOpen is unix.Open. For tests.
+var ttyOpen = unix.Open
+
+// openServiceTTY opens a service's terminal without waiting for it: the
+// caller holds the scheduling lock, and the open of a serial line with no
+// carrier would not return until there is one.
+func openServiceTTY(path string) (int, error) {
+	for {
+		fd, err := ttyOpen(path, unix.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return -1, &os.PathError{Op: "open", Path: path, Err: err}
+		}
+		return fd, nil
+	}
 }
 
 // ErrHangupNotPermitted is RevertTTY's answer when slinit lacks
@@ -154,8 +179,8 @@ type TTYRevert struct {
 //
 // Its caller holds the scheduling lock, so nothing here may wait on the
 // terminal:
-//   - Opened O_NONBLOCK, unlike setupTTY's open: a serial line waiting
-//     for carrier would otherwise hold the caller. The escape sequences are
+//   - Opened O_NONBLOCK: a serial line waiting for carrier would
+//     otherwise hold the caller. The escape sequences are
 //     written the same way, and lost where the output is stalled.
 //   - After a hangup the close does not drain (the file is hung up), and
 //     a VT has nothing to drain. Any other close may, for up to
