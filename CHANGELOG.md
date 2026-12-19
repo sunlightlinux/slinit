@@ -1774,6 +1774,14 @@ verified with `git tag -v`.
   tomorrow at midnight, while today's start was still to come. `show` has
   its time as `OnCalendarPendingTimestamp`.
 
+- Settings that only a `type = process` service acts on are named in a
+  warning, at load and by `slinit-check`, when a `scripted` or `bgprocess`
+  service has them: `healthcheck-command`, `cron-command`, `pre-stop-hook`,
+  `control-command-SIGNAL`, `ready-check-command`, `start-delay`,
+  `start-when-idle`, `env-dir`, `env-generator`, `vtty`, `stderr-logfile`,
+  `output-logger`, `error-logger`, and `exit-type = cgroup` for `scripted`.
+  They were dropped without a word, and still have no effect there.
+
 - `private-pids` (`PrivatePIDs=`) was ignored, without a word, for a
   `type = scripted` service (`Type=oneshot`): its start command ran in the
   host's PID namespace. It has one of its own now. Compatibility: a process

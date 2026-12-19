@@ -1846,6 +1846,7 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 			OnIgnoredSetting(name, "socket-listen", strings.Join(desc.SocketPaths, " "),
 				fmt.Sprintf("sockets are opened for type = process only (type = %s)", desc.Type))
 		}
+		warnIgnoredOnType(name, desc)
 		// Nothing of these is done for the log of another type, with
 		// log-type = journal either: an operator who set an alert-file
 		// waited for alerts that could not come.
