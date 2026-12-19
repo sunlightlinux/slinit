@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -97,6 +98,12 @@ func TestShutdownHonoursInhibitDelayMax(t *testing.T) {
 // on a machine that stayed up.
 func TestShutdownRefusedByInitClearsTheWarning(t *testing.T) {
 	log := stubShutdown(t, 1)
+	// The last thing a refused request does, in its goroutine: the test
+	// waits for it, or it would run into the next one.
+	old := queryScheduledFn
+	var asked atomic.Int32
+	queryScheduledFn = func() (ScheduledShutdown, bool) { asked.Add(1); return ScheduledShutdown{}, false }
+	t.Cleanup(func() { queryScheduledFn = old })
 	m := &manager{inhibitors: newInhibitRegistry()}
 	if err := m.shutdown("reboot"); err != nil {
 		t.Fatal(err)
@@ -109,7 +116,7 @@ func TestShutdownRefusedByInitClearsTheWarning(t *testing.T) {
 		t.Errorf("a request after a refused one: %v", err)
 	}
 	waitUntil(t, 5*time.Second, "the second request to run", func() bool {
-		return strings.Count(readArgs(log), "\n") == 2
+		return strings.Count(readArgs(log), "\n") == 2 && asked.Load() == 2
 	})
 }
 
