@@ -1473,6 +1473,9 @@ verified with `git tag -v`.
   descriptor for already did not: a healthy service was stopped, and the job
   ended for good.
 
+- A control socket that cannot accept a client because slinit has no
+  descriptor left is logged once a minute, not every second.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

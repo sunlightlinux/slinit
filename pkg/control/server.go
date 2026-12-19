@@ -265,11 +265,17 @@ func (s *Server) Stop() error {
 	return err
 }
 
+// acceptErrorReport is how often an accept that goes on failing is logged:
+// each client that waits has it fail again, every second, for as long as
+// slinit has no descriptor.
+const acceptErrorReport = time.Minute
+
 func (s *Server) acceptLoop(listener net.Listener, stopCh chan struct{}) {
 	defer s.wg.Done()
 	defer s.acceptWg.Done()
 
 	var acceptDelay time.Duration
+	var logged time.Time
 	const maxAcceptDelay = 1 * time.Second
 
 	for {
@@ -281,7 +287,10 @@ func (s *Server) acceptLoop(listener net.Listener, stopCh chan struct{}) {
 			case <-stopCh:
 				return
 			default:
-				s.logger.Error("Control socket accept error: %v", err)
+				if acceptDelay == 0 || time.Since(logged) >= acceptErrorReport {
+					logged = time.Now()
+					s.logger.Error("Control socket accept error: %v", err)
+				}
 				// Backoff on transient errors (e.g. EMFILE/ENFILE) to
 				// prevent a tight busy-loop that starves the system.
 				if acceptDelay == 0 {

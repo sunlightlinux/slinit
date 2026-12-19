@@ -141,6 +141,7 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 	defer s.wg.Done()
 	defer s.acceptWg.Done()
 	var delay time.Duration
+	var logged time.Time
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -154,7 +155,10 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 			if errors.Is(err, net.ErrClosed) {
 				return
 			}
-			s.logger.Error("Read-only control socket accept error: %v", err)
+			if delay == 0 || time.Since(logged) >= acceptErrorReport {
+				logged = time.Now()
+				s.logger.Error("Read-only control socket accept error: %v", err)
+			}
 			if delay == 0 {
 				delay = 5 * time.Millisecond
 			} else if delay *= 2; delay > time.Second {
