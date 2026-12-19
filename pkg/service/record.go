@@ -4528,6 +4528,12 @@ func (sr *ServiceRecord) PrepareForUnload() {
 		if dep.HoldingAcq {
 			dep.To.Record().Release(false)
 		}
+		// As in rmDepByIndex: a pin that came down this edge goes with
+		// it. A STOPPED service may be pinned, and be unloaded so.
+		if dep.carriesPin() && toRec.deptPinnedStarted {
+			toRec.propPinDpt = true
+			sr.services.AddPropQueue(dep.To)
+		}
 	}
 	sr.dependsOn = nil
 	sr.depsStartedFrom = 0
