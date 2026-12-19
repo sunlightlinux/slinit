@@ -281,6 +281,7 @@ type ProcessService struct {
 	// Socket activation
 	socketFD       *os.File   // primary listening socket (fd 3, nil if no socket-listen)
 	socketFDs      []*os.File // additional sockets (fd 4, 5, ... for multiple socket-listen)
+	socketOpened   []string   // the socket-listen each was opened for, in order
 	socketOnDemand bool       // launch the process on the first client (socket-activation = on-demand)
 	demandStart    bool       // socketOnDemand as this start found it; a reload does not change it
 	demandWake     *os.File   // write end of the watcher's wake pipe; closing it disarms
@@ -1863,25 +1864,20 @@ func (s *ProcessService) openSocket() error {
 	if len(paths) == 0 && s.socketPath != "" {
 		paths = []string{s.socketPath}
 	}
-	if len(paths) == 0 || s.socketFD != nil {
+	if s.socketFD != nil {
+		return s.reopenDeadSockets()
+	}
+	if len(paths) == 0 {
 		return nil
 	}
 
+	s.socketOpened = slices.Clone(paths)
 	for i, path := range paths {
-		fd, err := s.openOneSocket(path)
+		fd, err := s.openListener(path)
 		if err != nil {
 			// Clean up already-opened sockets on failure
 			s.closeSocket()
 			return fmt.Errorf("socket-listen[%d] %q: %w", i, path, err)
-		}
-		if _, _, special := specialListen(path); !special && !strings.HasPrefix(path, "fifo:") { // socket options are for sockets
-			s.applySocketOptions(fd, path)
-		}
-		if s.socketOpts.NonBlocking {
-			if fd, err = nonBlockingFile(fd); err != nil {
-				s.closeSocket()
-				return fmt.Errorf("socket-listen[%d] %q: %w", i, path, err)
-			}
 		}
 		if i == 0 {
 			s.socketFD = fd
@@ -1890,6 +1886,49 @@ func (s *ProcessService) openSocket() error {
 		}
 	}
 	s.linkSocket()
+	return nil
+}
+
+// openListener opens the socket-listen path and sets its options.
+func (s *ProcessService) openListener(path string) (*os.File, error) {
+	fd, err := s.openOneSocket(path)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, special := specialListen(path); !special && !strings.HasPrefix(path, "fifo:") { // socket options are for sockets
+		s.applySocketOptions(fd, path)
+	}
+	if s.socketOpts.NonBlocking {
+		return nonBlockingFile(fd)
+	}
+	return fd, nil
+}
+
+// reopenDeadSockets opens again, at the path it was opened at and in its
+// place among the descriptors, each listener that was shut down
+// (socketShutDown). An automatic restart keeps the sockets open, so a
+// dead one was handed to every run after. The others stay as they are:
+// clients may be waiting on them.
+func (s *ProcessService) reopenDeadSockets() error {
+	for i := range s.socketOpened {
+		slot := &s.socketFD
+		if i > 0 {
+			slot = &s.socketFDs[i-1]
+		}
+		p := []unix.PollFd{{Fd: int32((*slot).Fd()), Events: unix.POLLRDHUP}}
+		if n, err := unix.Poll(p, 0); err != nil || n == 0 || !socketShutDown(p[0]) {
+			continue
+		}
+		path := s.socketOpened[i]
+		s.services.logger.Info("Service '%s': socket-listen %s was shut down, opening it again", s.serviceName, path)
+		(*slot).Close() // first, or a port is still taken
+		fd, err := s.openListener(path)
+		if err != nil {
+			s.closeSocket()
+			return fmt.Errorf("socket-listen[%d] %q: %w", i, path, err)
+		}
+		*slot = fd
+	}
 	return nil
 }
 
@@ -2088,6 +2127,7 @@ func (s *ProcessService) closeSocket() {
 		fd.Close()
 	}
 	s.socketFDs = nil
+	s.socketOpened = nil
 	s.unlinkSocket()
 	s.removeSocketFiles()
 }

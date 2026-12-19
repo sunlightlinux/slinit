@@ -99,7 +99,7 @@ func (s *ProcessService) watchOnDemand(poll func([]unix.PollFd) error, fds []int
 
 	pfds := make([]unix.PollFd, 0, len(fds)+1)
 	for _, fd := range fds {
-		pfds = append(pfds, unix.PollFd{Fd: int32(fd), Events: unix.POLLIN})
+		pfds = append(pfds, unix.PollFd{Fd: int32(fd), Events: unix.POLLIN | unix.POLLRDHUP})
 	}
 	pfds = append(pfds, unix.PollFd{Fd: int32(wakeFD), Events: unix.POLLIN})
 
@@ -122,7 +122,7 @@ func (s *ProcessService) watchOnDemand(poll func([]unix.PollFd) error, fds []int
 			if p.Revents&(unix.POLLIN|unix.POLLERR|unix.POLLHUP) != 0 {
 				active = true
 			}
-			hangup = hangup || p.Revents&unix.POLLHUP != 0
+			hangup = hangup || socketShutDown(p)
 		}
 		if active {
 			break
@@ -138,11 +138,13 @@ func (s *ProcessService) watchOnDemand(poll func([]unix.PollFd) error, fds []int
 	s.demandWake = nil
 	s.demandDeaf = false
 	if hangup && s.onDemandListening() {
-		// shutdown(2) on a listener reaches every descriptor of it: it
-		// takes no client any more and polls readable for good, so a
-		// process was launched over and over for nobody. systemd fails
-		// the socket too. The failure closes it, and a restart opens a
-		// new one.
+		// systemd fails the socket too. The stop closes it, and an
+		// automatic restart opens it again (reopenDeadSockets), for which
+		// the watcher's copies have to be gone.
+		for _, fd := range fds {
+			unix.Close(fd)
+		}
+		fds = nil
 		s.services.logger.Error("Service '%s': a listening socket was shut down (by the service's own process, with shutdown(2)?), stopping", s.serviceName)
 		s.handleTerminationLocked(ReasonFailed)
 	} else {
@@ -155,6 +157,20 @@ func (s *ProcessService) watchOnDemand(poll func([]unix.PollFd) error, fds []int
 // for a client, with no process. Caller must hold queueMu.
 func (s *ProcessService) onDemandListening() bool {
 	return s.demandStart && s.state.Load() == StateStarted
+}
+
+// socketShutDown reports, from a poll that asked for POLLRDHUP, that a
+// listener had shutdown(2) called on it. That reaches every descriptor of
+// the socket: it takes no client any more and polls readable for good, so
+// a process was launched on it over and over for nobody. A Unix socket
+// shut down for reading alone reports POLLRDHUP without POLLHUP. A FIFO or
+// a special file is no socket, and what a hangup of one means is its own.
+func socketShutDown(p unix.PollFd) bool {
+	if p.Revents&(unix.POLLHUP|unix.POLLRDHUP) == 0 {
+		return false
+	}
+	_, err := unix.GetsockoptInt(int(p.Fd), unix.SOL_SOCKET, unix.SO_TYPE)
+	return err == nil
 }
 
 // The trigger limit: at most onDemandTriggerBurst launches within

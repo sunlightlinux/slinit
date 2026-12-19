@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"golang.org/x/sys/unix"
 )
@@ -50,6 +51,8 @@ func (s *ProcessService) recordSocketFileAt(dfd int, base, path string, sfd int)
 		return fmt.Errorf("socket %s: not bound in the directory resolved for it "+
 			"(a directory on the path was replaced while it was bound): %v", path, err)
 	}
+	// The one of a listener opened again (reopenDeadSockets) is gone.
+	s.socketFiles = slices.DeleteFunc(s.socketFiles, func(f socketFile) bool { return f.path == abs })
 	s.socketFiles = append(s.socketFiles, socketFile{
 		path:   abs,
 		dirDev: uint64(dst.Dev), dirIno: uint64(dst.Ino),

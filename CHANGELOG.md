@@ -320,7 +320,9 @@ Since 4.22.0:
   socket was launched again and again, with no client, as often as the
   trigger limit let it when the process exited 0, and no client could
   connect. It is stopped as failed, with a message that says why, as
-  systemd fails the socket; `restart = yes` then opens a new one.
+  systemd fails the socket; `restart = yes` then opens that socket again.
+  Any automatic restart does so now, with `socket-activation = immediate`
+  too, where each new process was handed the dead socket.
 
 - A systemd oneshot with a path unit of `PathChanged=` or `PathModified=`
   ran for the first change of the path and never again, until it was stopped
