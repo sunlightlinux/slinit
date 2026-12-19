@@ -154,8 +154,12 @@ func (s *server) SetLocalRTC(sender dbus.Sender, msg dbus.Message, localRTC, fix
 	if localRTC {
 		mode = "LOCAL"
 	}
-	if err := timedate.WriteAdjtimeMode(mode); err != nil {
-		return dbusservice.Failed("Failed to set RTC to %s: %v", map[bool]string{true: "local", false: "UTC"}[localRTC], err)
+	// Only when it changes: with fixSystem the mode may stay, and then a
+	// read-only /etc is no reason to fail.
+	if localRTC != timedate.RTCInLocal() {
+		if err := timedate.WriteAdjtimeMode(mode); err != nil {
+			return dbusservice.Failed("Failed to set RTC to %s: %v", map[bool]string{true: "local", false: "UTC"}[localRTC], err)
+		}
 	}
 	if fixSystem {
 		if err := s.m.systemFromRTC(localRTC); err != nil {

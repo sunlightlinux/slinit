@@ -448,3 +448,22 @@ func TestPromptFlagOfTheMessage(t *testing.T) {
 		}
 	}
 }
+
+// Setting the system clock from the hardware clock does not change how the
+// latter is read, so /etc/adjtime is not written: it may be read-only.
+func TestFixSystemLeavesAdjtimeAlone(t *testing.T) {
+	w := newWorld(t)
+	const had = "0.1 5 0.0\n5\nUTC"
+	if err := os.WriteFile(timedate.AdjtimePath, []byte(had), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s.SetLocalRTC(":1.9", dbus.Message{}, false, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(timedate.AdjtimePath); string(b) != had {
+		t.Errorf("/etc/adjtime rewritten to %q", b)
+	}
+	if len(w.sysFromRT) != 1 {
+		t.Errorf("the system clock was set %d times, want once", len(w.sysFromRT))
+	}
+}

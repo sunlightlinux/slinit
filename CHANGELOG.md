@@ -164,6 +164,10 @@ Since 4.22.0:
   leaves it out, when the firmware reports all zeroes or all ones, which is
   no machine's own.
 
+- slinit-timedated: *SetLocalRTC* with *fix_system* sets the system clock
+  from the hardware clock also where `/etc/adjtime` cannot be written; it is
+  written only when the mode changes.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
