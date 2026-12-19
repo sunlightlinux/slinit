@@ -96,7 +96,7 @@ func TestReservedForReturnsTheDirsOfACgroupHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	dirs := []process.ServiceDir{{Path: "/var/lib/dyn", Kind: "state"}}
-	if !pool.HoldWhileCgroupPopulated(uid, cg, false, dirs) {
+	if !pool.HoldWhileCgroupPopulated(uid, []string{cg}, false, dirs) {
 		t.Fatal("not held")
 	}
 	got, back, ok := pool.ReservedFor("dyn")
