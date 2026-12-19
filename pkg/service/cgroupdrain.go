@@ -18,12 +18,23 @@ type cgroupDrain struct {
 	deadline time.Time
 	stopping bool      // a stop has signalled the cgroup
 	killAt   time.Time // when a stop sends the final kill; zero: never
+	killed   bool      // the shutdown's last kill reached it
 }
 
 // startDrainLocked begins the wait. Caller holds queueMu.
 func (s *ProcessService) startDrainLocked(path string, exit process.ChildExit) {
 	d := &cgroupDrain{path: path, exit: exit, deadline: time.Now().Add(cgroupDrainTimeout)}
 	s.drain = d
+	if s.state.Load() == StateStopping && s.stopIssued && !s.drainSpared() {
+		// The stop's timeout went with the main process: it is counted
+		// here for the rest, which may not have had the signal yet.
+		if len(s.stopCommand) == 0 && s.cgroupGetsSignal(false) {
+			d.stopping = true
+			s.armDrainKillLocked(d, time.Now())
+		} else {
+			s.stopDrainLocked()
+		}
+	}
 	crashguard.Go1("service.startDrainLocked/waitDrain", s.waitDrain, d)
 }
 
@@ -49,6 +60,11 @@ func (s *ProcessService) drainStep(d *cgroupDrain) bool {
 	}
 	now := time.Now()
 	if populated && now.Before(d.deadline) {
+		if !d.killed && s.services.finalKill.Load() && s.state.Load() == StateStopping {
+			// KillActiveServices found no main process to kill.
+			d.killed = true
+			s.killCgroupTree(syscall.SIGKILL)
+		}
 		if !d.killAt.IsZero() && !now.Before(d.killAt) {
 			d.killAt = time.Time{}
 			s.markFailedBySlinitAs("timeout")
@@ -80,16 +96,14 @@ func (s *ProcessService) stopDrainLocked() bool {
 	if d.stopping {
 		return true
 	}
-	mode := s.Record().KillMode()
-	if !s.Flags.KillAllOnStop &&
-		(s.Flags.SignalProcessOnly || mode == KillModeProcess || mode == KillModeNone) {
+	if s.drainSpared() {
 		s.drain = nil
 		return false
 	}
 	d.stopping = true
 	now := time.Now()
 	d.deadline = now.Add(cgroupDrainTimeout)
-	if mode == KillModeMixed && !s.Flags.KillAllOnStop && !s.Record().SurviveFinalKillSignal() {
+	if s.Record().KillMode() == KillModeMixed && !s.Flags.KillAllOnStop && !s.Record().SurviveFinalKillSignal() {
 		s.drainFinalKillLocked()
 		return true
 	}
@@ -100,13 +114,28 @@ func (s *ProcessService) stopDrainLocked() bool {
 	if s.Record().sendSIGHUP && sig != syscall.SIGHUP {
 		s.killCgroupTree(syscall.SIGHUP)
 	}
-	if s.stopTimeout > 0 {
-		d.deadline = d.deadline.Add(s.stopTimeout)
-		if !s.Record().SurviveFinalKillSignal() {
-			d.killAt = now.Add(s.stopTimeout)
-		}
-	}
+	s.armDrainKillLocked(d, now)
 	return true
+}
+
+// drainSpared reports whether the kill mode leaves the cgroup's processes
+// alone.
+func (s *ProcessService) drainSpared() bool {
+	mode := s.Record().KillMode()
+	return !s.Flags.KillAllOnStop &&
+		(s.Flags.SignalProcessOnly || mode == KillModeProcess || mode == KillModeNone)
+}
+
+// armDrainKillLocked has the final kill follow the stop signal, sent now,
+// after the stop-timeout. Caller holds queueMu.
+func (s *ProcessService) armDrainKillLocked(d *cgroupDrain, now time.Time) {
+	if s.stopTimeout <= 0 {
+		return
+	}
+	d.deadline = d.deadline.Add(s.stopTimeout)
+	if !s.Record().SurviveFinalKillSignal() {
+		d.killAt = now.Add(s.stopTimeout)
+	}
 }
 
 func (s *ProcessService) drainFinalKillLocked() {

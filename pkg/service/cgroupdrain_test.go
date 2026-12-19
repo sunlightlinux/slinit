@@ -16,6 +16,20 @@ import (
 // cgroup read as empty once the worker is gone.
 func drainFixture(t *testing.T, setup func(*ProcessService)) (set *ServiceSet, svc *ProcessService, worker *exec.Cmd, workerDone chan syscall.WaitStatus, empty func()) {
 	t.Helper()
+	worker = exec.Command("sleep", "60")
+	set, svc, main, workerDone, empty := cgroupWithWorker(t, worker, setup)
+	killIfAlive(main)
+	waitUntil(t, "the exit of the main process to be seen", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		return svc.pid == 0 && svc.state.Load() == StateStarted
+	})
+	return set, svc, worker, workerDone, empty
+}
+
+// cgroupWithWorker is drainFixture before the main process, main, exits.
+func cgroupWithWorker(t *testing.T, worker *exec.Cmd, setup func(*ProcessService)) (set *ServiceSet, svc *ProcessService, main int, workerDone chan syscall.WaitStatus, empty func()) {
+	t.Helper()
 	set, _ = newTestSet()
 	dir := t.TempDir()
 	cg := filepath.Join(dir, "cg")
@@ -32,7 +46,6 @@ func drainFixture(t *testing.T, setup func(*ProcessService)) (set *ServiceSet, s
 			t.Error(err)
 		}
 	}
-	worker = exec.Command("sleep", "60")
 	if err := worker.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -51,17 +64,11 @@ func drainFixture(t *testing.T, setup func(*ProcessService)) (set *ServiceSet, s
 	if setup != nil {
 		setup(svc)
 	}
-	main := startStopTest(t, set, svc, dir)
+	main = startStopTest(t, set, svc, dir)
 	set.queueMu.Lock()
 	svc.Record().SetCgroupPath(cg)
 	set.queueMu.Unlock()
-	killIfAlive(main)
-	waitUntil(t, "the exit of the main process to be seen", func() bool {
-		set.queueMu.Lock()
-		defer set.queueMu.Unlock()
-		return svc.pid == 0 && svc.state.Load() == StateStarted
-	})
-	return set, svc, worker, workerDone, func() { write("cgroup.events", "populated 0\nfrozen 0\n") }
+	return set, svc, main, workerDone, func() { write("cgroup.events", "populated 0\nfrozen 0\n") }
 }
 
 // exit-type = cgroup keeps a service up on the processes its main one left
@@ -143,4 +150,68 @@ func TestDrainOfAnEarlierRunDoesNotStopTheNextOne(t *testing.T) {
 		t.Errorf("state %v, pid %d: the second run (pid %d) was stopped by the first one's exit",
 			svc.State(), svc.PID(), pid)
 	}
+}
+
+// So is what the main process leaves behind when it ends on the stop: it
+// gets the stop signal, once, and then the final kill.
+func TestStopEscalatesForWhatTheMainProcessLeft(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode KillMode
+		term bool // it gets SIGTERM first
+	}{
+		{"default", KillModeDefault, true},
+		{"control-group", KillModeControlGroup, true},
+		{"mixed", KillModeMixed, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ready, got := filepath.Join(dir, "ready"), filepath.Join(dir, "got")
+			worker := exec.Command("/bin/sh", "-c", "trap 'echo >> "+got+"' TERM; echo > "+ready+"; while :; do sleep 0.05; done")
+			set, svc, _, done, empty := cgroupWithWorker(t, worker, func(s *ProcessService) {
+				s.SetStopTimeout(500 * time.Millisecond)
+				s.Record().SetKillMode(tc.mode)
+			})
+			waitUntil(t, "the worker's trap", fileExists(ready))
+			set.StopService(svc)
+			select {
+			case ws := <-done:
+				if ws.Signal() != syscall.SIGKILL {
+					t.Errorf("ended with %v, want SIGKILL", ws.Signal())
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("it outlived the stop-timeout (state %v)", svc.State())
+			}
+			want := 0
+			if tc.term {
+				want = 1
+			}
+			if b, _ := os.ReadFile(got); len(b) != want {
+				t.Errorf("%d stop signals, want %d", len(b), want)
+			}
+			empty()
+			mustReachState(t, svc, StateStopped)
+		})
+	}
+}
+
+// The shutdown's last kill does not leave it to the stop-timeout.
+func TestFinalKillEndsADrainingService(t *testing.T) {
+	set, svc, _, done, empty := drainFixture(t, func(s *ProcessService) {
+		s.SetStopTimeout(time.Hour)
+		s.SetTermSignal(syscall.SIGCONT) // nothing to a sleep
+	})
+	set.StopAllServices(ShutdownPoweroff)
+	mustReachState(t, svc, StateStopping)
+	set.KillActiveServices()
+	select {
+	case ws := <-done:
+		if ws.Signal() != syscall.SIGKILL {
+			t.Errorf("ended with %v, want SIGKILL", ws.Signal())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the process left in the cgroup was not killed (state %v)", svc.State())
+	}
+	empty()
+	mustReachState(t, svc, StateStopped)
 }

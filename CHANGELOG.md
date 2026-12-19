@@ -416,7 +416,11 @@ verified with `git tag -v`.
   taken for that of the run started since, which was stopped. The stop now
   signals the cgroup, kills what is left after `stop-timeout`, and waits
   for it; a wait belongs to one run. `kill-mode = process` and `none`, and
-  `options = signal-process-only`, spare the processes, as before.
+  `options = signal-process-only`, spare the processes, as before. What
+  the main process leaves when it ends on the stop itself gets the same
+  signal and kill; it was left running after 30 s. The kill of
+  `slinitctl shutdown ... now`, and that of a third shutdown signal, reach
+  the cgroup too.
 
 - **A frozen service is not ended by its watchdog.** `slinitctl freeze` on
   a service with `watchdog-timeout` had it stopped, and restarted, once the
