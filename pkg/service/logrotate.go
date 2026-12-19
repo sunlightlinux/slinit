@@ -70,10 +70,13 @@ type LogRotator struct {
 	// Rate limiter (token bucket). rateInterval==0 means disabled.
 	rateInterval     time.Duration
 	rateBurst        int
-	rateTokens       float64   // current available tokens
-	rateLastRefill   time.Time // last time we refilled the bucket
-	rateDropped      uint64    // lines dropped since last reset
-	rateDropReported bool      // emitted the "rate limit hit" notice already
+	rateTokens       float64          // current available tokens
+	rateLastRefill   time.Time        // last time we refilled the bucket
+	rateDropped      uint64           // lines dropped and not yet reported
+	rateDropReported bool             // a run of drops is under way: its "hit" notice is out
+	rateReportAt     time.Time        // when the run's last notice was logged
+	rateMu           sync.Mutex       // guards the notice state above; never held across I/O, so Close may take it
+	rateNow          func() time.Time // the clock; nil is time.Now (tests set one)
 
 	// Severity filter. levelMax == -1 means disabled. 0..7 follow
 	// syslog levels: 0=emerg (most severe) .. 7=debug (least).
@@ -679,17 +682,8 @@ func (lr *LogRotator) processLine(line []byte) {
 	// service could still swamp the alert file while its main log is
 	// dropped. Also matches the systemd-style rate-limit contract
 	// (rate limit is a shared quota, not a per-sink quota).
-	if lr.rateInterval > 0 && lr.rateBurst > 0 {
-		if !lr.tryConsumeRateToken() {
-			lr.rateDropped++
-			if !lr.rateDropReported && lr.logger != nil {
-				lr.logger.Info(
-					"Service '%s': log-rate-limit hit (%d bursts/%s); dropping further lines",
-					lr.serviceName, lr.rateBurst, lr.rateInterval)
-				lr.rateDropReported = true
-			}
-			return
-		}
+	if lr.rateInterval > 0 && lr.rateBurst > 0 && !lr.rateAllow() {
+		return
 	}
 
 	// svlogd -r/-R: replace unwanted bytes before the write. We mutate
@@ -1402,6 +1396,7 @@ func (lr *LogRotator) runProcessor(rotatedFile string) {
 
 // Close stops the reader and cleans up resources.
 func (lr *LogRotator) Close() {
+	lr.rateFlush()
 	// The reader may be inside the forwarder's first-line lookup of a
 	// host name, holding lr.mu; Close runs under queueMu on a restart
 	// and must not wait for a resolver that does not answer.
@@ -1454,13 +1449,80 @@ func (lr *LogRotator) closeSink() {
 	}
 }
 
+// rateAllow takes a token for one line; false drops it. The log gets one
+// "hit" notice when a run of drops begins and then at most one
+// "suppressed N" summary per rateInterval while it goes on, counting
+// every dropped line once: under a flood a token passes every
+// interval/burst, and a notice for each would double the noise it
+// guards against. The run ends at the first passing line a whole
+// interval after its last notice, which also reports what is left.
+func (lr *LogRotator) rateAllow() bool {
+	ok := lr.tryConsumeRateToken()
+	lr.rateMu.Lock()
+	now := lr.clock()
+	var notes []string
+	switch {
+	case !ok:
+		lr.rateDropped++
+		if !lr.rateDropReported {
+			lr.rateDropReported, lr.rateReportAt = true, now
+			notes = append(notes, fmt.Sprintf(
+				"Service '%s': log-rate-limit hit (%d bursts/%s); dropping further lines",
+				lr.serviceName, lr.rateBurst, lr.rateInterval))
+		} else if now.Sub(lr.rateReportAt) >= lr.rateInterval {
+			notes = append(notes, lr.rateSummaryLocked(now))
+		}
+	case lr.rateDropReported && now.Sub(lr.rateReportAt) >= lr.rateInterval:
+		if lr.rateDropped > 0 {
+			notes = append(notes, lr.rateSummaryLocked(now))
+		}
+		lr.rateDropReported = false
+	}
+	lr.rateMu.Unlock()
+	if lr.logger != nil {
+		for _, n := range notes {
+			lr.logger.Info("%s", n)
+		}
+	}
+	return ok
+}
+
+// rateSummaryLocked is the "suppressed" notice for the lines dropped
+// since the last one; the count starts again. lr.rateMu is held.
+func (lr *LogRotator) rateSummaryLocked(now time.Time) string {
+	n := lr.rateDropped
+	lr.rateDropped, lr.rateReportAt = 0, now
+	return fmt.Sprintf("Service '%s': suppressed %d log lines (log-rate-limit)", lr.serviceName, n)
+}
+
+// rateFlush reports the lines dropped and not yet reported, when the
+// log is closed.
+func (lr *LogRotator) rateFlush() {
+	lr.rateMu.Lock()
+	var note string
+	if lr.rateDropped > 0 {
+		note = lr.rateSummaryLocked(lr.clock())
+	}
+	lr.rateMu.Unlock()
+	if note != "" && lr.logger != nil {
+		lr.logger.Info("%s", note)
+	}
+}
+
+func (lr *LogRotator) clock() time.Time {
+	if lr.rateNow != nil {
+		return lr.rateNow()
+	}
+	return time.Now()
+}
+
 // tryConsumeRateToken refills the token bucket based on elapsed time
 // and consumes one token. Returns false when the bucket is empty.
 // Refill rate is rateBurst tokens per rateInterval, capped at rateBurst.
 func (lr *LogRotator) tryConsumeRateToken() bool {
 	lr.mu.Lock()
 	defer lr.mu.Unlock()
-	now := time.Now()
+	now := lr.clock()
 	if lr.rateLastRefill.IsZero() {
 		lr.rateLastRefill = now
 		lr.rateTokens = float64(lr.rateBurst)
@@ -1477,8 +1539,6 @@ func (lr *LogRotator) tryConsumeRateToken() bool {
 	}
 	if lr.rateTokens >= 1 {
 		lr.rateTokens -= 1
-		// Reset the "dropped" notice once we have headroom again.
-		lr.rateDropReported = false
 		return true
 	}
 	return false

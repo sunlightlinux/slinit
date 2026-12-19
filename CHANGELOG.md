@@ -79,6 +79,13 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   it. Since 4.23.0. A machine whose settings sit in a drop-in had them
   ignored before.
 
+- A service's `log-rate-limit` (and systemd's `LogRateLimitBurst=`) now says
+  how many lines it dropped: one `log-rate-limit hit` notice when drops
+  begin, then at most one `suppressed N log lines` per interval while they
+  go on, and the rest when lines pass again after a quiet interval or the
+  log closes. The limit itself is as before, and still off unless the
+  service sets it. Since 4.23.0.
+
 ### Fixed
 
 - `slinit-mount` did not look at the oldest protocol version the server

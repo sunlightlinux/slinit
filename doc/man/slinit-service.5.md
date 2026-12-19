@@ -2178,7 +2178,10 @@ apply OS-level changes:
 **log-rate-limit-interval**=*duration*, **log-rate-limit-burst**=*N*
 :   Token-bucket rate limit for the log pipeline. At most *N* lines
     are kept per *duration* window; excess lines are dropped and a
-    single notice is emitted when the limit first engages. Both
+    notice is emitted when the limit first engages, then (since
+    4.23.0) at most one "suppressed *N* log lines" per *duration*
+    while drops go on, and one for the rest when lines pass again or
+    the log closes. Both
     must be > 0 to enable; the bucket refills proportionally as
     time passes. Requires a configured **logfile** (the limiter
     sits on the LogRotator's pipe).

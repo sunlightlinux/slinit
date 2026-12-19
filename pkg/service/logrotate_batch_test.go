@@ -370,3 +370,93 @@ func TestLogRotatorBatchRateLimit(t *testing.T) {
 		t.Fatalf("%d rate-limit notices, want 1: %q", hits, lg.snapshot())
 	}
 }
+
+// rateFixture is a rotator whose clock the test moves.
+func rateFixture(t *testing.T, interval time.Duration, burst int) (*LogRotator, *testCaptureLogger, *time.Time) {
+	t.Helper()
+	lg := &testCaptureLogger{}
+	lr, err := NewLogRotator(LogRotatorConfig{
+		FilePath: filepath.Join(t.TempDir(), "svc.log"), ServiceName: "svc", FileUID: -1, FileGID: -1,
+		Logger: lg, RateInterval: interval, RateBurst: burst, LogLevelMax: -1, AlertLevel: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Now()
+	lr.rateNow = func() time.Time { return clock }
+	return lr, lg, &clock
+}
+
+// suppressedTotal adds up the "suppressed N" notices and counts the notices.
+func suppressedTotal(t *testing.T, lg *testCaptureLogger) (total, notices int) {
+	t.Helper()
+	for _, m := range lg.snapshot() {
+		if strings.Contains(m, "log-rate-limit hit") {
+			notices++
+		}
+		if i := strings.Index(m, "suppressed "); i >= 0 {
+			var n int
+			if _, err := fmt.Sscanf(m[i:], "suppressed %d log lines", &n); err != nil {
+				t.Fatalf("notice %q: %v", m, err)
+			}
+			total += n
+			notices++
+		}
+	}
+	return
+}
+
+// A flood of 10 intervals gives about one notice per interval, not one
+// per line that gets through, and the summaries count every dropped line
+// exactly once.
+func TestLogRotatorRateLimitFloodNoticesPerInterval(t *testing.T) {
+	const intervals = 10
+	lr, lg, clock := rateFixture(t, 10*time.Second, 2)
+	passed, dropped := 0, 0
+	// 1 line per second: the bucket refills 0.2 tokens a second, so a
+	// line passes about every fifth second.
+	for i := 0; i < intervals*10; i++ {
+		*clock = clock.Add(time.Second)
+		if lr.rateAllow() {
+			passed++
+		} else {
+			dropped++
+		}
+	}
+	lr.Close()
+	total, notices := suppressedTotal(t, lg)
+	if total != dropped {
+		t.Errorf("summaries add up to %d, %d lines were dropped", total, dropped)
+	}
+	if passed < intervals || notices > intervals+2 {
+		t.Errorf("%d passed, %d notices for %d intervals: %q", passed, notices, intervals, lg.snapshot())
+	}
+}
+
+// Lines that pass after a quiet interval get the rest reported, and a
+// second run of drops starts with a new "hit".
+func TestLogRotatorRateLimitReportsRestAfterQuiet(t *testing.T) {
+	lr, lg, clock := rateFixture(t, time.Hour, 2)
+	for i := 0; i < 5; i++ { // 2 pass, 3 dropped
+		lr.rateAllow()
+	}
+	if total, n := suppressedTotal(t, lg); total != 0 || n != 1 {
+		t.Fatalf("within the interval: total %d, notices %d: %q", total, n, lg.snapshot())
+	}
+	*clock = clock.Add(2 * time.Hour)
+	if !lr.rateAllow() {
+		t.Fatal("bucket did not refill")
+	}
+	if total, n := suppressedTotal(t, lg); total != 3 || n != 2 {
+		t.Fatalf("after the quiet interval: total %d, notices %d: %q", total, n, lg.snapshot())
+	}
+	lr.rateAllow() // second token of the full bucket
+	lr.rateAllow() // dropped
+	if _, n := suppressedTotal(t, lg); n != 3 {
+		t.Fatalf("a new run needs a new hit notice: %q", lg.snapshot())
+	}
+	lr.Close() // the one dropped line since is reported
+	if total, _ := suppressedTotal(t, lg); total != 4 {
+		t.Fatalf("Close did not report the rest: %q", lg.snapshot())
+	}
+}
