@@ -87,9 +87,8 @@ verified with `git tag -v`.
   held was stopped and started with it: a restart of `logind` left the
   display manager down, or took `dbus` along. Also with `--no-wait`, for an
   older `slinitctl`, and for dinit's restart request. Compat: the restart no
-  longer marks the service as started by hand, `restart-mode = direct` is for
-  automatic restarts only, and a `slinitctl` older than this reports a
-  service that fails to come back as `start failed: reply 51`.
+  longer marks the service as started by hand, and `restart-mode = direct` is
+  for automatic restarts only.
 
 - `slinit-logind`: *ReleaseDevice* and *PauseDeviceComplete* for a device
   the session does not hold answer *DeviceNotTaken*, as systemd-logind

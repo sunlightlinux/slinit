@@ -3249,8 +3249,6 @@ func cmdRestart(conn net.Conn, name string, pin bool, force bool, ignoreUnstarte
 		return fmt.Errorf("service '%s' refuses manual start (refuse-manual-start = yes); it is stopped, and starts as a dependency of another service", name)
 	case control.RplyPinnedStopped:
 		return fmt.Errorf("service '%s' is pinned stopped", name)
-	case control.RplyNAK:
-		return fmt.Errorf("service '%s' failed to start", name)
 	default:
 		return fmt.Errorf("start failed: reply %d", rply)
 	}

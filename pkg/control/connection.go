@@ -1027,13 +1027,9 @@ func (c *Connection) handleStartService(payload []byte) error {
 	}
 
 	// The daemon is restarting it already, or has: see handleStopService.
-	if gen, ok := c.takeRestart(svc); ok && !pin {
-		switch goesOn, failed := c.server.services.RestartProgress(svc, gen); {
-		case failed:
-			return c.writePacket(RplyNAK, nil)
-		case goesOn:
-			return c.writePacket(RplyACK, nil)
-		}
+	if gen, ok := c.takeRestart(svc); ok && !pin &&
+		c.server.services.RestartProgress(svc, gen, func(e service.ServiceEvent) { c.ServiceEvent(svc, e) }) {
+		return c.writePacket(RplyACK, nil)
 	}
 
 	started := svc.State() == service.StateStarted

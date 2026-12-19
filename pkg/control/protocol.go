@@ -355,8 +355,9 @@ const (
 const (
 	// StopFlagRestarting on CmdStopService: a start follows, so what survives a
 	// restart should survive this stop. A started service the daemon restarts
-	// by itself, with its dependents; the start that follows is answered ACK
-	// (NAK when the service failed to start) and starts nothing again.
+	// by itself, with its dependents; the start that follows is answered ACK and
+	// starts nothing again. When the start is over by then, its event is sent
+	// once more.
 	StopFlagRestarting uint8 = 1 << 3
 
 	StatusFlagHasPID       uint8 = 1 << 0

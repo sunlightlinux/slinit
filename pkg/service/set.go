@@ -696,21 +696,27 @@ func (ss *ServiceSet) RestartService(svc Service) (gen uint64, ok bool) {
 	return gen, true
 }
 
-// RestartProgress says how a restart by RestartService goes. under way
-// or done, it needs no start: one would run a service that has finished
-// already, or failed to start, a second time. Both false: something
-// stopped the service for good, and a start is a new one.
-func (ss *ServiceSet) RestartProgress(svc Service, gen uint64) (goesOn, failed bool) {
+// RestartProgress reports whether a restart by RestartService stands, so
+// that it needs no start: one would run a second time a service that has
+// finished already, or failed to start. False when something stopped the
+// service for good; a start is a new one then. When the start is over, tell
+// is called with how it ended, before the graph lock is let go: the event
+// went out while the client was still at the stop.
+func (ss *ServiceSet) RestartProgress(svc Service, gen uint64, tell func(ServiceEvent)) bool {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
 	r := svc.Record()
-	if r.state.Load() == StateStopped && !r.restartPending {
-		if r.startGen.Load() == gen {
-			return false, false
+	if r.startGen.Load() != gen {
+		if r.startFailed {
+			tell(EventFailedStart)
+			return true
 		}
-		return !r.startFailed, r.startFailed
+		if !r.startedTime.Before(r.startRequestTime) {
+			tell(EventStarted)
+			return true
+		}
 	}
-	return r.desired.Load() == StateStarted, false
+	return r.desired.Load() == StateStarted && (r.state.Load() != StateStopped || r.restartPending)
 }
 
 // ForceStopService force-stops a service and all its dependents.

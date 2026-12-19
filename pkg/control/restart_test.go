@@ -56,6 +56,64 @@ func (c restartClient) handle(name string) uint32 {
 	return binary.LittleEndian.Uint32(p[1:5])
 }
 
+// startTells sends the start half of a restart that is over, and wants the
+// event that ended it again: slinitctl waits for one, and has thrown away
+// what came before it asked.
+func (c restartClient) startTells(h uint32, want service.ServiceEvent) {
+	c.t.Helper()
+	if err := WritePacket(c.conn, CmdStartService, EncodeHandle(h)); err != nil {
+		c.t.Fatal(err)
+	}
+	_ = c.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	defer c.conn.SetReadDeadline(time.Time{})
+	acked, told := false, false
+	for !acked || !told {
+		rply, p, err := ReadPacket(c.conn)
+		if err != nil {
+			c.t.Fatalf("start: ACK %v, event %v: %v", acked, told, err)
+		}
+		switch rply {
+		case InfoServiceEvent5:
+		case InfoServiceEvent:
+			_, e, _, err := DecodeServiceEvent(p)
+			if err != nil {
+				c.t.Fatal(err)
+			}
+			told = told || service.ServiceEvent(e) == want
+		case RplyACK:
+			acked = true
+		default:
+			c.t.Fatalf("start: reply %d, want ACK", rply)
+		}
+	}
+}
+
+// A service that starts at once has started before its client asks for it.
+func TestRestartOverBeforeTheStartIsAskedFor(t *testing.T) {
+	server, sock := setupTestServer(t)
+	defer server.Stop()
+	s := service.NewInternalService(server.services, "s")
+	server.services.AddService(s)
+	server.services.StartService(s)
+	conn := connectTest(t, sock)
+	defer conn.Close()
+	c := restartClient{t, conn}
+	h := c.handle("s")
+	if rply, _ := c.send(CmdStopService, append(EncodeHandle(h), StopFlagRestarting)); rply != RplyACK {
+		t.Fatalf("stop: reply %d", rply)
+	}
+	restartWait(t, s, service.StateStarted)
+	// No event of the restart itself may be left to be read for the one sent
+	// again.
+	_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	for {
+		if _, _, err := ReadPacket(conn); err != nil {
+			break
+		}
+	}
+	c.startTells(h, service.EventStarted)
+}
+
 // The three ways a restart is asked for: slinitctl, which waits for the
 // stop; the same with --no-wait; and the flag of dinit's restart.
 var restartWays = []struct {
@@ -221,9 +279,7 @@ func TestRestartThatFailsIsNotTriedTwice(t *testing.T) {
 		}
 	}
 	restartWait(t, p, service.StateStopped)
-	if rply, _ := c.send(CmdStartService, EncodeHandle(h)); rply != RplyNAK {
-		t.Errorf("start: reply %d, want NAK", rply)
-	}
+	c.startTells(h, service.EventFailedStart)
 	if n := failed(); n != 1 {
 		t.Errorf("%d failed starts, want 1", n)
 	}
