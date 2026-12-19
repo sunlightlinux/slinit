@@ -76,7 +76,10 @@ daemon.
 # PROCESS ATTRIBUTES
 
 **-x**, **--exec** *PATH*
-:   Binary to run under supervision. Required for **--start**.
+:   Binary to run under supervision. Required for **--start**, unless
+    the binary is the argument after the options, as **openrc-run**
+    passes it: `svcname --start --pidfile F /usr/bin/foo -- ARGS`
+    (since 4.22.0).
 
 **-p**, **--pidfile** *PATH*
 :   Path to the supervisor pidfile. Required for **--start**,

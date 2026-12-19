@@ -996,6 +996,10 @@ verified with `git tag -v`.
   one more crash, and tries again within `--respawn-max`. It gave up at
   the first, and the service stayed down.
 
+- `slinit-supervise-daemon` takes the program as the argument after the
+  options, which is how OpenRC's `openrc-run` passes it. It asked for
+  `--exec`, an option OpenRC's does not have.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

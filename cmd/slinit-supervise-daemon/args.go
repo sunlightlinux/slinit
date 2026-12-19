@@ -329,6 +329,12 @@ func parseArgs(args []string) (Options, error) {
 		opts.Service = positional[0]
 		opts.Args = append(positional[1:], opts.Args...)
 	}
+	// OpenRC has no --exec: the program is the argument after the options,
+	// "supervise-daemon svc --start --pidfile F /usr/bin/foo -- ARGS".
+	if len(positional) > 1 && opts.Exec == "" {
+		opts.Exec = positional[1]
+		opts.Args = opts.Args[1:]
+	}
 	// Default to --start when no mode flag is present (OpenRC's
 	// behaviour per the manpage: "if --stop or --signal is not
 	// provided, then we assume we are starting the daemon").
