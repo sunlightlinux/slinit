@@ -81,6 +81,17 @@ func cmdStart(opts Options) int {
 	// configured; the protocol's own timeout otherwise supersedes it.
 	if opts.Notify == "" && opts.Wait > 0 {
 		waitWithProgress(time.Duration(opts.Wait)*time.Millisecond, opts)
+		// Some daemons start, read their configuration and die: that is
+		// what --wait is for.
+		if opts.Background {
+			t, ok := openTarget(pid)
+			alive := ok && t.alive()
+			t.close()
+			if !alive {
+				fmt.Fprintf(os.Stderr, "%s died\n", binary)
+				return exitInsufficientPri
+			}
+		}
 	}
 	if state != nil && proto.mode != "none" {
 		if code := state.wait(opts, pid); code != exitOK {

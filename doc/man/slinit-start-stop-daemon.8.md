@@ -156,6 +156,8 @@ does not stop the start.
 
 **-w**, **--wait** *MS*
 :   Sleep *MS* milliseconds after starting the child (readiness fudge).
+    With **--background**, exit **4** if the child is gone by then, as
+    OpenRC fails (since 4.22.0; before, it was not looked at).
     Also sets the timeout for **--notify readiness=pidfile**.
 
 # HARDENING (RUNNER-WRAPPED)

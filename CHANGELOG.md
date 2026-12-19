@@ -946,6 +946,10 @@ verified with `git tag -v`.
   OpenRC's init scripts reload a daemon, sends the signal and returns; 1
   says that no process matched. Without `--stop` it was a usage error.
 
+- `slinit-start-stop-daemon --start --background --wait MS` returns 4 when
+  the daemon has died by the end of the wait, as OpenRC's fails. It slept
+  and returned 0, and the init script reported the service as started.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

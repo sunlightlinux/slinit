@@ -233,3 +233,18 @@ func TestSignalAlone(t *testing.T) {
 		t.Errorf("--signal with no process = %d, want %d", code, exitAlready)
 	}
 }
+
+// A daemon that dies within --wait did not start.
+func TestWaitReportsADaemonThatDied(t *testing.T) {
+	opts, _ := shell(t, "exit 1")
+	opts.Background, opts.Wait = true, 1500
+	if code := cmdStart(opts); code == exitOK {
+		t.Error("--start --wait reported success for a daemon that died")
+	}
+	opts, pidOut := shell(t, `echo $$ > "$PIDOUT"; exec sleep 60`)
+	opts.Background, opts.Wait = true, 100
+	if code := cmdStart(opts); code != exitOK {
+		t.Errorf("--start --wait = %d for a daemon that runs", code)
+	}
+	killOwn(t, pidOut)
+}
