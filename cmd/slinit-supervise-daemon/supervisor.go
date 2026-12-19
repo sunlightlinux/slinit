@@ -21,6 +21,14 @@ import (
 // SIGTERM lands.
 func runSupervisor(opts Options) int {
 	superLogf(opts, "supervisor entered; svc=%s pidfile=%s", opts.Service, opts.PidFile)
+	// Signal channel: SIGTERM / SIGINT tell the supervisor to shut the
+	// daemon down and exit. SIGHUP is forwarded to the daemon (config
+	// reload convention). Before the pidfile names this process: a signal
+	// sent as soon as it did ended the supervisor, its files left behind.
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+
 	// Write our supervisor pidfile so cmdStart's poll loop unblocks.
 	if err := writePIDFile(opts.PidFile, os.Getpid()); err != nil {
 		superLogf(opts, "write pidfile %q: %v", opts.PidFile, err)
@@ -35,13 +43,6 @@ func runSupervisor(opts Options) int {
 	if err := writeFileNoFollow(retryFile(opts), effectiveRetry(opts.Retry)+"\n"); err != nil {
 		superLogf(opts, "write %s: %v", retryFile(opts), err)
 	}
-
-	// Signal channel: SIGTERM / SIGINT tell the supervisor to shut the
-	// daemon down and exit. SIGHUP is forwarded to the daemon (config
-	// reload convention).
-	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
-	defer signal.Stop(sigs)
 
 	// Respawn rate limiter. Zero max = unlimited.
 	limiter := newRespawnLimiter(opts.RespawnMax, opts.RespawnPeriod)
