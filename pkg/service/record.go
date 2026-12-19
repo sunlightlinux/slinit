@@ -4884,6 +4884,8 @@ func (sr *ServiceRecord) abandonPendingRestart() {
 	sr.partOfRestartOnStart = false
 	sr.inPartOfWave = false
 	sr.services.propagatePartOfStop(sr.self)
+	// Nor was this stop the middle of a restart, for what is kept over one.
+	sr.endRunStores(false)
 	// Drop the explicit activation the way Stop() does. settleInactive
 	// otherwise hands off to Release(), which has nothing left to do on
 	// a service that is already STOPPED and so would not release the
@@ -5793,32 +5795,9 @@ func (sr *ServiceRecord) Stopped() {
 		}
 	}
 
-	// fdStore lifetime — decided after willRestart so a stop-then-start
-	// (Restart(), auto-restart) preserves stashed fds regardless of the
-	// file-descriptor-store-preserve setting. That directive only
-	// governs final deactivation, per systemd v261 semantics:
-	//   ""|"no"      → close on final deactivation (systemd default)
-	//   "yes"        → keep across deactivation until daemon exits
-	//   "on-success" → keep only if this stop is a clean exit
-	if sr.fdStore != nil {
-		// slinitctl restart stops and starts as two requests, so willRestart
-		// alone would call it a final deactivation, and the store is documented
-		// to survive a restart.
-		keep := willRestart || sr.restarting
-		if !keep {
-			switch sr.fdStorePreserve {
-			case "yes":
-				keep = true
-			case "on-success":
-				es := sr.self.GetExitStatus()
-				keep = sr.stopReason == ReasonNormal ||
-					(sr.stopReason == ReasonTerminated && sr.cleanEnd(es))
-			}
-		}
-		if !keep {
-			sr.fdStore.Close()
-		}
-	}
+	// slinitctl restart stops and starts as two requests, so willRestart
+	// alone would call it a final deactivation.
+	sr.endRunStores(willRestart || sr.restarting)
 	// A restart, automatic or asked for, restarts the services part of
 	// this one when it starts again (initiateStart): after any
 	// restart-delay, so one ordered after: this service does not come
@@ -5829,9 +5808,6 @@ func (sr *ServiceRecord) Stopped() {
 	if (willRestart || sr.restarting) && sr.restartMode != RestartModeDirect && !rerun {
 		sr.partOfRestartOnStart = true
 	}
-	// runtime-directory-preserve = restart covers a restart asked for, as
-	// the fd store above does.
-	sr.cleanupServiceDirs(willRestart || sr.restarting)
 	sr.restarting = false
 
 	// If we won't restart, break soft dependencies
@@ -5954,6 +5930,35 @@ func (sr *ServiceRecord) Stopped() {
 		}
 	}
 	sr.notifyListeners(EventStopped)
+}
+
+// endRunStores drops what a stopped service keeps only over a restart: its
+// stored descriptors and its runtime directories, each as its *-preserve
+// setting says. A restart asked for (slinitctl restart) counts as one.
+//
+// fd store, per systemd v261:
+//
+//	""|"no"      → closed on final deactivation (systemd default)
+//	"yes"        → kept across deactivation until the daemon exits
+//	"on-success" → kept only if this stop is a clean exit
+func (sr *ServiceRecord) endRunStores(restart bool) {
+	if sr.fdStore != nil {
+		keep := restart
+		if !keep {
+			switch sr.fdStorePreserve {
+			case "yes":
+				keep = true
+			case "on-success":
+				es := sr.self.GetExitStatus()
+				keep = sr.stopReason == ReasonNormal ||
+					(sr.stopReason == ReasonTerminated && sr.cleanEnd(es))
+			}
+		}
+		if !keep {
+			sr.fdStore.Close()
+		}
+	}
+	sr.cleanupServiceDirs(restart)
 }
 
 // cancelDependentsStart fails the start of the hard dependents waiting

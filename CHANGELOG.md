@@ -1725,6 +1725,11 @@ verified with `git tag -v`.
   the cgroup, and the final kill after `stop-timeout`. Such processes got
   no signal: the stop waited 30 s for them and left them running.
 
+- A service stopped while it waits out its `restart-delay` gives up what it
+  kept for the restart: the directory of `runtime-directory-preserve =
+  restart`, and the descriptors in its store, unless
+  `file-descriptor-store-preserve` keeps them. Both stayed behind.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
