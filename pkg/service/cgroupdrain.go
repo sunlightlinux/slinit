@@ -59,6 +59,15 @@ func (s *ProcessService) drainStep(d *cgroupDrain) bool {
 		return true
 	}
 	now := time.Now()
+	if s.stopPID > 0 {
+		// The stop-command is in the cgroup too, and has its own timeout.
+		if populated {
+			d.deadline = now.Add(cgroupDrainTimeout)
+			return false
+		}
+	} else if populated && !d.stopping && s.state.Load() == StateStopping && s.stopIssued && !s.drainSpared() {
+		s.stopDrainLocked() // put off until the stop-command's end
+	}
 	if populated && now.Before(d.deadline) {
 		if !d.killed && s.services.finalKill.Load() && s.state.Load() == StateStopping {
 			// KillActiveServices found no main process to kill.
@@ -93,7 +102,9 @@ func (s *ProcessService) stopDrainLocked() bool {
 	if d == nil {
 		return false
 	}
-	if d.stopping {
+	if d.stopping || s.stopPID > 0 {
+		// Signalled, or to be once the stop-command, which commonly ends
+		// the main process and then cleans up, is done (drainStep).
 		return true
 	}
 	if s.drainSpared() {

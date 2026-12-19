@@ -499,7 +499,8 @@ verified with `git tag -v`.
   for it; a wait belongs to one run. `kill-mode = process` and `none`, and
   `options = signal-process-only`, spare the processes, as before. What
   the main process leaves when it ends on the stop itself gets the same
-  signal and kill; it was left running after 30 s. The kill of
+  signal and kill, once a `stop-command` that is still running has
+  finished; it was left running after 30 s. The kill of
   `slinitctl shutdown ... now`, and that of a third shutdown signal, reach
   the cgroup too.
 

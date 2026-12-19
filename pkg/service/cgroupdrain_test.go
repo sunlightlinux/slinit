@@ -215,3 +215,69 @@ func TestFinalKillEndsADrainingService(t *testing.T) {
 	empty()
 	mustReachState(t, svc, StateStopped)
 }
+
+// A stop-command that ends the main process and then cleans up is in the
+// cgroup too. It is let finish; what is left after it gets the signal.
+func TestStopCommandFinishesBeforeTheDrainSignals(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name string) string { return filepath.Join(dir, name) }
+	set, svc, main, done, empty := cgroupWithWorker(t, exec.Command("sleep", "60"), func(s *ProcessService) {
+		s.SetStopCommand([]string{"/bin/sh", "-c", "cd " + dir + "; echo $$ > pid.tmp; mv pid.tmp pid\n" +
+			"while [ ! -e go ]; do sleep 0.02; done; kill -KILL $(cat main)\n" +
+			"while [ ! -e finish ]; do sleep 0.02; done; echo > cleaned"})
+	})
+	if err := os.WriteFile(file("main"), []byte(strconv.Itoa(main)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set.StopService(svc)
+	waitUntil(t, "the stop-command", fileExists(file("pid")))
+	pid, err := os.ReadFile(file("pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	procs, err := os.OpenFile(filepath.Join(svc.OwnCgroupPath(), "cgroup.procs"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = procs.Write(pid)
+	if cerr := procs.Close(); err != nil || cerr != nil {
+		t.Fatal(err, cerr)
+	}
+	if err := os.WriteFile(file("go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var d *cgroupDrain
+	waitUntil(t, "the wait for the cgroup", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		d = svc.drain
+		return d != nil
+	})
+	svc.drainStep(d) // one look while the stop-command runs
+	select {
+	case ws := <-done:
+		t.Errorf("the cgroup got %v while the stop-command was running", ws.Signal())
+	default:
+	}
+	if err := os.WriteFile(file("finish"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the end of the stop-command", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		return svc.stopPID == 0
+	})
+	if !fileExists(file("cleaned"))() {
+		t.Error("the stop-command was killed before it had cleaned up")
+	}
+	select {
+	case ws := <-done:
+		if ws.Signal() != syscall.SIGTERM {
+			t.Errorf("the process left in the cgroup ended with %v, want SIGTERM", ws.Signal())
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the process left in the cgroup was not signalled after the stop-command")
+	}
+	empty()
+	mustReachState(t, svc, StateStopped)
+}
