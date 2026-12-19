@@ -237,3 +237,30 @@ func TestOOMKillIsNotHeldAgainstTheRecoveredProcess(t *testing.T) {
 		}
 	}
 }
+
+// A reload may give a running service another cgroup for its next start: the
+// counts there are not this run's, nor are the processes.
+func TestOOMKillIsLookedForInTheCgroupOfTheRun(t *testing.T) {
+	defer setOOMPollIntervalForTesting(time.Hour)()
+	for _, oom := range []bool{false, true} {
+		set, svc, oomKill := oomRun(t, false)
+		other := t.TempDir()
+		if !oom {
+			writeMemoryEvents(t, filepath.Join(other, "memory.events"), 9, 0)
+		}
+		set.queueMu.Lock()
+		svc.Record().SetCgroupPath(other)
+		set.queueMu.Unlock()
+		want := ""
+		if oom {
+			want = "oom-kill"
+			oomKill()
+		} else {
+			killIfAlive(svc.PID())
+		}
+		mustReachState(t, svc, StateStopped)
+		if got := oomResult(set, svc); got != want {
+			t.Errorf("OOM kill %v: result %q, want %q", oom, got, want)
+		}
+	}
+}

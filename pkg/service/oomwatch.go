@@ -26,7 +26,8 @@ var oomPollInterval = time.Second
 // applies the configured oom-policy when an OOM kill is reported.
 // One per service while STARTED; cancelled in Stopped().
 type oomWatcher struct {
-	stop chan struct{}
+	stop   chan struct{}
+	cgPath string // the run's: a reload may set another for the next
 
 	// baseline is the count already dealt with; not known while the file
 	// could not be read. The exit of the main process looks at it as well
@@ -66,11 +67,7 @@ func (sr *ServiceRecord) oomKilledMainLocked(exit process.ChildExit) {
 		exit.ExecErr != nil || exit.Vanished || !exit.Status.Signaled() || exit.Status.Signal() != syscall.SIGKILL {
 		return
 	}
-	cgPath := sr.OwnCgroupPath()
-	if cgPath == "" {
-		return
-	}
-	cur, err := readOOMCounters(cgPath + "/memory.events")
+	cur, err := readOOMCounters(w.cgPath + "/memory.events")
 	if err != nil {
 		return
 	}
@@ -81,7 +78,7 @@ func (sr *ServiceRecord) oomKilledMainLocked(exit process.ChildExit) {
 	sr.services.logger.Info("Service '%s': the main process was killed by the kernel's OOM killer, applying policy=%s",
 		sr.serviceName, sr.oomPolicy)
 	sr.markFailedBySlinitAs("oom-kill")
-	_ = process.KillCgroup(cgPath, syscall.SIGKILL)
+	_ = process.KillCgroup(w.cgPath, syscall.SIGKILL)
 }
 
 // armOOMWatcher starts a goroutine that polls the service's cgroup
@@ -98,7 +95,7 @@ func (sr *ServiceRecord) armOOMWatcher() {
 		return
 	}
 	stop := make(chan struct{})
-	watch := &oomWatcher{stop: stop}
+	watch := &oomWatcher{stop: stop, cgPath: cgPath}
 	sr.oomWatch = watch
 
 	policy := sr.oomPolicy
