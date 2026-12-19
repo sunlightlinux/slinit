@@ -6,7 +6,8 @@
 #  - a link in NAME.service.wants/, and the socket of a Type=oneshot
 #    service, are warned about; a missing EnvironmentFile=-PATH is not;
 #  - slinit-check looks at the command of a unit;
-#  - OOMPolicy=kill ends the run with the result oom-kill;
+#  - OOMPolicy=kill ends the run with the result oom-kill, whether the
+#    kernel took a child (oom476) or the main process (oommain476);
 #  - list-timers shows the start that waits for its randomized delay.
 prop() { timeout 10 slinitctl --system show -P "$2" "$1" 2>/dev/null; }
 log=/run/slinit/catch-all.log
@@ -24,10 +25,12 @@ assert_not_contains "$(cat $log)" "none476" "an optional file that is missing is
 assert_contains "$(slinit-check noexe476 2>&1)" "/opt/missing476" "slinit-check looks at a unit's command"
 
 if [ -e /sys/fs/cgroup/cgroup.controllers ]; then
-    assert_exit_code "timeout 20 slinitctl --system start oom476" 0 "the service that is to run out of memory starts"
-    n=0
-    while [ ! -s /run/oom476 ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
-    assert_eq "$(cat /run/oom476 2>/dev/null)" "oom-kill" "its result is oom-kill"
+    for s in oom476 oommain476; do
+        assert_exit_code "timeout 20 slinitctl --system start $s" 0 "$s, that is to run out of memory, starts"
+        n=0
+        while [ ! -s /run/$s ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+        assert_eq "$(cat /run/$s 2>/dev/null)" "oom-kill" "the result of $s is oom-kill"
+    done
 fi
 
 # The time named, 00:10, goes by with the clock; the start is up to 22 hours

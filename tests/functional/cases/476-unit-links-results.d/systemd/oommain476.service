@@ -1,0 +1,8 @@
+# Here it is the main process that the kernel takes.
+[Service]
+OOMPolicy=kill
+Slice=t476.slice
+MemoryMax=16M
+MemorySwapMax=0
+ExecStart=/bin/sh -c 'sleep 1; exec tail -c 60m < /dev/zero > /dev/null'
+ExecStopPost=/bin/sh -c 'echo $SERVICE_RESULT > /run/oommain476'
