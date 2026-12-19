@@ -8,7 +8,7 @@ script inside the guest via a virtio-serial channel, and validates the output.
 ## Usage
 
 ```bash
-# Run all tests (413 cases)
+# Run all tests (416 cases)
 ./tests/functional/run-tests.sh
 
 # Run a single test
@@ -58,6 +58,11 @@ TIMEOUT=120 ./tests/functional/run-tests.sh
   `CONFIG_NUMA`. When the mirror has moved on to a newer lts the pin no
   longer matches, the build says so, and 126 is reported SKIP until the
   checksum is updated. The same goes for `musl-dev` and 125.
+- Alpine's `dbus`, `polkit-elogind` and the libraries they need (4 MB in 21
+  packages, pinned sha256), fetched by `build-vm.sh` into a second image,
+  `bus.cpio.gz`, for 478 and 479, which are reported SKIP without it. Alpine
+  keeps only the newest build of a package, so the pins (`BUS_PKGS`) have to
+  follow it now and then.
 
 ### KVM stability caveat on hybrid CPUs and nested virt
 
@@ -549,6 +554,8 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 456 | fd-store-device | a character device stored with `slinit-notify --fd` under a name with slashes, as slinit-logind keeps a session's devices, comes back to the process started after a SIGKILL as fd 3, with its name and `LISTEN_PID`, and only once |
 | 468 | systemd-exec-edges | what the process of a systemd unit gets (4.22.0): `ReadOnlyPaths=-PATH` on a path made after the unit was read, binds from below `TemporaryFileSystem=`, `ProtectHome=tmpfs` and `PrivateDevices=`, a command without a slash found in the service's `PATH`, `$STATE_DIRECTORY` and `$RUNTIME_DIRECTORY`, `SupplementaryGroups=` without `User=`, and a `SystemCallFilter=` that takes a call away with an errno of its own refused (fails before 4.22.0) |
 | 475 | lifetime-cgroup | two systemd units without `Slice=` whose life is read from their cgroup: `Type=forking` without `PIDFile=` starts, its daemon is the main process and the service ends with it; `ExitType=cgroup` goes on with the background job of a shell that has exited, a signal reaches the job, and the service ends with it (fails before 4.22.0: the first did not start, the second ended with the shell) |
+| 478 | login-bus | slinit-logind on a real system bus with polkitd: three users log in, on two terminals and from another machine; signals and properties of sessions, users and the seat, the switch between the terminals, `Lock` and `LockedHint`, block and delay locks, a scheduled shutdown and its cancel; after a SIGKILL of the daemon the sessions, the locks and the times of the logins (4.22.0) are as before, and sessions still end with their leaders; SKIPs without the `bus` image |
+| 479 | settings-bus | on the same bus, 46 calls that change something, made by another user, are refused by slinit-logind, slinit-hostnamed, slinit-timedated and slinit-localed, with polkitd's defaults and without polkitd, and a polkit rule's yes and no count; then every setting is made over the bus: the value read back, `PropertiesChanged`, the file left (`SetStaticHostname` did not return before 4.22.0); SKIPs without the `bus` image |
 
 ## How It Works
 
@@ -663,6 +670,10 @@ A few names inside the `.d/` directory are not services:
   reports over a second UART (`ttyS1`, named on the kernel command line
   as `slinit_test.result=`) instead of virtio-serial. A flavour that was
   not built is reported SKIP with the reason.
+- `image` names a second image to unpack over the base one; only `bus` is
+  built (478, 479): dbus-daemon, polkitd, slinit-logind, slinit-hostnamed,
+  slinit-timedated, slinit-localed and `probes/login-bus`. `lib/bus.sh`
+  (`/test/bus.sh` in the guest) starts them and runs the probe's scenarios.
 - `firmware` is `bios` (the default, SeaBIOS) or `efi` (OVMF; 222).
   Not the default for everything: per case it was 2.4 s faster under
   KVM but 1.7 s slower under TCG, which CI runs.

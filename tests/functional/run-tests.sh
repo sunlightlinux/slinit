@@ -143,6 +143,12 @@ build_base() {
             newest_src=$(find "${SCRIPT_DIR}/lib" -type f \
                 -newer "${OUTPUT_DIR}/initramfs-base.cpio.gz" -print -quit 2>/dev/null)
         fi
+        # data/ and probes/: the bus and polkit files, and the programs the
+        # cases drive the daemons with.
+        if [ -z "$newest_src" ]; then
+            newest_src=$(find "${SCRIPT_DIR}/probes" "${PROJECT_DIR}/data/dbus-1" "${PROJECT_DIR}/data/polkit-1" -type f \
+                -newer "${OUTPUT_DIR}/initramfs-base.cpio.gz" -print -quit 2>/dev/null)
+        fi
         if [ -z "$newest_src" ]; then
             echo "Using cached VM image (pass KEEP_BUILD=0 to force rebuild)"
             return 0
@@ -279,6 +285,21 @@ SVC
         extra_kernel_args="${extra_kernel_args} slinit_test.result=/dev/ttyS1"
     fi
 
+    # A second archive between the base image and the case's files: `bus`
+    # for the cases that need a system bus and polkitd, which build-vm.sh
+    # fetches (pinned) when it can.
+    local extra_image=""
+    if [ -f "${services_dir}/image" ]; then
+        local image_name
+        image_name=$(grep -v '^#' "${services_dir}/image" | tr -d ' \t\n')
+        rm -f "${overlay_dir}/etc/slinit.d/image"
+        extra_image="${OUTPUT_DIR}/${image_name}.cpio.gz"
+        if [ ! -f "${extra_image}" ]; then
+            harness_skip "${test_name}" "image '${image_name}' not built (build-vm.sh could not fetch its packages)"
+            return 0
+        fi
+    fi
+
     # Firmware: SeaBIOS unless the case asks for `efi`, which boots OVMF
     # (still with -kernel: OVMF hands the kernel over through fw_cfg and
     # the EFI stub). Not the default, though not for speed: measured on
@@ -328,7 +349,7 @@ SVC
     (cd "${overlay_dir}" && find . | cpio -o -H newc -R 0:0 2>/dev/null | gzip) > "${overlay_cpio}"
 
     # Concatenate base + overlay (cpio archives are appendable)
-    cat "${OUTPUT_DIR}/initramfs-base.cpio.gz" "${overlay_cpio}" > "${test_dir}/initramfs.cpio.gz"
+    cat "${OUTPUT_DIR}/initramfs-base.cpio.gz" ${extra_image:+"${extra_image}"} "${overlay_cpio}" > "${test_dir}/initramfs.cpio.gz"
 
     # Create a Unix socket for virtio-serial result channel.
     # Use /tmp to avoid the 108-byte Unix socket path limit.

@@ -44,6 +44,36 @@ PCRE_PKG="pcre-8.45-r3.apk"
 MUSL_DEV_PKG="musl-dev-1.2.5-r12.apk"
 MUSL_DEV_SHA256="0b0357736d51253ddf82a4338378848cfbbe6d695aba60cf7790423670d61b2a"
 
+# The system bus and polkitd for the cases whose .d/image says `bus`
+# (478, 479), as a second archive, bus.cpio.gz: the other cases do not
+# need them, and the base image has little room left in the VM's memory.
+# polkitd is the build for elogind, which reads /run/systemd as
+# slinit-logind writes it. Pinned by checksum like musl-dev: when the
+# mirror has moved on, the fetch fails and the two cases skip with a note.
+BUS_PKGS="
+main dbus-1.14.10-r4.apk e95ace7e76bc62bb74a2f0deca41495d96ed51e3c8b5c01eb72159e28b4c9529
+main dbus-libs-1.14.10-r4.apk 267000b43fab73ff1580b3a97572b4ad6ec23d7ae24b4279bdf03446089d1911
+main dbus-daemon-launch-helper-1.14.10-r4.apk a0d027443c61f8afc7f5f06272f609827741f15041d8cb1201fc7b72648a9839
+main glib-2.82.5-r0.apk 3539155209b04401fad0c90bbe7304294c6fa50243981157b259b3b1c4e62f49
+main libblkid-2.40.4-r1.apk 74dbd807a8e2a7e88bbdbd0a30329c467e7d6512c03644e373ef12d14d28e817
+main libcap2-2.78-r0.apk a2160f94232206985c3656fe4108bb7b25cf56cfda83b8488791b225cc6e7ed1
+main libeconf-0.6.3-r0.apk 9bcd1c0d8fafa5532a0fe3c76a24dbbe06ef05d2f2c106c55074552251b446f0
+main libexpat-2.11.0-r0.apk 7a0c6266c5678de8e0a254c4c932bfc1feed2298b4f131091b9822e59dd50e0b
+main libffi-3.8.2-r0.apk 58a53efb17ce950a65818b6fb22b8a548d88c0b2347c4a7ceb815b879e65c425
+main libintl-0.22.5-r0.apk ac62447a8dc879dc52c6b42af7a604d8b5fbf2aab9338ca40e15bab8f93810f7
+main libmount-2.40.4-r1.apk 1d9cdb82cedc15d7211e59db2c3f48b325a30e0f306773ba165e0ff8a8fa0d56
+main linux-pam-1.6.1-r1.apk d686045d741b1dec29fbb4ba637236f56fefa029b18a11ef258fa894ae550962
+main pcre2-10.43-r1.apk 1d00d2d746d81977271576965242222d1ae6b0d8a48166e1e4692ba95293550f
+main skalibs-libs-2.14.3.0-r0.apk 10c8ca82df402bcf01dd1ac00277ee105a6e7528ab182a0dde4a15a20e32ce97
+main utmps-libs-0.1.2.3-r2.apk 17b33292e4b080eef9798e73575a6d96c24bc97ad38d78ba4732a9c75096975d
+main tzdata-2026f-r0.apk 6d57b22ca8ee9fa87f3f86b56c335441f265c59120ad3da67eae555be373d6f7
+community duktape-2.7.0-r1.apk 56782acacaa3c3c986852ec087d0080abff607b2a97991eb5b1fa7c303d10af6
+community libelogind-252.24-r0.apk b46cbbfb079736f1f113cbf2c16c98f83a3681f70cf31f9dc9c81cf0d1b94c78
+community polkit-common-125-r0.apk e8335d48cf91ca7c4fe491d652a6c4b0d0ef041a65a24540a2802cbf4d68d442
+community polkit-elogind-125-r0.apk 9dfc76cf02daefb1bcd85aada2307bd99ca03d5680fb2dd573ccaeace3d0d11b
+community polkit-elogind-libs-125-r0.apk d1570f415579695aaf910c993c1f22b7845f406f83ef968820a60e393cbafa94
+"
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 CACHE_DIR="${PROJECT_DIR}/demo/_cache"
@@ -413,6 +443,7 @@ install -m 755 "${SCRIPT_DIR}/lib/assert.sh" "${ROOTFS_DIR}/test/assert.sh"
 
 # Install the guest-side test runner
 install -m 755 "${SCRIPT_DIR}/lib/guest-runner.sh" "${ROOTFS_DIR}/test/guest-runner.sh"
+install -m 755 "${SCRIPT_DIR}/lib/bus.sh" "${ROOTFS_DIR}/test/bus.sh"
 
 # Create initramfs
 echo "[5/5] Creating initramfs..."
@@ -434,6 +465,40 @@ if fetch_pinned "${KERNEL_LTS_URL}" "${CACHE_DIR}/vmlinuz-lts" "${KERNEL_LTS_SHA
     cp "${CACHE_DIR}/vmlinuz-lts" "${OUTPUT_DIR}/vmlinuz-lts"
 else
     echo "  note: no lts kernel — 126-numa-mempolicy will skip" >&2
+fi
+
+# The bus image: the packages, the four D-Bus daemons with their bus and
+# polkit files, and the probe that drives them.
+rm -f "${OUTPUT_DIR}/bus.cpio.gz"
+BUS_DIR="${BUILD_DIR}/bus"
+rm -rf "${BUS_DIR}" "${BUILD_DIR}/bus-zoneinfo"
+mkdir -p "${BUS_DIR}/usr/bin" "${BUILD_DIR}/bus-zoneinfo" "${CACHE_DIR}/bus"
+bus_ok=1
+while read -r repo pkg sum; do
+    [ -n "${repo}" ] || continue
+    if ! fetch_pinned "${PACKAGES_URL%/main/*}/${repo}/${ALPINE_ARCH}/${pkg}" "${CACHE_DIR}/bus/${pkg}" "${sum}"; then
+        bus_ok=0
+        break
+    fi
+    into="${BUS_DIR}"
+    [ "${pkg#tzdata-}" = "${pkg}" ] || into="${BUILD_DIR}/bus-zoneinfo"
+    tar xzf "${CACHE_DIR}/bus/${pkg}" -C "${into}" 2>/dev/null || true
+done <<<"${BUS_PKGS}"
+if [ "${bus_ok}" = 1 ]; then
+    rm -rf "${BUS_DIR}"/.[A-Z]* "${BUS_DIR}"/.p[or]* "${BUS_DIR}/.trigger" \
+           "${BUS_DIR}/usr/share/locale" "${BUS_DIR}/usr/lib/girepository-1.0"
+    for zone in UTC Europe/Paris; do
+        install -D -m 644 "${BUILD_DIR}/bus-zoneinfo/usr/share/zoneinfo/${zone}" "${BUS_DIR}/usr/share/zoneinfo/${zone}"
+    done
+    mkdir -p "${BUS_DIR}/usr/share/dbus-1" "${BUS_DIR}/usr/share/polkit-1"
+    cp -r "${PROJECT_DIR}/data/dbus-1/system.d" "${PROJECT_DIR}/data/dbus-1/system-services" "${BUS_DIR}/usr/share/dbus-1/"
+    cp -r "${PROJECT_DIR}/data/polkit-1/actions" "${BUS_DIR}/usr/share/polkit-1/"
+    (cd "${PROJECT_DIR}" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUS_DIR}/usr/bin/" \
+        ./cmd/slinit-logind ./cmd/slinit-hostnamed ./cmd/slinit-timedated ./cmd/slinit-localed \
+        ./tests/functional/probes/login-bus)
+    (cd "${BUS_DIR}" && find . | cpio -o -H newc -R 0:0 2>/dev/null | gzip) > "${OUTPUT_DIR}/bus.cpio.gz"
+else
+    echo "  note: no system bus packages — the cases with .d/image = bus will skip" >&2
 fi
 
 echo "VM build complete."
