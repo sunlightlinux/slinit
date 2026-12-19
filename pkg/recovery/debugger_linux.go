@@ -138,9 +138,8 @@ type DebuggerOptions struct {
 	// lifecycle events (menu opened, action chosen, force-fail
 	// result). Optional — nil disables logging.
 	Logger DebuggerLogger
-	// ShellCandidates overrides the default shell search list
-	// (sulogin → /bin/sh). Empty picks the same defaults as
-	// pkg/recovery.Present.
+	// ShellCandidates overrides the shell search list. Empty leaves
+	// it to FindShell.
 	ShellCandidates []string
 	// PauseBootConsoleFn / ResumeBootConsoleFn, when non-nil, are
 	// invoked around each menu render so concurrent "[ OK ] name"
@@ -201,9 +200,6 @@ func NewDebugger(opts DebuggerOptions) *Debugger {
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = DefaultTimeout
-	}
-	if len(opts.ShellCandidates) == 0 {
-		opts.ShellCandidates = defaultShellCandidates
 	}
 	return &Debugger{opts: opts}
 }

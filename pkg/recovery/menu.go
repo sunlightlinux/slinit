@@ -73,7 +73,7 @@ func (a Action) String() string {
 }
 
 // Options tunes menu behaviour. Zero-value gives sensible defaults
-// (60s timeout, /dev/console, /bin/sh + /sbin/sulogin candidates).
+// (60s timeout, /dev/console, the shell FindShell picks).
 type Options struct {
 	// Timeout is the max time to wait for operator input before
 	// auto-rebooting. Zero picks DefaultTimeout.
@@ -83,8 +83,7 @@ type Options struct {
 	ConsolePath string
 	// ShellCandidates is the ordered list of shell binaries to try
 	// when the operator picks the shell action. First one that
-	// os.Stat succeeds gets executed. Empty selects the default
-	// list.
+	// os.Stat succeeds gets executed. Empty leaves it to FindShell.
 	ShellCandidates []string
 	// Errors is the list of ERROR lines already logged by the
 	// caller — the menu re-displays them so the operator sees the
@@ -119,25 +118,6 @@ type Options struct {
 // enough time for a person to notice the console and decide.
 const DefaultTimeout = 60 * time.Second
 
-// defaultShellCandidates matches runRescueShell in cmd/slinit/main.go.
-// sulogin gets first shot because it authenticates via /etc/shadow
-// before granting the shell — matters on a shared machine where
-// physical console access ≠ trusted user.
-//
-// bash sits before /bin/sh because on serial consoles busybox ash's
-// line editor is hard-coded to send `ESC[6n` cursor-position queries
-// at every prompt render, regardless of TERM. The host emulator's
-// reply lands on the shell's stdin as a stray `[...` command. bash's
-// readline honors TERM=dumb (which slinit sets in the child env)
-// and skips the query entirely, so a demo/deployment that ships
-// bash gets a clean shell prompt. On minimal images without bash we
-// fall through to /bin/sh with the winsize/flush workaround.
-var defaultShellCandidates = []string{
-	"/sbin/sulogin", "/bin/sulogin",
-	"/bin/bash", "/usr/bin/bash",
-	"/bin/sh", "/usr/bin/sh",
-}
-
 // Present displays the rescue menu on /dev/console and returns the
 // operator's chosen action (or ActionTimeout on the safety-net path).
 // The `s` action forks a shell and, on shell exit, re-enters the
@@ -158,9 +138,6 @@ func Present(opts Options) Action {
 	}
 	if opts.ConsolePath == "" {
 		opts.ConsolePath = "/dev/console"
-	}
-	if len(opts.ShellCandidates) == 0 {
-		opts.ShellCandidates = defaultShellCandidates
 	}
 	tty, err := os.OpenFile(opts.ConsolePath, os.O_RDWR, 0)
 	if err != nil {
@@ -473,7 +450,8 @@ func runShell(w io.Writer, opts Options) {
 	forkShellOnConsole(w, opts.ShellCandidates, opts.ConsolePath, opts.runCanonical)
 }
 
-// forkShellOnConsole picks the first present shell from candidates,
+// forkShellOnConsole picks the first present shell from candidates
+// (FindShell when there are none),
 // re-opens ConsolePath as the child's stdin/stdout/stderr (a fresh
 // fd — reusing the parent's raw-mode fd would confuse the child's
 // line editing), and runs it with Setsid+Setctty so it becomes its
@@ -491,13 +469,14 @@ func runShell(w io.Writer, opts Options) {
 // keeps its single-keypress input.
 func forkShellOnConsole(w io.Writer, candidates []string, consolePath string, runCanonical func(fn func())) {
 	var shell string
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
-			shell = p
-			break
+	if len(candidates) == 0 {
+		p, err := FindShell()
+		if err != nil {
+			fmt.Fprintf(w, "\n[recovery] no shell: %v; returning to menu\n", err)
+			return
 		}
-	}
-	if shell == "" {
+		shell = p
+	} else if shell = firstPresent(candidates); shell == "" {
 		fmt.Fprintf(w, "\n[recovery] no shell found in %v; returning to menu\n", candidates)
 		return
 	}

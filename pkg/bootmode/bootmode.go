@@ -77,6 +77,10 @@ type Options struct {
 	// (systemd.crash_shell=1). Without it, PID-1 crash → kernel
 	// panic (or reboot, depending on kernel policy).
 	CrashShell bool
+	// PasswordlessShell lets the shells slinit opens itself (rescue,
+	// emergency, debug and crash shell, the boot menus) be a plain
+	// root shell where sulogin is missing. Without it there is none.
+	PasswordlessShell bool
 	// LogLevel overrides slinit's console log level when non-empty
 	// (analog systemd.log_level=). One of debug / info / notice /
 	// warn / error / critical / none — validated by the logger, not
@@ -130,6 +134,7 @@ type Options struct {
 //	  slinit.debug-shell     — DebugShell = true
 //	  slinit.confirm-spawn   — ConfirmSpawn = true
 //	  slinit.crash-shell     — CrashShell = true
+//	  slinit.passwordless-shell — PasswordlessShell = true
 //	  slinit.debug           — Debug = true (verbose logging, legacy)
 //	  slinit.reboot-watchdog — RebootWatchdog = true (WDT-driven reset)
 //	Key=value:
@@ -184,6 +189,8 @@ func Parse(cmdline string) Options {
 			opts.ConfirmSpawn = true
 		case "slinit.crash-shell":
 			opts.CrashShell = true
+		case "slinit.passwordless-shell":
+			opts.PasswordlessShell = true
 		case "slinit.debug":
 			opts.Debug = true
 		case "slinit.reboot-watchdog":

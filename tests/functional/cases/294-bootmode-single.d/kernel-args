@@ -1,1 +1,3 @@
+# The guest has no sulogin.
 single
+slinit.passwordless-shell
