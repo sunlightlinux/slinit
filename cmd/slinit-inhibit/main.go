@@ -363,6 +363,9 @@ func parseArgs(argv []string) (o options, help bool, err error) {
 	if o.signal != 0 && o.mode != "delay" {
 		return o, false, errors.New("--signal is only supported with --mode=delay")
 	}
+	if o.mode == "delay" && !o.filter.byWhat {
+		o.what = "sleep:shutdown" // all logind delays
+	}
 	if o.who == "" {
 		o.who = strings.Join(o.command, " ")
 	}

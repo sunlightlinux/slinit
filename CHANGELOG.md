@@ -805,6 +805,10 @@ verified with `git tag -v`.
   an immediate shutdown as well, so `loginctl reboot MESSAGE` says why;
   only a scheduled one carried it.
 
+- `slinit-inhibit --mode=delay` without `--what=` locks *sleep:shutdown*,
+  as systemd-inhibit does; it asked for *idle* as well, which takes no
+  delay lock, and was always refused.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

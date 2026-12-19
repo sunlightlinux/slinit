@@ -261,3 +261,27 @@ func TestListJSON(t *testing.T) {
 		}
 	}
 }
+
+// logind takes delay locks on shutdown and sleep alone, so without
+// --what= a delay lock is on those two (systemd 04693ada95); it was asked
+// for with idle as well and always refused.
+func TestDelayDefaultWhat(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"true"}, "idle:sleep:shutdown"},
+		{[]string{"--mode=block-weak", "true"}, "idle:sleep:shutdown"},
+		{[]string{"--mode=delay", "true"}, "sleep:shutdown"},
+		{[]string{"--mode=delay", "--what=sleep", "true"}, "sleep"},
+		{[]string{"--what=idle:sleep:shutdown", "--mode=delay", "true"}, "idle:sleep:shutdown"},
+	} {
+		o, _, err := parseArgs(c.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o.what != c.want {
+			t.Errorf("%q asks for %q, want %q", c.args, o.what, c.want)
+		}
+	}
+}

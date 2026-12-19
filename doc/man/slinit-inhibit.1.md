@@ -49,7 +49,8 @@ argument and every one after it are *COMMAND*.
 :   A colon-separated list of what to inhibit: **shutdown**, **sleep**,
     **idle**, **handle-power-key**, **handle-suspend-key**,
     **handle-hibernate-key**, **handle-lid-switch**,
-    **handle-reboot-key**. The default is **idle:sleep:shutdown**. The
+    **handle-reboot-key**. The default is **idle:sleep:shutdown**,
+    or **sleep:shutdown** with **--mode=delay** (since 4.22.0). The
     login manager refuses a name it does not know.
 
 **--who=***STRING*
