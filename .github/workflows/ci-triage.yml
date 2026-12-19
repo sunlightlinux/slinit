@@ -19,6 +19,11 @@
 # stays only for the 4.0 branches and tags, whose copies of those
 # workflows have no such job.
 #
+# When clearing the Actions list, keep one run of this workflow if it has
+# any: deleting the last one makes GitHub mark the workflow "deleted",
+# with this file still on main, and the API refuses to enable it again. A
+# push to main that changes this file brings it back.
+#
 # The other sunlightlinux repositories call this file the same way, from
 # a ci-triage.yml of their own that adds a paragraph about their project
 # and `secrets: inherit`.
