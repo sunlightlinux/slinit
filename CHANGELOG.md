@@ -404,6 +404,10 @@ Since 4.22.0:
   `PollLimitBurst=`, `FlushPending=yes`, `DeferTrigger=`, and
   `RemoveOnStop=yes` for a FIFO. They were dropped without a word.
 
+- `start-on-mount`: a service whose start a `condition-*` skipped was left
+  as it was at every later mount, until it was stopped by hand. Its
+  conditions are checked again now, as for a changed path and a timer.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

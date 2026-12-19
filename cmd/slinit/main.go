@@ -1675,13 +1675,10 @@ func main() {
 					if s == nil {
 						return
 					}
-					if !serviceSet.StartActivated(s) {
+					if !serviceSet.StartOnMount(s, mp) {
 						logger.Debug("Service '%s': mount activation (%s) ignored, shutting down",
 							name, mp)
-						return
 					}
-					logger.Info("Service '%s': mount activation fired (%s)",
-						name, mp)
 				})
 			}); err != nil {
 				logger.Warn("Service '%s': start-on-mount disabled: %v", name, err)

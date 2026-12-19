@@ -49,7 +49,7 @@ func startOnPath(t *testing.T, set *ServiceSet, s Service, path string) (next bo
 	t.Helper()
 	asked := make(chan struct{})
 	var refused bool
-	set.WithGraphLock(func() { refused = set.pathRunRefusedLocked(s, path) })
+	set.WithGraphLock(func() { refused = set.activationRefusedLocked(s, path) })
 	if !set.StartOnPath(s, path, func() { close(asked) }) {
 		t.Fatal("refused as in a shutdown")
 	}
@@ -335,5 +335,82 @@ func TestPathRerunReplacedDuringTheWait(t *testing.T) {
 		if g := n.Record().startGen.Load(); g != 0 {
 			t.Error("started for a path that is no longer its own")
 		}
+	}
+}
+
+// A mount is checked for like a changed path: a service a condition skipped
+// has its conditions checked again at the next one, and was left STARTED
+// with nothing running before. Not while another service needs it or it is
+// pinned, and a running service or a finished job is left alone.
+func TestMountActivationChecksASkippedServiceAgain(t *testing.T) {
+	set, _ := newTestSet()
+	s := sleeper(set, "gated")
+	defer set.StopService(s)
+	gate := t.TempDir()
+	s.SetPredicates([]Predicate{{Kind: PredPathExists, Param: gate + "/no"}})
+	l := &recordRearm{}
+	s.AddListener(l)
+	mount := func() {
+		t.Helper()
+		if !set.StartOnMount(s, "/mnt") {
+			t.Fatal("refused as in a shutdown")
+		}
+	}
+	mount()
+	waitRun(t, s, 1)
+	mount()
+	waitRun(t, s, 2)
+	// No fire for a path between its stop and its start.
+	if got := l.take(set); !samePathRearms(got, []PathRearm{PathWatchNext, PathKeep, PathWatchNext}) {
+		t.Errorf("the service's paths: %v", got)
+	}
+
+	user := sleeper(set, "user")
+	user.Record().AddDep(s, DepRegular)
+	set.StartService(user)
+	waitState(t, user, StateStarted, 10*time.Second)
+	mount()
+	if g := s.startGen.Load(); g != 2 || user.State() != StateStarted {
+		t.Errorf("start %d, the service that needs it %v; want both left alone", g, user.State())
+	}
+	set.StopService(user)
+	waitState(t, user, StateStopped, 10*time.Second)
+
+	set.WithGraphLock(s.PinStart)
+	mount()
+	if g := s.startGen.Load(); g != 2 {
+		t.Errorf("start %d of one pinned started", g)
+	}
+	set.WithGraphLock(s.Unpin)
+
+	set.WithGraphLock(func() { s.SetPredicates([]Predicate{{Kind: PredPathExists, Param: gate}}) })
+	mount()
+	waitRun(t, s, 3)
+	if s.PID() <= 0 {
+		t.Error("not running though its condition holds now")
+	}
+	mount()
+	if g := s.startGen.Load(); g != 3 || s.State() != StateStarted {
+		t.Errorf("start %d, %v: a running service was not left alone", g, s.State())
+	}
+}
+
+func TestMountActivationLeavesAFinishedJob(t *testing.T) {
+	set, _ := newTestSet()
+	s, _ := pathJob(set, "job", "/bin/true")
+	set.StartOnMount(s, "/mnt")
+	waitRun(t, s, 1)
+	set.StartOnMount(s, "/mnt")
+	if g := s.startGen.Load(); g != 1 || s.State() != StateStarted {
+		t.Errorf("start %d, %v; want the finished job left STARTED", g, s.State())
+	}
+}
+
+func TestMountActivationInAShutdown(t *testing.T) {
+	set, _ := newTestSet()
+	s := sleeper(set, "s")
+	set.StopAllServices(ShutdownPoweroff)
+	if set.StartOnMount(s, "/mnt") || s.State() != StateStopped {
+		t.Errorf("started in a shutdown: %v", s.State())
 	}
 }

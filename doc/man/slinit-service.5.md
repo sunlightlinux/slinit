@@ -4792,6 +4792,14 @@ a second service naming a path another one watched got no watch).
     a statement about the state the service needs, and waiting for an
     unmount-remount cycle that may never come would be useless.
 
+    What a mount does depends on the state the service is in. One that
+    is stopped is started. One whose start a **condition-\*** skipped has
+    its conditions checked again (since 4.23.0; before, it was left as it
+    was until it was stopped), unless it is pinned started or a service
+    with a hard dependency on it is up. One that is running, or a
+    **scripted** one whose command has run, which stays **STARTED**, is
+    left alone: stop it for the next mount to start it again.
+
     **Why this is not a start-on-path-\* variant.** It cannot be one.
     Mounting creates no directory entry, so **inotify produces no event
     for it** — measured, not assumed: an IN_ALL_EVENTS watch on a

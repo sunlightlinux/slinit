@@ -102,7 +102,7 @@ func (ss *ServiceSet) StartOnPath(svc Service, path string, watchNext func()) bo
 		return false
 	}
 	r := svc.Record()
-	if ss.pathRunRefusedLocked(svc, path) {
+	if ss.activationRefusedLocked(svc, "path activation ("+path+")") {
 		crashguard.Go("service.StartOnPath/watchNext", watchNext)
 		return true
 	}
@@ -143,7 +143,7 @@ func (ss *ServiceSet) holdPathRunLocked(svc Service, path string, wait time.Dura
 			return
 		}
 		// A pin or a dependent may have come during the wait.
-		if ss.pathRunRefusedLocked(svc, path) {
+		if ss.activationRefusedLocked(svc, "path activation ("+path+")") {
 			crashguard.Go("service.holdPathRunLocked/watchNext", watchNext)
 			return
 		}
@@ -158,29 +158,64 @@ func (sr *ServiceRecord) startsOnPath(path string) bool {
 	return slices.ContainsFunc(sr.startOnPaths, func(s StartOnPathSpec) bool { return filepath.Clean(s.Path) == path })
 }
 
-// pathRunRefusedLocked reports, and logs, that svc is not to be started or
-// run again for path as things are. Caller holds queueMu.
-func (ss *ServiceSet) pathRunRefusedLocked(svc Service, path string) bool {
+// activationRefusedLocked reports, and logs, that svc is not to be started
+// or run again as things are, for what: "path activation (PATH)", "mount
+// activation (PATH)". Caller holds queueMu.
+func (ss *ServiceSet) activationRefusedLocked(svc Service, what string) bool {
 	r := svc.Record()
 	if r.pinnedStopped {
-		ss.logger.Info("Service '%s': path activation (%s); pinned stopped, so not started", svc.Name(), path)
+		ss.logger.Info("Service '%s': %s; pinned stopped, so not started", svc.Name(), what)
 		return true
 	}
 	if r.state.Load() != StateStarted || (!r.startSkipped && !r.runsJobAgain()) {
 		return false
 	}
 	if r.IsStartPinned() {
-		ss.logger.Info("Service '%s': path activation (%s); pinned started, so not run again", svc.Name(), path)
+		ss.logger.Info("Service '%s': %s; pinned started, so not run again", svc.Name(), what)
 		return true
 	}
 	if dept := r.hardDependentUp(); dept != "" {
 		// As for a timer (timerFire): the stop would wait for that
 		// service, or take it down for good.
-		ss.logger.Info("Service '%s': path activation (%s); '%s' depends on it and is up, so it is not run again",
-			svc.Name(), path, dept)
+		ss.logger.Info("Service '%s': %s; '%s' depends on it and is up, so it is not run again",
+			svc.Name(), what, dept)
 		return true
 	}
 	return false
+}
+
+// StartOnMount acts on a mount activation of svc, for mp, its
+// start-on-mount value: it starts the service, or checks the conditions of
+// a skipped one again, as systemd does for a unit the mount unit wants,
+// which is inactive then. Once a shutdown has begun it does nothing and
+// returns false (see StartActivated).
+//
+// A scripted service whose command has run is left STARTED: it may be the
+// kind that stays up (RemainAfterExit=yes), and one that mounts something
+// itself would run itself again.
+//
+// No limit of its own: what changes the mount table is not the check, and
+// mountwatch reads the table 5 times a second at most.
+func (ss *ServiceSet) StartOnMount(svc Service, mp string) bool {
+	ss.queueMu.Lock()
+	defer ss.queueMu.Unlock()
+	if ss.IsShuttingDown() {
+		return false
+	}
+	if ss.activationRefusedLocked(svc, "mount activation ("+mp+")") {
+		return true
+	}
+	if r := svc.Record(); r.state.Load() == StateStarted && r.startSkipped {
+		ss.logger.Info("Service '%s': mount activation (%s); checking its conditions again", svc.Name(), mp)
+		r.rerunJob = true
+		r.tellNext(nil)
+		r.Restart()
+	} else {
+		ss.logger.Info("Service '%s': mount activation fired (%s)", svc.Name(), mp)
+		svc.Start()
+	}
+	ss.processQueuesLocked()
+	return true
 }
 
 // runPathJobLocked starts svc for path, over again when it is STARTED
