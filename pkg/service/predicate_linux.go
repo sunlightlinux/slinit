@@ -162,6 +162,44 @@ func checkBootCond(name string) (bool, string) {
 	return false, fmt.Sprintf("slinit.cond= list lacks %q", name)
 }
 
+// cmdlineWords splits a kernel command line as systemd does
+// (proc_cmdline_strv: extract_first_word with EXTRACT_UNQUOTE |
+// EXTRACT_RELAX | EXTRACT_RETAIN_ESCAPE): blanks separate words, a
+// quoted run is part of the word with its quotes removed, a backslash
+// stays as written, and an unbalanced quote runs to the end.
+func cmdlineWords(s string) []string {
+	var words []string
+	var b strings.Builder
+	var quote byte
+	inWord := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			} else {
+				b.WriteByte(c)
+			}
+		case c == '\'' || c == '"':
+			quote, inWord = c, true
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			if inWord {
+				words = append(words, b.String())
+				b.Reset()
+				inWord = false
+			}
+		default:
+			b.WriteByte(c)
+			inWord = true
+		}
+	}
+	if inWord {
+		words = append(words, b.String())
+	}
+	return words
+}
+
 // kernelCmdlineContains looks for a whole-word token in /proc/cmdline.
 // systemd's ConditionKernelCommandLine matches either "key" presence or
 // "key=value" exactly; we do the same. An empty file means "no kernel
@@ -171,7 +209,7 @@ func kernelCmdlineContains(token string) (bool, string) {
 	if err != nil {
 		return false, fmt.Sprintf("/proc/cmdline: %v", err)
 	}
-	tokens := strings.Fields(string(data))
+	tokens := cmdlineWords(string(data))
 	want := strings.TrimSpace(token)
 	if strings.ContainsRune(want, '=') {
 		for _, t := range tokens {

@@ -1541,6 +1541,13 @@ verified with `git tag -v`.
   UID 0 now gets `/bin/bash` (`/bin/sh` when there is no bash); every
   other account keeps `/sbin/nologin`.
 
+- **`condition-kernel-command-line` reads the command line as systemd
+  does.** A quoted value was cut at its blanks: with `dyndbg="file foo.c
+  +p"` on the line, a check for `file` passed, and one for
+  `dyndbg=file foo.c +p` never did. Quotes now group a word and are
+  removed, a backslash is an ordinary character, and an unbalanced quote runs
+  to the end of the line (`proc_cmdline_strv`).
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

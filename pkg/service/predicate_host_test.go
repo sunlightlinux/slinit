@@ -1203,3 +1203,41 @@ func TestVirtualizationIDs(t *testing.T) {
 		}
 	}
 }
+
+// The kernel command line is split as systemd splits it: a quoted run
+// is one word, quotes removed. A plain blank split made the words
+// inside a quoted value words of their own, so ConditionKernelCommandLine=file
+// matched dyndbg="file foo.c +p", and a key=value with a blank in the
+// value never matched.
+func TestKernelCommandLineQuotedValues(t *testing.T) {
+	root := withPredicateRoot(t)
+	put(t, root, "/proc/cmdline",
+		"quiet dyndbg=\"file foo.c +p\" name='a b' plain=1 \"quoted word\" tail\\ x a=\\\"b c\\\" y\n")
+	runPred(t, PredKernelCommandLine, []predCase{
+		{"quiet", false, true},
+		{"dyndbg", false, true},
+		{"dyndbg=file foo.c +p", false, true},
+		{"name=a b", false, true},
+		{"quoted word", false, true},
+		{"plain=1", false, true},
+		// Words inside a quoted value are not words of the line.
+		{"file", false, false},
+		{"foo.c", false, false},
+		{"+p", false, false},
+		{"b", false, false},
+		{"word", false, false},
+		// A backslash is an ordinary character: it does not join "tail\"
+		// and "x", and it does not protect a quote.
+		{"tail\\", false, true},
+		{"x", false, true},
+		{"tail\\ x", false, false},
+		{"a=\\b c\\", false, true},
+		{"y", false, true},
+	})
+	if got := strings.Join(cmdlineWords("x open=\"a b"), "|"); got != "x|open=a b" {
+		t.Errorf("unbalanced quote: cmdlineWords = %q", got)
+	}
+	if got := strings.Join(cmdlineWords("a  b\t'c d'e\"f\"  \n"), "|"); got != "a|b|c def" {
+		t.Errorf("cmdlineWords = %q", got)
+	}
+}
