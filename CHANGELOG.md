@@ -35,6 +35,10 @@ Three fixes that are in 4.22.0 and were left out of its notes:
 
 ### Fixed
 
+- `slinit-mount` did not look at the oldest protocol version the server
+  still accepts, so a server too new for it was only noticed at a later
+  command. It is refused at once now, as `slinitctl` does.
+
 - Each `slinitctl run` left the name of its service in the daemon's memory
   for good, also after the service was unloaded. (In 4.22.0.)
 

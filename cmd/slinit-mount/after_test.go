@@ -415,3 +415,34 @@ func TestResolveSocketPathEnv(t *testing.T) {
 		t.Errorf("-p should win: %q", got)
 	}
 }
+
+// The version reply is the server's minimum compatible version, then its
+// own: a server that no longer accepts this client is refused, as by
+// slinitctl, instead of failing at some later command.
+func TestHandshakeChecksBothVersions(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		min, actual uint16
+		ok          bool
+	}{
+		{"current server", control.MinCompatVersion, control.CPVersion, true},
+		{"newer server that still accepts us", control.CPVersion, control.CPVersion + 1, true},
+		{"newer server that does not", control.CPVersion + 1, control.CPVersion + 1, false},
+		{"server too old", 0, control.MinCompatVersion - 1, false},
+	} {
+		client, server := net.Pipe()
+		go func() {
+			defer server.Close()
+			if _, _, err := control.ReadPacket(server); err != nil {
+				return
+			}
+			ver := binary.LittleEndian.AppendUint16(nil, c.min)
+			control.WritePacket(server, control.RplyCPVersion, binary.LittleEndian.AppendUint16(ver, c.actual))
+		}()
+		s := &controlSession{conn: client}
+		if err := s.handshake(); (err == nil) != c.ok {
+			t.Errorf("%s: handshake error = %v, want accepted = %v", c.name, err, c.ok)
+		}
+		client.Close()
+	}
+}

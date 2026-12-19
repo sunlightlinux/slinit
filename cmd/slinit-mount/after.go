@@ -170,6 +170,9 @@ func (s *controlSession) handshake() error {
 	ver := binary.LittleEndian.Uint16(payload)
 	if len(payload) >= 4 {
 		ver = binary.LittleEndian.Uint16(payload[2:])
+		if min := binary.LittleEndian.Uint16(payload); control.CPVersion < min {
+			return fmt.Errorf("client protocol version %d is too old for the server (it needs >= %d)", control.CPVersion, min)
+		}
 	}
 	if ver < control.MinCompatVersion {
 		return fmt.Errorf("server protocol version %d is too old", ver)
