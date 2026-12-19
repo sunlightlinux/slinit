@@ -85,6 +85,13 @@ New paths are created subject to the process umask.
     writable, or does not exist and no type is given, that is a
     failure.
 
+**-q**, **--quiet**, **-v**, **--verbose**, **-C**, **--nocolor**, **-s**, **--symlinks** (since 4.22.0)
+:   Accepted for init scripts written for OpenRC, and without effect.
+
+Options may follow a *PATH*, and one-letter options may be joined
+(**-dm0755**), as with OpenRC's **checkpath** (since 4.22.0). After
+**--** everything is a *PATH*.
+
 # EXIT STATUS
 
 **0**
