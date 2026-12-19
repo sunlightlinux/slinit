@@ -618,7 +618,12 @@ var (
 // after them, not even blanks; the last backslash becomes a space and
 // the next line is appended as it is. A continuation still open at the
 // end of the file is a line of its own.
+//
+// A byte order mark before the first line is skipped, as there: with it
+// the first section header was no header, and what followed it, [Unit] as
+// a rule, was dropped without a word.
 func joinSystemdLines(content string) []string {
+	content = strings.TrimPrefix(content, "\ufeff")
 	scanner := bufio.NewScanner(strings.NewReader(content))
 	// No line is too long: one over a fixed limit ended the scan there,
 	// and what the rest of the unit asks for was dropped in silence.
@@ -780,6 +785,7 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 // the settings that depend on Type=.
 func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	ensureSdRegistry()
+	cfg.defaultType()
 	// First: the finishers that need a cgroup of the service's own
 	// (device filters, managed-oom) see the one it gives.
 	warns := cgroupSlice(cfg)
@@ -897,6 +903,22 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	warns = append(warns, finishPulledInBefore(cfg)...)
 	defaultToJournal(cfg)
 	return warns
+}
+
+// defaultType gives a unit without Type= the one systemd does
+// (service_add_extras in src/core/service.c): dbus when it has a
+// BusName=, simple when it has an ExecStart=, oneshot without one. A unit
+// with neither ExecStart= nor ExecStop= is left a process service, whose
+// start fails for want of a command: systemd refuses it, or runs its
+// SuccessAction= at once, which a scripted service would not.
+func (cfg *SystemdConfig) defaultType() {
+	switch {
+	case cfg.unitType != "" || cfg.properties:
+	case lcStateOf(cfg).busName != "":
+		cfg.unitType = "dbus"
+	case len(cfg.commandAll) == 0 && (len(cfg.stopAll) > 0 || cfg.stopSignal != ""):
+		cfg.unitType, cfg.svcType = "oneshot", "scripted"
+	}
 }
 
 // defaultToJournal sends a process service's output to the journal when

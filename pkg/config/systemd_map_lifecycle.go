@@ -780,7 +780,8 @@ func lcBusName(cfg *SystemdConfig, key, val string) []SystemdWarning {
 
 // lcFinishBusName: slinit's bus-name does one thing, it holds the start
 // until the name is on the bus (a dbus-send ready check, whenever
-// dbus-send is installed). That is systemd's Type=dbus. For any other
+// dbus-send is installed). That is systemd's Type=dbus, which a unit with
+// a BusName= and no Type= has too (defaultType). For any other
 // type systemd only records the name, and a gate there would hold every
 // start of the service on a bus that may not be up, so the name is not
 // carried. slinit offers no option to keep the name without the gate.

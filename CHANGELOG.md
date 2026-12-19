@@ -631,6 +631,21 @@ verified with `git tag -v`.
   service was stopping was lost, and the job ran only at the next one. The
   service is started once it has stopped, as in systemd.
 
+- systemd units: a unit without `Type=` gets the type systemd gives it. With
+  a `BusName=` it is `Type=dbus`, so it counts as started once the name is on
+  the bus; it was started at the fork, and what is ordered after it began too
+  early. KDE's user services (`plasma-kded6`, `plasma-kwin_wayland` and
+  others), `systemd-homed` and `systemd-machined` are written this way. With an
+  `ExecStop=` and no `ExecStart=` it is `Type=oneshot`; it was a process
+  service without a command, which never started. Compat: the start of such a
+  `BusName=` service now fails if the name does not appear within its
+  start timeout, as in systemd (the name is looked up with `dbus-send`; without
+  it nothing is waited for).
+
+- systemd units: a byte order mark at the start of a unit file or drop-in is
+  skipped, as systemd does. It hid the first section header, so the whole
+  `[Unit]` section was dropped without a message.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
