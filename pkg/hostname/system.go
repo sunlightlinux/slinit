@@ -279,11 +279,13 @@ func FirmwareDate() uint64 {
 var ErrNotAvailable = errors.New("not available")
 
 // ProductUUID reads the firmware's product UUID as 16 bytes. The file is
-// readable by root only.
+// readable by root only. One that is all zeroes or all ones is what
+// firmware without one reports, and is taken as none, as in systemd's
+// id128_get_product.
 func ProductUUID() ([]byte, error) {
 	s := strings.ReplaceAll(DMI(DMIProductUUIDPath), "-", "")
 	b, err := hex.DecodeString(s)
-	if err != nil || len(b) != 16 {
+	if err != nil || len(b) != 16 || noID(b) {
 		return nil, ErrNotAvailable
 	}
 	return b, nil
@@ -456,13 +458,18 @@ func fsUUIDFrom(buf [17]byte) []byte {
 		return []byte{}
 	}
 	u := buf[1:17]
-	zero, ones := true, true
-	for _, c := range u {
-		zero = zero && c == 0
-		ones = ones && c == 0xff
-	}
-	if zero || ones {
+	if noID(u) {
 		return []byte{}
 	}
 	return append([]byte{}, u...)
+}
+
+// noID says whether an identifier is all zeroes or all ones.
+func noID(id []byte) bool {
+	zero, ones := true, true
+	for _, c := range id {
+		zero = zero && c == 0
+		ones = ones && c == 0xff
+	}
+	return zero || ones
 }

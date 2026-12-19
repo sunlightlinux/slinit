@@ -213,3 +213,23 @@ func TestFSUUIDFrom(t *testing.T) {
 		t.Errorf("all zeroes: %x", got)
 	}
 }
+
+// Firmware without a product UUID of its own reports all zeroes or all
+// ones, which is the same on every such machine and so identifies none.
+func TestProductUUIDOfNoMachine(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "product_uuid")
+	defer swapPath(&DMIProductUUIDPath, p)()
+	for in, want := range map[string]bool{
+		"00000000-0000-0000-0000-000000000000\n": false,
+		"FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF\n": false,
+		"4c4c4544-0042-3510-8048-b7c04f565431\n": true,
+	} {
+		if err := os.WriteFile(p, []byte(in), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		if u, err := ProductUUID(); (err == nil) != want {
+			t.Errorf("%q: %x, %v", in, u, err)
+		}
+		os.Remove(p)
+	}
+}

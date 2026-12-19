@@ -160,6 +160,10 @@ Since 4.22.0:
   refuses the name, as in a container, and the X11 layout when
   `00-keyboard.conf` cannot be written after `vconsole.conf` was.
 
+- slinit-hostnamed: *GetProductUUID* says there is none, and *Describe*
+  leaves it out, when the firmware reports all zeroes or all ones, which is
+  no machine's own.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
