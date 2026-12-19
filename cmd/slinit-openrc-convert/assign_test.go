@@ -82,3 +82,19 @@ func TestCommandArgsWithShellSyntaxIsWrapped(t *testing.T) {
 		}
 	}
 }
+
+// Variables OpenRC acts on without a directive here are reported: a
+// daemon with notify="fd:3" or a retry schedule converted in silence
+// lost its readiness signal and its stop sequence.
+func TestUnmappedOpenrcVariablesWarn(t *testing.T) {
+	for _, v := range []string{"notify", "retry", "stopgroup", "procname", "start_inactive"} {
+		_, _, warns := convertToDesc(t, "command=/usr/bin/foo\ncommand_background=yes\n"+v+"=\"x\"\n")
+		found := false
+		for _, w := range warns {
+			found = found || w.level == "WARN" && bytes.Contains([]byte(w.msg), []byte(v))
+		}
+		if !found {
+			t.Errorf("%s: no WARN naming it: %v", v, warns)
+		}
+	}
+}

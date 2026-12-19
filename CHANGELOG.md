@@ -850,6 +850,12 @@ verified with `git tag -v`.
   syntax the `eval` acts on (`>`, `|`, `;`, a glob) is now wrapped through
   `openrc-run` with a warning, as one that needs `$VAR` already was.
 
+- `slinit-openrc-convert` warns for `notify`, `retry`, `stopgroup`,
+  `procname`, `command_progress`, `start_inactive`, `in_background_fake`
+  and the `s6_*` variables of a script it turns into a plain daemon. They
+  have no directive in slinit, and the conversion dropped them without a
+  word.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

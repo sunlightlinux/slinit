@@ -788,6 +788,18 @@ func parseOpenrcScript(cfg *slinitConfig, script, wrapper string) []warning {
 					strings.Join(dropped, ", "))})
 			}
 		}
+		// Settings OpenRC acts on that have no directive here. A wrapped
+		// script keeps them, as openrc-run reads them itself; written
+		// out as a plain daemon they are gone.
+		for _, k := range []string{
+			"notify", "retry", "stopgroup", "procname", "command_progress",
+			"start_inactive", "in_background_fake",
+			"s6_service_path", "s6_svwait_options_start", "s6_force_kill", "s6_service_timeout_stop",
+		} {
+			if v, ok := vars[k]; ok && v != "" {
+				warns = append(warns, warning{"WARN", fmt.Sprintf("openrc %s=%q not mapped — review manually", k, v)})
+			}
+		}
 		bg := strings.ToLower(vars["command_background"])
 		foreground := bg == "yes" || bg == "true" || bg == "1" ||
 			vars["command_args_foreground"] != "" || vars["supervisor"] == "supervise-daemon"
