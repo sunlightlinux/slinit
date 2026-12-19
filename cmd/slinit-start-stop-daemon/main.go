@@ -18,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 // Exit codes track Debian LSB conventions so init.d scripts that check
@@ -115,11 +117,12 @@ func parseArgs(args []string) (Options, []string, error) {
 	args = append([]string(nil), args...) // bundled flags are spliced in below
 
 	i := 0
+	hasValue := false // --flag=VALUE, VALUE possibly empty
 	// need is a small helper that pulls the value for a flag whose
 	// argument may follow as the next argv element ("--flag val") or
 	// be attached ("--flag=val").
 	need := func(name string, attached string) (string, error) {
-		if attached != "" {
+		if attached != "" || hasValue {
 			return attached, nil
 		}
 		if i+1 >= len(args) {
@@ -142,8 +145,10 @@ func parseArgs(args []string) (Options, []string, error) {
 
 		name := a
 		attached := ""
+		hasValue = false
 		if strings.HasPrefix(name, "--") {
 			if eq := strings.IndexByte(name, '='); eq >= 0 {
+				hasValue = true
 				attached = name[eq+1:]
 				name = name[:eq]
 			}
@@ -194,17 +199,26 @@ func parseArgs(args []string) (Options, []string, error) {
 			if err != nil {
 				return opts, nil, err
 			}
+			if v == "" || v[0] == ':' {
+				return opts, nil, fmt.Errorf("%s: no user given", name)
+			}
 			opts.MatchUser = v
 		case "-c", "--chuid":
 			v, err := need(name, attached)
 			if err != nil {
 				return opts, nil, err
 			}
+			if v == "" || v[0] == ':' {
+				return opts, nil, fmt.Errorf("%s: no user given", name)
+			}
 			opts.ChUID = v
 		case "-g", "--group":
 			v, err := need(name, attached)
 			if err != nil {
 				return opts, nil, err
+			}
+			if v == "" {
+				return opts, nil, fmt.Errorf("%s: no group given", name)
 			}
 			opts.Group = v
 		case "-d", "--chdir":
@@ -503,7 +517,9 @@ func matchCriteriaFrom(opts Options) (MatchCriteria, error) {
 }
 
 func lookupUID(s string) (int, error) {
-	if n, err := strconv.Atoi(s); err == nil {
+	if n, numeric, err := util.ParseID(s); err != nil {
+		return -1, fmt.Errorf("user: %w", err)
+	} else if numeric {
 		return n, nil
 	}
 	u, err := user.Lookup(s)
@@ -514,7 +530,9 @@ func lookupUID(s string) (int, error) {
 }
 
 func lookupGID(s string) (int, error) {
-	if n, err := strconv.Atoi(s); err == nil {
+	if n, numeric, err := util.ParseID(s); err != nil {
+		return -1, fmt.Errorf("group: %w", err)
+	} else if numeric {
 		return n, nil
 	}
 	g, err := user.LookupGroup(s)

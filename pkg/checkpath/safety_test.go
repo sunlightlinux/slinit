@@ -102,3 +102,12 @@ func TestApplyRefusesHardlinkUnlessProtected(t *testing.T) {
 		t.Errorf("hard link with protected_hardlinks on: %v", err)
 	}
 }
+
+// 4294967296 cut to 32 bits is root, and -1 is "leave it" to chown(2).
+func TestParseOwnerRefusesIDsOutOfRange(t *testing.T) {
+	for _, s := range []string{"4294967296", "0:4294967296", "4294967295", "-1", "0:-5"} {
+		if own, err := ParseOwner(s); err == nil {
+			t.Errorf("owner %q accepted as %+v", s, own)
+		}
+	}
+}

@@ -25,8 +25,9 @@ func parseArgs(args []string) (Options, error) {
 	positional := []string{}
 	args = append([]string(nil), args...) // bundled flags are spliced in below
 	i := 0
+	hasValue := false // --flag=VALUE, VALUE possibly empty
 	need := func(name, attached string) (string, error) {
-		if attached != "" {
+		if attached != "" || hasValue {
 			return attached, nil
 		}
 		if i+1 >= len(args) {
@@ -48,8 +49,10 @@ func parseArgs(args []string) (Options, error) {
 		}
 		name := a
 		attached := ""
+		hasValue = false
 		if strings.HasPrefix(name, "--") {
 			if eq := strings.IndexByte(name, '='); eq >= 0 {
+				hasValue = true
 				attached = name[eq+1:]
 				name = name[:eq]
 			}
@@ -100,6 +103,9 @@ func parseArgs(args []string) (Options, error) {
 			if err != nil {
 				return opts, err
 			}
+			if v == "" || v[0] == ':' {
+				return opts, fmt.Errorf("%s: no user given", name)
+			}
 			// user[:group] shorthand.
 			if idx := strings.IndexByte(v, ':'); idx >= 0 {
 				opts.User = v[:idx]
@@ -113,6 +119,9 @@ func parseArgs(args []string) (Options, error) {
 			v, err := need(name, attached)
 			if err != nil {
 				return opts, err
+			}
+			if v == "" {
+				return opts, fmt.Errorf("%s: no group given", name)
 			}
 			opts.Group = v
 		case "-d", "--chdir":
