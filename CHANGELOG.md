@@ -864,6 +864,14 @@ verified with `git tag -v`.
   split at the blank, and `working-dir`, `env-file`, `env-dir`, `chroot`
   and `lock-file` expanded the `$` when the file was loaded.
 
+- `slinit-sysvinit-convert`: a `+` in front of an inittab process field
+  (sysvinit: no utmp/wtmp accounting for that entry, as a getty that keeps
+  its own wants) was copied into the command, which became
+  `+/sbin/agetty …` and could not start. The `+` is dropped, no
+  `inittab-id` or `inittab-line` is written for the entry, and a note says
+  so. An entry whose runlevel column is empty or only `0` and `6` gets a
+  note too, since the converter wires it into no runlevel.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
