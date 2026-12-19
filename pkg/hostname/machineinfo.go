@@ -17,6 +17,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // MachineInfoPath is the canonical location; overridable in tests.
@@ -88,6 +89,9 @@ func loadEnvFile(path string, shell bool) (*MachineInfo, error) {
 		}
 		key := strings.ToUpper(strings.TrimSpace(trimmed[:eq]))
 		val := decodeValue(strings.TrimSpace(trimmed[eq+1:]))
+		if !utf8.ValidString(val) {
+			val = "" // as unset: it cannot go on the bus, and systemd ignores it too
+		}
 		if !shell {
 			prefix = ""
 		}

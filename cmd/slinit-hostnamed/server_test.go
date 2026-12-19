@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/godbus/dbus/v5"
 
@@ -60,6 +61,9 @@ func newWorld(t *testing.T) *world {
 		&hostname.VSockDevicePath:        p("dev/vsock"),
 		&hostname.Proc1EnvironPath:       p("proc/1/environ"),
 		&hostname.Proc1CgroupPath:        p("proc/1/cgroup"),
+		&hostname.ProcCPUInfoPath:        p("proc/cpuinfo"),
+		&hostname.ACPIProfilePath:        p("acpi/pm_profile"),
+		&hostname.DTChassisPath:          p("dt/chassis-type"),
 	} {
 		old := *ptr
 		*ptr = v
@@ -357,6 +361,63 @@ func TestPolicyDeclaresEveryActionAsked(t *testing.T) {
 	for a := range declared {
 		if !asked[a] {
 			t.Errorf("policy declares %s, which the daemon never asks", a)
+		}
+	}
+}
+
+// What the firmware and the files hold reaches the bus as systemd's daemon
+// reports it. A field that is not UTF-8 cannot be sent at all: it used to
+// fail GetAll, so GNOME's About panel showed nothing.
+func TestPropertiesFromOddSources(t *testing.T) {
+	w := newWorld(t)
+	p := func(rel string) string { return filepath.Join(w.root, rel) }
+	w.write(p("dmi/sys_vendor"), "Acm\xe9 \xff\n")
+	w.write(p("dmi/bios_vendor"), "a\x01b\n")
+	w.write(p("dmi/product_sku"), "21AH\n")
+	w.write(p("dmi/product_version"), "21AH\n")
+	w.write(p("etc/machine-info"), "LOCATION=\"caf\xe9\"\nDEPLOYMENT=prod\n")
+	w.write(p("etc/os-release"), "NAME=Sunlight\nANSI_COLOR=\"0;33\"\n")
+	for name, want := range map[string]string{
+		"HardwareVendor": "", "FirmwareVendor": "", "HardwareModel": "21AH",
+		"HardwareSKU": "", "HardwareVersion": "", "Location": "", "Deployment": "prod",
+		"OperatingSystemPrettyName": "Sunlight", "OperatingSystemFancyName": "\x1b[0;33mSunlight",
+	} {
+		if got := prop(t, w.s, name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	for _, pr := range properties {
+		if s, ok := prop(t, w.s, pr.Name).(string); ok && !utf8.ValidString(s) {
+			t.Errorf("%s is not UTF-8: %q", pr.Name, s)
+		}
+	}
+	w.write(p("dmi/product_sku"), "SKU1\n")
+	w.write(p("dmi/product_version"), "ThinkPad T14\n")
+	if prop(t, w.s, "HardwareSKU") != "SKU1" || prop(t, w.s, "HardwareVersion") != "ThinkPad T14" {
+		t.Error("a SKU or version of its own was dropped")
+	}
+}
+
+func TestChassisSources(t *testing.T) {
+	for _, c := range []struct{ vendor, product, bios, dmi, acpi, dt, want string }{
+		{"LENOVO", "21AH", "", "10", "1", "", "laptop"},
+		{"ACME", "Mini", "", "35", "", "", "desktop"},
+		{"ACME", "Gate", "", "34", "", "", "embedded"},
+		{"ACME", "Other", "", "1", "2", "", "laptop"}, // DMI says "Other"
+		{"ACME", "Other", "", "2", "8", "", "tablet"},
+		{"", "", "", "", "", "handset\x00", "handset"},
+		{"", "", "", "", "", "toaster\x00", ""},
+		{"Microsoft Corporation", "Surface Pro 7", "", "9", "", "", "laptop"},
+		{"Microsoft Corporation", "Virtual Machine", "", "3", "", "", "vm"},
+		{"Acme", "VM", "Hyper-V UEFI Release v4.1", "3", "", "", "vm"},
+	} {
+		w := newWorld(t)
+		for f, v := range map[string]string{"dmi/sys_vendor": c.vendor, "dmi/product_name": c.product,
+			"dmi/bios_version": c.bios, "dmi/chassis_type": c.dmi, "acpi/pm_profile": c.acpi, "dt/chassis-type": c.dt} {
+			w.write(filepath.Join(w.root, f), v+"\n")
+		}
+		if got := prop(t, w.s, "Chassis"); got != c.want {
+			t.Errorf("%+v: Chassis %q", c, got)
 		}
 	}
 }

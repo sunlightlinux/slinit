@@ -28,15 +28,36 @@ func DetectChassis() string {
 		}
 		return "vm"
 	}
-	raw := ReadTrimmed(DMIChassisTypePath)
-	if raw == "" {
-		return ""
+	if n, err := strconv.Atoi(ReadTrimmed(DMIChassisTypePath)); err == nil {
+		if c := chassisFromSMBIOS(n); c != "" {
+			return c
+		}
 	}
-	n, err := strconv.Atoi(raw)
-	if err != nil {
-		return ""
+	if n, err := strconv.Atoi(ReadTrimmed(ACPIProfilePath)); err == nil {
+		if c := chassisFromACPI(n); c != "" {
+			return c
+		}
 	}
-	return chassisFromSMBIOS(n)
+	if c := strings.TrimRight(ReadTrimmed(DTChassisPath), "\x00"); ValidChassis(c) {
+		return c
+	}
+	return ""
+}
+
+// chassisFromACPI maps the FADT's preferred PM profile, as systemd does
+// when DMI's chassis type says nothing.
+func chassisFromACPI(n int) string {
+	switch n {
+	case 1, 3, 6: // Desktop, Workstation, Appliance PC
+		return "desktop"
+	case 2: // Mobile
+		return "laptop"
+	case 4, 5, 7: // Enterprise, SOHO and Performance Server
+		return "server"
+	case 8:
+		return "tablet"
+	}
+	return ""
 }
 
 // chassisFromSMBIOS maps SMBIOS 3.4.0 chassis_type values to systemd's
@@ -44,9 +65,10 @@ func DetectChassis() string {
 // an empty string so the field is omitted rather than mislabelled.
 func chassisFromSMBIOS(n int) string {
 	switch n {
-	case 3, 4, 5, 6, 7, 13, 15, 24, 25:
+	case 3, 4, 5, 6, 7, 13, 15, 24, 25, 35, 36:
 		// Desktop, Low-Profile, Pizza Box, Mini Tower, Tower,
-		// All-in-One, Space-saving, Sealed-case PC, Multi-system.
+		// All-in-One, Space-saving, Sealed-case PC, Multi-system,
+		// Mini PC, Stick PC.
 		return "desktop"
 	case 8, 9, 10, 14:
 		// Portable, Laptop, Notebook, Sub Notebook.
@@ -61,6 +83,9 @@ func chassisFromSMBIOS(n int) string {
 	case 31, 32:
 		// Convertible, Detachable.
 		return "convertible"
+	case 33, 34:
+		// IoT Gateway, Embedded PC.
+		return "embedded"
 	}
 	return ""
 }
@@ -125,7 +150,6 @@ func detectVM() string {
 		{"innotek", "oracle"},
 		{"xen", "xen"},
 		{"parallels", "parallels"},
-		{"microsoft corporation", "microsoft"},
 		{"hyper-v", "microsoft"},
 		{"amazon ec2", "amazon"},
 		// "Alibaba Cloud ECS" is narrower than the bare "Alibaba
@@ -140,9 +164,16 @@ func detectVM() string {
 			return hit.id
 		}
 	}
+	// Hyper-V's vendor is "Microsoft Corporation", which is also that of a
+	// Surface, a real laptop or tablet; the product or the BIOS version
+	// tells them apart.
+	if strings.HasPrefix(sysVendor, "microsoft corporation") && strings.Contains(product, "virtual machine") ||
+		strings.HasPrefix(strings.ToLower(ReadTrimmed(DMIBiosVersionPath)), "hyper-v") {
+		return "microsoft"
+	}
 	// /proc/cpuinfo flags contain "hypervisor" whenever the CPU is
 	// exposed under one, even without DMI hints.
-	if b, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+	if b, err := os.ReadFile(ProcCPUInfoPath); err == nil {
 		if strings.Contains(string(b), "hypervisor") {
 			return "unknown"
 		}
@@ -180,4 +211,5 @@ func envValue(path, key string) string {
 var (
 	Proc1EnvironPath = "/proc/1/environ"
 	Proc1CgroupPath  = "/proc/1/cgroup"
+	ProcCPUInfoPath  = "/proc/cpuinfo"
 )

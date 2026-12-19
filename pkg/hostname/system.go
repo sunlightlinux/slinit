@@ -213,8 +213,56 @@ func DefaultHostname() string {
 	return FallbackHostname
 }
 
-// DMI reads one DMI field, trimmed; "" when it is missing.
-func DMI(path string) string { return ReadTrimmed(path) }
+// DMI reads one DMI field, trimmed; "" when it is missing, or is not
+// plain text. Firmware does hold fields that are not UTF-8, which cannot
+// be sent on the bus: one of them failed every GetAll of hostname1.
+func DMI(path string) string {
+	if v := ReadTrimmed(path); SafeString(v, false) {
+		return v
+	}
+	return ""
+}
+
+// HardwareSKU is the DMI SKU; "" when it only repeats the model, as it
+// does on many systems.
+func HardwareSKU() string {
+	if v := DMI(DMIProductSKUPath); v != DMI(DMIProductNamePath) {
+		return v
+	}
+	return ""
+}
+
+// HardwareVersion is the DMI product version; "" when it only repeats the
+// model or the SKU.
+func HardwareVersion() string {
+	if v := DMI(DMIProductVersionPath); v != DMI(DMIProductNamePath) && v != DMI(DMIProductSKUPath) {
+		return v
+	}
+	return ""
+}
+
+// OSPrettyName is os-release's PRETTY_NAME, else its NAME, else "Linux",
+// as systemd's os_release_pretty_name.
+func OSPrettyName(osrel map[string]string) string {
+	for _, k := range []string{"PRETTY_NAME", "NAME"} {
+		if osrel[k] != "" {
+			return osrel[k]
+		}
+	}
+	return "Linux"
+}
+
+// OSFancyName is os-release's FANCY_NAME, else the pretty name in the
+// colour ANSI_COLOR gives, as systemd-hostnamed fills it in.
+func OSFancyName(osrel map[string]string) string {
+	switch {
+	case osrel["FANCY_NAME"] != "":
+		return osrel["FANCY_NAME"]
+	case osrel["ANSI_COLOR"] != "":
+		return "\x1b[" + osrel["ANSI_COLOR"] + "m" + OSPrettyName(osrel)
+	}
+	return OSPrettyName(osrel)
+}
 
 // FirmwareDate parses DMI's bios_date (MM/DD/YYYY) to microseconds since
 // the epoch, or 0.
