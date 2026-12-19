@@ -17,8 +17,9 @@ var versionExempt = map[string]bool{
 }
 
 // versionRE matches the ways a command in cmd/ handles --version: the
-// literal, or a flag registered under the name "version".
-var versionRE = regexp.MustCompile(`"--version"|Var\(&[A-Za-z_]+, "version"|Bool\("version"`)
+// literal, a flag registered under the name "version", or an option of
+// that name in a pkg/getopt table.
+var versionRE = regexp.MustCompile(`"--version"|Var\(&[A-Za-z_]+, "version"|Bool\("version"|\{Long: "version"`)
 
 // Every Go command answers --version, so an operator or a package can
 // ask any of them what it is. 28 did not, and the count had grown from
