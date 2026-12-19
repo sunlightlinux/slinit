@@ -16,7 +16,7 @@
 //     symlink among them is followed only under systemd's CHASE_SAFE rule
 //     (see internal/safepath), so a link the service user owns cannot
 //     carry root out of that user's files.
-//   - A hard-linked regular file is not changed while
+//   - A hard-linked file or FIFO is not changed while
 //     fs.protected_hardlinks is off, as OpenRC refuses it.
 //   - Mode and owner are corrected only when the path already exists; they
 //     are set as part of creation otherwise.
@@ -141,11 +141,12 @@ func Apply(spec Spec) (Result, error) {
 		return res, err
 	}
 	// A hard link to /etc/shadow in a directory the service user owns
-	// would have root truncate, re-own or re-mode /etc/shadow. OpenRC
-	// refuses a hard-linked regular file unless fs.protected_hardlinks
+	// would have root truncate, re-own or re-mode /etc/shadow, and one to
+	// a FIFO hand over what root's programs read from it. Anything but a
+	// directory is refused, as in OpenRC, unless fs.protected_hardlinks
 	// keeps users from making such links in the first place.
 	changes := spec.Truncate || spec.Owner.UID >= 0 || spec.Owner.GID >= 0 || spec.Mode != 0
-	if changes && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink > 1 && !safepath.HardlinksProtected() {
+	if changes && st.Mode&unix.S_IFMT != unix.S_IFDIR && st.Nlink > 1 && !safepath.HardlinksProtected() {
 		return res, fmt.Errorf("checkpath: %s: refusing to change a hard-linked file while fs.protected_hardlinks is off", spec.Path)
 	}
 	// Owner and mode go to the opened inode through its descriptor

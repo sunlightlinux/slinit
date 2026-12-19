@@ -40,6 +40,10 @@ verified with `git tag -v`.
   `slinit-checkpath -o` a numeric id that is none is an error as well:
   4294967296 was cut to 0, root, and -1 left the owner as it was.
 
+- `slinit-checkpath` refuses to change the mode or owner of a FIFO
+  with more than one hard link while `fs.protected_hardlinks` is off, as
+  it refuses a file: in a directory of a user it can be one of root's.
+
 ### Changed
 
 - `slinit-logind`: *ReleaseDevice* and *PauseDeviceComplete* for a device

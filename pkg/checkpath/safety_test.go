@@ -3,6 +3,7 @@ package checkpath
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/internal/safepath"
@@ -109,5 +110,27 @@ func TestParseOwnerRefusesIDsOutOfRange(t *testing.T) {
 		if own, err := ParseOwner(s); err == nil {
 			t.Errorf("owner %q accepted as %+v", s, own)
 		}
+	}
+}
+
+// A FIFO in a user's directory can be a hard link to one root reads.
+func TestApplyRefusesAHardLinkedFIFO(t *testing.T) {
+	saved := safepath.HardlinksProtected
+	t.Cleanup(func() { safepath.HardlinksProtected = saved })
+	safepath.HardlinksProtected = func() bool { return false }
+
+	dir := t.TempDir()
+	victim, link := filepath.Join(dir, "victim"), filepath.Join(dir, "link")
+	if err := syscall.Mkfifo(victim, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(victim, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(Spec{Path: link, Type: TypeFifo, Mode: 0o666, Owner: Owner{-1, -1}}); err == nil {
+		t.Error("the mode of a hard-linked FIFO was changed")
+	}
+	if fi, err := os.Stat(victim); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the FIFO behind the link: %v, %v; want mode 600", fi.Mode(), err)
 	}
 }
