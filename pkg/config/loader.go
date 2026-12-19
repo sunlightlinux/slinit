@@ -1413,10 +1413,7 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 	}
 	if err := beforeDepth.ProcessUpdates(); err != nil {
 		beforeDepth.Rollback()
-		for _, d := range ownedDeps(svc) {
-			rmResolvedDep(svc, d)
-		}
-		dl.set.RemoveService(svc)
+		dl.undoLoad(svc)
 		return nil, &ServiceLoadError{ServiceName: name, Message: err.Error()}
 	}
 	beforeDepth.Commit()
@@ -1444,7 +1441,7 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 	// Set up consumer-of relationship
 	if desc.ConsumerOf != "" {
 		if err := dl.setupConsumerOf(svc, desc); err != nil {
-			dl.set.RemoveService(svc)
+			dl.undoLoad(svc)
 			return nil, err
 		}
 	}
@@ -1455,7 +1452,7 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 	// Set up shared-logger relationship
 	if desc.SharedLogger != "" {
 		if err := dl.setupSharedLogger(svc, desc); err != nil {
-			dl.set.RemoveService(svc)
+			dl.undoLoad(svc)
 			return nil, err
 		}
 	}
@@ -1477,6 +1474,27 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 	}
 
 	return svc, nil
+}
+
+// undoLoad takes back out a service whose load failed once its edges
+// were in: the edges it declared, on both ends, its consumer-of link, and
+// its entry in the set. Left behind, they tied what it named to a record
+// no longer in the set: a dependency could not be unloaded any more, a
+// producer "already had" a consumer, and each attempt added another edge.
+func (dl *DirLoader) undoLoad(svc service.Service) {
+	dl.set.RemoveService(svc)
+	for _, d := range ownedDeps(svc) {
+		rmResolvedDep(svc, d)
+	}
+	unlinkProducer(svc)
+}
+
+// unlinkProducer undoes setupConsumerOf for consumer, if it did anything.
+func unlinkProducer(consumer service.Service) {
+	if p := consumer.Record().ConsumerFor(); p != nil {
+		p.Record().SetLogConsumer(nil)
+		consumer.Record().SetConsumerFor(nil)
+	}
 }
 
 // validateDesc runs the checks and rewrites a description gets before

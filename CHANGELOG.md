@@ -533,6 +533,16 @@ verified with `git tag -v`.
   accepted at load, and the start then failed: `slinit-runner` was given
   `default` instead, which takes no `numa-nodes`.
 
+- A service that failed to load because of its `consumer-of` or
+  `shared-logger` left its dependency edges behind, on the services it
+  names. Such a dependency could not be unloaded any more ("other services
+  depend on it"), each new attempt added another edge, and a producer
+  still "had" the failed service as its consumer, so no other could take
+  its output. A service refused for a dependency loop left its consumer
+  link the same way. A dependency loaded on the way, with a `before:` on
+  the service that then failed, stayed loaded without that order; it is
+  now taken out too, and loads again with it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -99,12 +99,13 @@ func (dl *DirLoader) dropDangling() {
 	for changed := true; changed; {
 		changed = false
 		for _, s := range dl.touchedInSet() {
-			for _, d := range s.Record().Dependencies() {
-				if dl.set.FindService(d.To.Name(), false) != d.To {
-					dl.unloadLoaded(s)
-					changed = true
-					break
-				}
+			gone := func(to service.Service) bool { return dl.set.FindService(to.Name(), false) != to }
+			// Its own before: edges too: they are held by the target, and
+			// with that gone the order would be missing once it loads.
+			if slices.ContainsFunc(s.Record().Dependencies(), func(d *service.ServiceDep) bool { return gone(d.To) }) ||
+				slices.ContainsFunc(ownedDeps(s), func(d resolvedDep) bool { return gone(d.to) }) {
+				dl.unloadLoaded(s)
+				changed = true
 			}
 		}
 	}
@@ -118,13 +119,10 @@ func (dl *DirLoader) unloadLoaded(s service.Service) {
 	if dl.set.FindService(s.Name(), false) != s {
 		return
 	}
-	dl.set.RemoveService(s)
-	for _, d := range ownedDeps(s) {
-		rmResolvedDep(s, d)
-	}
+	dl.undoLoad(s)
 	// What this call loaded behind it goes too; anything else holding
 	// an edge on it (an ordering edge) only loses the edge.
-	for _, d := range s.Record().Dependents() {
+	for _, d := range slices.Clone(s.Record().Dependents()) {
 		if slices.Contains(dl.touched, d.From) && d.DepType != service.DepBefore {
 			dl.unloadLoaded(d.From)
 		} else {
