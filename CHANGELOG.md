@@ -1224,6 +1224,12 @@ verified with `git tag -v`.
   abbreviated option (`--rea`) were refused, all of which systemd-notify
   accepts. It now parses as glibc's getopt_long does, like slinit-escape.
 
+- **eerror / eerrorn** (slinit-einfo) were silenced by `EINFO_QUIET`, so
+  a quiet script hid its own failures. As in OpenRC, only `EERROR_QUIET`
+  silences an error now; `EINFO_QUIET` still silences einfo, ewarn, ebegin
+  and eend. A script that relied on `EINFO_QUIET` to mute eerror must set
+  `EERROR_QUIET` too.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

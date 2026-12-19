@@ -13,7 +13,7 @@ import (
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range []string{
-		"EINFO_QUIET", "EINFO_VERBOSE", "EINFO_COLOR",
+		"EINFO_QUIET", "EERROR_QUIET", "EINFO_VERBOSE", "EINFO_COLOR",
 		"EINFO_INDENT", "COLUMNS",
 	} {
 		t.Setenv(k, "")
@@ -47,6 +47,29 @@ func TestEmitQuietSuppresses(t *testing.T) {
 	Emit(&buf, LevelInfo, false, true, "hidden")
 	if buf.Len() != 0 {
 		t.Errorf("quiet leaked: %q", buf.String())
+	}
+}
+
+// OpenRC: EINFO_QUIET silences einfo and ewarn, not eerror; EERROR_QUIET
+// silences eerror.
+func TestEmitErrorIgnoresEinfoQuiet(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("EINFO_QUIET", "yes")
+	var buf bytes.Buffer
+	Emit(&buf, LevelError, false, true, "disk failed")
+	if !strings.Contains(buf.String(), "disk failed") {
+		t.Errorf("EINFO_QUIET hid an error: %q", buf.String())
+	}
+	buf.Reset()
+	Emit(&buf, LevelWarn, false, true, "w")
+	if buf.Len() != 0 {
+		t.Errorf("EINFO_QUIET leaked a warning: %q", buf.String())
+	}
+	t.Setenv("EERROR_QUIET", "yes")
+	buf.Reset()
+	Emit(&buf, LevelError, false, true, "disk failed")
+	if buf.Len() != 0 {
+		t.Errorf("EERROR_QUIET leaked: %q", buf.String())
 	}
 }
 

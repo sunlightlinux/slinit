@@ -107,8 +107,16 @@ func colorEnabled(w io.Writer) bool {
 // Emit prints a single line prefixed with the standard " *" marker.
 // verbose=true means "gate on EINFO_VERBOSE" (matches the v* applets);
 // newline=false skips the trailing newline (the n* applets).
+//
+// EINFO_QUIET silences info and warnings. An error is silenced by
+// EERROR_QUIET alone, as OpenRC's libeinfo has it: a script run with
+// EINFO_QUIET set still tells the operator what failed.
 func Emit(w io.Writer, lv Level, verbose, newline bool, msg string) {
-	if Quiet() {
+	if lv == LevelError {
+		if isTruthy(os.Getenv("EERROR_QUIET")) {
+			return
+		}
+	} else if Quiet() {
 		return
 	}
 	if verbose && !Verbose() {
