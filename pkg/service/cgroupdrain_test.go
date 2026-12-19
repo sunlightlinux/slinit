@@ -409,3 +409,29 @@ func TestPreStopHookThatEndsTheMainProcessLeavesTheDrainToTheStop(t *testing.T) 
 		})
 	}
 }
+
+// A reload may give a service that is up another cgroup for its next start.
+// The processes of this run are still in the old one.
+func TestStopOfADrainingServiceAfterAReloadChangedItsCgroup(t *testing.T) {
+	set, svc, _, done, empty := drainFixture(t, nil)
+	waitUntil(t, "the wait for the cgroup", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		if svc.drain == nil {
+			return false
+		}
+		svc.Record().SetCgroupPath(t.TempDir())
+		return true
+	})
+	set.StopService(svc)
+	select {
+	case ws := <-done:
+		if ws.Signal() != syscall.SIGTERM {
+			t.Errorf("ended with %v, want SIGTERM", ws.Signal())
+		}
+	case <-time.After(5 * time.Second):
+		t.Errorf("the stop (state %v) did not signal the process left in the cgroup", svc.State())
+	}
+	empty()
+	mustReachState(t, svc, StateStopped)
+}

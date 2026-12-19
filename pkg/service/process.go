@@ -2106,6 +2106,9 @@ func readCgroupPopulated(cgPath string) (bool, error) {
 // Used when kill-all-on-stop is set to ensure the entire process tree is terminated.
 func (s *ProcessService) killCgroupTree(sig syscall.Signal) {
 	cgPath := s.OwnCgroupPath()
+	if s.drain != nil {
+		cgPath = s.drain.path // where the run is, whatever a reload has set since
+	}
 	if cgPath == "" {
 		return
 	}

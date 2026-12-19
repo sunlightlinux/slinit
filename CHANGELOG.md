@@ -1810,6 +1810,10 @@ verified with `git tag -v`.
   that command leaves in the background is killed when the command exits, as
   under systemd; take `private-pids` out where one is wanted.
 
+- A stop of such a service signals the cgroup it runs in, when a reload has
+  given it another `cgroup` or `slice` meanwhile. The signal went to the new
+  one, and the processes in the old one ran on.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
