@@ -1460,6 +1460,10 @@ error. Repeat the line for several targets.
     **normal-exit** still shadows every mode, and
     **restart-force-exit-status** still overrides all of them.
 
+    A **scripted** service whose **command** fails has failed to start,
+    and a failed start is not tried again: no mode of **restart**, nor
+    **restart-delay**, applies to it.
+
 **failure-conditions**=*condition*... (since 3.8.0)
 :   When a service that had started counts as *failed* rather than
     merely stopped. A space-separated list of:
