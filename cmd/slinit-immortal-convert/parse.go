@@ -169,7 +169,7 @@ func assignTop(cfg *immortalConfig, key, val string, lineNo int, warns *[]warnin
 		cfg.Retries = n
 		cfg.HasRetries = true
 	default:
-		*warns = append(*warns, warning{"NOTE", fmt.Sprintf(
+		*warns = append(*warns, warning{"WARN", fmt.Sprintf(
 			"line %d: `%s` is not a key slinit maps; ignored", lineNo, key)})
 	}
 	return nil
@@ -193,7 +193,7 @@ func assignNested(cfg *immortalConfig, block, key, val string, lineNo int, warns
 		case "child":
 			cfg.PidChild = unquote(val)
 		default:
-			*warns = append(*warns, warning{"NOTE", fmt.Sprintf(
+			*warns = append(*warns, warning{"WARN", fmt.Sprintf(
 				"line %d: pid.%s is not a key slinit maps; ignored", lineNo, key)})
 		}
 		return nil
@@ -227,7 +227,7 @@ func assignNested(cfg *immortalConfig, block, key, val string, lineNo int, warns
 		case "timestamp":
 			lb.Timestamp = unquote(val) == "true" || unquote(val) == "yes"
 		default:
-			*warns = append(*warns, warning{"NOTE", fmt.Sprintf(
+			*warns = append(*warns, warning{"WARN", fmt.Sprintf(
 				"line %d: %s.%s is not a key slinit maps; ignored", lineNo, block, key)})
 		}
 		return nil

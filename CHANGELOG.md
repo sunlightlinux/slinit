@@ -872,6 +872,11 @@ verified with `git tag -v`.
   so. An entry whose runlevel column is empty or only `0` and `6` gets a
   note too, since the converter wires it into no runlevel.
 
+- `slinit-immortal-convert` reports a `run.yml` key it does not map (a
+  top-level key, or one inside `pid:`, `log:` or `stderr:`) as a warning
+  instead of a note. Notes print only with `--verbose`, so a plain
+  conversion dropped the setting without a word.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
