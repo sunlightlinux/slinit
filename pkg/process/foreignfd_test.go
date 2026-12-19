@@ -121,10 +121,10 @@ func within(t *testing.T, what string, f func()) {
 func TestNotifyDescriptorWhoseCloseWaits(t *testing.T) {
 	l := testNotifyListener(t)
 	h := closeAllHandler{l, make(chan NotifyMessage, 4)}
-	l.Start(h)
 	fd := lingeringSocket(t)
 	sendNotify(t, l.Path(), "STATUS=x", fd)
-	unix.Close(fd) // slinit's is the last
+	unix.Close(fd) // before Start: slinit's is the last
+	l.Start(h)
 	sendNotify(t, l.Path(), "READY=1")
 	for ready := false; !ready; {
 		select {
