@@ -136,6 +136,8 @@ func (j *Journal) Close() error {
 func (j *Journal) rebuildIndex() error {
 	var all []mergedEntry
 	for ri, r := range j.readers {
+		// An entry that cannot be read is left out, as sd_journal
+		// does: the rest of the query still has its entries.
 		offs, err := r.EntryOffsets()
 		if err != nil {
 			return err
@@ -143,7 +145,7 @@ func (j *Journal) rebuildIndex() error {
 		for _, off := range offs {
 			evt, err := r.ReadEntryAt(off)
 			if err != nil {
-				return err
+				continue
 			}
 			all = append(all, mergedEntry{
 				realtime:  uint64(evt.Ts / 1000),
