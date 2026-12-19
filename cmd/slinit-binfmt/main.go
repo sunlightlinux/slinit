@@ -70,8 +70,14 @@ func main() {
 			fmt.Fprintf(os.Stderr, "unregister: %v\n", err)
 			os.Exit(exitFailure)
 		}
+		for _, e := range res.errors {
+			fmt.Fprintln(os.Stderr, e)
+		}
 		if opts.verbose {
 			fmt.Fprintln(os.Stderr, res.String())
+		}
+		if len(res.errors) > 0 {
+			os.Exit(exitFailure)
 		}
 		return
 	}

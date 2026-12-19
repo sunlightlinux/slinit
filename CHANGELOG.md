@@ -974,6 +974,9 @@ verified with `git tag -v`.
   directories called `-m` and `0700`, and left `/run/foo` at 0755. Compat:
   a path that begins with a dash needs `--` before it.
 
+- `slinit-binfmt --unregister` names the formats it could not remove and
+  exits 1, as its man page says. It was silent and exited 0.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
