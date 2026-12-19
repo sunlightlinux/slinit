@@ -1,8 +1,11 @@
 package service
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -489,12 +492,12 @@ func TestCalendarPersistentUnwritableRecord(t *testing.T) {
 	cs.stamp(s)
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	if last, ok := cs.lastRunLocked("ro"); !ok || last.Before(now) {
+	if last, ok := lastRun(cs, "ro"); !ok || last.Before(now) {
 		t.Errorf("last run %v, %v, want the one just made", last, ok)
 	}
 	// Not one from a clock set back since.
 	cs.now = func() time.Time { return now.Add(-time.Hour) }
-	if last, ok := cs.lastRunLocked("ro"); ok {
+	if last, ok := lastRun(cs, "ro"); ok {
 		t.Errorf("last run %v, later than now", last)
 	}
 }
@@ -641,5 +644,76 @@ func TestCalendarPendingRun(t *testing.T) {
 	cs.Remove("pending")
 	if p := cs.PendingRun("pending"); !p.IsZero() {
 		t.Errorf("pending %v after Remove", p)
+	}
+}
+
+func lastRun(c *CalendarStarter, name string) (time.Time, bool) {
+	last, ok := c.set.readNameStamp(calendarStampPath, name)
+	return c.lastRunLocked(name, last, ok)
+}
+
+// A record that cannot be read for now (/var hangs) holds up the one timer:
+// what a reload and show ask of the calendars, with the scheduling lock held,
+// does not wait for it.
+func TestCalendarRecordThatHangsHoldsUpNobody(t *testing.T) {
+	for _, atBoot := range []bool{false, true} {
+		old := cronPersistDir
+		cronPersistDir = t.TempDir()
+		defer func() { cronPersistDir = old }()
+		set, logger := newTestSet()
+		s := sleeper(set, "p")
+		s.Record().SetStartOnCalendar("*-*-* 03:00:00")
+		s.Record().SetStartOnCalendarPersistent(true)
+		cs := NewCalendarStarter(set, logger)
+		defer cs.Close()
+		defer set.StopService(s)
+
+		// A pipe in its place: the read waits for a writer.
+		stamp := calendarStampPath("p")
+		if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pipe := func() {
+			if err := syscall.Mkfifo(stamp, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if atBoot {
+			// With no record at load it is looked for again after the boot.
+			set.bootServiceName = "boot"
+			cs.Add(s)
+			waitUntil(t, "the timer to have looked", func() bool {
+				set.bootWaitMu.Lock()
+				defer set.bootWaitMu.Unlock()
+				return len(set.bootWait) == 1
+			})
+			pipe()
+			set.bootOver()
+		} else {
+			pipe()
+			cs.Add(s)
+		}
+		var w *os.File
+		waitUntil(t, "the read to begin", func() (ok bool) {
+			w, _ = os.OpenFile(stamp, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+			return w != nil
+		})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			cs.PendingRun("p") // show
+			cs.Remove("other") // a reload
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Errorf("at boot %v: show and reload wait for the read", atBoot)
+		}
+		fmt.Fprintln(w, time.Now().Add(-48*time.Hour).Format(time.RFC3339Nano))
+		w.Close()
+		<-done
+		if got := waitState(t, s, StateStarted, 20*time.Second); got != StateStarted {
+			t.Errorf("at boot %v: %v, want the missed time caught up", atBoot, got)
+		}
 	}
 }

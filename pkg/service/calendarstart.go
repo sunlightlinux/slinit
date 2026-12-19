@@ -200,7 +200,16 @@ func (c *CalendarStarter) armCatchUpLocked(name string, spec *CalendarSpec, tm c
 			c.mu.Unlock()
 			return
 		}
-		last, ok := c.lastRunLocked(name)
+		c.mu.Unlock()
+		// Without c.mu: a reload's Add and show take it under the
+		// scheduling lock, and the read can hang with /var.
+		last, ok := c.set.readNameStamp(calendarStampPath, name)
+		c.mu.Lock()
+		if c.timers[name] != t {
+			c.mu.Unlock()
+			return // replaced or removed meanwhile
+		}
+		last, ok = c.lastRunLocked(name, last, ok)
 		missed := time.Time{}
 		if ok {
 			missed = c.missedSince(spec, last, tm.offsetFor(name))
@@ -229,10 +238,9 @@ func (c *CalendarStarter) armCatchUpLocked(name string, spec *CalendarSpec, tm c
 	delete(c.bases, name)
 }
 
-// lastRunLocked is the last calendar start of name: the one recorded, or
-// a later one whose record could not be written.
-func (c *CalendarStarter) lastRunLocked(name string) (time.Time, bool) {
-	last, ok := c.set.readNameStamp(calendarStampPath, name)
+// lastRunLocked is the last calendar start of name: last, the one recorded
+// (ok is false for none), or a later one whose record could not be written.
+func (c *CalendarStarter) lastRunLocked(name string, last time.Time, ok bool) (time.Time, bool) {
 	if ran := c.ran[name]; ran.After(last) && !ran.After(c.now()) {
 		return ran, true
 	}
@@ -262,7 +270,13 @@ func (c *CalendarStarter) recordFirst(name string) {
 		c.mu.Unlock()
 		return
 	}
-	last, ok := c.set.readNameStamp(calendarStampPath, name)
+	c.mu.Unlock()
+	last, ok := c.set.readNameStamp(calendarStampPath, name) // as in armCatchUpLocked
+	c.mu.Lock()
+	if c.specs[name] != spec || !c.ran[name].IsZero() {
+		c.mu.Unlock()
+		return
+	}
 	missed := time.Time{}
 	if ok {
 		missed = c.missedSince(spec, last, c.timings[name].offsetFor(name))

@@ -188,6 +188,10 @@ Since 4.22.0:
   mounted at that very moment: the kernel asks for another try then, which
   was not made.
 
+- A `start-on-calendar-persistent` record on a file system that hangs could
+  stop all of slinit at the next reload or `slinitctl show`: both waited for
+  the read with the scheduling lock held. Only that timer waits now.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
