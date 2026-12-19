@@ -286,6 +286,10 @@ Since 4.22.0:
   if there is one: `mine.service`, a link to `/opt/app.service`, started the
   packaged `app.service`. It is a service of its own, as in systemd.
 
+- The next `WATCHDOG=1` took back what `EXTEND_TIMEOUT_USEC=` had given: the
+  watchdog counted its timeout from that keepalive again. It now acts no
+  sooner than the service asked for, as documented.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

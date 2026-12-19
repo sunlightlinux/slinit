@@ -788,6 +788,9 @@ type ServiceRecord struct {
 	runtimeMax      time.Duration
 	runtimeMaxTimer *time.Timer
 	runtimeMaxUntil time.Time // when runtimeMaxTimer fires
+	// runtimeMaxSuspended: the running process has the cap taken off
+	// (suspendRuntimeMax).
+	runtimeMaxSuspended bool
 	// runtimeMaxExtra: RuntimeRandomizedExtraSec sibling. Jitter added
 	// to runtimeMax on each armRuntimeMaxTimer call so a fleet of
 	// identical services doesn't all hit the ceiling simultaneously.
@@ -1684,11 +1687,6 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 			w.overrideWatchdog(msg.WatchdogUSec)
 		}
 	}
-	if msg.Stopping {
-		if n, ok := sr.self.(interface{ notifyStopping() }); ok {
-			n.notifyStopping()
-		}
-	}
 	if msg.Ready || msg.Watchdog {
 		if n, ok := sr.self.(interface{ sdNotify(ready, watchdog bool) }); ok {
 			n.sdNotify(msg.Ready, msg.Watchdog)
@@ -1696,6 +1694,11 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 	}
 	// After READY=1, as in systemd: with it, it is the running service
 	// that asks.
+	if msg.Stopping {
+		if n, ok := sr.self.(interface{ notifyStopping() }); ok {
+			n.notifyStopping()
+		}
+	}
 	if msg.ExtendTimeout > 0 {
 		if e, ok := sr.self.(interface{ extendTimeout(time.Duration) }); ok {
 			e.extendTimeout(msg.ExtendTimeout)
@@ -1986,11 +1989,13 @@ func (sr *ServiceRecord) rlockForNotify() bool {
 }
 
 // armRuntimeMaxTimer schedules a stop request runtimeMax after now.
-// Called from Started(); the AfterFunc runs in its own goroutine so it
+// Called from Started(), and for a process launched in a service that is up
+// when the one before had the cap taken off (newRunInPlace); the AfterFunc runs in its own goroutine so it
 // acquires queueMu before touching service state. A previously-armed
 // timer (from a prior restart) is cancelled first.
 func (sr *ServiceRecord) armRuntimeMaxTimer() {
 	sr.cancelRuntimeMaxTimer()
+	sr.runtimeMaxSuspended = false
 	if sr.runtimeMax <= 0 {
 		return
 	}
@@ -2066,6 +2071,13 @@ func (sr *ServiceRecord) cancelRuntimeMaxTimer() {
 		sr.runtimeMaxTimer.Stop()
 		sr.runtimeMaxTimer = nil
 	}
+}
+
+// suspendRuntimeMax takes the runtime cap off the process that runs now; the
+// next one has it again, from its launch. Caller holds queueMu.
+func (sr *ServiceRecord) suspendRuntimeMax() {
+	sr.runtimeMaxSuspended = sr.runtimeMaxSuspended || sr.runtimeMaxTimer != nil
+	sr.cancelRuntimeMaxTimer()
 }
 
 // armJobTimeoutTimer starts a wall-clock timer that fires jobTimeout
@@ -2664,10 +2676,14 @@ func (sr *ServiceRecord) markFailedBySlinit() { sr.failedBySlinit = true }
 // on-demand launch. The service never leaves STARTED there, so
 // initiateStart, which clears it for a start, does not run, and the
 // verdict on a run slinit killed would be applied to every run after
-// it, its word ($SERVICE_RESULT) with it. Caller holds queueMu.
+// it, its word ($SERVICE_RESULT) with it. A runtime cap that process had
+// taken off (suspendRuntimeMax) is armed again. Caller holds queueMu.
 func (sr *ServiceRecord) newRunInPlace() {
 	sr.failedBySlinit = false
 	sr.failedBySlinitResult = ""
+	if sr.runtimeMaxSuspended {
+		sr.armRuntimeMaxTimer()
+	}
 }
 
 // markFailedBySlinitAs is markFailedBySlinit with systemd's word for the

@@ -332,13 +332,19 @@ type ProcessService struct {
 	// notify listener and the watcher goroutine.
 	watchdogUSec atomic.Int64
 	watchdogKick atomic.Int64
+	// watchdogHold (monoNow) is what an extension asked for: the watchdog
+	// does not act before it, though it is fed in the meantime.
+	watchdogHold atomic.Int64
 	// watchdogAsked: a WATCHDOG=trigger came before the READY=1 sent
 	// ahead of it was acted on; it is taken up then.
 	watchdogAsked bool
 	// extendOnceReady is the same for an EXTEND_TIMEOUT_USEC=: what it
 	// pushes back is armed only then. Zero for none.
 	extendOnceReady time.Time
-	watchdogDone    chan struct{} // closed when the watcher goroutine returns
+	// stoppingOnceReady is the same for a STOPPING=1.
+	stoppingOnceReady bool
+
+	watchdogDone chan struct{} // closed when the watcher goroutine returns
 
 	// Log output
 	logType      LogType
@@ -1156,6 +1162,7 @@ func (s *ProcessService) startWatchdogWatcher() {
 	s.watchdogStop = stop
 	s.watchdogDone = done
 	s.watchdogKick.Store(monoNow())
+	s.watchdogHold.Store(0)
 
 	if d := effectiveWatchdog(timeout, s.watchdogUSec.Load()); d > 0 {
 		s.services.logger.Info("Service '%s': watchdog armed (timeout=%v)",
@@ -1190,6 +1197,16 @@ func effectiveWatchdog(configured time.Duration, override int64) time.Duration {
 	return configured
 }
 
+// watchdogDue is when a watchdog of timeout d acts: that long after the last
+// kick, and not before the end of an extension.
+func (s *ProcessService) watchdogDue(d time.Duration) time.Time {
+	due := monoTime(s.watchdogKick.Load()).Add(d)
+	if hold := monoTime(s.watchdogHold.Load()); hold.After(due) {
+		return hold
+	}
+	return due
+}
+
 // watchdogLoop blocks on pipe reads with a deadline equal to the
 // watchdog timeout. It returns when:
 //   - the deadline elapses → watchdog miss → Stop(false)
@@ -1212,16 +1229,16 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 		default:
 		}
 
-		// The deadline is the last kick plus the timeout in force. Both
-		// can change under us (overrideWatchdog); it stores them before
-		// it wakes the read, so a change seen after setting the deadline
-		// means go round again, and one made after this check wakes the
-		// read below.
-		override, kick := s.watchdogUSec.Load(), s.watchdogKick.Load()
+		// The deadline (watchdogDue) and the timeout in force can change
+		// under us (overrideWatchdog, extendRunLocked); they are stored
+		// before the read is woken, so a change seen after setting the
+		// deadline means go round again, and one made after this check
+		// wakes the read below.
+		override, due := s.watchdogUSec.Load(), s.watchdogDue(0)
 		d := effectiveWatchdog(timeout, override)
 		deadline := time.Time{} // off: block until fed, woken or stopped
 		if d > 0 {
-			deadline = monoTime(kick).Add(d)
+			deadline = s.watchdogDue(d)
 		}
 		if err := pipe.SetReadDeadline(deadline); err != nil {
 			// Non-pollable fd. Without deadlines we cannot enforce the
@@ -1230,7 +1247,7 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 				s.serviceName, err)
 			return
 		}
-		if s.watchdogUSec.Load() != override || s.watchdogKick.Load() != kick {
+		if s.watchdogUSec.Load() != override || !s.watchdogDue(0).Equal(due) {
 			continue
 		}
 		// A stop that came between the check at the top and the
@@ -1258,7 +1275,7 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 			// Woken by an override, or a deadline that has moved since:
 			// only a deadline still past is a miss.
 			d := effectiveWatchdog(timeout, s.watchdogUSec.Load())
-			if d <= 0 || time.Now().Before(monoTime(s.watchdogKick.Load()).Add(d)) {
+			if d <= 0 || time.Now().Before(s.watchdogDue(d)) {
 				continue
 			}
 			// Frozen or paused, it can send nothing: no miss. Thaw and
@@ -1762,11 +1779,19 @@ func (s *ProcessService) notifyStopping() {
 		return // the listener is being stopped under queueMu
 	}
 	defer s.services.queueMu.Unlock()
-	if s.state.Load() != StateStarted || s.pid <= 0 {
-		return
+	// As for extendTimeout: after a READY=1 that the monitor has yet to hear
+	// of.
+	s.stoppingOnceReady = s.stoppingOnceReady || s.readyToComeLocked()
+	if s.state.Load() == StateStarted && s.pid > 0 {
+		s.stoppingLocked()
 	}
+}
+
+// stoppingLocked puts off what may end a service that said STOPPING=1.
+// Caller holds queueMu.
+func (s *ProcessService) stoppingLocked() {
 	if s.stopTimeout <= 0 {
-		s.cancelRuntimeMaxTimer()
+		s.suspendRuntimeMax()
 		s.stopWatchdogWatcherLocked()
 		return
 	}
@@ -1777,13 +1802,10 @@ func (s *ProcessService) notifyStopping() {
 // up: runtime-max and the watchdog. Caller holds queueMu.
 func (s *ProcessService) extendRunLocked(until time.Time) {
 	s.extendRuntimeMaxLocked(until)
-	if s.watchdogStop != nil && s.readyPipeRead != nil {
-		eff := effectiveWatchdog(s.watchdogTimeout, s.watchdogUSec.Load())
-		if eff > 0 && until.After(monoTime(s.watchdogKick.Load()).Add(eff)) {
-			// The watcher's deadline is kick + timeout: move the kick.
-			s.watchdogKick.Store(int64(until.Add(-eff).Sub(monoBase)))
-			_ = s.readyPipeRead.SetReadDeadline(time.Unix(1, 0)) // re-arm
-		}
+	if hold := int64(until.Sub(monoBase)); s.watchdogStop != nil && s.readyPipeRead != nil &&
+		hold > s.watchdogHold.Load() {
+		s.watchdogHold.Store(hold)
+		_ = s.readyPipeRead.SetReadDeadline(time.Unix(1, 0)) // re-arm
 	}
 }
 
@@ -3430,6 +3452,7 @@ func (s *ProcessService) startProcess() error {
 	s.pendingStopSignal = 0
 	s.watchdogAsked = false
 	s.extendOnceReady = time.Time{}
+	s.stoppingOnceReady = false
 	s.recoveryUnready = false
 	s.watchdogUSec.Store(0)
 	s.notifyStatus.Store("")
@@ -4277,6 +4300,10 @@ func (s *ProcessService) keepReadingReadyPipe() {
 		if !s.extendOnceReady.IsZero() {
 			s.extendRunLocked(s.extendOnceReady)
 			s.extendOnceReady = time.Time{}
+		}
+		if s.stoppingOnceReady {
+			s.stoppingOnceReady = false
+			s.stoppingLocked()
 		}
 		return
 	}

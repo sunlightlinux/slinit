@@ -56,12 +56,12 @@ Of a message longer than 4096 bytes, the lines that are whole in the first
 | `WATCHDOG=1` | keepalive for `watchdog-timeout` | 4.1.0 |
 | `WATCHDOG=trigger` | the watchdog action now (watchdog signal, then the restart policy), with or without `watchdog-timeout`; once started (systemd also acts during the start) | 4.6.0 |
 | `WATCHDOG_USEC=…` | the watchdog timeout for the rest of the run, from now; arms one where none was configured; `0` turns it off; kept however early it comes | 4.6.0 |
-| `EXTEND_TIMEOUT_USEC=…` | the start, stop or abort timeout, `runtime-max-sec` and the watchdog fire no sooner than this from now | 4.6.0 |
+| `EXTEND_TIMEOUT_USEC=…` | the start, stop or abort timeout, `runtime-max-sec` and the watchdog fire no sooner than this from now; a `WATCHDOG=1` sent in that time does not shorten it (since 4.23.0; systemd counts `WatchdogSec=` from it) | 4.6.0 |
 | `RESTART_RESET=1` | the `restart-steps` / `restart-delay-step` backoff starts over | 4.6.0 |
 | `FDSTORE=1`, `FDNAME=…` | the attached descriptors go to the fd store (`file-descriptor-store-max`) and come back on the next start; one that is already stored is not stored twice (since 4.22.0). A name that is not valid is ignored and the descriptor stored as `stored` | 1.10.55 |
 | `FDSTOREREMOVE=1`, `FDSTOREWIPE=…` | remove stored descriptors by name or by glob | 3.6.0 |
 | `BARRIER=1` | works: slinit closes every descriptor it does not store, which is what `sd_notify_barrier()` waits for | — |
-| `STOPPING=1` | the service is ending by itself: `runtime-max-sec` and the watchdog fire no sooner than `stop-timeout` from now (with `stop-timeout = 0`, not at all). The service stays STARTED until it exits, and the exit is judged as any exit is; systemd also kills one that has not ended by `TimeoutStopSec=`, slinit only one that has `runtime-max-sec` or a watchdog | 4.23.0 |
+| `STOPPING=1` | the service is ending by itself: `runtime-max-sec` and the watchdog fire no sooner than `stop-timeout` from now (with `stop-timeout = 0`, not at all), whether it goes on sending `WATCHDOG=1` or not; a process launched after it has them in full. The service stays STARTED until it exits, and the exit is judged as any exit is; systemd also kills one that has not ended by `TimeoutStopSec=`, slinit only one that has `runtime-max-sec` or a watchdog | 4.23.0 |
 | `RELOADING=1`, `MONOTONIC_USEC=…` | with `reload-notify` (`Type=notify-reload`): `RELOADING=1` with a timestamp no older than the reload-signal, then `READY=1`, ends the reload `slinitctl reload-signal` waits for; `slinit-notify --reloading` adds the timestamp | 4.6.0 |
 | `READY=0` | ignored | — |
 | `MAINPID=…` | another process of the service becomes its main process: see below | 4.14.0 |

@@ -395,7 +395,7 @@ func TestExtendTimeoutSentWithReady(t *testing.T) {
 		if left := time.Until(svc.runtimeMaxUntil); left < 59*time.Minute {
 			t.Errorf("together %v: runtime-max in %v, want an hour", together, left)
 		}
-		if left := time.Until(monoTime(svc.watchdogKick.Load()).Add(time.Minute)); left < 59*time.Minute {
+		if left := time.Until(svc.watchdogDue(time.Minute)); left < 59*time.Minute {
 			t.Errorf("together %v: watchdog in %v, want an hour", together, left)
 		}
 		svc.cancelRuntimeMaxTimer()
