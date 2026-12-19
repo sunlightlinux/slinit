@@ -155,6 +155,11 @@ verified with `git tag -v`.
   `watchdog-timeout`, nor one suspended with `pause` or `freeze` by its
   `healthcheck-command`: neither is judged until it runs again.
 
+- `start-on-path-*`: a path on a file system the boot mounts after the
+  service is loaded (`/var`, `/srv`) was watched under the mount, and
+  never started the service. Every path is looked at again once the boot
+  is over, and `start-on-path-make-directory` makes what the mount hid.
+
 - A shutdown no longer waits for its timeout when a service with `options
   = stops-last`, or one it depends on, has a soft dependency
   (`waits-for`) that is up: each waited for the other to stop.

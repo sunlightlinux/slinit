@@ -883,6 +883,17 @@ func (w *Watcher) rearmLost() {
 	}
 }
 
+// Recheck has Run watch every path afresh and check its condition, as
+// after a queue overflow: for mounts, which inotify does not report. A
+// file system mounted over a directory on the way leaves the watch on
+// what it hides.
+func (w *Watcher) Recheck() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.allLostLocked()
+	w.kickLocked()
+}
+
 // allLostLocked marks every spec for rearmLost to watch afresh, at once.
 // Caller holds w.mu.
 func (w *Watcher) allLostLocked() {

@@ -1,0 +1,4 @@
+type = scripted
+command = /bin/true
+start-on-path-exists = /srv402/spool/flag
+manual = yes

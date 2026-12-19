@@ -1,0 +1,5 @@
+type = scripted
+command = /bin/true
+start-on-calendar = *-*-* 03:00:00
+start-on-calendar-persistent = yes
+manual = yes

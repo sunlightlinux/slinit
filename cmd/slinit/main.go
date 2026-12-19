@@ -1495,6 +1495,24 @@ func main() {
 		crashguard.Go("slinit.main/Run", pathWatcher.Run)
 		defer pathWatcher.Close()
 
+		// The boot's services are loaded, and their paths watched, before
+		// it mounts /var or /srv over directories on the way to them,
+		// which inotify does not report: look again once it has. systemd
+		// has a path unit wait for the mounts its paths are on.
+		serviceSet.WhenBooted(func() {
+			for _, svc := range serviceSet.ListServices() {
+				var specs []pathwatch.Spec
+				var mode uint32
+				serviceSet.WithGraphLock(func() {
+					if mode = svc.Record().StartOnPathMkdir(); mode != 0 {
+						specs = pathSpecs(svc)
+					}
+				})
+				makePathDirs(svc.Name(), specs, mode, logger)
+			}
+			pathWatcher.Recheck()
+		})
+
 		// The rearm listener each loaded record carries, so the unloaded
 		// hook can take it off again: a reload reports the record
 		// unloaded and then loaded, and a second listener would re-arm
@@ -1508,11 +1526,7 @@ func main() {
 				return
 			}
 			name := svc.Name()
-			if mode := svc.Record().StartOnPathMkdir(); mode != 0 {
-				for _, err := range pathwatch.MakeDirectories(specs, mode) {
-					logger.Warn("Service '%s': start-on-path-make-directory: %v", name, err)
-				}
-			}
+			makePathDirs(name, specs, svc.Record().StartOnPathMkdir(), logger)
 			reg, err := pathWatcher.Register(name, specs, func(spec pathwatch.Spec) {
 				// The whole body goes on a goroutine, not just the
 				// start. pathwatch calls fire() -> fn() synchronously,
@@ -2754,6 +2768,16 @@ func (l *debuggerStopOnStart) ServiceEvent(_ service.Service, event service.Serv
 		return
 	}
 	crashguard.Go1("slinit.ServiceEvent/Do", l.once.Do, l.dbg.Stop)
+}
+
+// makePathDirs is start-on-path-make-directory: mode 0 makes none.
+func makePathDirs(name string, specs []pathwatch.Spec, mode uint32, logger *logging.Logger) {
+	if mode == 0 {
+		return
+	}
+	for _, err := range pathwatch.MakeDirectories(specs, mode) {
+		logger.Warn("Service '%s': start-on-path-make-directory: %v", name, err)
+	}
 }
 
 // pathSpecs is the service's start-on-path-* configuration as

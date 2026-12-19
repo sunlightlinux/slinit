@@ -596,3 +596,22 @@ func watches(w *Watcher, r *Registration, path string) bool {
 	defer w.mu.Unlock()
 	return r.fired || r.specs[0].targetWd == int32(wd)
 }
+
+// A path whose events were not heard, as when a file system was mounted
+// over a directory on the way, is found by Recheck.
+func TestRecheck(t *testing.T) {
+	w := newWatcher(t)
+	path := filepath.Join(t.TempDir(), "flag")
+	var fired atomic.Int32
+	r := add(t, w, path, TriggerExists, func() { fired.Add(1) })
+	w.mu.Lock()
+	w.dropSpecLocked(r.specs[0]) // the watch now hears nothing
+	w.mu.Unlock()
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.Recheck()
+	if !waitFire(t, &fired, 1, 10*time.Second) {
+		t.Error("Recheck did not find the path")
+	}
+}
