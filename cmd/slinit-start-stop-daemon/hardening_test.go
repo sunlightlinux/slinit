@@ -265,3 +265,16 @@ func TestForegroundPidfileIsThereWhileItRuns(t *testing.T) {
 		t.Error("the program did not see its pidfile")
 	}
 }
+
+// The pidfile of a daemon that crashed does not say the new one is ready.
+func TestReadinessIgnoresAStalePidfile(t *testing.T) {
+	pidfile := filepath.Join(t.TempDir(), "svc.pid")
+	writeFile(t, pidfile, "999999999\n", 0o644)
+	opts, pidOut := shell(t, `echo $$ > "$PIDOUT"; exec sleep 60`)
+	opts.Background, opts.PidFile, opts.Name, opts.Notify, opts.Wait = true, pidfile, "", "readiness=pidfile", 300
+	code := cmdStart(opts)
+	killOwn(t, pidOut)
+	if code == exitOK {
+		t.Error("a stale pidfile was taken for readiness")
+	}
+}

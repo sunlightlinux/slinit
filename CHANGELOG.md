@@ -954,6 +954,10 @@ verified with `git tag -v`.
   writes the pidfile when the program starts. It was written once the
   program had ended, with a pid that was free to be given out again.
 
+- `slinit-start-stop-daemon --notify readiness=pidfile` removes the pidfile
+  of a daemon that is gone before it starts the new one. It took the old
+  file for the new daemon's, and returned before that was ready.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
