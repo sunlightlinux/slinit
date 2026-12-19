@@ -48,14 +48,30 @@ func dispatch(applet string, argv []string) int {
 	// them was to install this binary under the name "-h". Both fell
 	// through to newStore() instead, and `slinit-svc-value --help`
 	// answered "service name required".
+	//
+	// The bare words "help" and "version" are accepted only when the
+	// program is not run as one of the value applets: there the first
+	// argument is a KEY, and a script's `service_set_value version 3`
+	// must store a key named "version", not print the usage and succeed.
 	if len(argv) > 0 {
+		word := !isValueApplet(applet)
 		switch argv[0] {
-		case "-h", "--help", "help":
+		case "-h", "--help":
 			printUsage()
 			return exitOK
-		case "-V", "--version", "version":
+		case "help":
+			if word {
+				printUsage()
+				return exitOK
+			}
+		case "-V", "--version":
 			fmt.Printf("slinit-svc-value %s\n", version)
 			return exitOK
+		case "version":
+			if word {
+				fmt.Printf("slinit-svc-value %s\n", version)
+				return exitOK
+			}
 		}
 	}
 
@@ -79,6 +95,17 @@ func dispatch(applet string, argv []string) int {
 		fmt.Fprintf(os.Stderr, "slinit-svc-value: unknown applet %q\n", applet)
 		return exitBadUsage
 	}
+}
+
+// isValueApplet reports whether name is one of the applets that take a
+// KEY as their first argument.
+func isValueApplet(name string) bool {
+	switch name {
+	case "service_get_value", "get_options", "service_set_value",
+		"save_options", "service_export":
+		return true
+	}
+	return false
 }
 
 func runGet(s *store, applet string, argv []string) int {

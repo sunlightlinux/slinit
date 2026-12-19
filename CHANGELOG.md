@@ -1000,6 +1000,13 @@ verified with `git tag -v`.
   options, which is how OpenRC's `openrc-run` passes it. It asked for
   `--exec`, an option OpenRC's does not have.
 
+- `service_set_value version 3` and `service_get_value help` (the
+  `slinit-svc-value` applets) printed the usage text and stored or read
+  nothing, because the first argument was taken for the bare words
+  `help` and `version`. A key can have any name; the bare words are now
+  only honoured when the program is run under its own name
+  (`--help`/`--version` still work everywhere).
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

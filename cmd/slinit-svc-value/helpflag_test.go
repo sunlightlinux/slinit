@@ -54,3 +54,22 @@ func TestAppletStillDispatches(t *testing.T) {
 		t.Error("service_get_value with no RC_SVCNAME returned success")
 	}
 }
+
+// A key may be called "help" or "version": run as a value applet, the
+// first argument is a KEY and must reach the store, not the usage text.
+func TestKeysNamedHelpAndVersionAreStored(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("RC_SVCNAME", "svc")
+	t.Setenv("RC_SVCDIR", dir)
+	for _, key := range []string{"help", "version"} {
+		if got := dispatch("service_set_value", []string{key, "v-" + key}); got != exitOK {
+			t.Fatalf("set %s = %d", key, got)
+		}
+		out, got := captureStdout(t, func() int {
+			return dispatch("service_get_value", []string{key})
+		})
+		if got != exitOK || out != "v-"+key {
+			t.Errorf("get %s = (%q, %d), want (%q, 0)", key, out, got, "v-"+key)
+		}
+	}
+}
