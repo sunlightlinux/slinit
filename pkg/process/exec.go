@@ -758,7 +758,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	// Goroutine that waits for the process to finish
 	go func() {
 		defer close(exitCh)
-		defer DefaultExitRouter.Unregister(pid)
+		defer DefaultExitRouter.unregisterIf(pid, routedCh)
 		// Release lock file when process exits
 		if lockFD != nil {
 			defer lockFD.Close()

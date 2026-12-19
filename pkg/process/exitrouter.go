@@ -129,6 +129,17 @@ func (r *ExitRouter) Unregister(pid int) {
 	delete(r.m, pid)
 }
 
+// unregisterIf removes pid's registration if it is still ch: a later
+// registration of the same pid number, after this one was routed and the
+// number reused, is not this caller's to remove.
+func (r *ExitRouter) unregisterIf(pid int, ch <-chan syscall.WaitStatus) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if cur, ok := r.m[pid]; ok && (<-chan syscall.WaitStatus)(cur) == ch {
+		delete(r.m, pid)
+	}
+}
+
 // Route delivers status to the goroutine waiting on pid. Returns true if
 // the pid was registered (status delivered to a managed-child waiter),
 // false if the pid is unknown to slinit (a real orphan — caller should
