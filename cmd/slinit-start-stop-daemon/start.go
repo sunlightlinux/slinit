@@ -157,7 +157,7 @@ func waitWithProgress(d time.Duration, opts Options) {
 // readiness; it is nil-safe.
 func spawn(binary string, argv []string, opts Options) (int, *notifyState, error) {
 	if opts.Background {
-		// Nor does the daemon, or its logger, keep the descriptors of the
+		// The daemon and its logger do not keep the descriptors of the
 		// script that called us: a lock held there was never released.
 		if err := util.CloexecFrom(3); err != nil {
 			return 0, nil, fmt.Errorf("close-on-exec: %w", err)

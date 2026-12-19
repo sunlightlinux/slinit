@@ -6,7 +6,7 @@ slinit-start-stop-daemon - start or stop system daemons (OpenRC-compatible)
 
 # SYNOPSIS
 
-**slinit-start-stop-daemon** [*OPTIONS*] {**--start** | **--stop** | **--status**} [**--** *ARGS*...]
+**slinit-start-stop-daemon** [*OPTIONS*] {**--start** | **--stop** | **--status** | **--signal** *SIG*} [**--** *ARGS*...]
 
 # DESCRIPTION
 
@@ -39,6 +39,11 @@ restart, and hardening.
 :   Query whether a matching process is running. Prints matched PIDs
     on stdout (unless **--quiet**) and exits **0** if any were found;
     see **EXIT STATUS** for the other outcomes.
+
+**--signal** *SIG* without a mode (since 4.22.0)
+:   As in OpenRC, for a reload: send *SIG* to every matching process and
+    return at once, with **0**, or **1** if no process matched. The
+    pidfile is left. With **--retry** the schedule is run.
 
 # PROCESS MATCHING
 
@@ -284,7 +289,8 @@ child before **exec**(2) — a peer task cannot set them from outside.
   no **--pidfile** exists (or none was given). **--status**: a matching
   process is running.
 - **1**: **--start** found the process already running. **--status**:
-  not running, but the **--pidfile** exists.
+  not running, but the **--pidfile** exists. **--signal** without a
+  mode: no process matched.
 - **2**: syntax / bad usage
 - **3**: **--status**: not running and no pidfile.
 - **4**: **/proc** could not be scanned, the **--pidfile** was refused

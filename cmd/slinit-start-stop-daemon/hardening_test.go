@@ -203,3 +203,33 @@ func TestBackgroundDaemonInheritsNoDescriptors(t *testing.T) {
 		}
 	}
 }
+
+// --signal alone, OpenRC's form for a reload: the signal is sent, nothing
+// is waited for, and 1 says there was no process.
+func TestSignalAlone(t *testing.T) {
+	pidfile := filepath.Join(t.TempDir(), "svc.pid")
+	opts, pidOut := shell(t, `trap 'echo got > "$PIDOUT.hup"' HUP; echo $$ > "$PIDOUT"; while :; do sleep 0.05; done`)
+	opts.Background, opts.PidFile, opts.MakePidfile, opts.Name = true, pidfile, true, ""
+	if code := cmdStart(opts); code != exitOK {
+		t.Fatalf("cmdStart = %d", code)
+	}
+	defer killOwn(t, pidOut)
+	waitContent(t, pidOut) // the trap is set
+
+	sig, _, err := parseArgs([]string{"--signal", "HUP", "--pidfile", pidfile, "--quiet"})
+	if err != nil || sig.Mode != "stop" {
+		t.Fatalf("--signal alone: mode %q, %v", sig.Mode, err)
+	}
+	if code := cmdStop(sig); code != exitOK {
+		t.Errorf("--signal = %d, want 0", code)
+	}
+	waitContent(t, pidOut+".hup")
+	if _, err := os.Stat(pidfile); err != nil {
+		t.Errorf("--signal removed the pidfile: %v", err)
+	}
+
+	sig.PidFile = filepath.Join(t.TempDir(), "none.pid")
+	if code := cmdStop(sig); code != exitAlready {
+		t.Errorf("--signal with no process = %d, want %d", code, exitAlready)
+	}
+}

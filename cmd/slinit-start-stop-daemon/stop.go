@@ -22,6 +22,9 @@ func cmdStop(opts Options) int {
 	}
 	if len(pids) == 0 {
 		writeMsg(opts, "no matching process")
+		if opts.SignalOnly && !opts.OKnodo {
+			return exitAlready
+		}
 		if opts.OKnodo || opts.PidFile == "" {
 			return exitOK
 		}
@@ -63,7 +66,7 @@ func cmdStop(opts Options) int {
 	}
 
 	// Best-effort pidfile cleanup once the last matching pid is gone.
-	if opts.PidFile != "" && final == exitOK {
+	if opts.PidFile != "" && final == exitOK && !opts.SignalOnly {
 		if pid, err := readPIDFile(opts.PidFile); err == nil && pid > 0 && (gone[pid] || !processAlive(pid)) {
 			_ = os.Remove(opts.PidFile)
 		}
@@ -76,7 +79,7 @@ func buildSchedule(opts Options) ([]Step, error) {
 		// OpenRC's default schedule: the signal, then up to 5 s for
 		// the process to go. With --oknodo, as OpenRC's schedule "0",
 		// send it and return. A zero Timeout means "wait forever".
-		if opts.OKnodo {
+		if opts.OKnodo || opts.SignalOnly {
 			return []Step{{Signal: opts.Signal, Timeout: noWait}}, nil
 		}
 		return []Step{{Signal: opts.Signal, Timeout: 5 * time.Second}}, nil

@@ -58,6 +58,7 @@ type Options struct {
 	IOClass      int
 	IOLevel      int
 	Signal       syscall.Signal
+	SignalOnly   bool // --signal without a mode: send it and return
 	Retry        string
 	Wait         int
 	Test         bool
@@ -86,7 +87,7 @@ func main() {
 	opts.Args = rest
 
 	if opts.Mode == "" {
-		fmt.Fprintln(os.Stderr, "one of --start, --stop, --status is required")
+		fmt.Fprintln(os.Stderr, "one of --start, --stop, --status, --signal is required")
 		os.Exit(exitBadUsage)
 	}
 	if opts.Exec == "" && opts.PidFile == "" && opts.Name == "" {
@@ -313,6 +314,7 @@ func parseArgs(args []string) (Options, []string, error) {
 				return opts, nil, err
 			}
 			opts.Signal = sig
+			opts.SignalOnly = true
 		case "-R", "--retry":
 			v, err := need(name, attached)
 			if err != nil {
@@ -399,6 +401,12 @@ func parseArgs(args []string) (Options, []string, error) {
 			return opts, nil, fmt.Errorf("unknown flag: %s", name)
 		}
 	}
+	// --signal without a mode is OpenRC's form for a reload.
+	if opts.Mode != "" {
+		opts.SignalOnly = false
+	} else if opts.SignalOnly {
+		opts.Mode = "stop"
+	}
 	return opts, rest, nil
 }
 
@@ -437,6 +445,7 @@ Modes:
   -S, --start                     start the process
   -K, --stop                      stop the matching process(es)
       --status                    query whether the process is running
+  (none, with --signal SIG)       send SIG, do not wait; 1 if no process matches
 
 Matching (at least one required):
   -x, --exec PATH                 match/spawn this executable
