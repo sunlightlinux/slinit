@@ -1527,6 +1527,13 @@ verified with `git tag -v`.
 - `slinit-mount`: a stop that came while it was setting up its mounts ended it at
   once and left the autofs mounts already made behind; access to them failed.
 
+- **A converted `DeviceAllow=` takes specifiers in its device word.**
+  `DeviceAllow=/dev/%N rw` was written as the literal path `/dev/%N`,
+  which names no device, so the service got none of the device it
+  meant to allow. The device word is now expanded as systemd expands
+  it (the access word has none); an unknown specifier still refuses
+  the unit.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

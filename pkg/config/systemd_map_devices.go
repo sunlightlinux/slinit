@@ -50,12 +50,24 @@ func mapDeviceAllow(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		cfg.dropMapped("device-allow")
 		return nil
 	}
+	// systemd expands the specifiers of the device word (unit_full_printf
+	// in config_parse_device_allow), so /dev/%N is the unit's own node;
+	// the access word has none.
+	var warns []SystemdWarning
+	dev, access := v, ""
+	if i := strings.IndexAny(v, " \t"); i >= 0 {
+		dev, access = v[:i], v[i:]
+	}
+	if strings.Contains(dev, "%") {
+		dev, warns = expandSpecifiers(cfg, key, dev)
+		v = dev + access
+	}
 	if _, err := bpfdev.ParseAllow(v); err != nil {
 		secRefuse(cfg, key, val, err)
 		return nil
 	}
 	cfg.mapped = append(cfg.mapped, kvPair{"device-allow", v})
-	return nil
+	return warns
 }
 
 // mapIPAddressList: IPAddressAllow= / IPAddressDeny= onto

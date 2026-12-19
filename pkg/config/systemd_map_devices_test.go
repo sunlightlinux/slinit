@@ -289,3 +289,18 @@ func TestSystemdSocketBind(t *testing.T) {
 		t.Errorf("no own cgroup: %v", err)
 	}
 }
+
+// The device word of DeviceAllow= takes specifiers, as in systemd:
+// DeviceAllow=/dev/%N was passed on as the literal path /dev/%N, which
+// allowed no device at all.
+func TestSystemdDeviceAllowSpecifiers(t *testing.T) {
+	_, _, desc := lcConvert(t, "DevicePolicy=closed\nDeviceAllow=/dev/%N rw\nDeviceAllow=/dev/%%x\tr")
+	if got := strings.Join(desc.DeviceAllow, "|"); got != "/dev/lc rw|/dev/%x\tr" {
+		t.Errorf("device-allow = %q", got)
+	}
+	// An unknown specifier is not a device: the unit is refused, as
+	// before, rather than loaded with a rule that matches nothing.
+	if _, err := lcConvertErr(t, "DeviceAllow=%Q rw"); err == nil {
+		t.Error("DeviceAllow=%Q converted")
+	}
+}
