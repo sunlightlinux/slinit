@@ -10,6 +10,9 @@ type options struct {
 	strict  bool
 	verbose bool
 	root    string
+	// catConfig / tldr: print the files in effect instead of applying
+	// them; inline: the arguments are configuration lines.
+	catConfig, tldr, inline bool
 	// prefixes is --prefix: only keys under these (slashed, no leading
 	// slash), as udev runs systemd-sysctl for an interface that appears.
 	prefixes []string
@@ -56,6 +59,12 @@ func parseArgs(args []string) (options, error) {
 		switch name {
 		case "-s", "--strict":
 			opts.strict = true
+		case "--cat-config":
+			opts.catConfig = true
+		case "--tldr":
+			opts.tldr = true
+		case "--inline":
+			opts.inline = true
 		case "-v", "--verbose":
 			opts.verbose = true
 		case "-p", "--prefix":
@@ -86,6 +95,12 @@ func parseArgs(args []string) (options, error) {
 		default:
 			return opts, fmt.Errorf("unknown flag: %s", name)
 		}
+	}
+	if (opts.catConfig || opts.tldr) && (len(opts.files) > 0 || opts.inline) {
+		return opts, fmt.Errorf("--cat-config and --tldr take no files and no --inline")
+	}
+	if opts.inline && len(opts.files) == 0 {
+		return opts, fmt.Errorf("--inline requires arguments")
 	}
 	return opts, nil
 }
@@ -121,6 +136,12 @@ Options:
       --root DIR   prefix DIR onto every hardcoded path (test seam)
   -h, --help       this help
   -V, --version    version string
+      --cat-config print the files that would be read, then exit
+      --tldr       as --cat-config, without comments and empty lines
+      --inline     the arguments are configuration lines, not files
+
+A FILE of "-" is read from standard input. Without FILEs, the credential
+sysctl.extra ($CREDENTIALS_DIRECTORY) is read after the other files.
 
 Exit: 0 ok  1 at least one non-ignored failure  2 usage
 `)

@@ -23,6 +23,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/sunlightlinux/slinit/internal/confdir"
 )
 
 const (
@@ -56,10 +58,30 @@ func main() {
 
 	keyPrefixes = opts.prefixes
 	paths := opts.files
-	if len(paths) == 0 {
-		paths = discover(sysctlDirs, legacySysctlConf)
+	if opts.catConfig || opts.tldr {
+		if err := confdir.Cat(os.Stdout, discover(sysctlDirs, legacySysctlConf), opts.tldr); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(exitFailure)
+		}
+		return
 	}
-	res := applyFiles(paths, opts.strict, opts.verbose)
+	var res *applyResult
+	if opts.inline {
+		res = applyInline(paths, opts.strict, opts.verbose)
+	} else {
+		var credErr error
+		if len(paths) == 0 {
+			paths = discover(sysctlDirs, legacySysctlConf)
+			var cred string
+			if cred, credErr = credentialPath(); cred != "" {
+				paths = append(paths, cred)
+			}
+		}
+		res = applyFiles(paths, opts.strict, opts.verbose)
+		if credErr != nil {
+			res.errors = append(res.errors, credErr)
+		}
+	}
 	for _, w := range res.warnings {
 		fmt.Fprintln(os.Stderr, w)
 	}

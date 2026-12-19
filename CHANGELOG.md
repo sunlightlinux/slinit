@@ -152,6 +152,13 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   finished job again, as a path unit does with a oneshot. Off by default,
   since 4.23.0.
 
+- `slinit-sysctl` takes what `systemd-sysctl` does for scripts and
+  provisioning: `--cat-config` and `--tldr` print the files in effect,
+  `--inline` takes the arguments as configuration lines, a file named `-`
+  is read from standard input, and the credential `sysctl.extra` is read
+  after the files of `sysctl.d`. Since 4.23.0. Nothing changes for a run
+  without these.
+
 ### Fixed
 
 - `slinit-mount` did not look at the oldest protocol version the server

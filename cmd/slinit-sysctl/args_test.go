@@ -61,3 +61,20 @@ func TestAnEmptyPrefixDoesNotTakeTheNextArgument(t *testing.T) {
 		t.Errorf("--prefix= took %q", opts.prefixes)
 	}
 }
+
+func TestParseArgsCatInline(t *testing.T) {
+	if o, err := parseArgs([]string{"--cat-config"}); err != nil || !o.catConfig {
+		t.Errorf("cat-config: %+v %v", o, err)
+	}
+	if o, err := parseArgs([]string{"--tldr"}); err != nil || !o.tldr {
+		t.Errorf("tldr: %+v %v", o, err)
+	}
+	if o, err := parseArgs([]string{"--inline", "a=1", "b=2"}); err != nil || !o.inline || len(o.files) != 2 {
+		t.Errorf("inline: %+v %v", o, err)
+	}
+	for _, bad := range [][]string{{"--inline"}, {"--cat-config", "f"}, {"--tldr", "--inline", "a=1"}} {
+		if _, err := parseArgs(bad); err == nil {
+			t.Errorf("%v: expected an error", bad)
+		}
+	}
+}

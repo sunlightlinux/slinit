@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -228,14 +229,25 @@ func record(err error, verbose bool, res *applyResult) {
 	res.errors = append(res.errors, err)
 }
 
-// applyFiles reads every path into one option set (later files
-// override earlier ones — discover() already orders them late-wins),
-// then applies the set. A malformed line is an error that is
-// reported and skipped; the rest of its file still applies.
+// stdinReader is what a "-" file argument reads; a variable for tests.
+var stdinReader io.Reader = os.Stdin
+
+// applyFiles reads every path ("-" is standard input) into one option
+// set (later files override earlier ones: discover() already orders
+// them late-wins), then applies the set. A malformed line is an error
+// that is reported and skipped; the rest of its file still applies.
 func applyFiles(paths []string, strict, verbose bool) *applyResult {
 	res := &applyResult{}
 	set := newOptionSet()
 	for _, p := range paths {
+		if p == "-" {
+			specs, errs := parseFile(stdinReader, "(stdin)")
+			res.errors = append(res.errors, errs...)
+			for _, s := range specs {
+				set.add(s)
+			}
+			continue
+		}
 		f, err := os.Open(p)
 		if err != nil {
 			res.errors = append(res.errors, fmt.Errorf("open %s: %w", p, err))
@@ -248,6 +260,54 @@ func applyFiles(paths []string, strict, verbose bool) *applyResult {
 			set.add(s)
 		}
 	}
+	applySet(set, strict, verbose, res)
+	return res
+}
+
+// applyInline is --inline: every argument is one configuration line,
+// named "(argument):N" in messages, as systemd-sysctl does. Blank and
+// comment arguments count for the numbering and are skipped.
+func applyInline(lines []string, strict, verbose bool) *applyResult {
+	res := &applyResult{}
+	set := newOptionSet()
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		if t == "" || t[0] == '#' || t[0] == ';' {
+			continue
+		}
+		s, err := parseLine(t)
+		if err != nil {
+			res.errors = append(res.errors, fmt.Errorf("(argument):%d: %w, ignoring line", i+1, err))
+			continue
+		}
+		s.source, s.sourceLineNo = "(argument)", i+1
+		set.add(s)
+	}
+	applySet(set, strict, verbose, res)
+	return res
+}
+
+// credentialPath is $CREDENTIALS_DIRECTORY/sysctl.extra, the file the
+// service manager hands over as the credential of that name (systemd
+// reads it after the files of sysctl.d), or "" when there is none. A
+// directory that is not an absolute, normalized path is reported.
+func credentialPath() (string, error) {
+	dir, ok := os.LookupEnv("CREDENTIALS_DIRECTORY")
+	if !ok {
+		return "", nil
+	}
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return "", fmt.Errorf("$CREDENTIALS_DIRECTORY %q is not an absolute, normalized path", dir)
+	}
+	p := filepath.Join(dir, "sysctl.extra")
+	if _, err := os.Stat(p); err != nil {
+		return "", nil
+	}
+	return p, nil
+}
+
+// applySet writes the options of set, in the order they were given.
+func applySet(set *optionSet, strict, verbose bool, res *applyResult) {
 	for _, s := range set.ordered() {
 		if !s.hasValue {
 			continue // exclusion only
@@ -261,5 +321,4 @@ func applyFiles(paths []string, strict, verbose bool) *applyResult {
 		}
 		record(applySpec(*s, strict), verbose, res)
 	}
-	return res
 }

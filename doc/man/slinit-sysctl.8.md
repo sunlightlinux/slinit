@@ -114,6 +114,20 @@ managers protect sysctls) is ignored silently (shown under
     there. Useful for previewing a config in a fixture tree; never
     needed in production. *FILE* arguments are not prefixed.
 
+**--cat-config**, **--tldr** (since 4.23.0)
+:   Print the configuration files that would be read, in order, and
+    exit; **--tldr** leaves out comments and empty lines. No *FILE* or
+    **--inline**.
+
+**--inline** (since 4.23.0)
+:   Every *FILE* argument is a configuration line, not a file, as in
+    **systemd-sysctl**. Messages name a line *(argument):N*.
+
+A *FILE* of **-** is read from standard input (since 4.23.0). Without
+*FILE* arguments, the credential **sysctl.extra** of
+**$CREDENTIALS_DIRECTORY**, if there is one, is read after the other
+files (since 4.23.0).
+
 **-h**, **--help**
 :   Print usage.
 

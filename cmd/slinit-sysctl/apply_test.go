@@ -383,3 +383,48 @@ func TestApplyGlobNegatedSet(t *testing.T) {
 		}
 	}
 }
+
+// "-" reads standard input, and --inline takes the arguments as lines.
+func TestApplyStdinAndInline(t *testing.T) {
+	setupFakeProc(t)
+	swap := prepKernelKey(t, "vm/swappiness")
+	fwd := prepKernelKey(t, "net/ipv4/ip_forward")
+
+	saved := stdinReader
+	stdinReader = strings.NewReader("vm.swappiness = 7\nbad line\n")
+	t.Cleanup(func() { stdinReader = saved })
+	res := applyFiles([]string{"-"}, false, false)
+	if res.applied != 1 || len(res.errors) != 1 || !strings.Contains(res.errors[0].Error(), "(stdin):2:") {
+		t.Errorf("stdin: applied=%d errors=%v", res.applied, res.errors)
+	}
+	if got, _ := os.ReadFile(swap); string(got) != "7\n" {
+		t.Errorf("swap = %q", got)
+	}
+
+	res = applyInline([]string{"# c", "", "net.ipv4.ip_forward=1", "nonsense"}, false, false)
+	if res.applied != 1 || len(res.errors) != 1 || !strings.Contains(res.errors[0].Error(), "(argument):4:") {
+		t.Errorf("inline: applied=%d errors=%v", res.applied, res.errors)
+	}
+	if got, _ := os.ReadFile(fwd); string(got) != "1\n" {
+		t.Errorf("fwd = %q", got)
+	}
+}
+
+func TestCredentialPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CREDENTIALS_DIRECTORY", dir)
+	if p, err := credentialPath(); p != "" || err != nil {
+		t.Errorf("no file: %q %v", p, err)
+	}
+	want := filepath.Join(dir, "sysctl.extra")
+	if err := os.WriteFile(want, []byte("a=1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := credentialPath(); p != want || err != nil {
+		t.Errorf("file: %q %v", p, err)
+	}
+	t.Setenv("CREDENTIALS_DIRECTORY", "rel/../dir")
+	if p, err := credentialPath(); p != "" || err == nil {
+		t.Errorf("relative: %q %v", p, err)
+	}
+}
