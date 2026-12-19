@@ -1860,7 +1860,7 @@ var knownFields = []string{
 	"MESSAGE", "PRIORITY", "SYSLOG_IDENTIFIER", "TRANSPORT",
 	"UNIT", "TS_NSEC", "MTS_NSEC",
 	"_PID", "_UID", "_GID", "_COMM", "_EXE", "_CMDLINE",
-	"_HOSTNAME", "_BOOT_ID", "_MACHINE_ID", "_TRANSPORT", "_SLINIT_UNIT",
+	"_HOSTNAME", "_BOOT_ID", "_MACHINE_ID", "_TRANSPORT", "_SLINIT_UNIT", "_NAMESPACE",
 	// Slinit-native metadata a service can inject via
 	// pkg/service/journal_emit.go.
 	"SLINIT_EVENT", "SLINIT_SERVICE_STATE", "SLINIT_TARGET_PID",
@@ -1968,6 +1968,8 @@ func extractField(e *journal.Event, name string) string {
 		return e.BootID
 	case "_MACHINE_ID":
 		return e.MachineID
+	case "_NAMESPACE":
+		return e.Namespace
 	}
 	if e.Fields != nil {
 		return e.Fields[name]
@@ -4933,7 +4935,9 @@ func (ro renderOpts) jsonView(e *journal.Event) *jsonEvent {
 		}
 		return true
 	}
-	v.Namespace = ""
+	if drop("_NAMESPACE") {
+		v.Namespace = ""
+	}
 	if drop("MESSAGE") {
 		v.Msg = ""
 	}
@@ -5019,6 +5023,7 @@ func renderVerbose(out io.Writer, e *journal.Event, ro renderOpts) error {
 	}
 	writeFieldFiltered(out, ro, "_BOOT_ID", e.BootID)
 	writeFieldFiltered(out, ro, "_MACHINE_ID", e.MachineID)
+	writeFieldFiltered(out, ro, "_NAMESPACE", e.Namespace)
 	writeFieldFiltered(out, ro, "MESSAGE", ro.truncateMsg(e.Msg))
 	// Freeform fields last, sorted for deterministic output.
 	for _, k := range sortedKeys(e.Fields) {

@@ -1136,6 +1136,11 @@ verified with `git tag -v`.
   new file, as in systemd-journald. Every event was refused until the next
   rotation, up to a day later.
 
+- `slinit-journalctl --namespace`: the binary journal did not store the
+  namespace of an entry, so the option found nothing in it. It is stored
+  now, as `_NAMESPACE`, which `-o export`, `-o verbose`, `-F` and matches
+  know too. Entries written before have none.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

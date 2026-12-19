@@ -506,6 +506,8 @@ func applyKV(evt *journal.Event, kv string) {
 		evt.BootID = value
 	case "_MACHINE_ID":
 		evt.MachineID = value
+	case "_NAMESPACE":
+		evt.Namespace = value
 	default:
 		if evt.Fields == nil {
 			evt.Fields = map[string]string{}

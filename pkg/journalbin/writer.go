@@ -978,6 +978,7 @@ func eventFields(evt *journal.Event) [][]byte {
 	appendKV("_HOSTNAME", evt.Hostname)
 	appendKV("_BOOT_ID", evt.BootID)
 	appendKV("_MACHINE_ID", evt.MachineID)
+	appendKV("_NAMESPACE", evt.Namespace)
 	// Freeform client fields last. Order not guaranteed (Go map
 	// iteration randomness) — cursor comparisons don't depend on
 	// item order within an entry (xor_hash is order-invariant).

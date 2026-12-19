@@ -86,7 +86,7 @@ The fields and their values are those **-o export** prints: **PRIORITY**
 (the number, **PRIORITY=3**, not **err**), **MESSAGE**,
 **SYSLOG_IDENTIFIER**, **_TRANSPORT**, **_SLINIT_UNIT**, **_PID**,
 **_UID**, **_GID**, **_COMM**, **_EXE**, **_CMDLINE**, **_HOSTNAME**,
-**_BOOT_ID**, **_MACHINE_ID**, and the entry's own fields
+**_BOOT_ID**, **_MACHINE_ID**, **_NAMESPACE**, and the entry's own fields
 (**SLINIT_EVENT**, **SLINIT_INVOCATION_ID**, ...). A kernel message a
 driver logged for a device carries **KERNEL_SUBSYSTEM** and
 **KERNEL_DEVICE**, what systemd-journald records as
@@ -455,7 +455,9 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 ## Journal namespaces
 
 **--namespace=**\ *NS*
-:   Filter events by their Namespace tag. When set, the wire limit
+:   Filter events by their Namespace tag (**_NAMESPACE**), which the
+    binary format stores since 4.22.0. The live journal holds no tagged
+    events: name the namespace's directory with **--directory**. When set, the wire limit
     switches to client-side **-n** so small limits still surface
     matching events past filter drops.
 

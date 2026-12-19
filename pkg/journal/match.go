@@ -54,6 +54,7 @@ var exportFields = []coreField{
 	{"_HOSTNAME", func(e *Event) string { return e.Hostname }, nil},
 	{"_BOOT_ID", func(e *Event) string { return e.BootID }, nil},
 	{"_MACHINE_ID", func(e *Event) string { return e.MachineID }, nil},
+	{"_NAMESPACE", func(e *Event) string { return e.Namespace }, nil},
 }
 
 // coreFieldByName indexes exportFields for matching. The names only
