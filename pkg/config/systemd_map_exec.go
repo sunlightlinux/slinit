@@ -1476,9 +1476,13 @@ func mapExecStopPost(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		if rt {
 			fargv = runtimeShellArgv(fargv)
 		}
-		value, ok := slinitCommandValue(exFinishArgv(fargv))
+		if !holdsNewline(fargv) {
+			fargv = exFinishArgv(fargv)
+		}
+		// Else the shell of newlineShellArgv takes the two arguments.
+		value, ok := slinitCommandValue(fargv)
 		if !ok {
-			warns = append(warns, exWarn(key, val, "an argument holds a newline, which a slinit command setting cannot — command dropped"))
+			warns = append(warns, exWarn(key, val, "an argument holds a newline, which a slinit command setting cannot beside a variable the shell sets itself — command dropped"))
 			continue
 		}
 		priv := c.fullPriv || c.noSetuid
@@ -1590,7 +1594,7 @@ func mapExecReload(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		}
 		value, ok := slinitCommandValue(argv)
 		if !ok {
-			warns = append(warns, exWarn(key, val, "an argument holds a newline, which a slinit command setting cannot — command dropped"))
+			warns = append(warns, exWarn(key, val, "an argument holds a newline, which a slinit command setting cannot beside a variable the shell sets itself — command dropped"))
 			continue
 		}
 		if err := validateSlinitSetting("reload-command", privPrefix(c.fullPriv)+value); err != nil {
@@ -1665,7 +1669,7 @@ func mapExecReloadPost(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		}
 		value, ok := slinitCommandValue(argv)
 		if !ok {
-			warns = append(warns, exWarn(key, val, "an argument holds a newline, which a slinit command setting cannot — command dropped"))
+			warns = append(warns, exWarn(key, val, "an argument holds a newline, which a slinit command setting cannot beside a variable the shell sets itself — command dropped"))
 			continue
 		}
 		if prev, ok := exMapped(cfg, "reload-post-command"); ok {

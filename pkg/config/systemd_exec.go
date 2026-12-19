@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -398,14 +399,17 @@ func parseExecLine(cfg *SystemdConfig, key, val string) (cmds []parsedExec, warn
 // ${VAR} is one argument in systemd, whatever its value, and one that is
 // empty or unset an empty argument. A word that is a lone $VAR stays
 // unquoted, so that slinit splits its value into words as systemd does.
-// A newline cannot be written in a value of one line; ok is false if a
-// word holds one.
+// A newline cannot be written in a value of one line: a command whose
+// words hold one is run through a shell that makes them (newlineShellArgv),
+// and ok is false where that shell would change a word.
 func slinitCommandValue(argv []string) (value string, ok bool) {
-	parts := make([]string, len(argv))
-	for i, w := range argv {
-		if strings.ContainsRune(w, '\n') {
+	if holdsNewline(argv) {
+		if argv, ok = newlineShellArgv(argv); !ok {
 			return "", false
 		}
+	}
+	parts := make([]string, len(argv))
+	for i, w := range argv {
 		if w != "" && !strings.Contains(w, "${") && !strings.ContainsFunc(w, func(r rune) bool {
 			return r == '"' || r == '\'' || r == '\\' || unicode.IsSpace(r) || unicode.IsControl(r)
 		}) {
@@ -424,6 +428,63 @@ func slinitCommandValue(argv []string) (value string, ok bool) {
 		parts[i] = b.String()
 	}
 	return strings.Join(parts, " "), true
+}
+
+func holdsNewline(argv []string) bool {
+	return slices.ContainsFunc(argv, func(w string) bool { return strings.Contains(w, "\n") })
+}
+
+// newlineShellArgv runs argv, its words in slinit's $ syntax, through
+// /bin/sh -c "exec ...", with its newlines from a variable of the shell,
+// as ExecStart=/bin/sh -c 'printf "a\nb\n"' needs: systemd turns the \n
+// into a newline before the shell sees it. exec keeps the process the
+// program, as in runtimeShellArgv. The variable is made with printf, and a
+// character after the newline, which $() would otherwise take off.
+//
+// A variable left for slinit to expand when the file is loaded would be
+// the shell's here: ok is false where the shell has one of its own of that
+// name.
+func newlineShellArgv(argv []string) (_ []string, ok bool) {
+	const nl = "slinit_nl"
+	for _, w := range argv {
+		_, refs, _, _ := sdEnvWord(w)
+		if refsShellSet(refs) {
+			return nil, false
+		}
+	}
+	words := make([]string, len(argv))
+	for i, w := range argv {
+		parts := strings.Split(w, "\n")
+		for j, p := range parts {
+			if p != "" || len(parts) == 1 {
+				parts[j] = shellWord(doubleTextDollars(p))
+			}
+		}
+		words[i] = strings.Join(parts, `"$`+nl+`"`)
+	}
+	script := "set -f; " + nl + `=$(printf '\012.'); ` + nl + "=${" + nl + "%.}; exec " + strings.Join(words, " ")
+	return []string{"/bin/sh", "-c", strings.ReplaceAll(script, "$", "$$")}, true
+}
+
+// doubleTextDollars doubles the $ of a word in slinit's $ syntax that
+// start no variable and are text to slinit as they are, the "$@" of
+// ignoreFailureArgv: to a shell they are not.
+func doubleTextDollars(w string) string {
+	var b strings.Builder
+	for i := 0; i < len(w); i++ {
+		b.WriteByte(w[i])
+		if w[i] != '$' {
+			continue
+		}
+		switch {
+		case i+1 < len(w) && w[i+1] == '$':
+			b.WriteByte('$')
+			i++
+		case i+1 == len(w) || w[i+1] != '{' && !isEnvName(w[i+1:i+2]):
+			b.WriteByte('$')
+		}
+	}
+	return b.String()
 }
 
 // slinitArgv0Value writes argv0, the argv[0] an "@" gives, as the value

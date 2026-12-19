@@ -646,6 +646,14 @@ verified with `git tag -v`.
   skipped, as systemd does. It hid the first section header, so the whole
   `[Unit]` section was dropped without a message.
 
+- systemd units: a command with a newline in an argument runs. systemd turns
+  the `\n` of `ExecStart=/bin/sh -c 'printf "a\nb\n"'` into a newline, which a
+  line of a slinit file cannot hold, and the command was dropped with a
+  warning: the service had none, or lost the step. It is run through
+  `/bin/sh`, which makes the newline and `exec`s the program, in every `Exec*=`
+  line and in `ExecCondition=`. One that also has an `@`, or names a variable
+  the shell sets itself, is still dropped with a warning.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

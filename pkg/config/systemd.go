@@ -1775,9 +1775,10 @@ func (cfg *SystemdConfig) applyExec(key, val string, preN, postN *int) []Systemd
 			argv = ignoreFailureArgv(argv)
 		}
 		value, ok := slinitCommandValue(argv)
-		if !ok {
+		if !ok || c.cmd.hasArgv0 && key == "ExecStart" && holdsNewline(argv) {
+			// The shell that makes the newline would get the argv[0].
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-				"%s=%s: an argument holds a newline, which a slinit command setting cannot — command dropped", key, val)})
+				"%s=%s: an argument holds a newline, which a slinit command setting cannot beside \"@\" or a variable the shell sets itself — command dropped", key, val)})
 			continue
 		}
 		// slinit's "+" for the commands that take it: systemd's "+",
@@ -2131,7 +2132,7 @@ func foldHooks(key, setting string, all []foldCmd, cur *string, priv *bool, keep
 // the unit sets a user, "+" where it is sandboxed (the command runs as
 // that user, in that sandbox; without either the prefix changes
 // nothing and the step stays), $MAINPID, a variable the shell sets
-// itself, an argument with a newline. dropped: the hooks are dealt with
+// itself. dropped: the hooks are dealt with
 // here and must not be written as settings slinit ignores.
 func (cfg *SystemdConfig) foldHooksIntoCommand() (warns []SystemdWarning, folded, dropped bool) {
 	if cfg.svcType != "scripted" && cfg.svcType != "bgprocess" {
@@ -2157,8 +2158,6 @@ func (cfg *SystemdConfig) foldHooksIntoCommand() (warns []SystemdWarning, folded
 			return "it uses $MAINPID, which slinit does not provide"
 		case c.shellSet:
 			return "it names a variable the shell that runs the steps sets itself"
-		case slices.ContainsFunc(c.argv, func(w string) bool { return strings.ContainsAny(w, "\n\r") }):
-			return "an argument holds a newline"
 		}
 		return ""
 	}

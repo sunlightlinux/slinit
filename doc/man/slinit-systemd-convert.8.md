@@ -161,8 +161,12 @@ unit slinit loads itself and left with a warning in a converted file),
 and each word is written
 back quoted so that slinit's parser yields the same argument. A lone
 **;** separates commands and **\\;** is a literal **;** argument; each
-command counts as one more line of its kind. An argument holding a newline cannot
-be written in a slinit file: that command is dropped with a warning.
+command counts as one more line of its kind. A line of a
+slinit file cannot hold a newline: a command with one in an argument
+(**\\n** in a **printf** format, which systemd turns into a newline) is
+run through **/bin/sh**, which makes it (since 4.22.0; before, such a
+command was dropped with a warning, as one is still that also has an
+**@**, or a variable the shell sets itself).
 A line systemd refuses (unbalanced quotes after the path, an empty path) makes the
 conversion fail, unless its command has the **-** prefix.
 
@@ -216,8 +220,7 @@ any setting that confines its process - the sandbox, namespaces,
 capabilities, **NoNewPrivileges=**, system-call filters, an LSM context
 (the command runs confined); a line using **$MAINPID**, which slinit does not
 provide; a line naming a variable the shell sets itself (**$PWD**,
-**$PPID**, **$IFS**, ...), whose value there is not the unit's; an
-argument holding a newline. Where the unit sets no user and no sandbox,
+**$PPID**, **$IFS**, ...), whose value there is not the unit's. Where the unit sets no user and no sandbox,
 **+** and **!** change nothing and the step runs. The warning for a
 dropped **ExecStartPre** says that the service starts without that
 setup step.

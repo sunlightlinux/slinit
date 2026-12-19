@@ -175,18 +175,14 @@ ExecStop=/usr/bin/stop it ; /usr/bin/stop2 ""
 			";", "end 1", "probe.service", "probe.service"})
 		// Two commands on one line run in turn, from one shell.
 		argvIs(t, name+": pre-start-command", d.PreStartCommand, []string{"/bin/sh", "-c", "set -f; '/usr/bin/a' '1' && '/usr/bin/b' '2'"})
-		// A newline cannot be written in a slinit value: dropped, warned.
-		argvIs(t, name+": post-start-command", d.PostStartCommand, nil)
+		// A newline cannot be written in a slinit value: a shell makes it.
+		argvIs(t, name+": post-start-command", newlineArgv(t, d.PostStartCommand), []string{"/usr/bin/post", "a\nb"})
 		// Two stop commands run in turn, from one shell, as systemd runs them.
 		argvIs(t, name+": stop-command", d.StopCommand, []string{"/bin/sh", "-c", "set -f; '/usr/bin/stop' 'it' && '/usr/bin/stop2' ''"})
 	}
-	for _, want := range []string{"newline"} {
-		found := false
-		for _, g := range got {
-			found = found || (strings.HasPrefix(g, "WARN") && strings.Contains(g, want))
-		}
-		if !found {
-			t.Errorf("no WARN mentioning %q: %v", want, got)
+	for _, g := range got {
+		if strings.Contains(g, "newline") {
+			t.Errorf("a warning about the newline: %s", g)
 		}
 	}
 }

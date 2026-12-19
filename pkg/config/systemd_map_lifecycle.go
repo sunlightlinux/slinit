@@ -884,6 +884,13 @@ func lcExecCondition(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		var value string
 		ok := true
 		switch {
+		case holdsNewline(argv):
+			if argv, ok = newlineShellArgv(argv); ok {
+				if c.ignoreFailure {
+					argv = ignoreFailureArgv(argv)
+				}
+				value, ok = lcShellCommand(argv)
+			}
 		case rt:
 			value = "set -f; " + shellScript(argv)
 			if c.ignoreFailure {
@@ -902,7 +909,7 @@ func lcExecCondition(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		}
 		if !ok {
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-				"%s=%s: an argument holds a newline, which an exec-condition cannot — condition dropped", key, val)})
+				"%s=%s: an argument holds a newline, which an exec-condition cannot beside a variable the shell sets itself — condition dropped", key, val)})
 			continue
 		}
 		// "+" runs it as root; so does "!", which keeps the sandbox in
