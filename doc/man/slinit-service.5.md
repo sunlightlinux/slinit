@@ -3152,6 +3152,14 @@ kernel stacks filters and takes the most restrictive result.
     (**network-namespace-path**) leaves its *lo* as it is. Since 4.15.0;
     before, *lo* stayed down and the service could not reach itself.
 
+    **namespace-net** and **namespace-ipc** alone leave the host's */sys*
+    and */dev/mqueue* in place, where systemd's **PrivateNetwork=** and
+    **PrivateIPC=** mount new ones: the service still finds the host's
+    interfaces in */sys/class/net* and the host's message queues as files.
+    **protect-kernel-tunables** makes */sys* read-only for it. A namespace
+    joined with **network-namespace-path** or **ipc-namespace-path** has
+    its own.
+
     In the mount namespace of **namespace-mount**, **slinit-runner**(8)
     makes */* a slave before anything is mounted, then shared again
     inside the namespace, as systemd's **PrivateMounts=** does: no mount
