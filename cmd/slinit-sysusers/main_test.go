@@ -731,3 +731,27 @@ func TestFileHasNameAfterLongLine(t *testing.T) {
 		t.Error("a group after a line over 64 KiB was not found")
 	}
 }
+
+// A u line for UID 0 with no shell gets a login shell, as in
+// systemd-sysusers (pick_shell); it used to get /sbin/nologin, which
+// locked out the root account the line created.
+func TestUserAddArgsRootShell(t *testing.T) {
+	old := defaultRootShell
+	defaultRootShell = func() string { return "/bin/sh" }
+	defer func() { defaultRootShell = old }()
+	e, _ := parseLine(`u root 0:0 "Super User" /root`)
+	got := strings.Join(userAddArgs(e, noGroups), " ")
+	want := "--system --uid 0 --gid 0 --comment Super User --home-dir /root --no-create-home --shell /bin/sh root"
+	if got != want {
+		t.Errorf("useradd args:\n got %q\nwant %q", got, want)
+	}
+	// Another UID, and an explicit shell, are unchanged.
+	e, _ = parseLine(`u svc 5`)
+	if got := strings.Join(userAddArgs(e, noGroups), " "); !strings.Contains(got, "--shell /sbin/nologin") {
+		t.Errorf("useradd args: %q", got)
+	}
+	e, _ = parseLine(`u root 0 - - /bin/zsh`)
+	if got := strings.Join(userAddArgs(e, noGroups), " "); !strings.Contains(got, "--shell /bin/zsh") {
+		t.Errorf("useradd args: %q", got)
+	}
+}

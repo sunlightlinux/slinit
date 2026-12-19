@@ -785,13 +785,26 @@ func userAddArgs(e entry, groupExists func(string) bool) []string {
 		home = simplifyPath(e.home)
 	}
 	args = append(args, "--home-dir", home, "--no-create-home")
-	if e.shell != "" {
+	switch {
+	case e.shell != "":
 		args = append(args, "--shell", e.shell)
-	} else {
+	case e.idOrGid == "0":
+		// pick_shell: the account of UID 0 gets a shell that logs in.
+		args = append(args, "--shell", defaultRootShell())
+	default:
 		args = append(args, "--shell", "/sbin/nologin")
 	}
 	args = append(args, e.name)
 	return args
+}
+
+// defaultRootShell is systemd's default_root_shell: bash when the
+// system has it, /bin/sh otherwise. A variable so a test can fix it.
+var defaultRootShell = func() string {
+	if _, err := os.Stat("/bin/bash"); err == nil {
+		return "/bin/bash"
+	}
+	return "/bin/sh"
 }
 
 // simplifyPath is systemd's path_simplify: repeated slashes and "."

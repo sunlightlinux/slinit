@@ -1534,6 +1534,13 @@ verified with `git tag -v`.
   it (the access word has none); an unknown specifier still refuses
   the unit.
 
+- **`slinit-sysusers`: a `u` line for UID 0 gets a login shell.** With
+  no shell column, `u root 0 ...` created the account with
+  `/sbin/nologin`, which left a system whose root account it had to
+  create with no root login. As systemd-sysusers does, the account of
+  UID 0 now gets `/bin/bash` (`/bin/sh` when there is no bash); every
+  other account keeps `/sbin/nologin`.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
