@@ -19,8 +19,12 @@ func parseArgs(args []string) (options, error) {
 		fstabPath: fstab.DefaultPath,
 	}
 	i := 0
+	// hasAttached is whether the current option carried its value in
+	// the same word (--opt=VALUE, -oVALUE). An empty VALUE is a value:
+	// `--node-regex= /mnt` must not take /mnt for the regex.
+	hasAttached := false
 	need := func(name, attached string) (string, error) {
-		if attached != "" {
+		if hasAttached {
 			return attached, nil
 		}
 		if i+1 >= len(args) {
@@ -42,14 +46,25 @@ func parseArgs(args []string) (options, error) {
 		}
 		name := a
 		attached := ""
+		hasAttached = false
 		if strings.HasPrefix(name, "--") {
 			if eq := strings.IndexByte(name, '='); eq >= 0 {
 				attached = name[eq+1:]
 				name = name[:eq]
+				hasAttached = true
 			}
 		} else if len(name) > 2 {
-			attached = name[2:]
-			name = name[:2]
+			if shortTakesArg(name[:2]) {
+				attached = name[2:]
+				name = name[:2]
+				hasAttached = true
+			} else {
+				// A cluster of flags (-qv, -iq): getopt takes them one at
+				// a time. Handle the first now and the rest as the next
+				// word, instead of dropping them silently.
+				args = append(append(append([]string(nil), args[:i+1]...), "-"+name[2:]), args[i+1:]...)
+				name = name[:2]
+			}
 		}
 		switch name {
 		case "-M", "--mount":
@@ -107,6 +122,15 @@ func parseArgs(args []string) (options, error) {
 		}
 	}
 	return opts, nil
+}
+
+// shortTakesArg reports whether the short option takes a value.
+func shortTakesArg(name string) bool {
+	switch name {
+	case "-p", "-t":
+		return true
+	}
+	return false
 }
 
 var (

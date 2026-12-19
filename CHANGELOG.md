@@ -1007,6 +1007,13 @@ verified with `git tag -v`.
   only honoured when the program is run under its own name
   (`--help`/`--version` still work everywhere).
 
+- `slinit-mountinfo` and `slinit-fstabinfo`: `--node-regex= /mnt` (an
+  option with an empty attached value) took the next word for its value,
+  and a cluster of short flags such as `-qi` or `-qb` kept only the first
+  and ignored the rest without a message. An empty `--opt=` is now the
+  empty value, and clustered flags are handled one by one as getopt does
+  (a cluster with an unknown letter is now an error).
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
