@@ -21,6 +21,7 @@ import (
 // Paths overridable in tests.
 var (
 	RTCDevice   = "/dev/rtc"
+	RTCDevice0  = "/dev/rtc0"
 	AdjtimePath = "/etc/adjtime"
 )
 
@@ -34,6 +35,11 @@ var (
 // than propagating the error.
 func ReadRTC(inLocalTZ bool) (*time.Time, error) {
 	f, err := os.Open(RTCDevice)
+	if os.IsNotExist(err) {
+		// The link is udev's; without it there is the first clock, where
+		// hwclock(8) looks as well.
+		f, err = os.Open(RTCDevice0)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -95,8 +101,9 @@ func ReadAdjtimeMode() (string, error) {
 
 // WriteAdjtimeMode rewrites the storage-mode line (line 3) of
 // /etc/adjtime while preserving the drift factor + last-adjust
-// timestamp on lines 1-2. Creates a fresh file with zeroed drift
-// values when adjtime is missing.
+// timestamp on lines 1-2 and whatever follows line 3. Creates a fresh
+// file with zeroed drift values when adjtime is missing, unless the mode
+// is UTC, which no file means already.
 func WriteAdjtimeMode(mode string) error {
 	mode = strings.ToUpper(mode)
 	if mode != "UTC" && mode != "LOCAL" {
@@ -107,6 +114,7 @@ func WriteAdjtimeMode(mode string) error {
 	// with hwclock's canonical zeroed drift record.
 	line1 := "0.000000 0 0.000000"
 	line2 := "0"
+	rest := ""
 	if f, err := os.Open(AdjtimePath); err == nil {
 		s := bufio.NewScanner(f)
 		if s.Scan() {
@@ -119,12 +127,22 @@ func WriteAdjtimeMode(mode string) error {
 				line2 = got
 			}
 		}
+		s.Scan() // the mode, replaced
+		for s.Scan() {
+			rest += s.Text() + "\n"
+		}
+		err := s.Err()
 		f.Close()
+		if err != nil {
+			return err
+		}
 	} else if !os.IsNotExist(err) {
 		return err
+	} else if mode == "UTC" {
+		return nil
 	}
 
-	body := line1 + "\n" + line2 + "\n" + mode + "\n"
+	body := line1 + "\n" + line2 + "\n" + mode + "\n" + rest
 	return writeAtomic(AdjtimePath, []byte(body), 0o644)
 }
 

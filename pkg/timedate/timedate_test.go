@@ -1,6 +1,7 @@
 package timedate
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,6 +62,41 @@ func TestAdjtime_WriteMissingFile(t *testing.T) {
 	got, _ := os.ReadFile(path)
 	if !strings.Contains(string(got), "0.000000") || !strings.Contains(string(got), "LOCAL") {
 		t.Errorf("fresh adjtime unexpected:\n%s", got)
+	}
+}
+
+// What follows the mode stays, and UTC makes no file, which means UTC.
+func TestAdjtimeKeepsTheRest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "adjtime")
+	defer swap(&AdjtimePath, path)()
+	if err := WriteAdjtimeMode("UTC"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("a file was made to say UTC (%v)", err)
+	}
+	if err := os.WriteFile(path, []byte("0.1 123 0\n7\nLOCAL\nfourth\nfifth"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteAdjtimeMode("UTC"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "0.1 123 0\n7\nUTC\nfourth\nfifth\n" {
+		t.Errorf("adjtime is %q", got)
+	}
+}
+
+// Without udev's /dev/rtc the first clock is read.
+func TestReadRTCWithoutTheLink(t *testing.T) {
+	dir := t.TempDir()
+	defer swap(&RTCDevice, filepath.Join(dir, "rtc"))()
+	defer swap(&RTCDevice0, filepath.Join(dir, "rtc0"))()
+	if err := os.WriteFile(RTCDevice0, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A plain file is no clock: that is the answer of rtc0.
+	if _, err := ReadRTC(false); !errors.Is(err, unix.ENOTTY) {
+		t.Errorf("ReadRTC: %v, want ENOTTY from %s", err, RTCDevice0)
 	}
 }
 

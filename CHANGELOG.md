@@ -1625,6 +1625,12 @@ verified with `git tag -v`.
   up to two seconds early and different at each look; the shutdown itself
   came up to a second before its time, and now does not.
 
+- `timedatectl` and `slinit-timedated` read the hardware clock from
+  `/dev/rtc0` when there is no `/dev/rtc`, the link udev makes; without it
+  the RTC time was "n/a". `set-local-rtc` keeps what follows the third line
+  of `/etc/adjtime`, and no longer makes the file only to say UTC, which
+  no file means.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
