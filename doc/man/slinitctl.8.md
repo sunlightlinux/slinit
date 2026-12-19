@@ -244,7 +244,8 @@ Their flags (**\--no-wait**, **\--pin**, **\--force**/**-f**,
     for either, as restart always did before. The services that depend
     on it and were up are stopped first and started again after it,
     and the services it depends on stay up (since 4.22.0). A
-    **restart-delay** does not apply to *service*.
+    **restart-delay** does not apply to *service*; that of a dependent
+    does to the dependent.
 
 **try-restart** *service*..., **condrestart** *service*...
 :   Restart *service* if it is started, and do nothing (exit 0) if it is
