@@ -99,7 +99,7 @@ pinned shutdown helper.
 
 **--system**
 :   Skip the daemon and perform the shutdown sequence directly:
-    disable swap, unmount and sync filesystems, then issue the kernel
+    unmount, disable swap and sync filesystems, then issue the kernel
     reset for the chosen action. Every process is killed first (TERM,
     the kill-grace period, KILL) only when **slinit-shutdown** itself
     runs as PID 1; started from a shell it leaves the processes alone,

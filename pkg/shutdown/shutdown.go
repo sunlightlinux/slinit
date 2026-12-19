@@ -481,8 +481,7 @@ func finishShutdown(shutdownType service.ShutdownType, logger *logging.Logger) {
 
 	// If hook didn't handle cleanup (or wasn't found), do it ourselves
 	if !hookHandledCleanup {
-		swapOff(logger)
-		unmountAll(logger)
+		unmountAll(logger) // and swapoff
 	}
 
 	// Sync filesystems to minimize data loss. Skipped when the caller

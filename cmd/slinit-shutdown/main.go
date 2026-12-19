@@ -334,7 +334,7 @@ func printUsage(execName string) {
   -i, --interactive  prompt for the short hostname before proceeding
                      (anti-footgun for SSH sessions)
   --use-passed-cfd   use the socket fd from SLINIT_CS_FD env var
-  --system           full cleanup path: swapoff, umount, sync, reboot
+  --system           full cleanup path: umount, swapoff, sync, reboot
                      (kill(-1) first only when run as PID 1)
                      (used by init itself, not for normal user reboots)
   --grace=DURATION   override the SIGTERM→SIGKILL grace period

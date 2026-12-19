@@ -113,7 +113,7 @@ func TestExecuteWithoutDescriptors(t *testing.T) {
 	if !hookRan {
 		t.Error("the shutdown hook did not run")
 	}
-	if want := []string{"umount /home", "read-only /"}; !slices.Equal(acted, want) {
+	if want := []string{"read-only /home", "umount /home", "read-only /"}; !slices.Equal(acted, want) {
 		t.Errorf("did %q, want %q", acted, want)
 	}
 }

@@ -156,7 +156,7 @@ tmpfs /run/user/1000 tmpfs rw 0 0
 	if want := []string{"/run/user/1000", "/home"}; !reflect.DeepEqual(unmounted, want) {
 		t.Errorf("unmounted %v, want %v", unmounted, want)
 	}
-	if want := []string{"/usr", "/"}; !reflect.DeepEqual(readOnly, want) {
+	if want := []string{"/home", "/usr", "/"}; !reflect.DeepEqual(readOnly, want) {
 		t.Errorf("remounted read-only %v, want %v", readOnly, want)
 	}
 }
@@ -256,6 +256,15 @@ tmpfs /run tmpfs rw 0 0
 	// Final mount call should be / remount ro.
 	if len(mountCalls) == 0 || mountCalls[len(mountCalls)-1] != "/" {
 		t.Errorf("expected final mount call to be /, got %v", mountCalls)
+	}
+}
+
+// unmountOne is one mount's way through the pass when it is the only one:
+// unmount it, and detach it if it is in use.
+func unmountOne(e mountEntry, logger *logging.Logger) {
+	if res := tryUnmount(e, logger); res.state == unmountBusy {
+		e.readOnly = res.readOnly
+		detachBusy(e, logger)
 	}
 }
 

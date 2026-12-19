@@ -24,6 +24,8 @@ type mountEntry struct {
 	target string
 	fstype string
 	opts   string
+	// readOnly: the unmount pass remounted it read-only already.
+	readOnly bool
 }
 
 // unmountProcPath and swapsProcPath are overridable for tests.
@@ -48,7 +50,9 @@ func pid1Unmount(target string, flags int) error {
 	if !mayActOnMounts() {
 		return syscall.EPERM
 	}
-	return syscall.Unmount(target, flags)
+	// The table names mount points, never links to them. A mount point
+	// hidden under a later mount can be a link there, to another mount.
+	return syscall.Unmount(target, flags|unix.UMOUNT_NOFOLLOW)
 }
 
 func pid1Mount(source, target, fstype string, flags uintptr, data string) error {
@@ -216,47 +220,129 @@ func shouldSkipUnmount(e mountEntry) bool {
 // without the container option (with it, Execute is not reached).
 var inContainerFunc = func() bool { return service.DetectContainer() != "" }
 
-// unmountAll reads /proc/mounts, sorts it deepest-first, and unmounts
-// every entry shouldSkipUnmount does not keep. Busy mounts are remounted
-// read-only and detached with MNT_DETACH. Finally /usr,
-// when it is a mount of its own, and root are remounted read-only.
-// Replaces the previous exec of /bin/umount -a -r.
+// ownsMachineFunc reports whether swap areas and loop devices are this
+// PID 1's to take down. They belong to the machine, not to a namespace:
+// the PID 1 of a PID namespace sees the host's in /proc/swaps and /sys.
+var ownsMachineFunc = func() bool { return isInitialPIDNS("/proc/self/ns/pid") }
+
+// isInitialPIDNS reads the PID namespace link. The initial one has a
+// fixed inode number (PROC_PID_INIT_INO). A kernel without the link has
+// no other namespace to be in.
+func isInitialPIDNS(link string) bool {
+	ns, err := os.Readlink(link)
+	return err != nil || ns == "pid:[4026531836]"
+}
+
+// unmountAll unmounts what is in /proc/mounts, deepest first, except for
+// what shouldSkipUnmount keeps, disables swap and detaches the loop
+// devices, and remounts /usr, when it is a mount of its own, and / read-only.
+//
+// One file system can keep another busy without being mounted below it:
+// the image of a loop device is a file on some other mount, a mount can
+// hide an earlier one under the same path. So, as systemd's shutdown
+// does, it goes round again for what is left as long as a round got
+// somewhere. Only what is busy then is detached in use.
+//
+// Swap is disabled after the first round, when the tmpfs mounts are
+// gone: their pages in swap would otherwise be read back into memory
+// only to be thrown away, and where they do not fit the kernel, with no
+// process left to kill, panics ("System is deadlocked on memory").
+//
+// In a container nothing of this is done, as in systemd's: its mounts go
+// with its mount namespace, an unmount propagates to the host from a
+// volume mounted shared, and swap and loop devices are the host's.
 func unmountAll(logger *logging.Logger) {
-	logger.Info("Unmounting filesystems...")
-
-	// Whatever was read is unmounted, and / is remounted read-only even
-	// when nothing was: an unreadable table must not leave it writable.
-	entries, err := readMounts(unmountProcPath)
-	if err != nil {
-		logger.Error("Cannot read %s: %v", unmountProcPath, err)
+	if inContainerFunc() {
+		logger.Debug("In a container: mounts and swap are left to the host")
+		return
 	}
-
-	sortMountsReverse(entries)
+	logger.Info("Unmounting filesystems...")
 
 	// The type of what is on top at / and /usr: the first met, in this
 	// order. A network filesystem is left as it is: there is no journal
 	// to keep clean, and the remount can wait on a server the stopped
 	// network no longer reaches (systemd skips it for the same reason).
 	finalType := map[string]string{}
-	for _, e := range entries {
-		if shouldSkipUnmount(e) {
-			if _, seen := finalType[e.target]; !seen {
-				finalType[e.target] = e.fstype
-			}
-			continue
+	timedOut := map[string]bool{} // given up, not to be waited for again
+	var busy []mountEntry
+	swapDone := false
+	for last, freed := 0, false; ; {
+		// Whatever was read is unmounted, and / is remounted read-only
+		// even when nothing was: an unreadable table must not leave it
+		// writable.
+		entries, err := readMounts(unmountProcPath)
+		if err != nil {
+			logger.Error("Cannot read %s: %v", unmountProcPath, err)
 		}
-		unmountBounded(e, logger)
+		sortMountsReverse(entries)
+
+		var todo []mountEntry
+		for _, e := range entries {
+			if shouldSkipUnmount(e) {
+				if _, seen := finalType[e.target]; !seen {
+					finalType[e.target] = e.fstype
+				}
+			} else if !timedOut[e.target] {
+				todo = append(todo, e)
+			}
+		}
+		// Not one mount fewer than in the round before, and nothing let
+		// go of one: another round would end the same.
+		if last > 0 && len(todo) >= last && !freed {
+			break
+		}
+		last = len(todo)
+
+		busy = nil
+		hidden, progress := false, false
+		blocked := map[string]bool{}
+		for _, e := range todo {
+			if blocked[e.target] {
+				busy = append(busy, e) // under a busy mount on the same path
+				continue
+			}
+			res := unmountBounded(e, logger)
+			switch res.state {
+			case unmountDone:
+				progress = true
+			case unmountGone:
+				hidden = true
+			case unmountTimedOut:
+				timedOut[e.target] = true
+			case unmountBusy:
+				e.readOnly = res.readOnly
+				blocked[e.target] = true
+				busy = append(busy, e)
+			}
+		}
+
+		freed = false
+		if !swapDone {
+			freed = swapOff(logger)
+			swapDone = true
+		}
+		// In every round, the first included: a loop device whose image
+		// is on / keeps / from going read-only, mounted or not.
+		if detachLoops(logger) {
+			freed = true
+		}
+		if len(busy) == 0 && !hidden || !progress && !freed {
+			break
+		}
+	}
+
+	detached := false
+	for _, e := range busy {
+		// Something in use was taken off this one since, or off the
+		// same path: it may come off cleanly now.
+		detached = detachBounded(e, detached, logger) || detached
+	}
+	if detached {
+		detachLoops(logger)
 	}
 
 	// Final step: remount /usr and / read-only so a dirty shutdown
-	// doesn't force fsck on next boot. Not in a container: the remount
-	// is the superblock's, and a superblock shared with the host would
-	// go read-only for the host too. systemd's shutdown does not remount
-	// in a container either.
-	if inContainerFunc() {
-		logger.Debug("In a container: / is not remounted read-only")
-		return
-	}
+	// doesn't force fsck on next boot.
 	if fstype, mounted := finalType["/usr"]; mounted && !isNetworkFS(fstype) {
 		remountReadOnlyBounded("/usr", logger)
 	}
@@ -293,25 +379,44 @@ func remountReadOnlyBounded(target string, logger *logging.Logger) {
 // each umount2 with DEFAULT_TIMEOUT_USEC.
 var umountTimeout = 90 * time.Second
 
-// unmountBounded is unmountOne with a time limit. An unmount can block
+// unmountState is what became of one mount.
+type unmountState int
+
+const (
+	unmountDone     unmountState = iota
+	unmountBusy                  // in use, still mounted
+	unmountGone                  // no mount at the path: raced, or hidden under a later one
+	unmountTimedOut              // given up
+)
+
+type unmountResult struct {
+	state    unmountState
+	readOnly bool // the read-only remount went through
+}
+
+// unmountBounded is tryUnmount with a time limit. An unmount can block
 // for good — a dead NFS or CIFS server, a FUSE daemon that is gone — and
 // this runs after every process is dead, with nothing left to rescue the
 // shutdown. Past umountTimeout the mount is detached instead and the
 // stuck call is left behind.
-func unmountBounded(e mountEntry, logger *logging.Logger) {
-	done := make(chan struct{})
-	crashguard.Go("shutdown.unmountBounded", func() {
-		unmountOne(e, logger)
-		close(done)
-	})
+func unmountBounded(e mountEntry, logger *logging.Logger) unmountResult {
+	done := make(chan unmountResult, 1)
+	crashguard.Go("shutdown.unmountBounded", func() { done <- tryUnmount(e, logger) })
 	select {
-	case <-done:
-		return
+	case res := <-done:
+		return res
 	case <-time.After(umountTimeout):
 	}
+	detachStuck(e, logger)
+	return unmountResult{state: unmountTimedOut}
+}
+
+// detachStuck detaches a mount an unmount of which did not return.
+func detachStuck(e mountEntry, logger *logging.Logger) {
 	logger.Error("Unmounting %s timed out after %v, detaching it", e.target, umountTimeout)
 	detached := make(chan error, 1)
-	crashguard.Go("shutdown.unmountBounded", func() { detached <- unmountFunc(e.target, int(unix.MNT_DETACH)) })
+	umount := unmountFunc
+	crashguard.Go("shutdown.detachStuck", func() { detached <- umount(e.target, int(unix.MNT_DETACH)) })
 	select {
 	case err := <-detached:
 		if err != nil {
@@ -320,6 +425,31 @@ func unmountBounded(e mountEntry, logger *logging.Logger) {
 	case <-time.After(umountTimeout):
 		logger.Error("Detaching %s timed out too, leaving it", e.target)
 	}
+}
+
+// detachBounded is the last resort for a busy mount (detachBusy), after
+// one more plain unmount with retry, in the time limit of unmountBounded.
+// It reports whether the mount is gone from its path.
+func detachBounded(e mountEntry, retry bool, logger *logging.Logger) bool {
+	done := make(chan bool, 1)
+	crashguard.Go("shutdown.detachBounded", func() {
+		if retry {
+			res := tryUnmount(e, logger)
+			if res.state != unmountBusy {
+				done <- res.state == unmountDone
+				return
+			}
+			e.readOnly = res.readOnly
+		}
+		done <- detachBusy(e, logger)
+	})
+	select {
+	case gone := <-done:
+		return gone
+	case <-time.After(umountTimeout):
+	}
+	detachStuck(e, logger)
+	return true
 }
 
 // isNetworkFS reports a filesystem whose server may be gone at shutdown:
@@ -335,42 +465,62 @@ func isNetworkFS(fstype string) bool {
 	return false
 }
 
-func unmountOne(e mountEntry, logger *logging.Logger) {
-	// Clean unmount first. For a network filesystem that is MNT_FORCE,
-	// which aborts requests pending on a dead server instead of waiting
-	// on them (systemd's shutdown forces every non-lazy unmount).
+// hasJournalToClose reports a writable file system on a local block
+// device, the kind the next boot replays or checks when it goes down
+// writable.
+func hasJournalToClose(e mountEntry) bool {
+	return strings.HasPrefix(e.source, "/dev/") && !strings.HasPrefix(e.fstype, "fuse") &&
+		!isNetworkFS(e.fstype) && !slices.Contains(strings.Split(e.opts, ","), "ro")
+}
+
+// tryUnmount unmounts e if it is not in use.
+//
+// A file system on a disk is remounted read-only before, as systemd's
+// shutdown does. An unmount that succeeds does not mean the file system
+// is closed: one an overlay has its layers on (/ itself, on a live
+// medium or with overlayroot) has no mount left to act on afterwards,
+// and stayed writable inside the kernel until the reboot. A refusal is
+// no matter here: the unmount may work all the same.
+func tryUnmount(e mountEntry, logger *logging.Logger) unmountResult {
+	var res unmountResult
+	if hasJournalToClose(e) {
+		res.readOnly = mountFunc("", e.target, "", unix.MS_REMOUNT|unix.MS_RDONLY, "") == nil
+	}
+	// For a network filesystem the unmount is MNT_FORCE, which aborts
+	// requests pending on a dead server instead of waiting on them
+	// (systemd's shutdown forces every non-lazy unmount).
 	flags := 0
 	if isNetworkFS(e.fstype) {
 		flags = unix.MNT_FORCE
 	}
-	err := unmountFunc(e.target, flags)
-	if err == nil {
+	switch err := unmountFunc(e.target, flags); err {
+	case nil:
 		logger.Debug("Unmounted %s", e.target)
-		return
+	case syscall.EINVAL, syscall.ENOENT:
+		res.state = unmountGone
+	default:
+		res.state = unmountBusy
 	}
-	if err == syscall.EINVAL || err == syscall.ENOENT {
-		// Not mounted anymore — probably raced with a lazy parent unmount.
-		return
-	}
+	return res
+}
 
-	// Busy. Read-only first, as systemd's shutdown remounts before it
-	// unmounts: the lazy detach below succeeds on a file system in use,
-	// which then stays mounted inside the kernel, read-write, for as
-	// long as its user lives - at this point until the reboot syscall.
-	// Not for a network file system: nothing of it is left dirty, and
-	// the remount can wait on a server that is gone. And not in a
-	// container: the remount is the superblock's, not this mount's, so a
-	// busy bind mount from the host would turn the host's file system
-	// read-only (systemd skips it there too).
+// detachBusy takes a mount in use off its path. Read-only first, as
+// systemd's shutdown remounts before it unmounts: the lazy detach
+// succeeds on a file system in use, which then stays mounted inside the
+// kernel, read-write, for as long as its user lives - at this point
+// until the reboot syscall. Not for a network file system: nothing of it
+// is left dirty, and the remount can wait on a server that is gone. It
+// reports whether the mount was detached.
+func detachBusy(e mountEntry, logger *logging.Logger) bool {
 	var roErr error
-	if !isNetworkFS(e.fstype) && !inContainerFunc() {
+	if !isNetworkFS(e.fstype) && !e.readOnly {
 		if roErr = mountFunc("", e.target, "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); roErr == nil {
 			logger.Debug("Remounted busy %s read-only", e.target)
 		}
 	}
 
 	// Lazy detach, so that it does not keep its parent busy in turn.
-	err = unmountFunc(e.target, int(unix.MNT_DETACH))
+	err := unmountFunc(e.target, int(unix.MNT_DETACH))
 	switch {
 	case roErr != nil && err != nil:
 		logger.Warn("Could not unmount %s, and remounting it read-only failed: %v (left mounted writable)", e.target, roErr)
@@ -383,22 +533,29 @@ func unmountOne(e mountEntry, logger *logging.Logger) {
 	default:
 		logger.Debug("Lazy-unmounted %s", e.target)
 	}
+	return err == nil
 }
 
 // swapOff reads /proc/swaps and disables each swap device via the
 // swapoff(2) syscall. Replaces the previous exec of /sbin/swapoff -a.
-func swapOff(logger *logging.Logger) {
+// It reports whether any was disabled, which lets go of a swap file.
+func swapOff(logger *logging.Logger) (freed bool) {
+	if !ownsMachineFunc() {
+		logger.Debug("Not in the machine's PID namespace: swap and loop devices are left alone")
+		return false
+	}
 	logger.Info("Disabling swap...")
 
 	devs, err := readSwaps(swapsProcPath)
 	if err != nil {
 		logger.Debug("Cannot read %s: %v", swapsProcPath, err)
-		return
+		return false
 	}
 
 	for _, dev := range devs {
-		swapoffBounded(dev, logger)
+		freed = swapoffBounded(dev, logger) || freed
 	}
+	return freed
 }
 
 // swapoffTimeout bounds one swapoff, like umountTimeout one unmount.
@@ -409,7 +566,7 @@ var swapoffTimeout = 90 * time.Second
 // device the stopped network carried (iSCSI, nbd), and this is PID 1 with
 // every other process dead. Past the limit the call is left behind:
 // nothing in swap is needed after the reboot, so going on loses nothing.
-func swapoffBounded(dev string, logger *logging.Logger) {
+func swapoffBounded(dev string, logger *logging.Logger) bool {
 	done := make(chan error, 1)
 	swapoff := swapoffFunc
 	crashguard.Go("shutdown.swapoffBounded", func() { done <- swapoff(dev) })
@@ -422,8 +579,10 @@ func swapoffBounded(dev string, logger *logging.Logger) {
 		} else {
 			logger.Debug("Swap disabled: %s", dev)
 		}
+		return err == nil
 	case <-timer.C:
 		logger.Error("Disabling swap on %s timed out after %v, going on without it", dev, swapoffTimeout)
+		return false
 	}
 }
 

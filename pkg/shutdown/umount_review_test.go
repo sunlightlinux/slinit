@@ -39,8 +39,10 @@ func newUmountRig(t *testing.T, table string, busy map[string]bool) *umountRig {
 	t.Helper()
 	r := &umountRig{}
 	origProc, origUmount, origMount, origCont := unmountProcPath, unmountFunc, mountFunc, inContainerFunc
+	origSwaps, origSwapoff := swapsProcPath, swapoffFunc
 	t.Cleanup(func() {
 		unmountProcPath, unmountFunc, mountFunc, inContainerFunc = origProc, origUmount, origMount, origCont
+		swapsProcPath, swapoffFunc = origSwaps, origSwapoff
 	})
 	unmountProcPath = filepath.Join(t.TempDir(), "mounts")
 	if err := os.WriteFile(unmountProcPath, []byte(table), 0o644); err != nil {
@@ -142,23 +144,27 @@ func TestStackedMountsAreTakenTopFirst(t *testing.T) {
 		return inner(target, flags)
 	}
 	unmountAll(logging.New(logging.LevelError))
-	want := []string{"umount:/mnt:force", "umount:/mnt:detach", "umount:/mnt:none", "ro:/"}
+	want := []string{"umount:/mnt:force", "umount:/mnt:detach", "ro:/mnt", "umount:/mnt:none", "ro:/"}
 	if got := r.got(); !reflect.DeepEqual(got, want) {
 		t.Errorf("calls %v, want %v", got, want)
 	}
 }
 
-// In a container the remounts are left out, the busy one and the final
-// ones: they act on the superblock, which a bind mount shares with the
-// host.
-func TestNoReadOnlyRemountInAContainer(t *testing.T) {
+// In a container nothing is taken down: a read-only remount acts on the
+// superblock, which a bind mount shares with the host, an unmount
+// propagates out of a volume mounted shared, and the swap is the host's.
+func TestContainerLeavesMountsAndSwapAlone(t *testing.T) {
 	r := newUmountRig(t, "/dev/sda1 / ext4 rw 0 0\n/dev/sda3 /usr ext4 rw 0 0\n/dev/sda2 /data ext4 rw 0 0\n",
 		map[string]bool{"/data": true})
 	inContainerFunc = func() bool { return true }
+	swapsProcPath = filepath.Join(t.TempDir(), "swaps")
+	if err := os.WriteFile(swapsProcPath, []byte("Filename Type Size Used Priority\n/dev/sda4 partition 8 8 -2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	swapoffFunc = func(dev string) error { r.add("swapoff:" + dev); return nil }
 	unmountAll(logging.New(logging.LevelError))
-	want := []string{"umount:/data:none", "umount:/data:detach"}
-	if got := r.got(); !reflect.DeepEqual(got, want) {
-		t.Errorf("calls %v, want %v", got, want)
+	if got := r.got(); len(got) != 0 {
+		t.Errorf("calls %v, want none", got)
 	}
 }
 

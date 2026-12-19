@@ -166,6 +166,14 @@ verified with `git tag -v`.
   the journal gets more lines; `StandardOutput=null` in the unit keeps them
   out. Native services are not affected unless they ask for it.
 
+- A slinit that is PID 1 of a container and was started without
+  `--container` no longer unmounts or disables swap when it shuts down, as
+  systemd does not. A privileged container turned off the swap of its host,
+  and an unmount under a volume mounted shared unmounted it on the host
+  too. Swap and loop devices are also left alone in any other PID namespace
+  than the machine's. Compat: the mounts of a container go with it; what
+  has been written to them is synced as before.
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine
@@ -1271,6 +1279,20 @@ verified with `git tag -v`.
   `IPEgressFilterPath=` in a *.socket* unit are reported with a warning.
   slinit does not filter the sockets it opens for a service, and the note that
   said the setting was left out is shown only with `-verbose`.
+
+- Shutdown: more file systems are unmounted cleanly, where they went down
+  writable and were checked or replayed at the next boot. The unmount pass
+  goes round again for what was busy or hidden as long as it gets
+  somewhere, as systemd's does, so the file system holding the image of a
+  mounted loop device, or a mount under a later one, is unmounted too.
+  Loop devices left attached by `losetup`, which also kept `/` from going
+  read-only, are detached. A file system on a disk is remounted read-only
+  before it is unmounted, for one that an overlay still has its layers on.
+
+- Shutdown: swap is disabled after the first round of unmounts, not before.
+  What a tmpfs had in swap was read back into memory only to be dropped,
+  and a machine where it did not fit could panic before it had unmounted
+  anything.
 
 ## [4.21.1] — 2026-12-18
 
