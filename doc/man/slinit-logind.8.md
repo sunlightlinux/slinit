@@ -529,8 +529,8 @@ nothing read them.
 **WallMessages**=
 :   The starting value of the *EnableWallMessages* property (since 4.6.0;
     default *yes*, as systemd), set again on every reload. When off, the
-    *WallMessage* text is not handed to PID 1 with a scheduled shutdown;
-    PID 1's own countdown broadcast is sent either way.
+    *WallMessage* text is not handed to PID 1 with a shutdown; PID 1's own
+    broadcasts are sent either way.
 
 **UserStopDelaySec**=
 :   How long a user's service manager outlives their last session before
@@ -1260,7 +1260,8 @@ property are a client of PID 1's (since 4.6.0):
 - *SetWallMessage(message, enable)* sets the *WallMessage* and
   *EnableWallMessages* properties. While enabled, the message is handed
   to PID 1 with the schedule and appended to its broadcasts; PID 1 walls
-  its own countdown either way.
+  its own countdown either way. With an immediate shutdown it is
+  broadcast when the shutdown is announced (since 4.22.0).
 
 Scheduling and cancelling are decided as the shutdown itself is (see
 **Who may call what**): being allowed to cancel a reboot is being allowed

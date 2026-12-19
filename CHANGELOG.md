@@ -801,6 +801,10 @@ verified with `git tag -v`.
   session's own cgroup was read, and a session whose last processes were
   in a child left them running.
 
+- `slinit-logind`: the message set with *SetWallMessage* is broadcast with
+  an immediate shutdown as well, so `loginctl reboot MESSAGE` says why;
+  only a scheduled one carried it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

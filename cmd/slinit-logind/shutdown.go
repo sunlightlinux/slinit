@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/sunlightlinux/slinit/pkg/control"
 )
 
 // The shutdown half of the handshake sleep.go runs for sleep.
@@ -89,6 +91,7 @@ func (m *manager) shutdown(verb string) *dbus.Error {
 // finishShutdown is steps 3 and 4: the wait and the hand-over. It
 // reports whether PID 1 took the shutdown.
 func (m *manager) finishShutdown(bin, verb string, announced *sentTicket) bool {
+	m.wallShutdownMessage()
 	delayMax := m.buttonCfg().InhibitDelayMax
 	deadline := time.Now().Add(delayMax)
 	m.awaitAnnounced(announced, "PrepareForShutdown", verb, delayMax)
@@ -108,6 +111,28 @@ func (m *manager) finishShutdown(bin, verb string, announced *sentTicket) bool {
 		return false
 	}
 	return true
+}
+
+// wallShutdownMessage has PID 1 broadcast the message SetWallMessage
+// left, when wall messages are enabled: a scheduled shutdown carries it,
+// an immediate one has no place for it. PID 1 walls the shutdown itself
+// once it has it. A message that cannot be sent holds nothing up.
+func (m *manager) wallShutdownMessage() {
+	m.mu.RLock()
+	message := m.wallMessage
+	enabled := m.enableWallMessages
+	m.mu.RUnlock()
+	if !enabled || message == "" {
+		return
+	}
+	payload := append([]byte{byte(len(message)), byte(len(message) >> 8)}, message...)
+	rply, _, err := pid1Request(control.CmdWallNotice, payload)
+	if err == nil && rply != control.RplyACK {
+		err = fmt.Errorf("PID 1 refused it (reply %d)", rply)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-logind: wall message not sent: %v\n", err)
+	}
 }
 
 // announceShutdown emits PrepareForShutdown and its metadata variant,
