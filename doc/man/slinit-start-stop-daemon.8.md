@@ -69,7 +69,9 @@ When multiple are provided, a process must satisfy **all** of them.
     in Debian's start-stop-daemon, a world-writable pidfile is refused,
     and when **--pidfile** is the only match criterion so is one owned
     by a user other than root or the caller, or writable by another
-    group. Add **--exec**, **--name** or **--user** to match a
+    group, or one reached through a symbolic link that another user
+    owns or that is in a directory another user can write (since
+    4.22.0). Add **--exec**, **--name** or **--user** to match a
     daemon-owned pidfile. A pidfile naming PID 1, this process or its
     parent never matches; nor do those processes in a **/proc** scan.
 
