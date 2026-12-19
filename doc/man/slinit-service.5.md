@@ -4462,7 +4462,10 @@ an entry made in between is not missed. A component that is there but
 cannot be watched (a file where a directory belongs, a directory a
 **--user** instance may not read) is waited on until it is replaced. A
 watch the kernel refuses (*fs.inotify.max_user_watches* reached) is
-logged and retried every second. When the kernel's inotify queue
+logged and retried every second. A path that comes to lead elsewhere,
+because a symbolic link on it is replaced or a directory above it is
+renamed, is watched at its new place (since 4.22.0; before, at the old
+one for good). When the kernel's inotify queue
 overflows and events are lost, every watched path is checked again:
 a condition that holds fires then, and so does a changed or modified
 path that appeared or went away meanwhile; a write to a file that

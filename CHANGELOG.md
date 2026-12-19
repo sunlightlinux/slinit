@@ -616,6 +616,12 @@ verified with `git tag -v`.
 - `cron-calendar`: a clock change or a resume from suspend inside the
   `cron-randomized-delay` lost the run that was waiting; it is kept.
 
+- `start-on-path-*`: a path that came to lead elsewhere, because a
+  symbolic link on it was replaced (`current` -> `release-8`) or a
+  directory above it renamed, stayed watched at its old place, and
+  nothing at the new one started the service. It is watched where it
+  leads now, as in systemd.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

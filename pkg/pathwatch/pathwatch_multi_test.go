@@ -523,3 +523,76 @@ func TestAddWatchIgnoredBeforeRecord(t *testing.T) {
 		})
 	}
 }
+
+// A path that comes to lead elsewhere, by a symlink on the way or at its
+// end replaced, or a directory above it renamed, is watched at its new
+// place.
+func TestPathLeadsElsewhere(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string // under the test's directory
+		link bool   // current is a symlink to rel1, not a directory
+	}{
+		{"symlink on the way", "current/queue", true},
+		{"symlink at the end", "current", true},
+		{"directory above renamed", "current/queue", false},
+	} {
+		for _, trig := range []Trigger{TriggerDirNotEmpty, TriggerChanged} {
+			t.Run(fmt.Sprintf("%s, %v", tc.name, trig), func(t *testing.T) {
+				w := newWatcher(t)
+				dir := t.TempDir()
+				must := func(err error) {
+					t.Helper()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				in := func(p string) string { return filepath.Join(dir, p) }
+				queue := func(top string) string { return filepath.Join(in(top), tc.path[len("current"):]) }
+				must(os.MkdirAll(queue("rel1"), 0o755))
+				must(os.MkdirAll(queue("rel2"), 0o755))
+				if tc.link {
+					must(os.Symlink("rel1", in("current")))
+				} else {
+					must(os.Rename(in("rel1"), in("current")))
+				}
+				var fired atomic.Int32
+				r := add(t, w, in(tc.path), trig, func() { fired.Add(1) })
+
+				if tc.link {
+					must(os.Symlink("rel2", in("new")))
+					must(os.Rename(in("new"), in("current")))
+				} else {
+					must(os.Rename(in("current"), in("rel1")))
+					must(os.Rename(in("rel2"), in("current")))
+				}
+				// Watched at the new place, once Run has handled that.
+				for deadline := time.Now().Add(10 * time.Second); !watches(w, r, queue("current")); time.Sleep(time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("the new place is not watched")
+					}
+				}
+				if trig == TriggerDirNotEmpty && fired.Load() != 0 {
+					t.Fatal("fired for an empty directory")
+				}
+				must(os.WriteFile(filepath.Join(queue("current"), "job"), nil, 0o644))
+				if !waitFire(t, &fired, 1, 10*time.Second) {
+					t.Error("an entry at the new place did not fire")
+				}
+			})
+		}
+	}
+}
+
+// watches reports whether r is settled (or has fired) with its target
+// watch on the inode path names now: a watch asked for again on the same
+// inode is the same descriptor.
+func watches(w *Watcher, r *Registration, path string) bool {
+	wd, err := unix.InotifyAddWatch(w.fd, path, unix.IN_DELETE_SELF|unix.IN_MASK_ADD)
+	if err != nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return r.fired || r.specs[0].targetWd == int32(wd)
+}

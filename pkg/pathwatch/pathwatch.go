@@ -25,6 +25,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -152,12 +153,15 @@ type spec struct {
 	dirWd    int32
 	ancWd    int32
 	next     string
-	isDir    bool  // the target was a directory when watched
-	existed  bool  // changed/modified: the path existed at the last check
-	touched  uint8 // slots the current watch step added (bit per slots())
-	lost     bool  // needs re-watching by Run (error, overflow)
-	failing  bool  // the last watch attempt failed (logged once)
-	notDir   bool  // directory-not-empty on a non-directory (logged once)
+	// compWds watch each component of the path itself, symlinks not
+	// followed, for being moved or removed (watchComponents).
+	compWds []int32
+	isDir   bool   // the target was a directory when watched
+	existed bool   // changed/modified: the path existed at the last check
+	touched []bool // slots the current watch step added (index in slots())
+	lost    bool   // needs re-watching by Run (error, overflow)
+	failing bool   // the last watch attempt failed (logged once)
+	notDir  bool   // directory-not-empty on a non-directory (logged once)
 }
 
 // The trigger rate limit, systemd's defaults for a path unit
@@ -271,7 +275,7 @@ func (w *Watcher) Register(name string, specs []Spec, fn func(Spec)) (*Registrat
 			continue
 		}
 		seen[sp] = true
-		r.specs = append(r.specs, &spec{
+		s := &spec{
 			reg:      r,
 			path:     sp.Path,
 			parent:   filepath.Dir(sp.Path),
@@ -280,7 +284,15 @@ func (w *Watcher) Register(name string, specs []Spec, fn func(Spec)) (*Registrat
 			targetWd: -1,
 			dirWd:    -1,
 			ancWd:    -1,
-		})
+		}
+		if s.path != "/" {
+			s.compWds = make([]int32, strings.Count(s.path, "/"))
+		}
+		for i := range s.compWds {
+			s.compWds[i] = -1
+		}
+		s.touched = make([]bool, len(s.slots()))
+		r.specs = append(r.specs, s)
 	}
 	w.mu.Lock()
 	w.regs[r] = struct{}{}
@@ -378,7 +390,7 @@ func (w *Watcher) dropSpecLocked(s *spec) {
 // not add. Caller holds w.mu.
 func (w *Watcher) dropUntouchedLocked(s *spec) {
 	for i, slot := range s.slots() {
-		if s.touched&(1<<i) == 0 {
+		if !s.touched[i] {
 			w.unlinkLocked(s, *slot)
 			*slot = -1
 		}
@@ -388,9 +400,14 @@ func (w *Watcher) dropUntouchedLocked(s *spec) {
 	}
 }
 
-// slots are s's watch descriptor fields; bit i of touched is slot i.
-func (s *spec) slots() [3]*int32 {
-	return [3]*int32{&s.targetWd, &s.dirWd, &s.ancWd}
+// slots are s's watch descriptor fields; touched[i] is slot i's.
+func (s *spec) slots() []*int32 {
+	out := make([]*int32, 0, 3+len(s.compWds))
+	out = append(out, &s.targetWd, &s.dirWd, &s.ancWd)
+	for i := range s.compWds {
+		out = append(out, &s.compWds[i])
+	}
+	return out
 }
 
 // unlinkLocked detaches s from wd, removing the inotify watch only when
@@ -480,7 +497,7 @@ func (w *Watcher) recordWatchLocked(s *spec, slot *int32, wd int) error {
 	}
 	for i, sl := range s.slots() {
 		if sl == slot {
-			s.touched |= 1 << i
+			s.touched[i] = true
 		}
 	}
 	if *slot == int32(wd) {
@@ -509,14 +526,17 @@ func (w *Watcher) watchSpec(s *spec, initial, rearm bool) bool {
 			w.mu.Unlock()
 			return false
 		}
-		s.touched = 0
+		clear(s.touched)
 		w.mu.Unlock()
 
 		// The new watches are added before the old ones are dropped,
 		// so a watch kept across the step (the same inode) is never
 		// briefly missing, and its events are not lost.
 		var good, again bool
-		good, again, err = w.watchStep(s, initial, rearm)
+		err = w.watchComponents(s)
+		if err == nil {
+			good, again, err = w.watchStep(s, initial, rearm)
+		}
 		if errors.Is(err, errRemoved) {
 			return false
 		}
@@ -562,6 +582,32 @@ func (w *Watcher) watchSpec(s *spec, initial, rearm bool) bool {
 			s.trigger, s.path, err, rearmInterval)
 	}
 	return false
+}
+
+// watchComponents watches every component of s's path, as far as it
+// exists, for being moved or removed: the last one if it is a symlink,
+// and those on the way to it. The watch on the target is on an inode, and
+// hears nothing when the path comes to lead elsewhere: a symlink (current
+// -> release-7) is replaced, or a directory above is renamed. The path
+// was then watched at its old place for good. systemd watches them all
+// too (path_spec_watch). Before the target, so that a change between the
+// two is heard.
+func (w *Watcher) watchComponents(s *spec) error {
+	n := 0
+	for i := 1; i <= len(s.path) && n < len(s.compWds); i++ {
+		if i < len(s.path) && s.path[i] != '/' {
+			continue
+		}
+		err := w.addWatch(s, &s.compWds[n], s.path[:i], selfGone|unix.IN_DONT_FOLLOW)
+		if err != nil {
+			if missing(err) || errors.Is(err, unix.EACCES) {
+				return nil // watchStep waits for it
+			}
+			return err
+		}
+		n++
+	}
+	return nil
 }
 
 // watchStep is one attempt of watchSpec. again: a component appeared
@@ -837,6 +883,17 @@ func (w *Watcher) rearmLost() {
 	}
 }
 
+// allLostLocked marks every spec for rearmLost to watch afresh, at once.
+// Caller holds w.mu.
+func (w *Watcher) allLostLocked() {
+	for r := range w.regs {
+		for _, s := range r.specs {
+			s.lost = true
+		}
+	}
+	w.lastRearm = time.Time{}
+}
+
 // Actions an event asks of a spec.
 const (
 	actFire    = 1 << iota // the condition is met
@@ -878,12 +935,7 @@ func (w *Watcher) dispatch(buf []byte) {
 		// Any spec may have missed its event: re-watch them all, which
 		// checks each condition afresh.
 		if raw.Mask&unix.IN_Q_OVERFLOW != 0 {
-			for r := range w.regs {
-				for _, s := range r.specs {
-					s.lost = true
-				}
-			}
-			w.lastRearm = time.Time{}
+			w.allLostLocked()
 			overflowed = true
 			continue
 		}
@@ -899,7 +951,7 @@ func (w *Watcher) dispatch(buf []byte) {
 				w.ignored[raw.Wd] = w.ignoredSeq
 			}
 			for _, s := range list {
-				for _, slot := range []*int32{&s.targetWd, &s.dirWd, &s.ancWd} {
+				for _, slot := range s.slots() {
 					if *slot == raw.Wd {
 						*slot = -1
 					}
@@ -949,6 +1001,9 @@ func specEvent(s *spec, wd int32, mask uint32, name string) int {
 		return 0
 	}
 	act := 0
+	if mask&selfGone != 0 && slices.Contains(s.compWds, wd) {
+		act |= actRewatch
+	}
 	if wd == s.ancWd {
 		// Waiting for the next component of a missing path, or the
 		// ancestor itself went away.
