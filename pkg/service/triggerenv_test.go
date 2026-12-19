@@ -96,6 +96,10 @@ func TestTriggerEnvOfAStartWhileStopping(t *testing.T) {
 		{"by on-failure", true, func(set *ServiceSet, s, _ Service) {
 			set.WithGraphLock(func() { s.Record().startWith(byOther) })
 		}, byOther},
+		{"by a dependent, once stopped", true, func(set *ServiceSet, s, holder Service) {
+			set.WithGraphLock(func() { s.Record().Stopped(); set.processQueuesLocked() })
+			set.StartService(holder)
+		}, nil},
 		{"by hand, then by a path", true, func(set *ServiceSet, s, _ Service) {
 			set.StartService(s)
 			set.StartPathActivated(s, "/y")
@@ -129,10 +133,12 @@ func TestTriggerEnvOfAStartWhileStopping(t *testing.T) {
 				t.Fatalf("state %v, want STOPPING", st)
 			}
 			tc.start(set, s, holder)
-			if got := env(); !slices.Equal(got, byPath) {
-				t.Errorf("while the old run ends: %q, want its own %q", got, byPath)
+			if s.State() == StateStopping {
+				if got := env(); !slices.Equal(got, byPath) {
+					t.Errorf("while the old run ends: %q, want its own %q", got, byPath)
+				}
+				set.WithGraphLock(func() { s.Stopped(); set.processQueuesLocked() })
 			}
-			set.WithGraphLock(func() { s.Stopped(); set.processQueuesLocked() })
 			if st := s.State(); st != StateStarted {
 				t.Fatalf("state %v, want STARTED", st)
 			}

@@ -129,6 +129,15 @@ func TestMainPIDFDRefusalsAreBounded(t *testing.T) {
 	}
 }
 
+// An id does not make a pid of what is none.
+func TestMainPIDFDIDWithoutAPid(t *testing.T) {
+	svc, _, logger := mainPIDFDService(t)
+	svc.Record().handleNotify(process.ParseNotifyMessage([]byte("MAINPID=x\nMAINPIDFDID=7")), nil)
+	if !logger.hasError("is not a pid") {
+		t.Error("MAINPID=x with an id: not refused")
+	}
+}
+
 // The pidfd of MAINPIDFD=1 is not for FDSTORE=1 in the same message, adopted
 // or not, and is closed.
 func TestMainPIDFDIsNotStored(t *testing.T) {
