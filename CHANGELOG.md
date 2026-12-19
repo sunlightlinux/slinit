@@ -1548,6 +1548,9 @@ verified with `git tag -v`.
   removed, a backslash is an ordinary character, and an unbalanced quote runs
   to the end of the line (`proc_cmdline_strv`).
 
+- A systemd unit whose `RootDirectory=` is not an absolute path is refused, as
+  systemd refuses it; it was converted to a relative `chroot`.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

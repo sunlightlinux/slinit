@@ -918,7 +918,9 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 			}
 		}
 	}
-	if cfg.chroot != "" && cfg.svcType != "process" {
+	if cfg.chroot != "" && !filepath.IsAbs(cfg.chroot) {
+		secRefuse(cfg, "RootDirectory", cfg.chroot, fmt.Errorf("the path must be absolute"))
+	} else if cfg.chroot != "" && cfg.svcType != "process" {
 		// The loader refuses a chroot beside any other type, which would
 		// run the command outside the jail.
 		secRefuse(cfg, "RootDirectory", cfg.chroot, fmt.Errorf("slinit confines a type = process service only, not type = %s", cfg.svcType))
