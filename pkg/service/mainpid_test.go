@@ -318,15 +318,14 @@ func TestMainPIDDaemonExitRestarts(t *testing.T) {
 	launcher := launchPIDOf(svc)
 	waitMP(t, 3*time.Second, func() bool { return svc.PID() != launcher && svc.PID() > 0 })
 	daemon := svc.PID()
-	waitMP(t, 2*time.Second, func() bool { return !procAlive(launcher) })
+	waitReparented(t, launcher, daemon)
+	runs := svc.startGen.Load()
 	_ = os.WriteFile(goFile, nil, 0o644)
 	// Exit 7 is a failure: a new launcher, then a new daemon. The new
-	// daemon exits at once too (the cue file is there), so look for any
-	// pid other than the first daemon's having been main.
-	if !waitMP(t, 5*time.Second, func() bool {
-		p := svc.PID()
-		return p > 0 && p != daemon
-	}) {
+	// daemon exits at once too (the cue file is there), perhaps before
+	// its MAINPID= is read, which is then refused: look for the new run,
+	// not for a pid that may be there for a moment only.
+	if !waitMP(t, 5*time.Second, func() bool { return svc.startGen.Load() > runs }) {
 		t.Fatalf("no restart after the daemon failed: state %v pid %d", svc.State(), svc.PID())
 	}
 	_ = os.Remove(goFile)
