@@ -531,7 +531,8 @@ nothing read them.
 :   Whether what is still in a session's scope when the session ends —
     the tmux, the nohup'd job — is stopped as *TerminateSession* stops it.
     The decision is systemd's: a user in **KillExcludeUsers** (root, when
-    the key is unset) never; otherwise, with **KillOnlyUsers** set, only
+    the key is unset; nobody, when it is there and empty, since 4.23.0)
+    never; otherwise, with **KillOnlyUsers** set, only
     the users it lists; otherwise as **KillUserProcesses** says. Default
     *no*. Linger does not change it, as in systemd (elogind exempts a
     lingering user). A user's JSON user

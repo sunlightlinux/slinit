@@ -40,9 +40,19 @@ func TestCleanupConfig(t *testing.T) {
 	if len(c.KillOnlyUsers) != 3 {
 		t.Errorf("KillOnlyUsers = %v, want a b c", c.KillOnlyUsers)
 	}
-	// An empty assignment resets the list, and unset still spares root.
-	if c.KillExcludeUsers != nil || c.shallKill("root") {
-		t.Errorf("KillExcludeUsers= then %#v; root killed: %v", c.KillExcludeUsers, c.shallKill("root"))
+	// Emptied on purpose spares nobody, not even root, who is spared
+	// when the key is not there at all.
+	c.KillOnlyUsers = nil
+	if !c.shallKill("root") || !c.shallKill("bob") {
+		t.Errorf("KillExcludeUsers= then %#v: root or bob spared", c.KillExcludeUsers)
+	}
+	if got := managerPropGet(t, &manager{buttons: c}, "KillExcludeUsers"); len(got.([]string)) != 0 {
+		t.Errorf("the property says %v, want nobody", got)
+	}
+	unset := defaultButtonConfig()
+	unset.parse("[Login]\nKillUserProcesses=yes\n", "t")
+	if unset.shallKill("root") {
+		t.Error("root is not spared with KillExcludeUsers= unset")
 	}
 	c = defaultButtonConfig()
 	c.parse("[Login]\nRemoveIPC=perhaps\n", "t")

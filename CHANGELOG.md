@@ -44,6 +44,12 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   their next login, `loginctl enable-linger` or a restart of slinit-logind;
   `terminate-session` ends sessions alone, as before.
 
+- slinit-logind: `KillExcludeUsers=` with nothing after it now spares
+  nobody, as in systemd; it was read as the default, which spares root.
+  Compat: only a `logind.conf` with that empty line and
+  `KillUserProcesses=yes` (or root in `KillOnlyUsers=`) is affected, and
+  root's leftover processes then end with root's sessions.
+
 ### Added
 
 - `slinit-journald --vacuum-keep-free BYTES` prunes the oldest rotated

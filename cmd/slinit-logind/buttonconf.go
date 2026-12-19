@@ -345,7 +345,11 @@ func (c *buttonConfig) parseFile(text, path string) {
 		case "KillOnlyUsers":
 			c.KillOnlyUsers = strvAssign(c.KillOnlyUsers, value)
 		case "KillExcludeUsers":
-			c.KillExcludeUsers = strvAssign(c.KillExcludeUsers, value)
+			// Emptied on purpose is nobody, not the default, which
+			// is nil (shallKill).
+			if c.KillExcludeUsers = strvAssign(c.KillExcludeUsers, value); c.KillExcludeUsers == nil {
+				c.KillExcludeUsers = []string{}
+			}
 		case "SessionCgroupPrefix":
 			// elogind's: make sessions under a cgroup other than the
 			// root. Not done here (sessionCgroupPrefix), and the
