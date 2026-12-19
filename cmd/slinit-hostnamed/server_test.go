@@ -25,6 +25,7 @@ type world struct {
 	s      *server
 	allow  bool
 	asked  []string
+	prompt []bool // whether each question allowed a prompt
 	kernel string
 }
 
@@ -91,8 +92,8 @@ func newWorld(t *testing.T) *world {
 
 	w.s = newServer(nil, &polkit.Checker{
 		UID: func(dbus.Sender) (uint32, error) { return 1000, nil },
-		Check: func(_ dbus.Sender, action string, _ map[string]string, _ bool) (bool, bool, error) {
-			w.asked = append(w.asked, action)
+		Check: func(_ dbus.Sender, action string, _ map[string]string, i bool) (bool, bool, error) {
+			w.asked, w.prompt = append(w.asked, action), append(w.prompt, i)
 			return w.allow, !w.allow, nil
 		},
 	})
@@ -272,16 +273,16 @@ func TestProperties(t *testing.T) {
 
 func TestTags(t *testing.T) {
 	w := newWorld(t)
-	if got := errName(w.s.SetTags(":1.9", []string{"-bad"})); got != "org.freedesktop.DBus.Error.InvalidArgs" {
+	if got := errName(w.s.SetTags(":1.9", dbus.Message{}, []string{"-bad"})); got != "org.freedesktop.DBus.Error.InvalidArgs" {
 		t.Errorf("invalid tag: %q", got)
 	}
-	if err := w.s.SetTags(":1.9", []string{"role=web", "gpu", "role=db"}); err != nil {
+	if err := w.s.SetTags(":1.9", dbus.Message{}, []string{"role=web", "gpu", "role=db"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(prop(t, w.s, "Tags").([]string), ","); got != "gpu,role=db" {
 		t.Errorf("tags %q: dedup by key, last value wins, sorted", got)
 	}
-	if err := w.s.AddAndRemoveTags(":1.9", []string{"site=bucharest"}, []string{"ro*"}); err != nil {
+	if err := w.s.AddAndRemoveTags(":1.9", dbus.Message{}, []string{"site=bucharest"}, []string{"ro*"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(prop(t, w.s, "Tags").([]string), ","); got != "gpu,site=bucharest" {
@@ -298,7 +299,7 @@ func TestPrivilegedReads(t *testing.T) {
 	if _, err := w.s.GetProductUUID(":1.9", false); errName(err) != "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" {
 		t.Errorf("refused UUID: %v", err)
 	}
-	d, err := w.s.Describe(":1.9")
+	d, err := w.s.Describe(":1.9", dbus.Message{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,10 +311,10 @@ func TestPrivilegedReads(t *testing.T) {
 	if err != nil || len(u) != 16 || u[0] != 0x4c {
 		t.Fatalf("UUID %x %v", u, err)
 	}
-	if v, err := w.s.GetHardwareSerial(":1.9"); err != nil || v != "PF3ABCDE" {
+	if v, err := w.s.GetHardwareSerial(":1.9", dbus.Message{}); err != nil || v != "PF3ABCDE" {
 		t.Errorf("serial %q %v", v, err)
 	}
-	d, _ = w.s.Describe(":1.9")
+	d, _ = w.s.Describe(":1.9", dbus.Message{})
 	var m map[string]any
 	if err := json.Unmarshal([]byte(d), &m); err != nil {
 		t.Fatal(err)
@@ -349,8 +350,8 @@ func TestPolicyDeclaresEveryActionAsked(t *testing.T) {
 	w.s.SetStaticHostname(":1.9", "b", true)
 	w.s.SetChassis(":1.9", "server", true)
 	w.s.GetProductUUID(":1.9", true)
-	w.s.GetHardwareSerial(":1.9")
-	w.s.Describe(":1.9")
+	w.s.GetHardwareSerial(":1.9", dbus.Message{})
+	w.s.Describe(":1.9", dbus.Message{})
 	asked := map[string]bool{}
 	for _, a := range w.asked {
 		asked[a] = true
@@ -419,5 +420,44 @@ func TestChassisSources(t *testing.T) {
 		if got := prop(t, w.s, "Chassis"); got != c.want {
 			t.Errorf("%+v: Chassis %q", c, got)
 		}
+	}
+}
+
+// The methods without an "interactive" argument take it from the message's
+// own flag, as sd-bus does; they always refused to prompt.
+func TestMessageFlagAllowsAPrompt(t *testing.T) {
+	w := newWorld(t)
+	for _, flags := range []dbus.Flags{0, dbus.FlagAllowInteractiveAuthorization} {
+		w.prompt = nil
+		m := dbus.Message{Flags: flags}
+		_ = w.s.SetTags(":1.9", m, []string{"web", "f=" + string(rune('0'+flags))})
+		_ = w.s.AddAndRemoveTags(":1.9", m, []string{"db"}, nil)
+		_, _ = w.s.GetHardwareSerial(":1.9", m)
+		_, _ = w.s.Describe(":1.9", m)
+		_ = w.s.AddAndRemoveTags(":1.9", m, nil, []string{"db"})
+		if len(w.prompt) != 5 {
+			t.Fatalf("flags %v: polkit asked %d times, want 5", flags, len(w.prompt))
+		}
+		for i, p := range w.prompt {
+			if p != (flags != 0) {
+				t.Errorf("flags %v, question %d: prompt allowed %v", flags, i, p)
+			}
+		}
+	}
+}
+
+// hostname(1) and slinit-hostnamectl change the kernel's name without this
+// daemon, which went on saying where the one it had set came from.
+func TestHostnameSourceAfterAnOutsideChange(t *testing.T) {
+	w := newWorld(t)
+	if err := w.s.SetStaticHostname(":1.9", "desk", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := prop(t, w.s, "HostnameSource"); got != "static" {
+		t.Errorf("source %q, want static", got)
+	}
+	w.kernel = "dhcp-7"
+	if got := prop(t, w.s, "HostnameSource"); got != "transient" {
+		t.Errorf("source %q after sethostname(2), want transient", got)
 	}
 }

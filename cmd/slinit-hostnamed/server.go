@@ -33,6 +33,7 @@ type server struct {
 	svc    *dbusservice.Service
 	pk     *polkit.Checker
 	source string // HostnameSource once this daemon has set the kernel name
+	set    string // the name it set then
 }
 
 func newServer(conn *dbus.Conn, pk *polkit.Checker) *server {
@@ -133,12 +134,12 @@ func firmwareDate() uint64 {
 // /etc/hostname's, "default" when it is the default one, else "transient".
 func (s *server) hostnameSource() string {
 	s.mu.Lock()
-	src := s.source
+	src, set := s.source, s.set
 	s.mu.Unlock()
-	if src != "" {
-		return src
-	}
 	k := hostname.KernelHostname()
+	if src != "" && k == set {
+		return src // else it was changed since, by hostname(1) say
+	}
 	if static := hostname.ReadStatic(); static != "" && k == static {
 		return "static"
 	}
@@ -247,8 +248,8 @@ func (s *server) updateKernel(transient string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if s.source != src {
-		s.source = src
+	if s.source != src || s.set != hn {
+		s.source, s.set = src, hn
 		changed = true
 	}
 	if changed {
@@ -370,12 +371,19 @@ func (s *server) SetLocation(sender dbus.Sender, name string, interactive bool) 
 	return s.setMachineInfo(sender, "LOCATION", "Location", name, safe, interactive)
 }
 
+// mayPrompt says whether the caller allows a password prompt, for the
+// methods without an argument for it: the flag D-Bus calls have for it,
+// which busctl sets and GDBus clients can.
+func mayPrompt(msg dbus.Message) bool {
+	return msg.Flags&dbus.FlagAllowInteractiveAuthorization != 0
+}
+
 // writeTags stores the tag list compute returns as TAGS= (an empty list
 // removes it). compute runs again once polkit has answered, on the tags as
 // they are then, so a change made while the caller was authenticating is
 // not overwritten with a stale list.
-func (s *server) writeTags(sender dbus.Sender, compute func(cur []string) ([]string, *dbus.Error)) *dbus.Error {
-	if err := s.pk.Authorize(sender, iface+".set-machine-info", nil, false); err != nil {
+func (s *server) writeTags(sender dbus.Sender, msg dbus.Message, compute func(cur []string) ([]string, *dbus.Error)) *dbus.Error {
+	if err := s.pk.Authorize(sender, iface+".set-machine-info", nil, mayPrompt(msg)); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -398,7 +406,7 @@ func (s *server) writeTags(sender dbus.Sender, compute func(cur []string) ([]str
 }
 
 // SetTags replaces the machine's tags.
-func (s *server) SetTags(sender dbus.Sender, tags []string) *dbus.Error {
+func (s *server) SetTags(sender dbus.Sender, msg dbus.Message, tags []string) *dbus.Error {
 	defer s.svc.Touch()()
 	if len(tags) > hostname.MaxTags {
 		return dbusservice.InvalidArgs("Too many machine tags specified.")
@@ -410,12 +418,12 @@ func (s *server) SetTags(sender dbus.Sender, tags []string) *dbus.Error {
 	if strings.Join(norm, ":") == strings.Join(hostname.ParseTags(miGet("TAGS")), ":") {
 		return nil
 	}
-	return s.writeTags(sender, func([]string) ([]string, *dbus.Error) { return norm, nil })
+	return s.writeTags(sender, msg, func([]string) ([]string, *dbus.Error) { return norm, nil })
 }
 
 // AddAndRemoveTags removes the tags whose key matches a pattern in remove,
 // then adds the tags in add (replacing a tag with the same key).
-func (s *server) AddAndRemoveTags(sender dbus.Sender, add, remove []string) *dbus.Error {
+func (s *server) AddAndRemoveTags(sender dbus.Sender, msg dbus.Message, add, remove []string) *dbus.Error {
 	defer s.svc.Touch()()
 	if _, err := hostname.NormalizeTags(add); err != nil {
 		return dbusservice.InvalidArgs("Invalid tags to add '%s'", strings.Join(add, ":"))
@@ -438,7 +446,7 @@ func (s *server) AddAndRemoveTags(sender dbus.Sender, add, remove []string) *dbu
 	if strings.Join(next, ":") == strings.Join(cur, ":") {
 		return nil
 	}
-	return s.writeTags(sender, compute)
+	return s.writeTags(sender, msg, compute)
 }
 
 // GetProductUUID returns the firmware's product UUID.
@@ -455,9 +463,9 @@ func (s *server) GetProductUUID(sender dbus.Sender, interactive bool) ([]byte, *
 }
 
 // GetHardwareSerial returns the firmware's serial number.
-func (s *server) GetHardwareSerial(sender dbus.Sender) (string, *dbus.Error) {
+func (s *server) GetHardwareSerial(sender dbus.Sender, msg dbus.Message) (string, *dbus.Error) {
 	defer s.svc.Touch()()
-	if err := s.pk.Authorize(sender, iface+".get-hardware-serial", nil, false); err != nil {
+	if err := s.pk.Authorize(sender, iface+".get-hardware-serial", nil, mayPrompt(msg)); err != nil {
 		return "", err
 	}
 	v, err := hostname.HardwareSerial()
@@ -487,9 +495,9 @@ func (s *server) GetMachineInfo(field string) (string, *dbus.Error) {
 // Describe returns everything as one JSON object. The serial number and
 // product UUID are included only for a caller polkit lets read them; the
 // rest is public, so a refusal does not fail the call.
-func (s *server) Describe(sender dbus.Sender) (string, *dbus.Error) {
+func (s *server) Describe(sender dbus.Sender, msg dbus.Message) (string, *dbus.Error) {
 	defer s.svc.Touch()()
-	privileged := s.pk.Authorize(sender, iface+".get-description", nil, false) == nil
+	privileged := s.pk.Authorize(sender, iface+".get-description", nil, mayPrompt(msg)) == nil
 	d := map[string]any{}
 	for _, p := range properties {
 		v, _ := s.property(p.Name)

@@ -1096,6 +1096,12 @@ verified with `git tag -v`.
   and time, is refused, and an `@` or relative time out of range no longer
   sets another time.
 
+- `slinit-hostnamed`: *Describe*, *GetHardwareSerial*, *SetTags* and
+  *AddAndRemoveTags*, which have no argument for it, allow a password
+  prompt when the caller's message does, as systemd's do; they always
+  refused one. *HostnameSource* no longer says *static* once something else
+  has changed the kernel's name.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
