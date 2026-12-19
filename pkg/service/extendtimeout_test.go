@@ -1,7 +1,10 @@
 package service
 
 import (
+	"os"
+	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -259,5 +262,46 @@ func TestNotifyHandlerYieldsToTeardown(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("a notify handler kept waiting for queueMu while the listener was being stopped")
 	}
+	set.queueMu.Unlock()
+}
+
+// WATCHDOG=trigger right behind READY=1 is acted on once the service is
+// STARTED, not dropped because the monitor has yet to hear of READY=1.
+func TestWatchdogTriggerRightAfterReady(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "svc")
+	svc.SetReadyNotificationSD(true)
+	set.AddService(svc)
+	child := exec.Command("sleep", "60")
+	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer child.Wait()
+	defer child.Process.Kill()
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No monitor runs: it has heard nothing until the call below.
+	set.queueMu.Lock()
+	svc.desired.Store(StateStarted) // else it stops by itself once up
+	svc.state.Store(StateStarting)
+	svc.pid = child.Process.Pid
+	svc.readyPipeRead, svc.readyCh = pr, make(chan bool, 1)
+	svc.setSDPipe(pw)
+	set.queueMu.Unlock()
+
+	svc.forceWatchdog() // before READY=1 it stays ignored
+	if svc.watchdogAsked {
+		t.Error("a trigger before READY=1 is kept")
+	}
+	svc.Record().handleNotify(process.NotifyMessage{Ready: true, WatchdogTrigger: true}, nil)
+	svc.handleReadyNotification(true)
+	if got := svc.State(); got != StateStopping {
+		t.Errorf("state %v, want STOPPING by the watchdog", got)
+	}
+	set.queueMu.Lock()
+	svc.cancelTimer()
 	set.queueMu.Unlock()
 }

@@ -1504,6 +1504,9 @@ verified with `git tag -v`.
   delay of an earlier restart ran out could be restarted before its own
   delay was over.
 
+- `WATCHDOG=trigger` sent together with `READY=1`, or right after it, was
+  ignored. It now counts as a watchdog failure once the service is started.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

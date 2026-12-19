@@ -330,7 +330,10 @@ type ProcessService struct {
 	// notify listener and the watcher goroutine.
 	watchdogUSec atomic.Int64
 	watchdogKick atomic.Int64
-	watchdogDone chan struct{} // closed when the watcher goroutine returns
+	// watchdogAsked: a WATCHDOG=trigger came before the READY=1 sent
+	// ahead of it was acted on; it is taken up then.
+	watchdogAsked bool
+	watchdogDone  chan struct{} // closed when the watcher goroutine returns
 
 	// Log output
 	logType      LogType
@@ -1674,8 +1677,24 @@ func (s *ProcessService) forceWatchdog() {
 	// the watchdog signal pending for a later stop; a start that hangs
 	// before READY=1 is still ended by start-timeout.
 	if s.state.Load() != StateStarted {
+		// Unless its READY=1 came first and the monitor has yet to hear
+		// of it: the two reach the service by different goroutines.
+		s.watchdogAsked = s.readySentLocked()
 		return
 	}
+	s.watchdogReportedLocked()
+}
+
+// readySentLocked reports whether READY=1 has come that the monitor has
+// not acted on yet. Caller holds queueMu.
+func (s *ProcessService) readySentLocked() bool {
+	s.sdMu.Lock()
+	defer s.sdMu.Unlock()
+	return s.sdReady && s.state.Load() == StateStarting && s.readyCh != nil
+}
+
+// watchdogReportedLocked acts on a WATCHDOG=trigger. Caller holds queueMu.
+func (s *ProcessService) watchdogReportedLocked() {
 	s.services.logger.Error("Service '%s': the service reported a watchdog failure (WATCHDOG=trigger)", s.serviceName)
 	s.services.NoteWatchdogMiss()
 	s.stopWatchdogWatcherLocked()
@@ -3332,6 +3351,7 @@ func (s *ProcessService) startProcess() error {
 	// start-pinned service), a WATCHDOG_USEC= override, and what the
 	// last process said with sd_notify, which systemd clears on start.
 	s.pendingStopSignal = 0
+	s.watchdogAsked = false
 	s.watchdogUSec.Store(0)
 	s.notifyStatus.Store("")
 	s.notifyErrno.Store(0)
@@ -4115,6 +4135,10 @@ func (s *ProcessService) handleReadyNotification(ready bool) {
 		if keepPipe {
 			s.keepReadingReadyPipe()
 		}
+		if s.watchdogAsked && s.state.Load() == StateStarted {
+			s.watchdogReportedLocked()
+		}
+		s.watchdogAsked = false
 		s.services.processQueuesLocked()
 	} else {
 		// EOF without data - child closed pipe without writing
