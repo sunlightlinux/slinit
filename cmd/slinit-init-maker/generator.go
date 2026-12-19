@@ -103,8 +103,60 @@ func (c *Config) Validate() error {
 	if c.GettyCmd == "" && c.GettyCount > 0 {
 		return fmt.Errorf("getty command is required when getty-count > 0")
 	}
+	// The boot service is a file in OutputDir, named by the operator: it
+	// must be a plain file name, and not one of the files generated beside
+	// it (the later write replaced the earlier one under --force, and
+	// refused with a confusing message without it).
+	if n := c.BootServiceName; strings.ContainsAny(n, "/\\ \t") || n == "." || n == ".." ||
+		n[0] == '.' || n[0] == '-' || hasControl(n) {
+		return fmt.Errorf("boot service name %q is not a plain file name", n)
+	}
+	if c.reservedName(c.BootServiceName) {
+		return fmt.Errorf("boot service name %q is the name of a generated file", c.BootServiceName)
+	}
+	// Every other value lands on one line of a generated file: a newline
+	// in it would start a line of its own (an extra env entry, say).
+	for _, f := range []struct{ flag, val string }{
+		{"hostname", c.Hostname}, {"tz", c.Timezone}, {"getty", c.GettyCmd},
+		{"bin", c.SlinitBin}, {"output", c.OutputDir},
+	} {
+		if hasControl(f.val) {
+			return fmt.Errorf("--%s contains a control character", f.flag)
+		}
+	}
 	// A blank hostname or timezone is fine — the env-file just omits them.
 	return nil
+}
+
+// reservedName reports whether name is a file Plan generates besides the
+// boot service itself.
+func (c *Config) reservedName(name string) bool {
+	switch name {
+	case "system-init", "env", "README.md":
+		return true
+	case "system-mounts":
+		return c.WithMounts
+	case "network":
+		return c.WithNetwork
+	case "shutdown-hook.sample":
+		return c.WithShutdownHook
+	}
+	var n int
+	if _, err := fmt.Sscanf(name, "getty-tty%d", &n); err == nil && n >= 1 && n <= c.GettyCount &&
+		name == fmt.Sprintf("getty-tty%d", n) {
+		return true
+	}
+	return false
+}
+
+// hasControl reports whether s holds an ASCII control character.
+func hasControl(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // generatedFile is a single unit of output: a path relative to OutputDir

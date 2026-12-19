@@ -461,3 +461,42 @@ func TestWriteAllRefusesSymlinkDest(t *testing.T) {
 		}
 	}
 }
+
+// A boot service name is a file in OutputDir: it must stay inside it and
+// must not be one of the files generated beside it. A newline in a
+// value that lands on one line of a generated file starts a line of its
+// own.
+func TestValidateRejectsNamesAndValuesThatBreakTheLayout(t *testing.T) {
+	cases := []struct {
+		name string
+		mut  func(*Config)
+	}{
+		{"boot name with slash", func(c *Config) { c.BootServiceName = "../../etc/cron.d/x" }},
+		{"boot name dotfile", func(c *Config) { c.BootServiceName = ".hidden" }},
+		{"boot name dash", func(c *Config) { c.BootServiceName = "-x" }},
+		{"boot name is env", func(c *Config) { c.BootServiceName = "env" }},
+		{"boot name is system-init", func(c *Config) { c.BootServiceName = "system-init" }},
+		{"boot name is a getty", func(c *Config) { c.BootServiceName = "getty-tty2" }},
+		{"boot name is mounts", func(c *Config) { c.BootServiceName = "system-mounts" }},
+		{"newline in hostname", func(c *Config) { c.Hostname = "a\nLD_PRELOAD=/x" }},
+		{"newline in tz", func(c *Config) { c.Timezone = "UTC\nX=1" }},
+		{"newline in getty", func(c *Config) { c.GettyCmd = "/sbin/agetty\nwaits-for: x" }},
+	}
+	for _, tc := range cases {
+		c := DefaultConfig()
+		tc.mut(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s: expected validation error", tc.name)
+		}
+	}
+	// Names that do not clash keep working.
+	c := DefaultConfig()
+	c.WithNetwork = false
+	c.GettyCount = 1
+	for _, n := range []string{"boot", "network", "getty-tty2", "my.boot_1"} {
+		c.BootServiceName = n
+		if err := c.Validate(); err != nil {
+			t.Errorf("boot name %q refused: %v", n, err)
+		}
+	}
+}

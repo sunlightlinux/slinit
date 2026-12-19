@@ -1014,6 +1014,17 @@ verified with `git tag -v`.
   empty value, and clustered flags are handled one by one as getopt does
   (a cluster with an unknown letter is now an error).
 
+- `slinit-init-maker` now refuses a `--name` that is not a plain file
+  name (`../x`, a leading `.` or `-`) or that is one of the files it
+  generates beside the boot service (`env`, `system-init`, `README.md`,
+  a `getty-ttyN` it creates, and `system-mounts`, `network` or
+  `shutdown-hook.sample` when those are enabled), and a control
+  character such as a newline in `--hostname`, `--tz`, `--getty`,
+  `--bin` or `--output`. The name could write outside the output
+  directory or replace another generated file; a newline in a value
+  started a line of its own in the generated file. Names that do not
+  clash work as before.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
