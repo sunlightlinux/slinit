@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -207,4 +208,49 @@ func TestOnDemandRestartReopensAPort(t *testing.T) {
 			t.Errorf("the dead socket is still the service's (%v)", err)
 		}
 	})
+}
+
+// A smooth recovery hands the new process a live socket too; one that
+// cannot be opened again fails the recovery, as a failed launch does.
+func TestSmoothRecoveryReopensTheDeadListener(t *testing.T) {
+	for _, taken := range []bool{false, true} {
+		dir := t.TempDir()
+		set, _ := newTestSet()
+		svc := newOnDemand(t, set, "smooth", filepath.Join(dir, "s"), []string{"/bin/sleep", "60"})
+		svc.SetSocketOnDemand(false)
+		svc.SetSmoothRecovery(true)
+		svc.SetRestartDelay(0)
+		set.StartService(svc)
+		if got := waitState(t, svc, StateStarted, 10*time.Second); got != StateStarted {
+			t.Fatal(got)
+		}
+		pid := svc.PID()
+		shutDownFirst(t, set, svc, unix.SHUT_RDWR)
+		if taken {
+			file := filepath.Join(dir, "file")
+			if err := os.WriteFile(file, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			set.WithGraphLock(func() { svc.socketOpened[0] = file })
+		}
+		unix.Kill(pid, unix.SIGKILL)
+		if taken {
+			if got := waitState(t, svc, StateStopped, 10*time.Second); got != StateStopped {
+				t.Errorf("%v though its socket could not be opened again", got)
+			}
+			continue
+		}
+		for end := time.Now().Add(10 * time.Second); svc.PID() == pid || svc.PID() == 0; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%v, not recovered", svc.State())
+			}
+		}
+		c, err := net.Dial("unix", filepath.Join(dir, "s"))
+		if err != nil {
+			t.Errorf("the recovered process was handed the dead socket: %v", err)
+		} else {
+			c.Close()
+		}
+		stopAndWait(t, set, svc)
+	}
 }

@@ -1909,9 +1909,9 @@ func (s *ProcessService) openListener(path string) (*os.File, error) {
 
 // reopenDeadSockets opens again, at the path it was opened at and in its
 // place among the descriptors, each listener that was shut down
-// (socketShutDown). An automatic restart keeps the sockets open, so a
-// dead one was handed to every run after. The others stay as they are:
-// clients may be waiting on them.
+// (socketShutDown). An automatic restart and a smooth recovery keep the
+// sockets open, so a dead one was handed to every run after. The others stay
+// as they are: clients may be waiting on them.
 func (s *ProcessService) reopenDeadSockets() error {
 	for i := range s.socketOpened {
 		slot := &s.socketFD
@@ -4901,7 +4901,14 @@ func (s *ProcessService) smoothRelaunchLocked() {
 // smoothRelaunchNowLocked is the fork of a smooth recovery. Caller holds
 // queueMu.
 func (s *ProcessService) smoothRelaunchNowLocked() {
-	err := s.startProcess()
+	// The sockets stay open over a recovery, as over a restart: a dead one
+	// is opened again first, as openSocket does then.
+	err := s.reopenDeadSockets()
+	if err == nil {
+		err = s.startProcess()
+	} else {
+		s.discardStartEnv()
+	}
 	s.doingSmoothRecov = false
 	if err != nil {
 		s.services.logger.Error("Service '%s': smooth recovery failed: %v",

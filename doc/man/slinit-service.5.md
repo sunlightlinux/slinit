@@ -4537,8 +4537,9 @@ mlockall       = current+future
     later process too: the service is stopped as failed (since 4.23.0;
     before, processes were launched on it without end), as systemd fails
     the socket. From there **restart** applies as to any failure. An
-    automatic restart keeps the sockets open, with the clients waiting on
-    them, and opens again one that was shut down.
+    automatic restart, or a **smooth-recovery**, keeps the sockets open,
+    with the clients waiting on them, and opens again one that was shut
+    down.
 
     Socket activation applies to **type**=*process* only.
 

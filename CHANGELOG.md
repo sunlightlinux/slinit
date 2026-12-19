@@ -351,8 +351,9 @@ Since 4.22.0:
   trigger limit let it when the process exited 0, and no client could
   connect. It is stopped as failed, with a message that says why, as
   systemd fails the socket; `restart = yes` then opens that socket again.
-  Any automatic restart does so now, with `socket-activation = immediate`
-  too, where each new process was handed the dead socket.
+  Any automatic restart and smooth recovery does so now, with
+  `socket-activation = immediate` too, where each new process was handed
+  the dead socket.
 
 - A timer (`start-on-calendar`, `start-on-*-sec`) of a service whose start a
   condition had skipped stopped the services that depend on it, and left
