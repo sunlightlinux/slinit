@@ -1775,6 +1775,10 @@ verified with `git tag -v`.
   `smooth-recovery`, says that it is ready meanwhile. That ended the start
   at once.
 
+- A cgroup limit taken out of a service's description is lifted from a
+  cgroup that is still there also when the first start after that fails to
+  launch the process. The old limit stayed for the starts to come.
+
 - `oom-policy = kill` acts at once when the kernel's OOM killer took the main
   process itself: the rest of the cgroup is killed. It was noticed at the
   next look, up to a second later, which with `smooth-recovery` killed the

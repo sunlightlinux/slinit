@@ -66,6 +66,14 @@ func (k cgroupKey) lift() (process.CgroupSetting, bool) {
 	return s, true
 }
 
+// cgroupLiftFailed is for a start that failed to launch its process, and may
+// not have come to write the cgroup: what it was to lift is left to the next
+// one. Caller holds queueMu.
+func (sr *ServiceRecord) cgroupLiftFailed() {
+	sr.cgroupWritten = append(sr.cgroupWritten, sr.cgroupLifted...)
+	sr.cgroupLifted = nil
+}
+
 // withLiftedCgroups puts before settings, what a start is about to write,
 // the defaults of what earlier starts wrote into the same cgroup and
 // settings does not have, and notes settings for the next one. First, as
@@ -80,7 +88,7 @@ func (sr *ServiceRecord) withLiftedCgroups(settings []process.CgroupSetting) []p
 		now = append(now, keyOfSetting(s))
 	}
 	before := sr.cgroupWritten
-	sr.cgroupWritten = now
+	sr.cgroupWritten, sr.cgroupLifted = now, nil
 	if cg != sr.cgroupWrittenIn {
 		sr.cgroupWrittenIn = cg
 		return settings
@@ -92,6 +100,7 @@ func (sr *ServiceRecord) withLiftedCgroups(settings []process.CgroupSetting) []p
 		}
 		if s, ok := k.lift(); ok {
 			out = append(out, s)
+			sr.cgroupLifted = append(sr.cgroupLifted, k)
 		}
 	}
 	if len(out) == 0 {

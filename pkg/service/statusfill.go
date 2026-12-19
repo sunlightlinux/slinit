@@ -31,5 +31,6 @@ func noteStartExecFailure(rec *ServiceRecord, err error) ExitStatus {
 	// failure that came back as a child exit, i.e. one detected after the
 	// fork.
 	rec.stopReason = ReasonExecFailed
+	rec.cgroupLiftFailed()
 	return ExecFailureStatus(stage, errno)
 }

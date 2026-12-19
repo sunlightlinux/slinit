@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
@@ -74,6 +75,38 @@ func TestStartLiftsDroppedCgroupValues(t *testing.T) {
 	start()
 	rec.SetCgroupSettings(nil)
 	want("a start with the cgroup gone", start(), nil)
+}
+
+// A start that fails before it has written the cgroup (a lock-file already
+// held) leaves the dropped limit there: the next start lifts it.
+func TestFailedStartLeavesTheLiftToTheNext(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "p")
+	set.AddService(svc)
+	rec := svc.Record()
+	rec.SetCgroupPath(t.TempDir())
+	start := func() []process.CgroupSetting {
+		var p process.ExecParams
+		rec.ApplyStartCgroups(&p)
+		return p.CgroupSettings
+	}
+	set.queueMu.Lock()
+	defer set.queueMu.Unlock()
+	rec.SetCgroupSettings([]process.CgroupSetting{{File: "memory.max", Value: "100M"}})
+	start()
+	rec.SetCgroupSettings(nil)
+	want := []process.CgroupSetting{{File: "memory.max", Value: "max"}}
+	for _, run := range []string{"the start that fails", "the next", "the one after two failures"} {
+		if got := start(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s writes %v, want %v", run, got, want)
+		}
+		if run != "the one after two failures" {
+			noteStartExecFailure(rec, errors.New("lock-file already locked"))
+		}
+	}
+	if got := start(); len(got) != 0 {
+		t.Errorf("after a start that succeeded: writes %v, want nothing", got)
+	}
 }
 
 // A startup-* value that only a start writes does not outlive the boot in a
