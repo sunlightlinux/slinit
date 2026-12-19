@@ -117,7 +117,11 @@ func (sr *ServiceRecord) ApplyStartCgroups(params *process.ExecParams) {
 	settings := sr.spawnCgroupSettings()
 	params.CgroupSettings = sr.withLiftedCgroups(settings)
 	if cg := sr.OwnCgroupPath(); cg != "" {
-		params.CgroupWriting = func() { sr.cgroupWritten, sr.cgroupWrittenIn = settings, cg }
+		params.CgroupWriting = func() {
+			sr.services.cgroupWrites++
+			// A copy: a retune changes the values in it.
+			sr.cgroupWritten, sr.cgroupWrittenIn, sr.cgroupWrittenNo = slices.Clone(settings), cg, sr.services.cgroupWrites
+		}
 	}
 }
 
@@ -275,6 +279,7 @@ func (ss *ServiceSet) retuneStartupCgroups(startup bool, svcs []Service) {
 			for _, s := range rec.startupCgroupSettings {
 				if retunable[s.File] {
 					writes = append(writes, s)
+					rec.noteRetuned(s.File, s.Value)
 				}
 			}
 		} else {
@@ -292,6 +297,7 @@ func (ss *ServiceSet) retuneStartupCgroups(startup bool, svcs []Service) {
 				if v == "" {
 					continue
 				}
+				rec.noteRetuned(h.File, v)
 				cur, err := readStartupCgroup(cg, h.File)
 				if errors.Is(err, fs.ErrNotExist) {
 					continue // no such controller: nothing to retune

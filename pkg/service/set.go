@@ -65,6 +65,9 @@ type ServiceSet struct {
 	// set). Atomic, as ResetBootTiming clears it off the queue lock
 	// while starts read it (startup.go).
 	bootDone atomic.Bool
+	// cgroupWrites counts the starts that wrote cgroup values
+	// (cgrouplift.go). Under queueMu.
+	cgroupWrites uint64
 	// bootWait is what WhenBooted holds until then.
 	bootWaitMu sync.Mutex
 	bootWait   []func()

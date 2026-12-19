@@ -215,33 +215,70 @@ func TestFailedLaunchNotesWhatItWrote(t *testing.T) {
 }
 
 // A limit that moved from one service to another of the same cgroup is the
-// other's: the start of the first does not lift it.
+// other's: the start of the first leaves it, where the other has written it
+// since, or puts it back.
 func TestLiftLeavesTheLimitOfAnotherServiceInTheCgroup(t *testing.T) {
+	for _, tc := range []struct {
+		up, otherLast bool
+		want          string // "" for no write
+	}{{true, true, ""}, {true, false, "200M"}, {false, true, "max"}, {false, false, "max"}} {
+		set, _ := newTestSet()
+		a, b := NewProcessService(set, "a"), NewProcessService(set, "b")
+		set.AddService(a)
+		set.AddService(b)
+		cg := t.TempDir()
+		set.queueMu.Lock()
+		a.Record().SetCgroupPath(cg)
+		b.Record().SetCgroupPath(cg)
+		a.Record().SetCgroupSettings([]process.CgroupSetting{{File: "memory.max", Value: "100M"}})
+		b.Record().SetCgroupSettings([]process.CgroupSetting{{File: "memory.max", Value: "200M"}})
+		if tc.otherLast {
+			cgroupStart(a.Record())
+			cgroupStart(b.Record())
+		} else {
+			cgroupStart(b.Record())
+			cgroupStart(a.Record())
+		}
+		if tc.up {
+			b.state.Store(StateStarted)
+		}
+		a.Record().SetCgroupSettings(nil)
+		got := ""
+		if w := cgroupStart(a.Record()); len(w) > 0 {
+			got = w[0].Value
+		}
+		if got != tc.want {
+			t.Errorf("%+v: writes memory.max = %q", tc, got)
+		}
+		set.queueMu.Unlock()
+	}
+}
+
+// What is put back for the other service is its value of now, not the
+// startup-* one it was started with during the boot.
+func TestLiftPutsBackARetunedValue(t *testing.T) {
 	set, _ := newTestSet()
 	a, b := NewProcessService(set, "a"), NewProcessService(set, "b")
 	set.AddService(a)
 	set.AddService(b)
-	cg := t.TempDir()
-	limit := []process.CgroupSetting{{File: "memory.max", Value: "100M"}}
 	set.queueMu.Lock()
 	defer set.queueMu.Unlock()
-	for _, up := range []bool{true, false} {
-		a.Record().SetCgroupPath(cg)
-		b.Record().SetCgroupPath(cg)
-		a.Record().SetCgroupSettings(limit)
-		cgroupStart(a.Record())
-		a.Record().SetCgroupSettings(nil)
-		b.Record().SetCgroupSettings(limit)
-		cgroupStart(b.Record())
-		want := "max"
-		if up {
-			b.state.Store(StateStarted)
-			want = "100M"
-		} else {
-			b.state.Store(StateStopped)
-		}
-		if got := cgroupStart(a.Record()); len(got) != 1 || got[0].Value != want {
-			t.Errorf("the other up %v: writes %v, want memory.max = %s", up, got, want)
-		}
+	set.bootServiceName = "boot"
+	cg := t.TempDir()
+	a.Record().SetCgroupPath(cg)
+	b.Record().SetCgroupPath(cg)
+	b.Record().SetStartupCgroupSettings([]process.CgroupSetting{{File: "cpu.weight", Value: "1000"}})
+	cgroupStart(b.Record())
+	b.state.Store(StateStarted)
+	a.Record().SetCgroupSettings([]process.CgroupSetting{{File: "cpu.weight", Value: "50"}})
+	cgroupStart(a.Record())
+	if err := os.WriteFile(filepath.Join(cg, "cpu.weight"), []byte("50\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set.bootDone.Store(true)
+	set.retuneStartupCgroups(false, []Service{b})
+	a.Record().SetCgroupSettings(nil)
+	if got := cgroupStart(a.Record()); len(got) != 1 || got[0].Value != "100" {
+		t.Errorf("writes %v, want cpu.weight = 100", got)
 	}
 }

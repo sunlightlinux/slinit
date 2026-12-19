@@ -83,7 +83,9 @@ func (sr *ServiceRecord) withLiftedCgroups(settings []process.CgroupSetting) []p
 		if hasCgroupKey(settings, k) {
 			continue
 		}
-		if s, ok := sr.othersCgroupSetting(cg, k); ok {
+		if s, since, ok := sr.othersCgroupSetting(cg, k); since {
+			continue
+		} else if ok {
 			out = append(out, s)
 		} else if s, ok := k.lift(); ok {
 			out = append(out, s)
@@ -102,20 +104,34 @@ func hasCgroupKey(settings []process.CgroupSetting, k cgroupKey) bool {
 	return slices.ContainsFunc(settings, func(s process.CgroupSetting) bool { return keyOfSetting(s) == k })
 }
 
-// othersCgroupSetting is the value of k another service that is up has
-// written into cg, when the two name the same cgroup: the limit is that
-// service's then, and stays. Caller holds queueMu.
-func (sr *ServiceRecord) othersCgroupSetting(cg string, k cgroupKey) (process.CgroupSetting, bool) {
+// othersCgroupSetting is for a value k of sr's in a cgroup that another
+// service that is up has written k into as well: the limit is that service's
+// then, and stays. since says that it wrote there after sr did, so that the
+// file has its value already, or what slinitctl set-property made of it;
+// else s is the value to put back. Caller holds queueMu.
+func (sr *ServiceRecord) othersCgroupSetting(cg string, k cgroupKey) (s process.CgroupSetting, since, ok bool) {
+	var last uint64
 	for _, svc := range sr.services.ListServices() {
 		r := svc.Record()
-		if r == sr || r.cgroupWrittenIn != cg || r.state.Load() == StateStopped {
+		if r == sr || r.cgroupWrittenIn != cg || r.state.Load() == StateStopped || r.cgroupWrittenNo < last {
 			continue
 		}
-		for _, s := range slices.Backward(r.cgroupWritten) { // the last one holds
-			if keyOfSetting(s) == k {
-				return s, true
+		for _, w := range slices.Backward(r.cgroupWritten) { // the last one holds
+			if keyOfSetting(w) == k {
+				s, last, ok = w, r.cgroupWrittenNo, true
+				break
 			}
 		}
 	}
-	return process.CgroupSetting{}, false
+	return s, last > sr.cgroupWrittenNo, ok
+}
+
+// noteRetuned keeps cgroupWritten at what the service wants in file now,
+// once the boot is over or a shutdown begins. Caller holds queueMu.
+func (sr *ServiceRecord) noteRetuned(file, value string) {
+	for i, w := range sr.cgroupWritten {
+		if w.File == file && w.Device == "" {
+			sr.cgroupWritten[i].Value = value
+		}
+	}
 }
