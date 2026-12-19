@@ -1,0 +1,4 @@
+# No PIDFile=: the main process is the one left in the unit's cgroup.
+[Service]
+Type=forking
+ExecStart=/bin/sh -c '/bin/sleep 4750 &'

@@ -1,0 +1,5 @@
+# The shell ends at once, and the job it leaves is in its process group.
+[Service]
+ExitType=cgroup
+ExecStart=/bin/sh -c '/bin/sleep 4751 & exit 0'
+ExecStopPost=/bin/sh -c 'echo "$SERVICE_RESULT" > /run/leaves.post'
