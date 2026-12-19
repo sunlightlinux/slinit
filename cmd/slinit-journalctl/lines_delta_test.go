@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -143,10 +144,11 @@ func TestSinceAfterUntilRefused(t *testing.T) {
 }
 
 // --verify without --file printed the journal and exited 0; with
-// --directory it checks the files there.
+// --directory it checks each file there, names the one that fails and
+// passes a directory whose files all verify.
 func TestVerifyNeedsFilesAndFailsInDirectory(t *testing.T) {
-	dir := t.TempDir()
-	keyPath := dir + "/journal-key"
+	keyDir := t.TempDir()
+	keyPath := keyDir + "/journal-key"
 	key, err := journalbin.NewFSSKey(0, 60_000_000)
 	if err != nil {
 		t.Fatal(err)
@@ -154,32 +156,75 @@ func TestVerifyNeedsFilesAndFailsInDirectory(t *testing.T) {
 	if err := journalbin.SaveFSSKey(keyPath, key); err != nil {
 		t.Fatal(err)
 	}
-	w, err := journalbin.NewWriter(dir+"/plain.journal", "", "")
+	write := func(path string, sealed bool) {
+		t.Helper()
+		o := journalbin.WriterOptions{}
+		if sealed {
+			o.FSSKey, o.TagEvery = key, 2
+		}
+		w, err := journalbin.NewWriterWithOptions(path, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i <= 4; i++ {
+			if _, err := w.Append(&journal.Event{Ts: int64(i) * 1000, Msg: "m"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.Close()
+	}
+	good, mixed := t.TempDir(), t.TempDir()
+	write(good+"/a.journal", true)
+	write(mixed+"/a.journal", true)
+	write(mixed+"/b.journal", false)
+
+	run := func(o options) (stdout, stderr string, err error) {
+		t.Helper()
+		var errOut string
+		out, err := captureStdout(t, func() error {
+			var e error
+			errOut, e = captureStderr(t, func() error { return runQuery(o) })
+			return e
+		})
+		return out, errOut, err
+	}
+	if _, _, err := run(options{verify: true, socketPath: keyDir + "/none"}); err == nil ||
+		!strings.Contains(err.Error(), "--directory") {
+		t.Errorf("--verify with nothing to verify: %v", err)
+	}
+	out, _, err := run(options{verify: true, directory: good, fssKeyPath: keyPath})
+	if err != nil || !strings.Contains(out, "a.journal: OK") {
+		t.Errorf("a directory of sealed files: %q, %v", out, err)
+	}
+	out, errOut, err := run(options{verify: true, directory: mixed, fssKeyPath: keyPath})
+	if err == nil || !strings.Contains(err.Error(), "1 of 2 files failed") ||
+		!strings.Contains(errOut, "b.journal") || strings.Contains(errOut, "a.journal") ||
+		!strings.Contains(out, "a.journal: OK") {
+		t.Errorf("one good, one unsealed file: out %q err %q, %v", out, errOut, err)
+	}
+	if _, _, err := run(options{verify: true, directory: t.TempDir(), fssKeyPath: keyPath}); err == nil {
+		t.Error("--verify --directory of an empty directory succeeded")
+	}
+}
+
+// captureStderr is captureStdout for os.Stderr.
+func captureStderr(t *testing.T, fn func() error) (string, error) {
+	t.Helper()
+	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.Append(&journal.Event{Ts: 1000, Msg: "m"}); err != nil {
-		t.Fatal(err)
-	}
+	saved := os.Stderr
+	os.Stderr = w
+	done := make(chan []byte)
+	go func() {
+		b, _ := io.ReadAll(r)
+		done <- b
+	}()
+	ferr := fn()
+	os.Stderr = saved
 	w.Close()
-	quiet := func(fn func() error) error {
-		stdout, stderr := os.Stdout, os.Stderr
-		os.Stdout, _ = os.Open(os.DevNull)
-		os.Stderr, _ = os.Open(os.DevNull)
-		defer func() { os.Stdout, os.Stderr = stdout, stderr }()
-		return fn()
-	}
-	if err := quiet(func() error { return runQuery(options{verify: true, socketPath: dir + "/none"}) }); err == nil {
-		t.Error("--verify with nothing to verify succeeded")
-	}
-	if err := quiet(func() error {
-		return runQuery(options{verify: true, directory: dir, fssKeyPath: keyPath})
-	}); err == nil {
-		t.Error("--verify --directory of an unsealed file succeeded")
-	}
-	if err := quiet(func() error {
-		return runQuery(options{verify: true, directory: t.TempDir(), fssKeyPath: keyPath})
-	}); err == nil {
-		t.Error("--verify --directory of an empty directory succeeded")
-	}
+	out := <-done
+	r.Close()
+	return string(out), ferr
 }
