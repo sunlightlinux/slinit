@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestAdjtime_ReadMissing(t *testing.T) {
@@ -339,5 +342,79 @@ func TestListTimezonesSources(t *testing.T) {
 	os.WriteFile(filepath.Join(zi, "tzdata.zi"), []byte(zone), 0o644)
 	if got, want := list(), "Asia/Tokyo Europe/Amsterdam Europe/Brussels UTC"; got != want {
 		t.Errorf("from tzdata.zi: %q, want %q", got, want)
+	}
+}
+
+// ntpHost has the files of chronyd and ntpd and a slinitctl that says which
+// run and records what it is asked to do.
+func ntpHost(t *testing.T, running string) (log func() string) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, s := range []string{"chronyd", "ntpd"} {
+		os.WriteFile(filepath.Join(dir, s), []byte("type = process\n"), 0o644)
+	}
+	out := filepath.Join(dir, "log")
+	ctl := filepath.Join(dir, "slinitctl")
+	script := "#!/bin/sh\nif [ \"$1\" = is-started ]; then\n case \" " + running + " \" in *\" $2 \"*) echo STARTED; exit 0;; esac\n" +
+		" echo STOPPED; exit 1\nfi\necho \"$1 $2\" >>" + out + "\n"
+	if err := os.WriteFile(ctl, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldDirs := SlinitServiceDirs
+	SlinitServiceDirs = []string{dir}
+	t.Cleanup(func() { SlinitServiceDirs = oldDirs })
+	t.Cleanup(swap(&SlinitctlBin, ctl))
+	return func() string {
+		b, _ := os.ReadFile(out)
+		os.Remove(out)
+		return strings.Join(strings.Split(strings.TrimSpace(string(b)), "\n"), ", ")
+	}
+}
+
+// Only the first time-sync service with a file was looked at: where ntpd
+// ran and chronyd's file was there too, NTP read off, the clock could be set
+// under it, and turning NTP on started a second one.
+func TestNTPWithTwoServices(t *testing.T) {
+	for _, c := range []struct {
+		running string
+		on      bool
+		enable  string
+		disable string
+	}{
+		{"", false, "enable chronyd, start chronyd", "disable chronyd, stop chronyd"},
+		{"chronyd", true, "enable chronyd, start chronyd", "disable chronyd, stop chronyd"},
+		{"ntpd", true, "enable ntpd, start ntpd", "disable chronyd, stop chronyd, disable ntpd, stop ntpd"},
+	} {
+		log := ntpHost(t, c.running)
+		if got := NTPRunning(); got != c.on {
+			t.Errorf("running %q: NTPRunning %v", c.running, got)
+		}
+		if err := SetNTP(true); err != nil {
+			t.Error(err)
+		}
+		if got := log(); got != c.enable {
+			t.Errorf("running %q, on: %q, want %q", c.running, got, c.enable)
+		}
+		if err := SetNTP(false); err != nil {
+			t.Error(err)
+		}
+		if got := log(); got != c.disable {
+			t.Errorf("running %q, off: %q, want %q", c.running, got, c.disable)
+		}
+	}
+}
+
+// A time past 2262 wrapped round in nanoseconds and set another one.
+func TestSetSystemTimeFarAhead(t *testing.T) {
+	old := clockSettime
+	t.Cleanup(func() { clockSettime = old })
+	var sec int64
+	clockSettime = func(_ int32, ts *unix.Timespec) error { sec = int64(ts.Sec); return nil }
+	const far = 99999999999 // the year 5138
+	if err := SetSystemTime(time.Unix(far, 0)); err != nil {
+		t.Skip(err) // 32-bit time
+	}
+	if sec != far {
+		t.Errorf("the kernel was asked for %d, want %d", sec, int64(far))
 	}
 }

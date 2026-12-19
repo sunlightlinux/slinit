@@ -89,7 +89,7 @@ func newWorld(t *testing.T) *world {
 		systemFromRTC: func(l bool) error { w.sysFromRT = append(w.sysFromRT, l); return nil },
 		readRTC:       func() (time.Time, bool) { return now, true },
 		findNTP:       func() string { return w.ntpSvc },
-		ntpRunning:    func(string) bool { return w.ntpOn },
+		ntpRunning:    func() bool { return w.ntpOn },
 		setNTP:        func(b bool) error { w.ntpSet = append(w.ntpSet, b); w.ntpOn = b; return nil },
 		ntpSynced:     func() bool { return true },
 		kernelTZ:      func(*time.Location) {},
@@ -240,7 +240,7 @@ func TestSetTimeAsksPolkitBeforeSlinitctl(t *testing.T) {
 	w := newWorld(t)
 	w.ntpSvc, w.allow = "chronyd", false
 	probes := 0
-	w.s.m.ntpRunning = func(string) bool { probes++; return w.ntpOn }
+	w.s.m.ntpRunning = func() bool { probes++; return w.ntpOn }
 	if got := errName(w.s.SetTime(":1.9", 90*1e6, true, true)); got != "org.freedesktop.DBus.Error.AccessDenied" {
 		t.Errorf("refused by polkit: %q, want AccessDenied", got)
 	}
@@ -390,5 +390,37 @@ func TestPolicyDeclaresEveryActionAsked(t *testing.T) {
 		if !asked[a] {
 			t.Errorf("policy declares %s, which the daemon never asks", a)
 		}
+	}
+}
+
+// An absolute time is the caller's clock when the call was sent; the
+// prompt's 40 seconds were left out, and the clock set was 40 s behind.
+func TestSetTimeAbsoluteAddsTheTimeSpentAuthorizing(t *testing.T) {
+	w := newWorld(t)
+	clock := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	w.s.m.now = func() time.Time { return clock }
+	w.onAsk = func() { clock = clock.Add(40 * time.Second) }
+	asked := time.Date(2028, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := w.s.SetTime(":1.9", asked.UnixMicro(), false, true); err != nil {
+		t.Fatal(err)
+	}
+	if want := asked.Add(40 * time.Second); len(w.setTime) != 1 || !w.setTime[0].Equal(want) {
+		t.Errorf("clock set to %v, want %v", w.setTime, want)
+	}
+}
+
+// rc.conf cannot be written: the zone has changed all the same, so the
+// local-time RTC follows and the caller is told of the rest.
+func TestSetTimezonePartialFailure(t *testing.T) {
+	w := newWorld(t)
+	os.WriteFile(filepath.Join(w.etc, "adjtime"), []byte("0.0 0 0\n0\nLOCAL\n"), 0o644)
+	if err := os.Mkdir(filepath.Join(w.etc, "rc.conf"), 0o755); err != nil { // not a file
+		t.Fatal(err)
+	}
+	if got := errName(w.s.SetTimezone(":1.9", "Europe/Paris", true)); got != "org.freedesktop.DBus.Error.Failed" {
+		t.Errorf("rc.conf not written: %q, want Failed", got)
+	}
+	if timedate.CurrentZone() != "Europe/Paris" || len(w.rtcWrites) != 1 {
+		t.Errorf("zone %q, RTC writes %v: want Europe/Paris and one", timedate.CurrentZone(), w.rtcWrites)
 	}
 }

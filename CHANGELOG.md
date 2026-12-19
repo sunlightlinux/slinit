@@ -1066,6 +1066,22 @@ verified with `git tag -v`.
   zone, and a name with another spelling of a path (`Europe//Paris`,
   `./Europe/Paris`) is refused rather than written to `/etc/rc.conf`.
 
+- `slinit-timedated`: *SetTime* with an absolute time adds the time the
+  authorization prompt took; the clock was set behind by as long as the
+  password took to type. A time past the year 2262 is passed to the kernel,
+  which refuses it, instead of wrapping round to another one.
+
+- `slinit-timedated`, `slinit-timedatectl set-ntp`: where the files of
+  several time-sync services are installed, the one that runs counts, not
+  only the first. *NTP* read false while `ntpd` ran beside an unused
+  `chronyd`, the clock could be set under it, and turning NTP on started
+  both.
+
+- `slinit-timedated`: when `/etc/localtime` is changed but `/etc/rc.conf`
+  or `/etc/timezone` cannot be written, the change of zone is still
+  announced and applied to the kernel and a local-time hardware clock, and
+  the error says what happened.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
