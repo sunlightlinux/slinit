@@ -1,6 +1,7 @@
 package process
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -442,5 +443,44 @@ func TestRevertTTYNotATerminal(t *testing.T) {
 	}
 	if b, err := os.ReadFile(p); err != nil || string(b) != "kept" {
 		t.Errorf("the file holds %q, %v", b, err)
+	}
+}
+
+// The close of a serial line may drain for 30 s, in a goroutine, with the
+// tty's lock held, which the next open of it waits for: a terminal that is
+// no VT is opened once, also when both its modes and its screen are reset.
+func TestRevertTTYOpensASerialLineOnce(t *testing.T) {
+	master, slave := openPty(t)
+	ino, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer unix.Close(ino)
+	if _, err := unix.InotifyAddWatch(ino, slave, unix.IN_OPEN|unix.IN_MODIFY); err != nil {
+		t.Skip(err)
+	}
+	if err := RevertTTY(slave, TTYRevert{Reset: true, VTDisallocate: true}); err != nil {
+		t.Fatalf("RevertTTY: %v", err)
+	}
+	// An event is queued before the call it is for returns. Equal ones in
+	// a row are merged; the writes keep the opens apart.
+	opens := 0
+	buf := make([]byte, 4096)
+	for {
+		n, err := unix.Read(ino, buf)
+		if err != nil || n <= 0 {
+			break
+		}
+		for ; n >= unix.SizeofInotifyEvent; n -= unix.SizeofInotifyEvent {
+			if binary.NativeEndian.Uint32(buf[n-12:])&unix.IN_OPEN != 0 { // the mask; no names on a file's watch
+				opens++
+			}
+		}
+	}
+	if opens != 1 {
+		t.Errorf("the terminal was opened %d times, want once", opens)
+	}
+	if got, want := readPty(t, master), ttySoftReset+ttyClear; got != want {
+		t.Errorf("written to the terminal: %q, want %q", got, want)
 	}
 }

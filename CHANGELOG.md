@@ -138,7 +138,8 @@ verified with `git tag -v`.
   program killed in raw mode left a terminal that something else holds open
   without echo, and one that died in graphics mode a blank VT. What `tty-vt-disallocate` cannot free
   after a stop (the VT on the screen, a serial line) is cleared with its
-  scrollback. *Compatibility:* line settings made with `stty` before such a
+  scrollback. slinit does not wait for a serial line whose output is
+  stalled. *Compatibility:* line settings made with `stty` before such a
   service starts are no longer kept; serial speed and parity are. Since
   4.22.0.
 

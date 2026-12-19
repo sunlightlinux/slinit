@@ -183,10 +183,13 @@ func RevertTTY(path string, r TTYRevert) error {
 		path = resolved
 	}
 	var err error
+	clear := r.VTDisallocate
 	if r.Reset || hangup {
-		err = resetHangupTTY(path, r.Reset, hangup)
+		var cleared bool
+		cleared, err = resetHangupTTY(path, r.Reset, hangup, clear && vtNumber(path) == 0)
+		clear = clear && !cleared
 	}
-	if r.VTDisallocate && !vtDisallocate(path) {
+	if clear && !vtDisallocate(path) {
 		// Not a VT, or the one on the screen: cleared, with its
 		// scrollback, as systemd does.
 		if cerr := clearTTY(path); err == nil {
@@ -196,11 +199,14 @@ func RevertTTY(path string, r TTYRevert) error {
 	return err
 }
 
-// resetHangupTTY resets and hangs up the terminal at path.
-func resetHangupTTY(path string, reset, hangup bool) error {
+// resetHangupTTY resets and hangs up the terminal at path. With clear it
+// also clears one it did not hang up, and says so: clearing it through
+// another open would wait, under the tty's lock, for this one's close to
+// drain the line.
+func resetHangupTTY(path string, reset, hangup, clear bool) (cleared bool, err error) {
 	fd, err := openTTYNonblock(path, os.O_RDWR)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if reset {
 		resetTTYModes(fd)
@@ -208,13 +214,17 @@ func resetHangupTTY(path string, reset, hangup bool) error {
 		// the last thing the service said.
 		_, _ = unix.Write(fd, []byte(ttySoftReset))
 	}
-	if !hangup {
-		closeTTY(path, fd, false)
-		return nil
+	hungUp := false
+	if hangup {
+		err = unix.IoctlSetInt(fd, unix.TIOCVHANGUP, 0)
+		hungUp = err == nil
 	}
-	err = unix.IoctlSetInt(fd, unix.TIOCVHANGUP, 0)
-	closeTTY(path, fd, err == nil)
-	return err
+	if clear && !hungUp {
+		_, _ = unix.Write(fd, []byte(ttyClear))
+		cleared = true
+	}
+	closeTTY(path, fd, hungUp)
+	return cleared, err
 }
 
 // ttySoftReset is the sequence of systemd's terminal_reset_ansi_seq: soft
@@ -222,14 +232,17 @@ func resetHangupTTY(path string, reset, hangup bool) error {
 // screen from the start of the cursor's line on erased.
 const ttySoftReset = "\033[!p\033]104\033\\\033[0m\033[?7h\033[1G\033[0J"
 
-// clearTTY clears the terminal at path and its scrollback (the second half
-// of systemd's vt_disallocate).
+// ttyClear clears a terminal and its scrollback (the second half of
+// systemd's vt_disallocate).
+const ttyClear = "\033[r\033[H\033[3J\033c"
+
+// clearTTY clears the terminal at path.
 func clearTTY(path string) error {
 	fd, err := openTTYNonblock(path, os.O_WRONLY)
 	if err != nil {
 		return err
 	}
-	_, err = unix.Write(fd, []byte("\033[r\033[H\033[3J\033c"))
+	_, err = unix.Write(fd, []byte(ttyClear))
 	closeTTY(path, fd, false)
 	return err
 }
