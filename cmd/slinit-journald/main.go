@@ -562,52 +562,6 @@ Flags:
 		}
 	}
 
-	// Backlog replay: slinit maintains an in-proc ring buffer of every
-	// event fired since boot (see pkg/journal.NewEventBuffer wiring in
-	// cmd/slinit/main.go). Events emitted BEFORE this daemon starts
-	// listening on events.sock have already vanished from the socket
-	// path but survive in that buffer. Query them via the control
-	// socket and persist through our sink so operator-facing tools see
-	// the full boot history.
-	//
-	// Race window: between backlog-query completion and recv.Run
-	// binding events.sock, a live event could be lost. In practice
-	// this is <10ms and the ring buffer keeps another copy queryable
-	// via slinit-journalctl (no --file). Accepting the tradeoff over
-	// the more elaborate seq-based dedup design.
-	if *controlSock != "" && !*dryRun {
-		var dedup func([]*journal.Event) []*journal.Event
-		if guarded != nil && guarded.format == "binary" {
-			dedup = dedupAgainstDisk(guarded.currentDir, journal.BootID())
-		}
-		if n, err := replayBacklog(*controlSock, sink, dedup); err != nil {
-			fmt.Fprintf(os.Stderr,
-				"slinit-journald: WARN backlog replay from %s failed (%v) — pre-daemon events not persisted\n",
-				*controlSock, err)
-		} else if n > 0 {
-			fmt.Fprintf(os.Stderr, "slinit-journald: replayed %d pre-daemon events from %s\n", n, *controlSock)
-		}
-	}
-
-	recv, err := journald.NewReceiver(*sockPath, sink)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "slinit-journald: %v\n", err)
-		os.Exit(1)
-	}
-	fmt.Fprintf(os.Stderr, "slinit-journald: listening on %s\n", recv.Path())
-
-	// PID file: written best-effort so `slinit-journalctl --sync` /
-	// `--rotate` can locate us. Removal on shutdown is deferred so a
-	// stale PID file after a crash gets cleaned up on the next start
-	// via the (implicit) atomic-write in os.WriteFile.
-	if *pidFile != "" {
-		if err := os.WriteFile(*pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err != nil {
-			fmt.Fprintf(os.Stderr, "slinit-journald: WARN could not write pid-file %s: %v\n", *pidFile, err)
-		} else {
-			defer os.Remove(*pidFile)
-		}
-	}
-
 	// Cancellation + on-the-fly maintenance:
 	//   SIGINT / SIGTERM → clean shutdown
 	//   SIGUSR1          → fsync active sink (`--sync`)
@@ -618,8 +572,13 @@ Flags:
 	// via signal.Notify (uncaught signals in that range terminate the
 	// process), so a UNIX DGRAM control socket is both more robust
 	// and more extensible for future admin commands.
+	//
+	// Before the backlog replay: one that came during it ended the daemon
+	// with events not yet synced and no persisted marker, without which
+	// PID 1 does not write the rest of a shutdown's log either. A clean
+	// shutdown cuts the replay short and keeps what has arrived.
 	ctx, cancel := context.WithCancel(context.Background())
-	sigCh := make(chan os.Signal, 1)
+	sigCh := make(chan os.Signal, 4)
 	signal.Notify(sigCh,
 		syscall.SIGINT, syscall.SIGTERM,
 		syscall.SIGUSR1, syscall.SIGUSR2,
@@ -647,6 +606,52 @@ Flags:
 			}
 		}
 	}()
+
+	// Backlog replay: slinit maintains an in-proc ring buffer of every
+	// event fired since boot (see pkg/journal.NewEventBuffer wiring in
+	// cmd/slinit/main.go). Events emitted BEFORE this daemon starts
+	// listening on events.sock have already vanished from the socket
+	// path but survive in that buffer. Query them via the control
+	// socket and persist through our sink so operator-facing tools see
+	// the full boot history.
+	//
+	// Race window: between backlog-query completion and recv.Run
+	// binding events.sock, a live event could be lost. In practice
+	// this is <10ms and the ring buffer keeps another copy queryable
+	// via slinit-journalctl (no --file). Accepting the tradeoff over
+	// the more elaborate seq-based dedup design.
+	if *controlSock != "" && !*dryRun {
+		var dedup func([]*journal.Event) []*journal.Event
+		if guarded != nil && guarded.format == "binary" {
+			dedup = dedupAgainstDisk(guarded.currentDir, journal.BootID())
+		}
+		if n, err := replayBacklog(ctx, *controlSock, sink, dedup); err != nil {
+			fmt.Fprintf(os.Stderr,
+				"slinit-journald: WARN backlog replay from %s failed (%v) — pre-daemon events not persisted\n",
+				*controlSock, err)
+		} else if n > 0 {
+			fmt.Fprintf(os.Stderr, "slinit-journald: replayed %d pre-daemon events from %s\n", n, *controlSock)
+		}
+	}
+
+	recv, err := journald.NewReceiver(*sockPath, sink)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-journald: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Fprintf(os.Stderr, "slinit-journald: listening on %s\n", recv.Path())
+
+	// PID file: written best-effort so `slinit-journalctl --sync` /
+	// `--rotate` can locate us. Removal on shutdown is deferred so a
+	// stale PID file after a crash gets cleaned up on the next start
+	// via the (implicit) atomic-write in os.WriteFile.
+	if *pidFile != "" {
+		if err := os.WriteFile(*pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit-journald: WARN could not write pid-file %s: %v\n", *pidFile, err)
+		} else {
+			defer os.Remove(*pidFile)
+		}
+	}
 
 	// Admin control socket. Datagram-oriented — each recvfrom is one
 	// ASCII command word. Silently ignored when --admin-socket="" or
@@ -790,12 +795,14 @@ func adminSenderAllowed(uid uint32) bool {
 	return uid == 0 || uid == uint32(os.Geteuid())
 }
 
-func replayBacklog(sockPath string, sink journald.Sink, dedup func([]*journal.Event) []*journal.Event) (int, error) {
+func replayBacklog(ctx context.Context, sockPath string, sink journald.Sink, dedup func([]*journal.Event) []*journal.Event) (int, error) {
 	conn, err := net.Dial("unix", sockPath)
 	if err != nil {
 		return 0, fmt.Errorf("dial %s: %w", sockPath, err)
 	}
 	defer conn.Close()
+	// Told to stop: read no further, whatever slinit still has to send.
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
 
 	payload, err := json.Marshal(control.JournalQueryRequest{})
 	if err != nil {

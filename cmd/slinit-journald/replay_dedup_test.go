@@ -109,7 +109,7 @@ func TestReplaySkipsOnlyWhatIsOnDisk(t *testing.T) {
 	ring = append(ring, other)
 
 	var sink collectSink
-	n, err := replayBacklog(fakeRing(t, ring), &sink, dedupAgainstDisk(dir, testBoot))
+	n, err := replayBacklog(t.Context(), fakeRing(t, ring), &sink, dedupAgainstDisk(dir, testBoot))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestReplayWholeBacklogWhenDiskSaysNothing(t *testing.T) {
 	ring := []*journal.Event{ev(100, "a"), ev(200, "b")}
 	for _, dir := range []string{t.TempDir(), filepath.Join(t.TempDir(), "missing")} {
 		var sink collectSink
-		if _, err := replayBacklog(fakeRing(t, ring), &sink, dedupAgainstDisk(dir, testBoot)); err != nil {
+		if _, err := replayBacklog(t.Context(), fakeRing(t, ring), &sink, dedupAgainstDisk(dir, testBoot)); err != nil {
 			t.Fatal(err)
 		}
 		if got := msgs(sink.got); !sameMsgs(got, []string{"a", "b"}) {
@@ -133,7 +133,7 @@ func TestReplayWholeBacklogWhenDiskSaysNothing(t *testing.T) {
 		}
 	}
 	var sink collectSink
-	if _, err := replayBacklog(fakeRing(t, ring), &sink, nil); err != nil {
+	if _, err := replayBacklog(t.Context(), fakeRing(t, ring), &sink, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(sink.got) != 2 {
@@ -156,7 +156,7 @@ func TestReplayKeyTellsStreamsApart(t *testing.T) {
 	writeJournal(t, dir, out)
 
 	var sink collectSink
-	if _, err := replayBacklog(fakeRing(t, []*journal.Event{errl, out}), &sink, dedupAgainstDisk(dir, testBoot)); err != nil {
+	if _, err := replayBacklog(t.Context(), fakeRing(t, []*journal.Event{errl, out}), &sink, dedupAgainstDisk(dir, testBoot)); err != nil {
 		t.Fatal(err)
 	}
 	if len(sink.got) != 1 || sink.got[0].Fields["STREAM"] != "stderr" {
@@ -180,7 +180,7 @@ func TestReplaySkipsOlderFiles(t *testing.T) {
 	w.Close()
 	writeJournal(t, dir, ev(100, "a"))
 	var sink collectSink
-	if _, err := replayBacklog(fakeRing(t, []*journal.Event{ev(100, "a"), ev(200, "b")}), &sink, dedupAgainstDisk(dir, testBoot)); err != nil {
+	if _, err := replayBacklog(t.Context(), fakeRing(t, []*journal.Event{ev(100, "a"), ev(200, "b")}), &sink, dedupAgainstDisk(dir, testBoot)); err != nil {
 		t.Fatal(err)
 	}
 	if got := msgs(sink.got); !sameMsgs(got, []string{"b"}) {
@@ -199,7 +199,7 @@ func TestReplayPassesOverADamagedFile(t *testing.T) {
 	}
 	var sink collectSink
 	ring := []*journal.Event{ev(100, "a"), ev(200, "b"), ev(300, "c")}
-	if _, err := replayBacklog(fakeRing(t, ring), &sink, dedupAgainstDisk(dir, testBoot)); err != nil {
+	if _, err := replayBacklog(t.Context(), fakeRing(t, ring), &sink, dedupAgainstDisk(dir, testBoot)); err != nil {
 		t.Fatal(err)
 	}
 	if got := msgs(sink.got); !sameMsgs(got, []string{"c"}) {

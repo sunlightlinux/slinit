@@ -1519,6 +1519,11 @@ verified with `git tag -v`.
   `--start` returned could end the supervisor before it handled signals: the
   daemon was not started, and the pidfiles stayed.
 
+- `slinit-journald`: a stop, or a `slinit-journalctl --sync` or `--rotate`, that
+  came while it was still taking over the events from before its start ended it
+  at once. Events could be missing from the journal, and so could what slinit
+  logged during the shutdown that followed. A stop now keeps what has arrived.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
