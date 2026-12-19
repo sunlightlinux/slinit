@@ -539,8 +539,8 @@ func mapExecSearchPath(cfg *SystemdConfig, key, val string) []SystemdWarning {
 
 // --- log filters ----------------------------------------------------
 
-const exLogfileOnly = "slinit applies it to the lines a type = process service writes to its logfile (StandardOutput=file:/append:); " +
-	"systemd to what the journal gets from the unit"
+const exLogfileOnly = "slinit applies it to every line of the service's output, the ones for a logfile " +
+	"(StandardOutput=file:/append:) too; systemd to what the journal gets from the unit"
 
 // logLevelMaxConv: LogLevelMax= → log-level-max. systemd takes exactly
 // the level names and 0..7 (log_level_from_string); slinit's parser
@@ -865,9 +865,9 @@ func exFinishStdio(cfg *SystemdConfig, st *exState) []SystemdWarning {
 		if out.kind == "socket" && cfg.acceptTmpl {
 			break // the connection, as socket-accept gives it
 		}
-		// defaultToJournal gives a process service log-type = journal
+		// defaultToJournal gives the service log-type = journal
 		// unless a tty takes its output.
-		toJournal := cfg.svcType == "process" && !in.isTTY() && errS.kind != "tty"
+		toJournal := cfg.journalType() && !in.isTTY() && errS.kind != "tty"
 		gap, _ := exOutputGap("StandardOutput", out.raw, out.kind, toJournal)
 		warns = append(warns, gap...)
 	}
@@ -897,7 +897,7 @@ func exFinishStdio(cfg *SystemdConfig, st *exState) []SystemdWarning {
 		default:
 			// stderr goes with stdout, to the journal unless that is a
 			// logfile or a tty.
-			toJournal := cfg.svcType == "process" && !withLog && !in.isTTY() && out.kind != "tty" &&
+			toJournal := cfg.journalType() && !withLog && !in.isTTY() && out.kind != "tty" &&
 				out.kind != "null"
 			gap, _ := exOutputGap("StandardError", errS.raw, errS.kind, toJournal)
 			warns = append(warns, gap...)

@@ -87,14 +87,22 @@ func TestLogTypeJournalLoads(t *testing.T) {
 	dir := t.TempDir()
 	writeServiceFile(t, dir, "p", "type = process\ncommand = /bin/true\nlog-type = journal\n")
 	writeServiceFile(t, dir, "s", "type = scripted\ncommand = /bin/true\nlog-type = journal\n")
+	writeServiceFile(t, dir, "b", "type = bgprocess\ncommand = /bin/true\npid-file = /run/b.pid\nlog-type = journal\n")
+	writeServiceFile(t, dir, "i", "type = internal\nlog-type = journal\n")
 	ss := service.NewServiceSet(&testConsumerLogger{})
 	dl := NewDirLoader(ss, []string{dir})
 	ss.SetLoader(dl)
 	if _, err := dl.LoadService("p"); err != nil {
 		t.Fatalf("log-type = journal on a process service: %v", err)
 	}
-	if _, err := dl.LoadService("s"); err == nil || !strings.Contains(err.Error(), "only supported for type = process") {
+	if _, err := dl.LoadService("s"); err != nil {
 		t.Fatalf("log-type = journal on a scripted service: %v", err)
+	}
+	if _, err := dl.LoadService("b"); err != nil {
+		t.Fatalf("log-type = journal on a bgprocess service: %v", err)
+	}
+	if _, err := dl.LoadService("i"); err == nil || !strings.Contains(err.Error(), "log-type = journal is only supported") {
+		t.Fatalf("log-type = journal on an internal service: %v", err)
 	}
 }
 
@@ -110,8 +118,10 @@ func TestSystemdOutputDefaultsToJournal(t *testing.T) {
 		{"StandardOutput=journal\n", true},
 		{"StandardOutput=append:/var/log/x.log\n", false},
 		{"StandardOutput=null\n", false},
-		{"Type=oneshot\n", false},
-		{"Type=forking\n", false},
+		// Their output was dropped, without a word (before 4.22.0).
+		{"Type=oneshot\n", true},
+		{"Type=forking\nPIDFile=/run/x.pid\n", true},
+		{"Type=oneshot\nStandardOutput=null\n", false},
 	} {
 		lines, _ := convertService(t, c.body)
 		got := strings.Contains(strings.Join(lines, "\n"), "log-type = journal")

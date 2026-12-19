@@ -142,6 +142,14 @@ verified with `git tag -v`.
   service starts are no longer kept; serial speed and parity are. Since
   4.22.0.
 
+- **The output of a systemd `Type=oneshot` or `Type=forking` unit goes to the
+  journal**, as `StandardOutput=journal`, systemd's default, has it. Such a
+  unit became a `scripted` or `bgprocess` service, for which `log-type =
+  journal` did not exist, so what it printed was thrown away and nothing said
+  so: a failed oneshot left its exit status and no message. *Compatibility:*
+  the journal gets more lines; `StandardOutput=null` in the unit keeps them
+  out. Native services are not affected unless they ask for it.
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine
@@ -245,6 +253,11 @@ verified with `git tag -v`.
   `DirectoryMode=0700` (gpg-agent, ssh-agent) was made 0755. The other
   socket settings slinit has no form for (`NoDelay=`, `Mark=`, `FreeBind=`
   and the like) are noted, and `BindToDevice=` is a warning. Since 4.22.0.
+
+- `log-type = journal` for `type = scripted` (the start and the stop command)
+  and `type = bgprocess`, with the filters and journal settings a process
+  service has, and a `logfile` beside it. Such a service refused to load with
+  it. Since 4.22.0.
 
 ### Fixed
 

@@ -2083,10 +2083,15 @@ apply OS-level changes:
     each line to the journal (**slinit-journalctl -u** *name*), through
     the same filters as *file* (**log-include**, **log-level-max**,
     **log-rate-limit-\***, ...), and to **logfile** as well when one is
-    set. *journal* is for **type = process** only; another type refuses
-    to load with it, rather than drop its output. A systemd unit loaded
-    directly whose output has no other destination gets *journal*, as
-    systemd's default **StandardOutput=journal** does.
+    set. **type** = *scripted* (the start and the stop command) and
+    *bgprocess* (the launcher, and the daemon while it keeps that stdout)
+    take *journal* since 4.22.0, with the same filters and the same
+    settings for a **logfile**, but without **alert-file**,
+    **log-processor** and **log-forward-\***; before, they refused to
+    load with it. Other types run no command and still refuse. A systemd
+    unit loaded directly whose output has no other destination gets
+    *journal*, as systemd's default **StandardOutput=journal** does; a
+    **Type=oneshot** or **Type=forking** one since 4.22.0.
 
 **log-select**=*+regex* *-regex* ...
 :   s6-log-style selection chain. Each token is `+`*regex* (keep) or

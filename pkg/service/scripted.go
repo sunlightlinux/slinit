@@ -60,6 +60,7 @@ type ScriptedService struct {
 	logFilePerms int
 	logFileUID   int
 	logFileGID   int
+	journalOutput
 
 	// Last wait status of whichever script ran — the start command, or
 	// the stop command once that has run. Cleared at the top of every
@@ -345,6 +346,7 @@ func (s *ScriptedService) BringUp() bool {
 
 	// Set up output pipe based on log type
 	var outputPipe *os.File
+	var journal *journalRun // log-type = journal
 	if s.logType == LogToBuffer {
 		if s.logBuf == nil {
 			s.logBuf = NewLogBuffer(s.logBufMax)
@@ -388,6 +390,14 @@ func (s *ScriptedService) BringUp() bool {
 			_ = f.Chown(s.logFileUID, s.logFileGID)
 		}
 		outputPipe = f
+	} else if s.logType == LogToJournal {
+		var err error
+		if journal, err = s.openJournalRun(s.Record(), s.logFile, s.logFilePerms, s.logFileUID, s.logFileGID, nil); err != nil {
+			s.services.logger.Error("Service '%s': failed to open the journal pipe: %v",
+				s.serviceName, err)
+			return false
+		}
+		outputPipe = journal.w
 	}
 
 	// Set up input pipe (consumer-of or shared-logger mux)
@@ -430,6 +440,8 @@ func (s *ScriptedService) BringUp() bool {
 			s.logBuf.abandonPipe()
 		} else if outputPipe != nil && s.logType == LogToFile {
 			outputPipe.Close()
+		} else if journal != nil {
+			journal.abandon()
 		}
 		s.services.logger.Error("Service '%s': failed to run start command: %v",
 			s.serviceName, err)
@@ -441,6 +453,8 @@ func (s *ScriptedService) BringUp() bool {
 		s.logBuf.StartReader()
 	} else if outputPipe != nil && s.logType == LogToFile {
 		outputPipe.Close()
+	} else if journal != nil {
+		journal.started(pid)
 	}
 
 	s.startPID = pid
@@ -498,13 +512,32 @@ func (s *ScriptedService) BringDown() {
 	// service's stop removes them.
 	params.ReuseCredentials = true
 
+	var journal *journalRun // log-type = journal
+	if s.logType == LogToJournal {
+		var jerr error
+		if journal, jerr = s.openJournalRun(s.Record(), s.logFile, s.logFilePerms, s.logFileUID, s.logFileGID, nil); jerr != nil {
+			// The stop goes on, without its output.
+			s.services.logger.Error("Service '%s': failed to open the journal pipe: %v",
+				s.serviceName, jerr)
+		} else {
+			params.OutputPipe = journal.w
+		}
+	}
+
 	pid, exitCh, err := process.StartProcess(params)
 	if err != nil {
+		if journal != nil {
+			journal.abandon()
+		}
 		s.services.logger.Error("Service '%s': failed to run stop command: %v",
 			s.serviceName, err)
 		// Stop anyway
 		s.Stopped()
 		return
+	}
+
+	if journal != nil {
+		journal.started(pid)
 	}
 
 	s.stopPID = pid

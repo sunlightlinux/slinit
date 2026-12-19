@@ -1726,8 +1726,8 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 	// A pattern that does not compile failed every start of the service,
 	// with nothing said when it was loaded. Where no start looks at it, it
 	// is still let be.
-	if desc.Type == service.TypeProcess && (desc.LogType == service.LogToJournal ||
-		desc.LogType == service.LogToFile && desc.LogFile != "") {
+	if desc.LogType == service.LogToJournal ||
+		desc.Type == service.TypeProcess && desc.LogType == service.LogToFile && desc.LogFile != "" {
 		if err := service.CheckLogFilters(desc.LogInclude, desc.LogExclude, desc.LogSelect); err != nil {
 			return &ServiceLoadError{ServiceName: name, Message: err.Error()}
 		}
@@ -1815,14 +1815,13 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 					"(type = %s would run outside the jail)", desc.Type),
 			}
 		}
-		// log-type = journal is fed by the rotator only process
-		// services run. A new value, so refusing it costs no config
-		// that loads today, where ignoring it would drop the output.
-		if desc.LogType == service.LogToJournal {
+		// log-type = journal carries the output of a command slinit
+		// starts; the types that have none are refused it.
+		if desc.LogType == service.LogToJournal && desc.Type != service.TypeScripted && desc.Type != service.TypeBGProcess {
 			return &ServiceLoadError{
 				ServiceName: name,
-				Message: fmt.Sprintf("log-type = journal is only supported for type = process "+
-					"(type = %s would drop its output)", desc.Type),
+				Message: fmt.Sprintf("log-type = journal is only supported for type = process, scripted and bgprocess "+
+					"(type = %s runs no command)", desc.Type),
 			}
 		}
 		// The rest are ignored on other types too, but nothing is
@@ -2903,6 +2902,19 @@ func applyLogSettings(svc logSettable, desc *ServiceDescription) {
 	case service.LogToFile, service.LogToJournal:
 		svc.SetLogType(desc.LogType)
 		svc.SetLogFileDetails(desc.LogFile, desc.LogFilePerms, desc.LogFileUID, desc.LogFileGID)
+		if js, ok := svc.(interface {
+			SetJournalOutput(service.LogRotatorConfig)
+		}); ok {
+			js.SetJournalOutput(service.LogRotatorConfig{
+				MaxSize: desc.LogMaxSize, MaxFiles: desc.LogMaxFiles, MinFiles: desc.LogMinFiles, RotateTime: desc.LogRotateTime,
+				Includes: desc.LogInclude, Excludes: desc.LogExclude, Select: desc.LogSelect,
+				RateInterval: desc.LogRateLimitInterval, RateBurst: desc.LogRateLimitBurst, LogLevelMax: desc.LogLevelMax,
+				SyslogIdent: desc.SyslogIdentifier, DefaultLevel: desc.SyslogLevel,
+				NoLevelPrefix: desc.SyslogLevelPrefix != nil && !*desc.SyslogLevelPrefix, ExtraFields: desc.LogExtraFields,
+				SanitizeChar: desc.LogSanitizeChar, SanitizeExtra: desc.LogSanitizeExtra, MaxLineLength: desc.LogMaxLineLength,
+				TimestampMode: desc.LogTimestamp, LinePrefix: desc.LogLinePrefix, ReadBufferSize: desc.LogReadBufferSize,
+			})
+		}
 		// stderr-logfile is a process-service knob: scripted and
 		// bgprocess services do not run the stdio plumbing it hooks
 		// into. Asserted rather than added to logSettable so the

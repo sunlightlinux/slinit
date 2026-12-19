@@ -953,12 +953,16 @@ func (cfg *SystemdConfig) defaultType() {
 	}
 }
 
-// defaultToJournal sends a process service's output to the journal when
-// the unit names no other destination: systemd's default is
-// StandardOutput=journal, and without a log type slinit drops the output.
-// Only for type = process, the one type log-type = journal supports.
+// journalType reports whether log-type = journal is for the service's type.
+func (cfg *SystemdConfig) journalType() bool {
+	return cfg.svcType == "process" || cfg.svcType == "scripted" || cfg.svcType == "bgprocess"
+}
+
+// defaultToJournal sends a service's output to the journal when the unit
+// names no other destination: systemd's default is StandardOutput=journal,
+// and without a log type slinit drops the output.
 func defaultToJournal(cfg *SystemdConfig) {
-	if cfg.svcType != "process" {
+	if !cfg.journalType() {
 		return
 	}
 	for _, kv := range cfg.mapped {

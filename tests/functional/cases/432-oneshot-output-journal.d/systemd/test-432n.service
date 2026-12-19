@@ -1,0 +1,8 @@
+[Unit]
+Description=a oneshot that asks for silence
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StandardOutput=null
+ExecStart=/bin/echo oneshot-quiet-432

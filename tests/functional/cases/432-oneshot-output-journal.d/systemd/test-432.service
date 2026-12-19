@@ -1,0 +1,8 @@
+[Unit]
+Description=a oneshot that says something
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo oneshot-up-432; echo oneshot-err-432 >&2'
+ExecStop=/bin/echo oneshot-down-432

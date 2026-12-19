@@ -161,6 +161,7 @@ type BGProcessService struct {
 	logFilePerms int
 	logFileUID   int
 	logFileGID   int
+	journalOutput
 
 	// Channels for monitoring goroutine coordination
 	doneCh        chan struct{}
@@ -479,6 +480,7 @@ func (s *BGProcessService) BringUp() bool {
 
 	// Set up output pipe based on log type
 	var outputPipe *os.File
+	var journal *journalRun // log-type = journal
 	if s.logType == LogToBuffer {
 		if s.logBuf == nil {
 			s.logBuf = NewLogBuffer(s.logBufMax)
@@ -524,6 +526,14 @@ func (s *BGProcessService) BringUp() bool {
 			_ = f.Chown(s.logFileUID, s.logFileGID)
 		}
 		outputPipe = f
+	} else if s.logType == LogToJournal {
+		var err error
+		if journal, err = s.openJournalRun(s.Record(), s.logFile, s.logFilePerms, s.logFileUID, s.logFileGID, &s.pidPublished); err != nil {
+			s.services.logger.Error("Service '%s': failed to open the journal pipe: %v",
+				s.serviceName, err)
+			return false
+		}
+		outputPipe = journal.w
 	}
 
 	// Set up input pipe (consumer-of or shared-logger mux)
@@ -569,6 +579,8 @@ func (s *BGProcessService) BringUp() bool {
 			s.logBuf.abandonPipe()
 		} else if outputPipe != nil && s.logType == LogToFile {
 			outputPipe.Close()
+		} else if journal != nil {
+			journal.abandon()
 		}
 		s.services.logger.Error("Service '%s': failed to start launcher: %v", s.serviceName, err)
 		return false
@@ -579,6 +591,8 @@ func (s *BGProcessService) BringUp() bool {
 		s.logBuf.StartReader()
 	} else if outputPipe != nil && s.logType == LogToFile {
 		outputPipe.Close()
+	} else if journal != nil {
+		journal.started(pid)
 	}
 
 	s.launcherPID = pid

@@ -285,8 +285,8 @@ func TestSystemdStdio(t *testing.T) {
 		{name: "journal+console stderr", body: "StandardError=journal+console\n", lines: map[string][]string{"log-type": {"journal"}},
 			warn: []string{"NOTE", "StandardError=journal+console", "to the journal", "not also to the console"}},
 		// A oneshot has no log-type = journal: its output is not kept.
-		{name: "kmsg for a oneshot", body: "Type=oneshot\nStandardOutput=kmsg\n", lines: map[string][]string{"log-type": nil},
-			warn: []string{"NOTE", "StandardOutput=kmsg", "no slinit equivalent"}},
+		{name: "kmsg for a oneshot", body: "Type=oneshot\nStandardOutput=kmsg\n", lines: map[string][]string{"log-type": {"journal"}},
+			warn: []string{"NOTE", "StandardOutput=kmsg", "goes to the journal"}},
 		{name: "stderr file for a oneshot", body: "Type=oneshot\nStandardError=append:/e\n",
 			warn: []string{"WARN", "type = process only"}},
 		{name: "stdin from a file", body: "StandardInput=file:/etc/hostname\n",
