@@ -144,3 +144,15 @@ jobs:
           name: slinit-${{ steps.tag.outputs.tag }}-linux-amd64
           path: slinit/bin/
           retention-days: 30
+
+  triage:
+    name: triage the failure
+    needs: [verify]
+    if: failure()
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/ci-triage.yml
+    with:
+      run_id: ${{ github.run_id }}
+    secrets: inherit

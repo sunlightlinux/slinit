@@ -135,3 +135,15 @@ jobs:
             /tmp/soak.log
           if-no-files-found: ignore
           retention-days: 30
+
+  triage:
+    name: triage the failure
+    needs: [container-soak]
+    if: failure()
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/ci-triage.yml
+    with:
+      run_id: ${{ github.run_id }}
+    secrets: inherit

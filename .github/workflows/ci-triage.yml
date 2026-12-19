@@ -1,5 +1,5 @@
-# When one of the workflows listed below fails, ask Claude what broke and
-# put the answer in this run's summary and log.
+# When a run of the workflows named here fails, ask Claude what broke and
+# put the answer in that run's summary and log.
 #
 # Why this exists: a red run of the tests workflow is eight functional
 # shards plus unit, perf and fuzz, and finding the one line that matters
@@ -12,20 +12,28 @@
 # The nightly soak and the two release workflows are covered too: those
 # are the runs nobody is watching when they go red.
 #
-# The other sunlightlinux repositories call this file as a reusable
-# workflow (`workflow_call`) from a `workflow_run` workflow of their own,
-# passing a paragraph about their project and `secrets: inherit`.
+# "Slinit tests", "Slinit soak", "Tarball verification" and "SLSA Go
+# releaser" call this as their last job, only when a job before it
+# failed, and pass their own run_id. Starting by workflow_run after every
+# run left a skipped run in the Actions list each time; that trigger
+# stays only for the 4.0 branches and tags, whose copies of those
+# workflows have no such job.
+#
+# The other sunlightlinux repositories call this file the same way, from
+# a ci-triage.yml of their own that adds a paragraph about their project
+# and `secrets: inherit`.
 #
 # It is advice, not a gate. Nothing depends on this workflow, it never
 # fails a pull request, and when the API key is missing or the request
 # fails it says so in a warning and exits 0.
 #
 # Security: `workflow_run` runs from the default branch with access to
-# secrets, also for runs started by a pull request from a fork. So this
-# workflow never checks out code and never runs anything from the failed
-# run. The logs are untrusted text: they go to the model as data, the
-# model has no tools, and its answer goes only to the job summary. The
-# token is read-only.
+# secrets, whatever started the run before it. So this workflow never
+# checks out code and never runs anything from the failed run. Called
+# from a pull request of a fork it gets no secrets, and ends in the
+# warning about the missing key. The logs are untrusted text: they go to
+# the model as data, the model has no tools, and its answer goes only to
+# the job summary. The token is read-only.
 #
 # Cost: the input is capped (6 jobs x 12 kB of log tail and 6 kB of
 # error lines), which on Claude Haiku 5.5 is a fraction of a cent per
@@ -44,12 +52,15 @@ on:
       - "Tarball verification"
       - "SLSA Go releaser"
     types: [completed]
+    # For a run started by a release, the "branch" is the tag.
+    branches: ['lts/**', 'release/**', 'v4.0.*']
   workflow_call:
     inputs:
       about:
-        description: "One paragraph: what the project is and what each of its workflows runs."
+        description: "One paragraph: what the project is and what each of its workflows runs. Default: slinit's."
         type: string
-        required: true
+        required: false
+        default: ""
       run_id:
         description: "The run to triage. Default: the run that triggered the caller."
         type: string

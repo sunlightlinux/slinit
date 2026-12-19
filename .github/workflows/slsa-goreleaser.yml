@@ -134,3 +134,15 @@ jobs:
       # There is no release to attach to on a manual dispatch; that run
       # is a build-and-sign smoke test only.
       upload-assets: ${{ github.event_name == 'release' }}
+
+  triage:
+    name: triage the failure
+    needs: [args, build]
+    if: failure()
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/ci-triage.yml
+    with:
+      run_id: ${{ github.run_id }}
+    secrets: inherit
