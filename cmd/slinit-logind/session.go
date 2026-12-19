@@ -1353,6 +1353,10 @@ func fileExists(path string) bool {
 // running greeter, via ActivateSessionOnSeat. It used to be a no-op.
 // The caller must pass mayChvt.
 func (m *manager) ActivateSession(sender dbus.Sender, id string) *dbus.Error {
+	id, derr := m.namedSession(sender, id)
+	if derr != nil {
+		return derr
+	}
 	if !validSessionID(id) {
 		return errBadSessionID(id)
 	}
@@ -1370,6 +1374,10 @@ func (m *manager) ActivateSession(sender dbus.Sender, id string) *dbus.Error {
 // ActivateSessionOnSeat is ActivateSession with the seat checked, as in
 // elogind: activating a session through a seat it is not on is refused.
 func (m *manager) ActivateSessionOnSeat(sender dbus.Sender, id, seat string) *dbus.Error {
+	id, derr := m.namedSession(sender, id)
+	if derr != nil {
+		return derr
+	}
 	if !validSessionID(id) {
 		return errBadSessionID(id)
 	}
@@ -1401,6 +1409,10 @@ func (m *manager) ActivateSessionOnSeat(sender dbus.Sender, id, seat string) *db
 // So the password was accepted, GDM logged "reauthenticated user
 // 1001", and the screen stayed locked forever.
 func (m *manager) LockSession(sender dbus.Sender, id string) *dbus.Error {
+	id, derr := m.namedSession(sender, id)
+	if derr != nil {
+		return derr
+	}
 	if err := m.authorizeSessionVerb(sender, id, lockSessionsAction, "lock", "LockSession"); err != nil {
 		return err
 	}
@@ -1409,6 +1421,10 @@ func (m *manager) LockSession(sender dbus.Sender, id string) *dbus.Error {
 }
 
 func (m *manager) UnlockSession(sender dbus.Sender, id string) *dbus.Error {
+	id, derr := m.namedSession(sender, id)
+	if derr != nil {
+		return derr
+	}
 	if err := m.authorizeSessionVerb(sender, id, lockSessionsAction, "unlock", "UnlockSession"); err != nil {
 		return err
 	}
@@ -1460,6 +1476,10 @@ func lockKey(id string) string { return "lock:" + id }
 // and lightdm's session-switch button call TerminateSession; without it
 // the greeter switch-user hangs.
 func (m *manager) TerminateSession(sender dbus.Sender, id string) *dbus.Error {
+	id, derr := m.namedSession(sender, id)
+	if derr != nil {
+		return derr
+	}
 	if err := m.authorizeSessionVerb(sender, id, manageAction, "terminate", "TerminateSession"); err != nil {
 		return err
 	}
@@ -1542,6 +1562,10 @@ func killScope(scope string, procs func(string) []int, remove func(string)) {
 // TerminateUser tears down every session owned by the uid then drops
 // the user record. Called by loginctl terminate-user.
 func (m *manager) TerminateUser(sender dbus.Sender, uid uint32) *dbus.Error {
+	uid, derr := m.namedUser(sender, uid)
+	if derr != nil {
+		return derr
+	}
 	if err := m.authorizeUserVerb(sender, uid, "terminate", "TerminateUser"); err != nil {
 		return err
 	}
@@ -1557,11 +1581,12 @@ func (m *manager) TerminateUser(sender dbus.Sender, uid uint32) *dbus.Error {
 
 // TerminateSeat tears down every session on the seat.
 func (m *manager) TerminateSeat(sender dbus.Sender, id string) *dbus.Error {
+	id, derr := m.namedSeat(sender, id)
+	if derr != nil {
+		return derr
+	}
 	if err := m.authorizeManage(sender, noGoodUser, manageAction, map[string]string{"seat": id, "verb": "terminate"}, "TerminateSeat", false); err != nil {
 		return err
-	}
-	if !validSessionID(id) {
-		return errBadSessionID(id)
 	}
 	files, _ := filepath.Glob(filepath.Join(stateRoot, "sessions", "*.json"))
 	for _, f := range files {
@@ -1576,6 +1601,10 @@ func (m *manager) TerminateSeat(sender dbus.Sender, id string) *dbus.Error {
 // KillUser sends a signal to every process in every session owned by
 // uid. Iterates KillSession over the user's sessions.
 func (m *manager) KillUser(sender dbus.Sender, uid uint32, sig int32) *dbus.Error {
+	uid, derr := m.namedUser(sender, uid)
+	if derr != nil {
+		return derr
+	}
 	if err := m.authorizeUserVerb(sender, uid, "kill", "KillUser"); err != nil {
 		return err
 	}
@@ -1597,6 +1626,10 @@ func (m *manager) KillUser(sender dbus.Sender, uid uint32, sig int32) *dbus.Erro
 func (m *manager) KillSession(sender dbus.Sender, id, who string, sig int32) *dbus.Error {
 	if err := checkSignal(sig); err != nil {
 		return err
+	}
+	id, derr := m.namedSession(sender, id)
+	if derr != nil {
+		return derr
 	}
 	if err := m.authorizeSessionVerb(sender, id, manageAction, "kill", "KillSession"); err != nil {
 		return err

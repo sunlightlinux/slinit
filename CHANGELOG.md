@@ -75,6 +75,12 @@ verified with `git tag -v`.
   two ways are affected; stop the consumer, or remove its `consumer-of`,
   first.
 
+- `slinit-logind`: *TerminateUser* and *KillUser* for a user who neither is
+  logged in nor lingers answer *NoSuchUser*, and *TerminateSeat* for a seat
+  there is not answers *NoSuchSeat*, as in systemd; they answered success
+  and did nothing. Compat: a script that runs `loginctl terminate-user` for
+  a user who may be gone gets an error now.
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine
@@ -775,6 +781,11 @@ verified with `git tag -v`.
   by a key, the lid or `IdleAction=`, it becomes a suspend, as in systemd;
   a laptop with `HandleLidSwitch=hibernate` and no way to hibernate stayed
   awake with its lid shut.
+
+- `slinit-logind`: the Manager's session calls take "", *self* and *auto*,
+  *TerminateUser* and *KillUser* UID 4294967295, and *TerminateSeat* "",
+  *self* and *auto*, for the caller's own, as in systemd. systemd's
+  `loginctl lock-session` without an argument failed on it.
 
 ## [4.21.1] — 2026-12-18
 

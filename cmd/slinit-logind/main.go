@@ -394,13 +394,9 @@ func (m *manager) ListInhibitors() ([]Inhibitor, *dbus.Error) {
 // session, so without them `loginctl session-status` with no argument
 // fails outright.
 func (m *manager) GetSession(sender dbus.Sender, id string) (dbus.ObjectPath, *dbus.Error) {
-	if id == "self" || id == "auto" {
-		rec, ok := m.resolveAlias(sender, id)
-		if !ok {
-			return "/", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
-				[]interface{}{"caller is not part of any session"})
-		}
-		return sessionPath(rec.ID), nil
+	id, err := m.namedSession(sender, id)
+	if err != nil {
+		return "/", err
 	}
 	if !sessionExistsLocked(id) {
 		return "/", dbus.NewError("org.freedesktop.login1.NoSuchSession",
