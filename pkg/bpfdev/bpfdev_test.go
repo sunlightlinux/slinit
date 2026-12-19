@@ -3,6 +3,7 @@ package bpfdev
 import (
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -193,5 +194,28 @@ func TestAttachForReal(t *testing.T) {
 	defer f.Close()
 	if err := Attach(int(f.Fd()), Program([]Rule{{'c', 1, 3, accAll}})); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A driver name can hold a slash, and a wildcard matches it, as
+// fnmatch(3) does for systemd.
+func TestDriverGlobMatchesSlash(t *testing.T) {
+	env := Env{ProcDevices: func() (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("Character devices:\n  5 /dev/tty\n 10 misc\n202 cpu/msr\n203 cpu/cpuid\n\nBlock devices:\n")), nil
+	}}
+	for name, want := range map[string][]int64{
+		"cpu*": {202, 203}, "cpu/msr": {202}, "cpu?msr": {202}, "cpu/*": {202, 203}, "*tty": {5}, "cpu": nil,
+	} {
+		rules, err := majorRules('c', name, AccRead, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int64
+		for _, r := range rules {
+			got = append(got, r.Major)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("char-%s: majors %v, want %v", name, got, want)
+		}
 	}
 }

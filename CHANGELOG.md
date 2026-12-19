@@ -1249,6 +1249,9 @@ verified with `git tag -v`.
   program when a signal arrives, and the Go runtime sends itself signals;
   the load is tried again.
 
+- `device-allow = char-NAME`: a wildcard also matches the slash in a driver's
+  name, as in systemd. `char-cpu*` did not allow `cpu/msr` and `cpu/cpuid`.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

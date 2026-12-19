@@ -212,6 +212,14 @@ func nodeRule(p string, acc uint32, env Env) (Rule, bool, error) {
 	return Rule{t, int64(maj), int64(mnr), acc}, true, nil
 }
 
+// matchDriver is fnmatch(3) with no flags, as systemd calls it: a
+// wildcard matches the slash of a driver such as cpu/msr or /dev/tty too.
+// No driver name has a control character, which stands in for it.
+func matchDriver(pattern, drv string) bool {
+	noSlash := func(s string) string { return strings.ReplaceAll(s, "/", "\x01") }
+	return posixglob.Match(noSlash(pattern), noSlash(drv))
+}
+
 // majorRules resolves char-NAME / block-NAME: "*" is the whole class, a
 // number that major, anything else a glob over /proc/devices' names.
 func majorRules(t byte, name string, acc uint32, env Env) ([]Rule, error) {
@@ -250,7 +258,7 @@ func majorRules(t byte, name string, acc uint32, env Env) ([]Rule, error) {
 		if !ok || err != nil || n == 0 {
 			continue
 		}
-		if posixglob.Match(name, strings.TrimSpace(drv)) {
+		if matchDriver(name, strings.TrimSpace(drv)) {
 			rules = append(rules, Rule{t, int64(n), -1, acc})
 		}
 	}
