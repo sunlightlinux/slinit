@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -66,5 +67,60 @@ func TestJournalFollowKeepsEventsEmittedDuringBacklog(t *testing.T) {
 		evt, _ := journal.UnmarshalEvent(body)
 		seen = evt.Msg == "emitted-during-backlog"
 		got++
+	}
+}
+
+// -f -n 0 wants only what is logged from now on. Cutting the backlog with
+// Since at the client's clock also held back what followed it: a clock
+// stepped back (NTP at boot, a resume) put every new entry before Since.
+// NoBacklog holds nothing back.
+func TestJournalSubscribeNoBacklog(t *testing.T) {
+	journal.InitIDs("testhost")
+	buf := journal.NewEventBuffer(32)
+	e := journal.NewEmitter(buf, "/dev/null-nope")
+	journal.SetGlobal(e)
+	t.Cleanup(func() { journal.SetGlobal(nil) })
+	for i := 0; i < 3; i++ {
+		pushTestEvent(buf, "cron", journal.PriorityInfo, "old", journal.TransportDriver, int64(i+1))
+	}
+	server, sockPath := setupTestServer(t)
+	defer server.Stop()
+
+	first := func(req JournalQueryRequest) (string, error) {
+		conn := connectTest(t, sockPath)
+		defer conn.Close()
+		payload, _ := json.Marshal(req)
+		if err := WritePacket(conn, CmdJournalSubscribe, payload); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) && e.SubscriberCount() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		// The handler subscribes before it reads the backlog, and the
+		// backlog is written before anything live: wait for the request
+		// to be taken, then log.
+		time.Sleep(100 * time.Millisecond)
+		_ = e.Emit(&journal.Event{Msg: "new", Unit: "cron", Prio: journal.PriorityInfo})
+		_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		typ, body, err := ReadPacket(conn)
+		if err != nil {
+			return "", err
+		}
+		if typ != RplyJournalEntry {
+			t.Fatalf("unexpected reply %d", typ)
+		}
+		evt, _ := journal.UnmarshalEvent(body)
+		return evt.Msg, nil
+	}
+
+	if msg, err := first(JournalQueryRequest{NoBacklog: true, Limit: 1}); err != nil || msg != "new" {
+		t.Errorf("NoBacklog: first entry %q, %v; want the new one", msg, err)
+	}
+	// What the client did before: Since, on a clock that is ahead of the
+	// one stamping the entries.
+	ahead := time.Now().Add(time.Hour).UnixNano()
+	if msg, err := first(JournalQueryRequest{Since: ahead}); err == nil {
+		t.Errorf("Since ahead of the clock still delivered %q: the premise of NoBacklog no longer holds", msg)
 	}
 }

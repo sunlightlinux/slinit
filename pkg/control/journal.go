@@ -82,6 +82,12 @@ type JournalQueryRequest struct {
 	// Limit caps the number of matching events returned. Zero or
 	// negative means "no cap"; positive limits keep the most recent N.
 	Limit int `json:"limit,omitempty"`
+
+	// NoBacklog, on a subscription, sends no buffered entry: only what is
+	// logged after the request (since 4.23.0; journalctl -f -n 0). A
+	// server that does not know the key sends the backlog, cut to Limit.
+	// It does not use the wall clock, which can step back.
+	NoBacklog bool `json:"no_backlog,omitempty"`
 }
 
 // EffectiveLimit is the cut the server applies after the filter:
@@ -277,7 +283,7 @@ func (c *Connection) handleJournalSubscribe(payload []byte) error {
 	// 2. Backlog — matches user expectation for `slinit-journalctl -f`
 	// (systemd prints last N then follows). Only if a buffer exists.
 	var sent map[*journal.Event]struct{}
-	if buf := journal.GlobalBuffer(); buf != nil {
+	if buf := journal.GlobalBuffer(); buf != nil && !req.NoBacklog {
 		past, _ := buf.Query(filter, req.EffectiveLimit())
 		sent = make(map[*journal.Event]struct{}, len(past))
 		for _, evt := range past {

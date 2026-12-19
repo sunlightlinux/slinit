@@ -4333,10 +4333,13 @@ func runFollow(conn net.Conn, opts options) error {
 	if err != nil {
 		return err
 	}
-	if opts.noLines {
+	if opts.noLines && pos == (cursorPos{}) {
 		// journalctl -f -n 0: nothing of the backlog, only what is logged
-		// from now on. The server sends the ring whole when Limit is 0.
-		req.Since = max(req.Since, time.Now().UnixNano())
+		// from now on. A cursor wins over -n there, as in journalctl, and
+		// shows what follows it. The wall clock is not used: it can step
+		// back, and Since holds back the entries that follow as well. An
+		// older server ignores the key and sends one entry, its Limit.
+		req.NoBacklog, req.Limit = true, 1
 	}
 	payload, err := json.Marshal(req)
 	if err != nil {

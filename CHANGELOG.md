@@ -98,6 +98,11 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   `-f -n 0` follows from now on without the backlog. It used to show every
   entry. Compatibility: a script that used `-n 0` for "all" must say
   `-n all`, which has been accepted since 4.21.0.
+  `-f -n 0` asks PID 1 for no backlog with a new optional request key
+  (`no_backlog`); it does not use the wall clock, so a clock set back does
+  not hold new entries back. A PID 1 older than 4.23.0 ignores the key and
+  sends one entry. With `--after-cursor`/`-c`, the cursor wins and the
+  entries after it are shown, as in journalctl.
 
 ### Added
 

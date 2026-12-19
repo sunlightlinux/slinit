@@ -1,8 +1,14 @@
 package main
 
 import (
+	"encoding/json"
+	"net"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/control"
 )
 
 // TestFollowBacklogHonoursLimitAndCursor — -f used to send the daemon
@@ -43,5 +49,71 @@ func TestFollowBacklogHonoursLimitAndCursor(t *testing.T) {
 	// Without -n the whole matching buffer is replayed, as documented.
 	if out, _ := queryLive(t, sock, "-f"); strings.Count(out, "\n") != 20 {
 		t.Errorf("-f: %d lines, want 20", strings.Count(out, "\n"))
+	}
+}
+
+// captureSubscribe serves one subscribe request and returns it.
+func captureSubscribe(t *testing.T, args ...string) (control.JournalQueryRequest, error) {
+	t.Helper()
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	got := make(chan control.JournalQueryRequest, 1)
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		if typ, body, err := control.ReadPacket(c); err == nil && typ == control.CmdJournalSubscribe {
+			var req control.JournalQueryRequest
+			_ = json.Unmarshal(body, &req)
+			got <- req
+		}
+	}()
+	opts, err := parseArgs(append([]string{"--socket-path", sock, "-o", "cat", "-f"}, args...))
+	if err != nil {
+		return control.JournalQueryRequest{}, err
+	}
+	if _, err := captureStdout(t, func() error { return runQuery(opts) }); err != nil {
+		return control.JournalQueryRequest{}, err
+	}
+	select {
+	case req := <-got:
+		return req, nil
+	case <-time.After(5 * time.Second):
+		t.Fatal("no subscribe request")
+	}
+	return control.JournalQueryRequest{}, nil
+}
+
+// -f -n 0 asks the server for no backlog and does not look at the clock;
+// a cursor wins over it, as in journalctl, and --since stays a filter.
+func TestFollowZeroLines(t *testing.T) {
+	req, err := captureSubscribe(t, "-n", "0")
+	if err != nil || !req.NoBacklog || req.Since != 0 {
+		t.Errorf("-f -n 0: %+v, %v; want NoBacklog and no Since", req, err)
+	}
+	req, err = captureSubscribe(t, "-n", "0", "--since", "@1797720917")
+	if err != nil || !req.NoBacklog || req.Since != 1797720917e9 {
+		t.Errorf("-f -n 0 --since: %+v, %v", req, err)
+	}
+	req, err = captureSubscribe(t, "-n", "0", "--after-cursor", "s=1797720919166935000;b=49056c96956f44dcfb9c731e14dc8070")
+	if err != nil || req.NoBacklog || req.Since != 1797720919166935000+1000 {
+		t.Errorf("-f -n 0 --after-cursor: %+v, %v; want the entries after the cursor", req, err)
+	}
+	req, err = captureSubscribe(t, "-n", "5")
+	if err != nil || req.NoBacklog || req.Limit != 5 {
+		t.Errorf("-f -n 5: %+v, %v", req, err)
+	}
+	opts, err := parseArgs([]string{"-f", "-n", "0", "--file", "/nonexistent"})
+	if err == nil {
+		err = runQuery(opts)
+	}
+	if err == nil {
+		t.Error("-f -n 0 --file accepted")
 	}
 }
