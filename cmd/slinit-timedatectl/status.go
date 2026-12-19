@@ -29,14 +29,15 @@ type statusFields struct {
 	Timezone                string    `json:"Timezone,omitempty"`
 	LocalTime               time.Time `json:"LocalTime,omitempty"`
 	UniversalTime           time.Time `json:"UniversalTime,omitempty"`
-	RTCTime                 time.Time `json:"RTCTime,omitempty"`
+	RTCTime                 time.Time `json:"RTCTime,omitzero"`
 	RTCTimeValid            bool      `json:"-"`
 	RTCInLocalTZ            bool      `json:"RTCInLocalTZ"`
 	NTP                     string    `json:"NTP,omitempty"`
 	NTPService              string    `json:"NTPService,omitempty"`
-	NTPServiceRunning       bool      `json:"NTPSynchronized"`
+	NTPServiceRunning       bool      `json:"-"`
 	CanNTP                  bool      `json:"CanNTP"`
 	SystemClockSynchronized bool      `json:"SystemClockSynchronized"`
+	NTPSynchronized         bool      `json:"NTPSynchronized"` // the same, under the name "show" has
 }
 
 func runStatus(out io.Writer, opts options, mode string) error {
@@ -84,6 +85,7 @@ func collectStatus() statusFields {
 	// runs", which read "no" for any user who could not ask slinit, and
 	// "yes" for a daemon that had not synchronized yet.
 	s.SystemClockSynchronized = ntpSynchronized()
+	s.NTPSynchronized = s.SystemClockSynchronized
 	return s
 }
 

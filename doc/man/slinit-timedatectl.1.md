@@ -141,7 +141,10 @@ concurrent readers never observe an inconsistent state.
 
 **\--json**=*MODE*
 :   Emit output as JSON. *MODE* is *off* (text; the default),
-    *pretty* (indented), or *short* (single line).
+    *pretty* (indented), or *short* (single line). *NTPSynchronized* is
+    the kernel's answer, as with **show** (since 4.23.0; before, it said
+    whether the NTP service runs, which is *NTP*), and *RTCTime* is left
+    out when there is no hardware clock to read.
 
 **-j**
 :   Shorthand for **\--json**=*pretty* on a TTY, or **\--json**=*short*

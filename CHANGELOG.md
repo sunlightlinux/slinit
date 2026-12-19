@@ -54,6 +54,12 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   `KillUserProcesses=yes` (or root in `KillOnlyUsers=`) is affected, and
   root's leftover processes then end with root's sessions.
 
+- `timedatectl --json`: *NTPSynchronized* is whether the clock is
+  synchronized, as in `timedatectl show`, on the bus and in systemd; it said
+  whether the NTP service runs. *RTCTime* is left out on a machine without a
+  hardware clock; it was the year 1. Compat: a script that read
+  *NTPSynchronized* as "the service runs" wants *NTP* equal to *active*.
+
 ### Added
 
 - `slinit-journald --vacuum-keep-free BYTES` prunes the oldest rotated

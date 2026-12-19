@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+)
 
 // stubNTP replaces every outside source detectNTPService and
 // collectStatus consult, so no test reaches the host's slinit or bus.
@@ -52,5 +56,27 @@ func TestStatusNTPStateFallsBackToTheBus(t *testing.T) {
 			t.Errorf("%s: NTP=%q running=%v bus calls=%d; want %q %v %d",
 				c.name, s.NTP, s.NTPServiceRunning, *calls, c.wantNTP, c.wantRunning, c.wantBusCalls)
 		}
+	}
+}
+
+// NTPSynchronized means in JSON what it means in "show" and on the bus, and
+// a machine without a hardware clock has no RTCTime rather than year 1.
+func TestJSONSaysWhatShowSays(t *testing.T) {
+	stubNTP(t, "chronyd", true, true, false, false, false) // runs, not synchronized
+	s := collectStatus()
+	s.RTCTimeValid, s.RTCTime = false, statusFields{}.RTCTime
+	var b bytes.Buffer
+	if err := renderJSON(&b, s, "short"); err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["NTPSynchronized"] != false || m["NTP"] != "active" {
+		t.Errorf("NTPSynchronized %v, NTP %v; want false, active", m["NTPSynchronized"], m["NTP"])
+	}
+	if v, ok := m["RTCTime"]; ok {
+		t.Errorf("RTCTime %v without a hardware clock", v)
 	}
 }
