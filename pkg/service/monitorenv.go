@@ -8,12 +8,14 @@ import "github.com/sunlightlinux/slinit/pkg/process"
 // $MONITOR_UNIT (systemd.exec(5)). The first three are read as
 // finish-command's $SERVICE_RESULT, $EXIT_CODE and $EXIT_STATUS are
 // (serviceResultEnv); a run that had no process to end is *resources*, or
-// *dependency* when a service it needs failed. Caller holds queueMu.
+// *dependency* when a service it needs failed. One that never reached
+// BringUp has no exit either: what is recorded is an earlier run's. Caller
+// holds queueMu.
 func monitorEnvOf(svc Service, failed bool) []string {
 	sr := svc.Record()
 	es := svc.GetExitStatus()
 	var exit *process.ChildExit
-	if es.HasStatus {
+	if es.HasStatus && sr.broughtUp {
 		exit = &process.ChildExit{Status: es.WaitStatus}
 	}
 	verdict := sr.failedBySlinitResult

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -77,5 +78,21 @@ func TestMonitorEnvOfHandlers(t *testing.T) {
 				t.Errorf("started by hand, the handler still has %q", got)
 			}
 		})
+	}
+}
+
+// A start that a dependency failed had no process: its handler is not told
+// how the run before it ended.
+func TestMonitorEnvOfADependencyFailure(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "p")
+	svc.exitStatus = ExitStatus{HasStatus: true, WaitStatus: syscall.WaitStatus(7 << 8)}
+	svc.stopReason = ReasonDepFailed
+	svc.broughtUp = false
+	set.queueMu.Lock()
+	env := monitorEnvOf(svc, true)
+	set.queueMu.Unlock()
+	if strings.Contains(strings.Join(env, " "), "EXIT_CODE") {
+		t.Errorf("a start that failed on a dependency is told with the last run's exit: %q", env)
 	}
 }
