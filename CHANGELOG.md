@@ -379,6 +379,11 @@ Since 4.22.0:
   does ("--since= must be before --until="), instead of printing nothing
   and exiting 0.
 
+- `slinit-journalctl --verify` without `--file` printed the journal and
+  exited 0, which a script read as a pass. `--verify --directory DIR` now
+  checks each binary file under DIR (exit 1 if one fails), and `--verify`
+  with neither is an error.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

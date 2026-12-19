@@ -1792,6 +1792,15 @@ func runQuery(opts options) error {
 		return runListInvocationsShortCircuit(opts)
 	}
 
+	// --verify checks files. Without one it went on to print the whole
+	// journal and exit 0, which a script took for a pass.
+	if opts.verify && opts.sourceFile == "" {
+		if opts.directory == "" {
+			return errors.New("--verify requires --file PATH or --directory DIR")
+		}
+		return runVerifyDir(opts)
+	}
+
 	if opts.sourceFile != "" {
 		if opts.follow {
 			return errors.New("--file and --follow are mutually exclusive (file-follow lands with Phase 3)")
@@ -3765,6 +3774,36 @@ func isBinaryJournal(path string) bool {
 		return false
 	}
 	return buf == journalbin.Magic
+}
+
+// runVerifyDir is runVerify for each binary journal file under
+// opts.directory. Every file is checked and reported; the result is an
+// error when any failed.
+func runVerifyDir(opts options) error {
+	files, err := directoryFiles(opts)
+	if err != nil {
+		return err
+	}
+	checked, failed := 0, 0
+	for _, f := range files {
+		if !strings.HasSuffix(f, ".journal") {
+			continue
+		}
+		checked++
+		o := opts
+		o.sourceFile = f
+		if err := runVerify(o); err != nil {
+			failed++
+			fmt.Fprintf(os.Stderr, "slinit-journalctl: %s: %v\n", f, err)
+		}
+	}
+	if checked == 0 {
+		return fmt.Errorf("no binary journal files under %s", directoryOf(opts))
+	}
+	if failed > 0 {
+		return fmt.Errorf("verify: %d of %d files failed", failed, checked)
+	}
+	return nil
 }
 
 // runVerify walks the FSS TAG chain of the binary journal at

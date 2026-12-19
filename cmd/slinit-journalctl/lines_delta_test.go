@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/journal"
+	"github.com/sunlightlinux/slinit/pkg/journalbin"
 )
 
 // -n takes a count, "all" and +N, as journalctl's parse_lines.
@@ -137,5 +139,47 @@ func TestSinceAfterUntilRefused(t *testing.T) {
 	}
 	if _, err := parseArgs([]string{"--since", "2026-12-18", "--until", "2026-12-18"}); err != nil {
 		t.Errorf("equal times refused: %v", err)
+	}
+}
+
+// --verify without --file printed the journal and exited 0; with
+// --directory it checks the files there.
+func TestVerifyNeedsFilesAndFailsInDirectory(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := dir + "/journal-key"
+	key, err := journalbin.NewFSSKey(0, 60_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journalbin.SaveFSSKey(keyPath, key); err != nil {
+		t.Fatal(err)
+	}
+	w, err := journalbin.NewWriter(dir+"/plain.journal", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Append(&journal.Event{Ts: 1000, Msg: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	quiet := func(fn func() error) error {
+		stdout, stderr := os.Stdout, os.Stderr
+		os.Stdout, _ = os.Open(os.DevNull)
+		os.Stderr, _ = os.Open(os.DevNull)
+		defer func() { os.Stdout, os.Stderr = stdout, stderr }()
+		return fn()
+	}
+	if err := quiet(func() error { return runQuery(options{verify: true, socketPath: dir + "/none"}) }); err == nil {
+		t.Error("--verify with nothing to verify succeeded")
+	}
+	if err := quiet(func() error {
+		return runQuery(options{verify: true, directory: dir, fssKeyPath: keyPath})
+	}); err == nil {
+		t.Error("--verify --directory of an unsealed file succeeded")
+	}
+	if err := quiet(func() error {
+		return runQuery(options{verify: true, directory: t.TempDir(), fssKeyPath: keyPath})
+	}); err == nil {
+		t.Error("--verify --directory of an empty directory succeeded")
 	}
 }
