@@ -125,3 +125,17 @@ func TestLinesZeroIsNone(t *testing.T) {
 		}
 	}
 }
+
+// --since after --until is refused, as journalctl does, instead of
+// printing nothing.
+func TestSinceAfterUntilRefused(t *testing.T) {
+	if _, err := parseArgs([]string{"--since", "2026-12-19", "--until", "2026-12-18"}); err == nil {
+		t.Error("--since after --until accepted")
+	}
+	if _, err := parseArgs([]string{"-S", "2026-12-18", "--until", "2026-12-19"}); err != nil {
+		t.Errorf("--since before --until refused: %v", err)
+	}
+	if _, err := parseArgs([]string{"--since", "2026-12-18", "--until", "2026-12-18"}); err != nil {
+		t.Errorf("equal times refused: %v", err)
+	}
+}

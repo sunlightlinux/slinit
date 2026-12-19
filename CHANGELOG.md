@@ -375,6 +375,10 @@ Since 4.22.0:
   does. A line over 64 KiB stopped the file there, and every line after it
   was silently not applied.
 
+- `slinit-journalctl --since` later than `--until` is refused, as journalctl
+  does ("--since= must be before --until="), instead of printing nothing
+  and exiting 0.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

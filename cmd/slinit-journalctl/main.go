@@ -1006,6 +1006,9 @@ func parseArgs(args []string) (options, error) {
 	if err := units.CompileUnits(); err != nil {
 		return opts, fmt.Errorf("-u: %w", err)
 	}
+	if opts.since != 0 && opts.until != 0 && opts.since > opts.until {
+		return opts, errors.New("--since= must be before --until=")
+	}
 	// As journalctl refuses them: the first N of a journal that goes on,
 	// or is read from its end, is not what either option shows.
 	// The lists of boots and invocations are cut first, then reversed.
