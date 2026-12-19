@@ -1655,6 +1655,10 @@ verified with `git tag -v`.
   reaches the file. It could be cut off by the stop, so the error message
   of a service that failed at once was often missing.
 
+- `runtime-directory-preserve = restart` keeps the directory over
+  `slinitctl restart`. Only an automatic restart kept it, where systemd's
+  `RuntimeDirectoryPreserve=restart` covers both.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

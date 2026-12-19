@@ -5811,9 +5811,10 @@ func (sr *ServiceRecord) Stopped() {
 	if (willRestart || sr.restarting) && sr.restartMode != RestartModeDirect && !rerun {
 		sr.partOfRestartOnStart = true
 	}
+	// runtime-directory-preserve = restart covers a restart asked for, as
+	// the fd store above does.
+	sr.cleanupServiceDirs(willRestart || sr.restarting)
 	sr.restarting = false
-
-	sr.cleanupServiceDirs(willRestart)
 
 	// If we won't restart, break soft dependencies
 	if !willRestart {
