@@ -1754,6 +1754,12 @@ verified with `git tag -v`.
   unit whose service is `Type=oneshot` or `forking`: the notes said that the
   service was started with them.
 
+- A directly loaded systemd unit with links in `NAME.service.wants/`,
+  `.requires/` or `.upholds/`, as `systemctl enable` makes for a
+  `WantedBy=NAME.service`, started without those dependencies and nothing was
+  logged. slinit still does not read the links; a warning now names each one
+  and the line to add for it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

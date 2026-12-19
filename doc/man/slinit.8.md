@@ -836,6 +836,10 @@ unit declared an ordering edge (a slinit description's **before:** or
 **after:**, or dependencies alone) refuses the load instead, as dinit
 refuses it, and what the load brought in for it is unloaded again.
 
+Links in *NAME.service.wants/*, *.requires/* and *.upholds/*, which are
+dependencies to systemd too, are not read; since 4.22.0 a warning names
+each one that the unit file does not ask for as well.
+
 The sockets of a *.socket* unit are opened for a service that becomes
 **type** = *process*, not for a **Type=oneshot** or *forking* one, which
 is a warning (since 4.22.0).

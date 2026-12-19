@@ -584,6 +584,7 @@ func convertSystemdUnit(cfg *SystemdConfig, abs, name string, unitDirs []string)
 		warns = append(warns, applySystemdTimer(cfg, unitDirs)...)
 		warns = append(warns, applySystemdPath(cfg, unitDirs)...)
 		warns = append(warns, warnForeignTriggers(cfg, unitDirs)...)
+		warns = append(warns, warnDependencyDirs(cfg, unitDirs, unit)...)
 	}
 	if len(applied) > 0 {
 		warns = append(warns, SystemdWarning{"NOTE", "drop-ins applied: " + strings.Join(applied, " ")})
