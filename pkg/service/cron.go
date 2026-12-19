@@ -776,7 +776,7 @@ func (cr *CronRunner) runOnce() bool {
 		cr.logger.Error("cron-command for '%s' failed: %v", cr.svc.Name(), err)
 		// A command that could not be run, for want of a descriptor or
 		// memory in slinit, has not failed: the next tick runs it.
-		if cr.onError == "stop" && !process.IsShortage(err) {
+		if cr.onError == "stop" && !commandNotRun(err) {
 			return false
 		}
 	}

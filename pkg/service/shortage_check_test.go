@@ -92,3 +92,26 @@ func TestCronCommandWithoutDescriptors(t *testing.T) {
 		t.Error("the job goes on after its command failed")
 	}
 }
+
+// fork(2) at a limit on processes says EAGAIN: no more of a verdict on the
+// service, or on the cron command, than a missing descriptor.
+func TestCheckAndCronWithoutAProcess(t *testing.T) {
+	again := os.NewSyscallError("fork/exec", syscall.EAGAIN)
+	swapVar(t, &runHealthCheck, func(*exec.Cmd) error { return again })
+	swapVar(t, &runCronCommand, func(*exec.Cmd, func(int)) error { return again })
+	set, _ := newTestSet()
+	failed := false
+	hc := NewHealthChecker(NewInternalService(set, "hc"), []string{"/bin/true"}, time.Minute, 0, 2, nil, set.logger,
+		func() { failed = true })
+	for range 3 {
+		hc.checkOnce(t.Context())
+	}
+	if failed {
+		t.Error("the service was failed by checks that were never run")
+	}
+	cr := NewCronRunner(NewInternalService(set, "cron"), []string{"/bin/false"}, time.Minute, 0, "stop", set.logger)
+	cr.stopCh = make(chan struct{})
+	if !cr.runOnce() {
+		t.Error("the job ended for a command that was never run")
+	}
+}

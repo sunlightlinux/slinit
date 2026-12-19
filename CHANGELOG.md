@@ -1467,6 +1467,12 @@ verified with `git tag -v`.
     used up, and the line that did not fit is completed, not repeated;
   - `alert-file`: one message in slinit's log, not one for each line.
 
+- A health check, or the command of a job with `cron-on-error = stop`, that
+  the system had no process left for (`pids.max`, `RLIMIT_NPROC`) counts
+  neither as a failed check nor as a failed command, as one slinit had no
+  descriptor for already did not: a healthy service was stopped, and the job
+  ended for good.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

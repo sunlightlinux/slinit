@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
@@ -161,6 +163,14 @@ func (hc *HealthChecker) loop(ctx context.Context, done chan struct{}) {
 	}
 }
 
+// commandNotRun reports whether err, of a command slinit was to run, says
+// that it was not run for want of something that can be had a little
+// later. EAGAIN is fork(2)'s, at a limit on processes (pids.max,
+// RLIMIT_NPROC, kernel.pid_max).
+func commandNotRun(err error) bool {
+	return process.IsShortage(err) || errors.Is(err, syscall.EAGAIN)
+}
+
 // checkOnce runs the health check command once.
 // Returns false if the loop should exit (stop requested or max failures reached).
 func (hc *HealthChecker) checkOnce(ctx context.Context) bool {
@@ -189,8 +199,8 @@ func (hc *HealthChecker) checkOnce(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false // stopped: the check was cut short, not failed
 	}
-	if process.IsShortage(err) {
-		// Not run, for want of a descriptor or memory in slinit: that
+	if commandNotRun(err) {
+		// Not run, for want of a descriptor, memory or a pid: that
 		// says nothing about the service. Counted as failures, a few
 		// such ticks stopped a healthy service, whose new start then
 		// failed for the same reason and left it down.
