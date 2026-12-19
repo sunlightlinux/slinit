@@ -55,3 +55,9 @@ func TestPrefixNormalised(t *testing.T) {
 		}
 	}
 }
+
+func TestAnEmptyPrefixDoesNotTakeTheNextArgument(t *testing.T) {
+	if opts, err := parseArgs([]string{"--prefix=", "net"}); err == nil {
+		t.Errorf("--prefix= took %q", opts.prefixes)
+	}
+}

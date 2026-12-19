@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 // runSupervisor is the entry into the detached branch. It owns the
@@ -427,7 +429,9 @@ func sameGIDs(a []int, b []uint32) bool {
 }
 
 func lookupUID(s string) (int, error) {
-	if n, err := strconv.Atoi(s); err == nil {
+	if n, numeric, err := util.ParseID(s); err != nil {
+		return -1, fmt.Errorf("user: %w", err)
+	} else if numeric {
 		return n, nil
 	}
 	u, err := user.Lookup(s)
@@ -438,7 +442,9 @@ func lookupUID(s string) (int, error) {
 }
 
 func lookupGID(s string) (int, error) {
-	if n, err := strconv.Atoi(s); err == nil {
+	if n, numeric, err := util.ParseID(s); err != nil {
+		return -1, fmt.Errorf("group: %w", err)
+	} else if numeric {
 		return n, nil
 	}
 	g, err := user.LookupGroup(s)

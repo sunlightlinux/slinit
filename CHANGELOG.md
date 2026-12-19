@@ -34,6 +34,12 @@ verified with `git tag -v`.
   of a pidfile are read. Compat: name the file itself, or add `--exec`,
   `--name` or `--user`.
 
+- `slinit-start-stop-daemon` and `slinit-supervise-daemon` refuse an empty
+  `--chuid`, `--user` or `--group` (exit 2), as OpenRC does. An init script
+  whose variable was not set started its daemon as root. There and in
+  `slinit-checkpath -o` a numeric id that is none is an error as well:
+  4294967296 was cut to 0, root, and -1 left the owner as it was.
+
 ### Changed
 
 - `slinit-logind`: *ReleaseDevice* and *PauseDeviceComplete* for a device
@@ -913,6 +919,11 @@ verified with `git tag -v`.
   given out again between two of them got the next one. A daemon that has
   exited but is not reaped by its parent counts as stopped; `--stop` ran
   its whole schedule on it and returned 4.
+
+- `slinit-start-stop-daemon`, `slinit-supervise-daemon`, `slinit-sysctl` and
+  `slinit-binfmt`: `--option=` with nothing after the sign has an empty
+  value. It took the next argument for it, so `--pidfile="$PIDFILE" --name
+  foo` with the variable unset read a pidfile called `--name`.
 
 ## [4.21.1] — 2026-12-18
 

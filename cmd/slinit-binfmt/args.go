@@ -19,8 +19,9 @@ type options struct {
 func parseArgs(args []string) (options, error) {
 	var opts options
 	i := 0
+	hasValue := false // --flag=VALUE, VALUE possibly empty
 	need := func(name, attached string) (string, error) {
-		if attached != "" {
+		if attached != "" || hasValue {
 			return attached, nil
 		}
 		if i+1 >= len(args) {
@@ -41,8 +42,10 @@ func parseArgs(args []string) (options, error) {
 		}
 		name := a
 		attached := ""
+		hasValue = false
 		if strings.HasPrefix(name, "--") {
 			if eq := strings.IndexByte(name, '='); eq >= 0 {
+				hasValue = true
 				attached = name[eq+1:]
 				name = name[:eq]
 			}

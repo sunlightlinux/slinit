@@ -51,3 +51,40 @@ func TestPidfileIsReadUpToALimit(t *testing.T) {
 		t.Errorf("pid %d, %v from behind a megabyte of blanks; want none", pid, err)
 	}
 }
+
+// An id that does not fit is not cut to one that does: 4294967296 is not
+// root, and 4294967295 is "no change" to the kernel.
+func TestIDsOutOfRangeAreRefused(t *testing.T) {
+	for _, s := range []string{"4294967296", "4294967295", "-1", "-5"} {
+		if id, err := lookupUID(s); err == nil {
+			t.Errorf("uid %s accepted as %d", s, id)
+		}
+		if id, err := lookupGID(s); err == nil {
+			t.Errorf("gid %s accepted as %d", s, id)
+		}
+	}
+	if id, err := lookupUID("4294967294"); err != nil || id != 4294967294 {
+		t.Errorf("uid 4294967294: %d, %v", id, err)
+	}
+}
+
+// --chuid "$USER_OF_SERVICE" with the variable unset started the daemon
+// as the caller, root.
+func TestAnEmptyUserIsRefused(t *testing.T) {
+	for _, args := range [][]string{
+		{"-S", "-x", "/x", "--chuid", ""}, {"-S", "-x", "/x", "--user", ""},
+		{"-S", "-x", "/x", "--chuid", ":daemon"}, {"-S", "-x", "/x", "--group", ""},
+		{"-S", "-x", "/x", "--chuid="},
+	} {
+		if opts, _, err := parseArgs(args); err == nil {
+			t.Errorf("%q accepted: chuid %q user %q group %q", args, opts.ChUID, opts.MatchUser, opts.Group)
+		}
+	}
+}
+
+func TestAnEmptyAttachedValueDoesNotTakeTheNextArgument(t *testing.T) {
+	opts, _, err := parseArgs([]string{"--stop", "--pidfile=", "--name", "foo"})
+	if err != nil || opts.PidFile != "" || opts.Name != "foo" {
+		t.Errorf("pidfile %q name %q, %v; want \"\" and foo", opts.PidFile, opts.Name, err)
+	}
+}

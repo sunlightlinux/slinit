@@ -51,3 +51,10 @@ func TestParseArgsRejectsUnknown(t *testing.T) {
 		t.Error("expected error for --bogus")
 	}
 }
+
+func TestAnEmptyRootDoesNotTakeTheNextArgument(t *testing.T) {
+	opts, err := parseArgs([]string{"--root=", "--unregister"})
+	if err != nil || opts.root != "" || !opts.unregister {
+		t.Errorf("root %q unregister %v, %v", opts.root, opts.unregister, err)
+	}
+}
