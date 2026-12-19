@@ -59,6 +59,13 @@ verified with `git tag -v`.
   and, say, an encrypted home is now refused under *strict*; leave the option
   out to read it.
 
+- A systemd unit whose `SystemCallFilter=` lines both add and take away,
+  one of them naming a call with an errno of its own
+  (`SystemCallFilter=@system-service`, then `SystemCallFilter=~uname:EPERM`),
+  is refused, as every other use of such an item is. The item was
+  ignored without a word and the service kept the call. Compat: leave the
+  errno out; `SystemCallErrorNumber=` sets one for the whole filter.
+
 ### Changed
 
 - `slinit-logind`: *ReleaseDevice* and *PauseDeviceComplete* for a device

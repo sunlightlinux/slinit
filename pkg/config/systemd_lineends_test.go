@@ -115,6 +115,11 @@ func TestSystemdWhatConvertsLoads(t *testing.T) {
 			want: []string{"system-call-architectures = native"}, warn: "s390x is no architecture slinit filters"},
 		{name: "arch none known", service: "SystemCallArchitectures=s390x ppc64-le\n", refused: "SystemCallArchitectures=s390x ppc64-le confines"},
 		{name: "arch none known, reset", service: "SystemCallArchitectures=s390x\nSystemCallArchitectures=\n", absent: []string{"system-call-architectures"}},
+		// Taken away with an errno, it was not taken away at all.
+		{name: "errno in a taken away line", service: "SystemCallFilter=@system-service\nSystemCallFilter=~uname:EILSEQ\n",
+			refused: "SystemCallFilter=uname:EILSEQ gives a system call an errno of its own"},
+		{name: "errno in an added line", service: "SystemCallFilter=~@mount @swap\nSystemCallFilter=swapon:EPERM\n",
+			refused: "SystemCallFilter=swapon:EPERM gives a system call an errno of its own"},
 		{name: "filter is fine", service: "SystemCallFilter=@system-service\nSystemCallFilter=~@mount\n"},
 	})
 }
