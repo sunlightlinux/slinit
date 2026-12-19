@@ -547,10 +547,22 @@ func parseOpenrcScript(cfg *slinitConfig, script, wrapper string) []warning {
 
 		// Top-level assignment. One inside an if/case/loop is logic.
 		if m := varAssignRe.FindStringSubmatch(line); m != nil && blockDepth == 0 {
-			// The shell splits an unquoted expansion on newlines as on
-			// spaces; a newline left in would also end a comment line.
-			vars[m[1]] = strings.ReplaceAll(stripQuotes(m[2]), "\n", " ")
-			continue
+			// Read as the shell reads it: quotes come off, a backslash
+			// in "..." escapes, a trailing comment or a second
+			// assignment on the line is not part of the value.
+			if kv, rest, persist := readAssignments(line); len(kv) > 0 && persist {
+				for _, p := range kv {
+					// The shell splits an unquoted expansion on newlines
+					// as on spaces; a newline left in would also end a
+					// comment line.
+					vars[p[0]] = strings.ReplaceAll(p[1], "\n", " ")
+				}
+				if rest != "" {
+					noteLogic(rest)
+					blockDepth += shellBlockDelta(rest)
+				}
+				continue
+			}
 		}
 		// Anything else at top level (`. /etc/rc.conf`, a test, an
 		// if/case/loop) is script logic: what it assigns is known only
@@ -584,14 +596,30 @@ func parseOpenrcScript(cfg *slinitConfig, script, wrapper string) []warning {
 		}
 	}
 
+	// The arguments go through eval in start-stop-daemon.sh, which reads
+	// the quotes in them. Written back word by word, slinit reads the
+	// same words; copied as they stood, \" and a quoted blank came out
+	// as other arguments.
+	for _, k := range []string{"command_args", "command_args_foreground", "command_args_background"} {
+		v, ok := vars[k]
+		if !ok || logicSet[k] || strings.ContainsAny(v, "$`") {
+			continue
+		}
+		if words, ok := evalWords(v); ok {
+			vars[k] = quoteWords(words)
+		} else {
+			dynamic = append(dynamic, fmt.Sprintf("%s=%q holds shell syntax the eval in OpenRC acts on", k, v))
+		}
+	}
+
 	// Apply detected variables.
 	if v, ok := vars["command"]; ok {
 		cfg.command = v
 	}
-	if v, ok := vars["command_args"]; ok && cfg.command != "" {
+	if v, ok := vars["command_args"]; ok && cfg.command != "" && v != "" {
 		cfg.command += " " + v
 	}
-	if v, ok := vars["command_args_foreground"]; ok && cfg.command != "" {
+	if v, ok := vars["command_args_foreground"]; ok && cfg.command != "" && v != "" {
 		cfg.command += " " + v
 	}
 	if v, ok := vars["command_user"]; ok {
@@ -1020,4 +1048,211 @@ func emitSlinitFile(w io.Writer, c *slinitConfig) {
 	for _, d := range c.waitsFor {
 		fmt.Fprintf(w, "waits-for: %s\n", d)
 	}
+}
+
+// assignNameRe matches the NAME= that starts an assignment word.
+var assignNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// readAssignments reads the assignment words that open a line, as the
+// shell does: 'literal', "with \" \\ \$ \` escapes", and \x outside
+// quotes. The value ends at an unquoted blank, `;` or newline, so a
+// trailing `# comment` is not part of it, and `a=1 b=2` is two
+// assignments. A `$…`, `${…}`, `$(…)` or backtick expansion is kept as
+// written for the caller to see. rest is what follows the assignments
+// (other than a comment); persist is false when a command word follows
+// without a `;`, as in `VAR=x cmd`, where the shell sets VAR for that
+// command only.
+func readAssignments(line string) (kv [][2]string, rest string, persist bool) {
+	i := 0
+	for {
+		for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+			i++
+		}
+		if !assignNameRe.MatchString(line[i:]) {
+			break
+		}
+		eq := strings.IndexByte(line[i:], '=')
+		name := line[i : i+eq]
+		i += eq + 1
+		var val strings.Builder
+	value:
+		for i < len(line) {
+			c := line[i]
+			switch c {
+			case ' ', '\t', ';', '\n', '&', '|', ')', '<', '>':
+				break value
+			case '\\':
+				if i+1 < len(line) {
+					i++
+					val.WriteByte(line[i])
+				}
+				i++
+			case '\'':
+				end := strings.IndexByte(line[i+1:], '\'')
+				if end < 0 {
+					val.WriteString(line[i+1:])
+					i = len(line)
+					break value
+				}
+				val.WriteString(line[i+1 : i+1+end])
+				i += end + 2
+			case '"':
+				i++
+				for i < len(line) && line[i] != '"' {
+					if line[i] == '\\' && i+1 < len(line) && strings.IndexByte("\"\\$`\n", line[i+1]) >= 0 {
+						i++
+					}
+					val.WriteByte(line[i])
+					i++
+				}
+				if i < len(line) {
+					i++
+				}
+			case '$', '`':
+				// An expansion runs to its closing bracket, blanks and
+				// all; it is kept whole, and the caller sends the script
+				// through the shell for it.
+				j := expansionEnd(line, i)
+				val.WriteString(line[i:j])
+				i = j
+			default:
+				val.WriteByte(c)
+				i++
+			}
+		}
+		kv = append(kv, [2]string{name, val.String()})
+	}
+	if len(kv) == 0 {
+		return nil, "", false
+	}
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	switch {
+	case i >= len(line), line[i] == '#':
+		return kv, "", true
+	case line[i] == ';' || line[i] == '\n':
+		return kv, strings.TrimSpace(strings.TrimLeft(line[i:], ";\n")), true
+	}
+	return kv, strings.TrimSpace(line[i:]), false
+}
+
+// expansionEnd is the index just past the shell expansion that starts
+// at line[i] ($NAME, ${…}, $(…), $((…)) or `…`).
+func expansionEnd(line string, i int) int {
+	if line[i] == '`' {
+		if j := strings.IndexByte(line[i+1:], '`'); j >= 0 {
+			return i + j + 2
+		}
+		return len(line)
+	}
+	i++
+	if i >= len(line) {
+		return i
+	}
+	open, close := byte(0), byte(0)
+	switch line[i] {
+	case '{':
+		open, close = '{', '}'
+	case '(':
+		open, close = '(', ')'
+	}
+	if open == 0 {
+		for i < len(line) && (line[i] == '_' || line[i] >= '0' && line[i] <= '9' ||
+			line[i] >= 'a' && line[i] <= 'z' || line[i] >= 'A' && line[i] <= 'Z') {
+			i++
+		}
+		return i
+	}
+	depth := 0
+	for ; i < len(line); i++ {
+		switch line[i] {
+		case open:
+			depth++
+		case close:
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(line)
+}
+
+// evalWords reads s as the words OpenRC's start-stop-daemon.sh hands
+// to `eval` (command_args, command_args_foreground and _background are
+// expanded unquoted into an eval, so quotes in them group words). ok is
+// false when s holds anything the shell would act on, not pass on: an
+// expansion, or an unquoted ; & | < > ( ) * ? [ ~ # .
+func evalWords(s string) (words []string, ok bool) {
+	var cur strings.Builder
+	inWord := false
+	flush := func() {
+		if inWord {
+			words = append(words, cur.String())
+			cur.Reset()
+			inWord = false
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch c {
+		case ' ', '\t', '\n':
+			flush()
+		case '\\':
+			if i+1 < len(s) {
+				i++
+				cur.WriteByte(s[i])
+			}
+			inWord = true
+		case '\'':
+			end := strings.IndexByte(s[i+1:], '\'')
+			if end < 0 {
+				return nil, false
+			}
+			cur.WriteString(s[i+1 : i+1+end])
+			i += end + 1
+			inWord = true
+		case '"':
+			i++
+			closed := false
+			for ; i < len(s); i++ {
+				if s[i] == '"' {
+					closed = true
+					break
+				}
+				if s[i] == '$' || s[i] == '`' {
+					return nil, false
+				}
+				if s[i] == '\\' && i+1 < len(s) && strings.IndexByte("\"\\$`", s[i+1]) >= 0 {
+					i++
+				}
+				cur.WriteByte(s[i])
+			}
+			if !closed {
+				return nil, false
+			}
+			inWord = true
+		case '$', '`', ';', '&', '|', '<', '>', '(', ')', '*', '?', '[', '~', '#':
+			return nil, false
+		default:
+			cur.WriteByte(c)
+			inWord = true
+		}
+	}
+	flush()
+	return words, true
+}
+
+// quoteWords writes words back as a slinit command line: a word with a
+// blank, a quote or a backslash in it is double-quoted with " and \
+// escaped, and an empty one is "".
+func quoteWords(words []string) string {
+	out := make([]string, len(words))
+	for i, w := range words {
+		if w == "" || strings.ContainsAny(w, " \t\"'\\") {
+			w = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(w) + `"`
+		}
+		out[i] = w
+	}
+	return strings.Join(out, " ")
 }
