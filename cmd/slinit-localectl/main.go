@@ -68,7 +68,11 @@ func main() {
 func parseArgs(argv []string) (options, error) {
 	var o options
 	var pos []string
-	for _, a := range argv {
+	for i, a := range argv {
+		if a == "--" {
+			pos = append(pos, argv[i+1:]...)
+			break
+		}
 		switch {
 		case a == "-h" || a == "--help":
 			o.help = true

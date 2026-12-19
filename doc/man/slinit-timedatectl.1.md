@@ -158,6 +158,9 @@ concurrent readers never observe an inconsistent state.
 **-P** *NAME*
 :   The same as **\--value \--property**=*NAME* (since 4.22.0).
 
+**\--**
+:   Ends the options (since 4.23.0): **timedatectl set-time \-- -2h**.
+
 **-a**, **\--all**, **\--monitor**
 :   Accepted for compatibility. No runtime effect.
 

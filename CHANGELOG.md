@@ -168,6 +168,15 @@ Since 4.22.0:
   from the hardware clock also where `/etc/adjtime` cannot be written; it is
   written only when the mode changes.
 
+- `timedatectl` and `localectl` take `--` as the end of the options, which
+  `timedatectl set-time -- -2h` needs: there was no way to give a time
+  before now in that form.
+
+- `timedatectl set-timezone`, when the zone is set but `/etc/timezone` or
+  `/etc/rc.conf` cannot be written, still tells the kernel and rewrites a
+  hardware clock in local time before it fails. The next boot's clock was
+  wrong by the difference of the zones.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

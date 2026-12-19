@@ -63,6 +63,9 @@ slinit-services' boot script loads, and loads the keymap at once.
 **-h**, **--help**; **--version**
 :   Help, version.
 
+**--**
+:   Ends the options (since 4.23.0).
+
 **--no-pager**, **--no-ask-password**, **-l**, **--full** (the last since 4.22.0)
 :   Accepted for compatibility; nothing to do here.
 

@@ -194,8 +194,11 @@ func runSetTimezone(opts options) error {
 		return errors.New("set-timezone requires a ZONE argument")
 	}
 	zone := opts.args[0]
-	if err := timedate.SetTimezone(zone); err != nil {
-		return err
+	// A failure once /etc/localtime is replaced, such as an rc.conf that
+	// cannot be written, is told at the end: the zone has changed.
+	setErr := timedate.SetTimezone(zone)
+	if setErr != nil && timedate.CurrentZone() != zone {
+		return setErr
 	}
 	// As slinit-timedated does: the kernel's offset follows, and so does
 	// an RTC in local time, which just changed meaning.
@@ -204,6 +207,9 @@ func runSetTimezone(opts options) error {
 	}
 	if timedate.RTCInLocal() {
 		syncRTC()
+	}
+	if setErr != nil {
+		return fmt.Errorf("the time zone was changed, but not everywhere: %w", setErr)
 	}
 	return nil
 }

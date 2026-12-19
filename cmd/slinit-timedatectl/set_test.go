@@ -152,3 +152,36 @@ func TestParseTimeMore(t *testing.T) {
 		}
 	}
 }
+
+// "--" ends the options, so that a time before now can be given.
+func TestDoubleDashEndsTheOptions(t *testing.T) {
+	h := newHost(t)
+	before := time.Now().Add(-2 * time.Hour)
+	if _, err := run(t, "set-time", "--", "-2h"); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.clock) != 1 || h.clock[0].Before(before) || h.clock[0].After(time.Now().Add(-2*time.Hour)) {
+		t.Errorf("clock set to %v, want two hours ago", h.clock)
+	}
+}
+
+// The zone is set though rc.conf cannot be: what depends on it follows, as
+// slinit-timedated has it, and the failure is told.
+func TestSetTimezoneInPart(t *testing.T) {
+	h := newHost(t)
+	if err := os.Mkdir(timedate.RCConfPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(timedate.AdjtimePath, []byte("0.0 0 0.0\n0\nLOCAL\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "set-timezone", "EST"); err == nil {
+		t.Error("rc.conf could not be read, and no error")
+	}
+	if got := timedate.CurrentZone(); got != "EST" {
+		t.Fatalf("zone %q", got)
+	}
+	if !reflect.DeepEqual(h.tz, []string{"EST"}) || !reflect.DeepEqual(h.rtc, []bool{true}) {
+		t.Errorf("kernel zones %v, RTC writes %v", h.tz, h.rtc)
+	}
+}

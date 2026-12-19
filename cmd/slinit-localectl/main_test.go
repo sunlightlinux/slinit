@@ -44,6 +44,9 @@ func TestParseArgs(t *testing.T) {
 	if o.cmd != "set-keymap" || !o.noConvert || o.args[0] != "de" {
 		t.Errorf("%+v", o)
 	}
+	if o, err = parseArgs([]string{"set-x11-keymap", "--", "us", "-x"}); err != nil || len(o.args) != 2 || o.args[1] != "-x" {
+		t.Errorf("after --: %+v %v", o, err)
+	}
 	if _, err := parseArgs([]string{"-H", "host"}); err == nil {
 		t.Error("--host must be refused")
 	}
