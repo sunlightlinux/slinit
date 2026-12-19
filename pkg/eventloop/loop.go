@@ -390,7 +390,7 @@ func (el *EventLoop) handleSignal(sig os.Signal) bool {
 			return false
 		}
 		el.logger.Notice("Received %s, initiating %s", name, st)
-		el.initiateShutdown(st)
+		el.signalShutdown(st)
 		return true
 	}
 
@@ -425,13 +425,13 @@ func (el *EventLoop) handleSignal(sig os.Signal) bool {
 		}
 		if el.isContainer {
 			el.logger.Notice("Received SIGTERM, initiating graceful halt (container mode)")
-			el.initiateShutdown(service.ShutdownHalt)
+			el.signalShutdown(service.ShutdownHalt)
 		} else if el.isPID1 {
 			el.logger.Notice("Received SIGTERM, initiating reboot")
-			el.initiateShutdown(service.ShutdownReboot)
+			el.signalShutdown(service.ShutdownReboot)
 		} else {
 			el.logger.Notice("Received SIGTERM, initiating shutdown")
-			el.initiateShutdown(service.ShutdownHalt)
+			el.signalShutdown(service.ShutdownHalt)
 		}
 		return true
 
@@ -444,13 +444,13 @@ func (el *EventLoop) handleSignal(sig os.Signal) bool {
 		}
 		if el.isContainer {
 			el.logger.Notice("Received SIGINT, initiating graceful halt (container mode)")
-			el.initiateShutdown(service.ShutdownHalt)
+			el.signalShutdown(service.ShutdownHalt)
 		} else if el.isPID1 {
 			el.logger.Notice("Received SIGINT, initiating reboot")
-			el.initiateShutdown(service.ShutdownReboot)
+			el.signalShutdown(service.ShutdownReboot)
 		} else {
 			el.logger.Notice("Received SIGINT, initiating shutdown")
-			el.initiateShutdown(service.ShutdownHalt)
+			el.signalShutdown(service.ShutdownHalt)
 		}
 		return true
 
@@ -462,7 +462,7 @@ func (el *EventLoop) handleSignal(sig os.Signal) bool {
 			return false
 		}
 		el.logger.Notice("Received SIGQUIT, initiating poweroff")
-		el.initiateShutdown(service.ShutdownPoweroff)
+		el.signalShutdown(service.ShutdownPoweroff)
 		return true
 
 	case syscall.SIGUSR1:
@@ -480,7 +480,7 @@ func (el *EventLoop) handleSignal(sig os.Signal) bool {
 			return false
 		}
 		el.logger.Notice("Received SIGUSR2, initiating poweroff")
-		el.initiateShutdown(service.ShutdownPoweroff)
+		el.signalShutdown(service.ShutdownPoweroff)
 		return true
 
 	case syscall.SIGHUP:
@@ -722,7 +722,18 @@ func (el *EventLoop) initiateShutdown(shutdownType service.ShutdownType) {
 	el.initiateShutdownWith(shutdownType, nil)
 }
 
+// signalShutdown is initiateShutdown for a signal, which is handled on
+// the loop's own goroutine: the wait for the pre-shutdown work has to do
+// the loop's reading meanwhile (see runPreShutdown).
+func (el *EventLoop) signalShutdown(shutdownType service.ShutdownType) {
+	el.startShutdown(shutdownType, nil, el.sigCh)
+}
+
 func (el *EventLoop) initiateShutdownWith(shutdownType service.ShutdownType, onStart func()) {
+	el.startShutdown(shutdownType, onStart, nil)
+}
+
+func (el *EventLoop) startShutdown(shutdownType service.ShutdownType, onStart func(), sigCh <-chan os.Signal) {
 	el.mu.Lock()
 	if el.shutdownInitiated {
 		el.mu.Unlock()
@@ -762,7 +773,7 @@ func (el *EventLoop) initiateShutdownWith(shutdownType service.ShutdownType, onS
 	// while services still hold their state. StopAllServices clears
 	// activation/pin/trigger as it tears down, so this hook must run
 	// first. It is bounded: see runPreShutdown.
-	el.runPreShutdown(shutdownType)
+	el.runPreShutdown(shutdownType, sigCh)
 
 	// The emergency timer guards the stop phase only. Armed before the
 	// pre-shutdown work, slow system-down hooks or ifdown spent the
@@ -798,7 +809,12 @@ func (el *EventLoop) initiateShutdownWith(shutdownType service.ShutdownType, onS
 // When it overruns, services are stopped anyway and the work carries
 // on beside the stop; anything it left running is swept with the rest
 // at the end of the shutdown.
-func (el *EventLoop) runPreShutdown(shutdownType service.ShutdownType) {
+//
+// sigCh is set when the loop's goroutine is the one waiting here, for a
+// shutdown started by a signal. Nobody else reads the signals then: a
+// second and third Ctrl+Alt+Del did nothing for as long as a hook hung,
+// and no orphan was reaped.
+func (el *EventLoop) runPreShutdown(shutdownType service.ShutdownType, sigCh <-chan os.Signal) {
 	if el.OnPreShutdown == nil {
 		return
 	}
@@ -817,10 +833,27 @@ func (el *EventLoop) runPreShutdown(shutdownType service.ShutdownType) {
 	limit := el.effectiveEmergencyTimeout()
 	t := time.NewTimer(limit)
 	defer t.Stop()
-	select {
-	case <-done:
-	case <-t.C:
-		el.logger.Warn("Pre-shutdown hooks still running after %v, stopping services anyway", limit)
+	var forced chan struct{}
+	if sigCh != nil {
+		forced = el.forceExitCh
+	}
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			el.logger.Warn("Pre-shutdown hooks still running after %v, stopping services anyway", limit)
+			return
+		case sig := <-sigCh:
+			el.handleSignal(sig)
+		case <-forced:
+			// Repeated signals: no more waiting. Run is to see it too.
+			select {
+			case el.forceExitCh <- struct{}{}:
+			default:
+			}
+			return
+		}
 	}
 }
 

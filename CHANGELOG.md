@@ -822,6 +822,11 @@ verified with `git tag -v`.
   A ping that fails is tried again; one failed write used to end the pings
   for good, with the device still armed.
 
+- A second and third Ctrl+Alt+Del (or other shutdown signal) count while the
+  `system-down` hooks of a shutdown started by a signal run. Nothing read
+  them until the hooks were done or their time, the emergency timeout, was
+  up, and no orphan was reaped meanwhile.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
