@@ -627,6 +627,10 @@ verified with `git tag -v`.
   nothing at the new one started the service. It is watched where it
   leads now, as in systemd.
 
+- `start-on-calendar` and the other timers: a time that came while the
+  service was stopping was lost, and the job ran only at the next one. The
+  service is started once it has stopped, as in systemd.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

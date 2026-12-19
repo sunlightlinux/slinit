@@ -533,7 +533,7 @@ func calendarFrom(now, fired time.Time) time.Time {
 }
 
 // calendarFire starts s for its start-on-calendar: a stopped service is
-// started; a scripted one that is STARTED has run its command and stays
+// started, and one that is stopping once it has; a scripted one that is STARTED has run its command and stays
 // STARTED, as a oneshot with RemainAfterExit= would, so it is restarted
 // to run the job again, as systemd runs a finished oneshot again; any
 // other running service is left alone, as a timer that elapses for an
@@ -578,6 +578,12 @@ func (ss *ServiceSet) timerFire(s Service, what string, armed func(*ServiceRecor
 		r.Restart()
 	case st == StateStopped:
 		ss.logger.Info("Service '%s': %s fired", s.Name(), what)
+		s.Start()
+	case st == StateStopping && r.desired.Load() == StateStopped:
+		// On its way down for good: started once it is, as systemd
+		// queues the start behind the stop. Left alone, the run was
+		// lost until the next time.
+		ss.logger.Info("Service '%s': %s fired; starting it once it has stopped", s.Name(), what)
 		s.Start()
 	case st == StateStarted && scripted:
 		if r.IsStartPinned() {

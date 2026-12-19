@@ -461,3 +461,40 @@ func TestCalendarPersistentUnwritableRecord(t *testing.T) {
 		t.Errorf("last run %v, later than now", last)
 	}
 }
+
+// A time that comes while the service is stopping starts it once it has
+// stopped.
+func TestCalendarFireWhileStopping(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	s := NewProcessService(set, "slow")
+	// The stop lasts until the file "go" is there.
+	s.SetCommand([]string{"/bin/sh", "-c", "trap 'while [ ! -e " + dir + "/go ]; do sleep 0.02; done; exit 0' TERM; " +
+		"echo x >> " + dir + "/up; while :; do sleep 0.02; done"})
+	s.autoRestart = RestartNever
+	set.AddService(s)
+	if err := s.Record().SetStartOnCalendar("*-*-* 03:00:00"); err != nil {
+		t.Fatal(err)
+	}
+	ups := func(n int) func() bool {
+		return func() bool { b, _ := os.ReadFile(dir + "/up"); return strings.Count(string(b), "x") == n }
+	}
+	defer set.StopService(s)
+	defer os.WriteFile(dir+"/go", nil, 0o644)
+	set.StartService(s)
+	eventually(t, "not up", ups(1))
+	set.StopService(s)
+	if st := s.State(); st != StateStopping {
+		t.Fatalf("%v, want STOPPING", st)
+	}
+	if !set.calendarFire(s) {
+		t.Error("a time that came while the service was stopping started nothing")
+	}
+	if set.calendarFire(s) {
+		t.Error("a second time during the same stop counted as another start")
+	}
+	if err := os.WriteFile(dir+"/go", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "not started again after the stop", ups(2))
+}

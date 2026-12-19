@@ -4482,9 +4482,11 @@ a second service naming a path another one watched got no watch).
     *expression* names (the forms of **cron-calendar**: *daily*,
     *Mon..Fri 09:00*, *\*:0/15*, a trailing timezone), as a systemd
     timer with **OnCalendar=** starts its unit. A service already
-    running is left alone. Unlike **cron-command**, which runs a command
-    beside a running service, this starts the service itself, with its
-    own sandbox and settings: the shape for a job written as a oneshot
+    running is left alone, and one that is stopping is started once it
+    has stopped (since 4.22.0; before, that time was lost). Unlike
+    **cron-command**, which runs a command beside a running service, this
+    starts the service itself, with its own sandbox and settings: the
+    shape for a job written as a oneshot
     (**type** = *scripted*) or a process that exits when done. Pair it
     with **manual** = *yes* for a service only the calendar should start.
     A malformed expression is a load error; a reload that changes it
