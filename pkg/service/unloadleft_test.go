@@ -30,9 +30,48 @@ func TestUnloadGivesSharedAliasBack(t *testing.T) {
 	if set.FindService("v", false) != b {
 		t.Error("unloading a took v from b")
 	}
+	set.UnregisterAlias("v", mk("c"))
+	if set.FindService("v", false) != b {
+		t.Error("v did not go back to b")
+	}
+	a = set.FindService("c", false)
+	x := NewInternalService(set, "x")
+	set.AddService(x)
+	set.RegisterAlias("v", x) // a link to its description, not provides
+	set.UnregisterAlias("v", a)
+	if set.FindService("v", false) != x {
+		t.Error("c took v from x")
+	}
+	set.UnloadService(x)
+	set.UnloadService(a)
 	set.UnloadService(b)
 	if set.FindService("v", false) != nil {
 		t.Error("v is left behind")
+	}
+}
+
+// A pinned service unloaded while stopped takes its pin off what it
+// depends on, which could not be stopped again otherwise.
+func TestUnloadPinnedReleasesDependencyPin(t *testing.T) {
+	set, _ := newTestSet()
+	a, b := NewInternalService(set, "a"), NewInternalService(set, "b")
+	set.AddService(a)
+	set.AddService(b)
+	a.AddDep(b, DepRegular)
+	set.PinStartService(a)
+	set.StartService(b)
+	if !b.IsStartPinned() {
+		t.Fatal("a's pin does not reach b")
+	}
+	if !set.UnloadServiceIfLone(a, nil) {
+		t.Fatal("a was not unloaded")
+	}
+	if b.IsStartPinned() {
+		t.Error("b is still pinned by a, which is gone")
+	}
+	set.StopService(b)
+	if b.State() != StateStopped || set.CountActiveServices() != 0 {
+		t.Errorf("b is %v after its stop, %d active", b.State(), set.CountActiveServices())
 	}
 }
 

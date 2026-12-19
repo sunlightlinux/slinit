@@ -668,12 +668,19 @@ verified with `git tag -v`.
   `/bin/sh`, which makes the newline and `exec`s the program, in every `Exec*=`
   line and in `ExecCondition=`. One that also has an `@`, or names a variable
   the shell sets itself, is still dropped with a warning.
+
 - A reply larger than a control packet (65535 bytes: `slinitctl getallenv` of
   a very large environment, `activate-profile` with thousands of services)
   closed the connection without a reason. It is refused with one, and the
   connection goes on.
+
 - slinit-journald says so when it cannot compress a rotated file. The file was
   left uncompressed without a message.
+
+- A service that depends on others, pinned started with `start --pin` and
+  unloaded while it was stopped, left its pin on its dependencies. They
+  could not be stopped any more, and a shutdown waited for them until its
+  timeout.
 
 ## [4.21.1] — 2026-12-18
 
