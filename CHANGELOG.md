@@ -1402,6 +1402,22 @@ verified with `git tag -v`.
   because slinit had not yet noted its process. A lost `READY=1` ended in the
   start timeout, a lost `MAINPID=` in a failed start once the launcher exited.
 
+- systemd units: five edges of the reader and converter, found by
+  converting the host's and systemd's own units. A unit whose lines end in
+  a lone `\r` (or `\0`), as systemd's `read_line` allows, was one long line
+  and became a service without a command and without a word. An empty
+  `Sockets=` or `Wants=`/`Requires=`/`BindsTo=` no longer takes a socket
+  unit away, as dependencies cannot be reset in systemd, and a name in
+  `Sockets=` that is no socket unit no longer drops the names after it.
+  `RuntimeDirectory=./a///./b/.` and the like are simplified to `a/b` as
+  systemd does; the file was refused when loaded. A `SystemCallFilter=`
+  slinit cannot read (`uname:EILSEQ`, or a name it has no system call for)
+  and `RootDirectory=` beside a type other than `process` now refuse the
+  unit at conversion, with the reason, instead of writing a file the loader
+  refuses. A `%` followed by a letter systemd has no specifier for (`%z`) is
+  said to be that, not a specifier slinit lacks. *Compatibility:* the two
+  refusals concern units that did not load before either. Since 4.22.0.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

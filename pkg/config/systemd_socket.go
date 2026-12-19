@@ -61,10 +61,8 @@ func noteSocketPulls(cfg *SystemdConfig, key, val string) {
 	if !sdSocketPullKeys[key] {
 		return
 	}
-	if strings.TrimSpace(val) == "" {
-		cfg.socketPulls = nil // an empty assignment resets the list
-		return
-	}
+	// An empty assignment resets nothing: dependencies cannot be reset in
+	// systemd (systemd.unit(5), config_parse_unit_deps).
 	for _, n := range strings.Fields(val) {
 		if strings.HasSuffix(n, ".socket") && !strings.Contains(n, "@") && !slices.Contains(cfg.socketPulls, n) {
 			cfg.socketPulls = append(cfg.socketPulls, n)

@@ -310,6 +310,12 @@ var specifierConfines = map[string]bool{
 // path made of it.
 const nameSpecifiers = "nNpPiIjJfdyY"
 
+// systemdSpecifierLetters are the specifiers a unit may use in systemd
+// (src/shared/specifier.h, src/core/unit-printf.c), including the
+// deprecated %c %r %R. Any other letter or digit after a % makes
+// specifier_printf fail.
+const systemdSpecifierLetters = "aAbBCcdDEfgGhHiIjJlLmMnNopPqrRsStTuUvVwWyY"
+
 func hasControl(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == 0x7f })
 }
@@ -319,7 +325,7 @@ func expandSpecifierText(cfg *SystemdConfig, key, val string) (_ string, _ []Sys
 		return val, nil, nil
 	}
 	var b strings.Builder
-	var unknown []string
+	var unknown, notSystemd []string
 	// write adds the value v of specifier c.
 	write := func(c byte, v string) {
 		if hasControl(v) {
@@ -404,17 +410,27 @@ func expandSpecifierText(cfg *SystemdConfig, key, val string) (_ string, _ []Sys
 			}
 			b.WriteByte('%')
 			b.WriteByte(c)
-			if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			if strings.IndexByte(systemdSpecifierLetters, c) >= 0 {
 				unknown = append(unknown, "%"+string(c))
+			} else if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+				notSystemd = append(notSystemd, "%"+string(c))
 			}
 		}
 	}
-	if len(unknown) == 0 {
-		return b.String(), nil, control
+	var warns []SystemdWarning
+	if len(unknown) > 0 {
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+			"%s=%s: specifier %s not expanded — slinit has no equivalent; it is passed on literally, so replace it by hand",
+			key, val, strings.Join(unknown, " "))})
 	}
-	return b.String(), []SystemdWarning{{"WARN", fmt.Sprintf(
-		"%s=%s: specifier %s not expanded — slinit has no equivalent; it is passed on literally, so replace it by hand",
-		key, val, strings.Join(unknown, " "))}}, control
+	if len(notSystemd) > 0 {
+		// specifier_printf fails on an alphanumeric it has no entry for
+		// (EBADSLT), and the setting is ignored.
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+			"%s=%s: %s is no specifier of systemd, which ignores the whole line; it is passed on literally here, so write %%%% for a percent sign",
+			key, val, strings.Join(notSystemd, " "))})
+	}
+	return b.String(), warns, control
 }
 
 // userSpecifier is the value of specifier c in a user instance's scope,
@@ -622,6 +638,8 @@ var sdKeepQuotes = map[string]bool{
 	"RequiresMountsFor": true, "WantsMountsFor": true,
 }
 
+var lineEnds = strings.NewReplacer("\r\n", "\n", "\n\r", "\n", "\r", "\n", "\x00", "\n")
+
 var (
 	sectionRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\[([^\[\]]+)\]\s*$`) })
 	kvRe      = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^([A-Za-z][A-Za-z0-9]*)\s*=\s*(.*)$`) })
@@ -650,6 +668,11 @@ var (
 // a rule, was dropped without a word.
 func joinSystemdLines(content string) []string {
 	content = strings.TrimPrefix(content, "\ufeff")
+	// read_line ends a line at \n, \r or \0, and takes \r\n and \n\r for one
+	// end; a file with only \r between its lines was one line here.
+	if strings.ContainsAny(content, "\r\x00") {
+		content = lineEnds.Replace(content)
+	}
 	scanner := bufio.NewScanner(strings.NewReader(content))
 	// No line is too long: one over a fixed limit ended the scan there,
 	// and what the rest of the unit asks for was dropped in silence.
@@ -882,11 +905,23 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 		if err != nil {
 			cfg.errs = append(cfg.errs, err.Error())
 		} else {
-			cfg.mapped = append(cfg.mapped, kvPair{"system-call-filter", v})
-			if note != "" {
-				warns = append(warns, SystemdWarning{"NOTE", note})
+			if verr := validateSlinitSetting("system-call-filter", v); verr != nil {
+				// A name slinit has no system call for, or one with an
+				// errno of its own (uname:EPERM): the file would not
+				// load. Said here, where the unit is converted.
+				secRefuse(cfg, "SystemCallFilter", v, verr)
+			} else {
+				cfg.mapped = append(cfg.mapped, kvPair{"system-call-filter", v})
+				if note != "" {
+					warns = append(warns, SystemdWarning{"NOTE", note})
+				}
 			}
 		}
+	}
+	if cfg.chroot != "" && cfg.svcType != "process" {
+		// The loader refuses a chroot beside any other type, which would
+		// run the command outside the jail.
+		secRefuse(cfg, "RootDirectory", cfg.chroot, fmt.Errorf("slinit confines a type = process service only, not type = %s", cfg.svcType))
 	}
 	if cfg.capAmbient.mask != 0 {
 		cfg.mapped = append(cfg.mapped, kvPair{"capabilities", capNames(cfg.capAmbient.mask)})
@@ -2867,6 +2902,11 @@ func (cfg *SystemdConfig) addServiceDirs(key, val string) []SystemdWarning {
 		case alias:
 			warn("%s=%s: slinit makes one directory named %q, not systemd's directory %q with an alias symlink or flags; write %s=%s",
 				key, word, word, name, key, name)
+		}
+		// path_simplify: "./a///./b/." is a/b. slinit refuses a "." in the
+		// name, and the unit with it.
+		if c := filepath.Clean(name); name != "" && c != name && c != "." {
+			word = c + word[len(name):]
 		}
 		if word = literalDollars(word); !have[word] {
 			have[word] = true

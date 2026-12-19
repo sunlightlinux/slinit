@@ -545,6 +545,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 432 | oneshot-output-journal | what a `Type=oneshot` unit prints is in the journal (4.22.0): stdout and stderr of the start command, the stop command's output; `StandardOutput=null` keeps it out |
 | 438 | socket-bind-unspec | `socket-bind-deny` judges a bind of an IPv4 socket with an `AF_UNSPEC` address, which the kernel takes for `0.0.0.0` (4.22.0): refused with `EPERM` on a port not allowed, let through on the allowed one, and let through outside the service |
 | 447 | notify-getopt | a service whose command is `slinit-notify --status serving --ready --exec ; /bin/sleep 1000` (the value as the next word, as systemd-notify takes it) is STARTED, runs as the sleep and keeps StatusText (fails before 4.22.0: unknown option `--status`) |
+| 453 | systemd-unit-edges | `slinit-systemd-convert` on a unit with `\r` line ends, an empty `Sockets=` / `Wants=`, `RuntimeDirectory=./a///./b/.`, `SystemCallFilter=~uname:EILSEQ`, `RootDirectory=` with `Type=oneshot` and `%z` (4.22.0): the first three are read as systemd reads them, the two that slinit cannot confine refuse the unit, and `%z` is said to be no specifier of systemd (fails before 4.22.0) |
 | 456 | fd-store-device | a character device stored with `slinit-notify --fd` under a name with slashes, as slinit-logind keeps a session's devices, comes back to the process started after a SIGKILL as fd 3, with its name and `LISTEN_PID`, and only once |
 
 ## How It Works

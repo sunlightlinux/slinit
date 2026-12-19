@@ -151,17 +151,19 @@ func sdRegisterLifecycle() {
 	}})
 	// The socket units to read with the service (systemd_socket.go).
 	registerService("Sockets", sdRule{custom: func(cfg *SystemdConfig, _, val string) []SystemdWarning {
-		f := strings.Fields(val)
-		if len(f) == 0 {
-			cfg.socketUnits = nil
-		}
-		for _, n := range f {
+		// No reset by an empty value, and a name that is no socket unit
+		// costs only itself (config_parse_service_sockets).
+		var warns []SystemdWarning
+		for _, n := range strings.Fields(val) {
 			if !strings.HasSuffix(n, ".socket") {
-				return []SystemdWarning{{"WARN", "Sockets=" + n + " is not a .socket unit — ignored, as systemd does"}}
+				warns = append(warns, SystemdWarning{"WARN", "Sockets=" + n + " is not a .socket unit — ignored, as systemd does"})
+				continue
 			}
-			cfg.socketUnits = append(cfg.socketUnits, n)
+			if !slices.Contains(cfg.socketUnits, n) {
+				cfg.socketUnits = append(cfg.socketUnits, n)
+			}
 		}
-		return nil
+		return warns
 	}})
 	registerFinisher(lcFinish)
 }

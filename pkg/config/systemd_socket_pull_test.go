@@ -35,7 +35,6 @@ func TestSystemdSocketPulledNotRead(t *testing.T) {
 		"no Service=":   {"[Socket]\nListenStream=/run/x\n", "[Unit]\nWants=foo-extra.socket\n[Service]\nExecStart=/usr/bin/foo\n"},
 		"After only":    {"[Socket]\nService=foo.service\nListenStream=/run/x\n", "[Unit]\nAfter=foo-extra.socket\n[Service]\nExecStart=/usr/bin/foo\n"},
 		"Also only":     {"[Socket]\nService=foo.service\nListenStream=/run/x\n", "[Service]\nExecStart=/usr/bin/foo\n[Install]\nAlso=foo-extra.socket\n"},
-		"reset":         {"[Socket]\nService=foo.service\nListenStream=/run/x\n", "[Unit]\nWants=foo-extra.socket\nWants=\n[Service]\nExecStart=/usr/bin/foo\n"},
 	} {
 		dir := t.TempDir()
 		writeUnit(t, dir, "foo-extra.socket", tc.sock)
