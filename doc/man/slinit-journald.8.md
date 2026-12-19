@@ -81,13 +81,16 @@ a journal that cannot be read, the whole backlog is written again.
 :   Rotate the current file when it's older than *DURATION*
     (default 24h). Set 0 to disable age-based rotation.
 
+The three limits below are applied when the daemon starts (since 4.22.0)
+and after each rotation. The file being written is never pruned.
+
 **-vacuum-size** *BYTES*
-:   After each rotation, prune the oldest rotated files until the
+:   Prune the oldest rotated files until the
     directory total is under *BYTES* (default 4 GiB). Set 0 to
     disable.
 
 **-vacuum-files** *N*
-:   After each rotation, prune rotated files down to at most *N*
+:   Prune rotated files down to at most *N*
     (default 100). Set 0 to disable.
 
 **-vacuum-age** *DURATION*

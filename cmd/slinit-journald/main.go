@@ -319,10 +319,15 @@ func (f sinkFactory) jsonl(target string) (journald.Sink, string, error) {
 		if f.compress {
 			hooks = append(hooks, f.compressHook())
 		}
-		hooks = append(hooks, f.vacuumHook(dir))
+		vacuum := f.vacuumHook(dir)
+		hooks = append(hooks, vacuum)
 		opts := f.fileOpts
 		opts.RotatedHook = journald.ChainHooks(hooks...)
-		return journald.NewFileSinkWithOptions(dir, opts)
+		s, err := journald.NewFileSinkWithOptions(dir, opts)
+		if err == nil {
+			vacuum("", s.CurrentPath()) // see binary
+		}
+		return s, err
 	})
 	if fs == nil {
 		return nil, "", degraded
@@ -335,7 +340,8 @@ func (f sinkFactory) jsonl(target string) (journald.Sink, string, error) {
 // start-up must not stop the journal.
 func (f sinkFactory) binary(target string) (journald.Sink, string, error) {
 	bs, actualDir, degraded := journald.OpenWithFallback(target, f.volatileDir, func(dir string) (*journald.BinarySink, error) {
-		return journald.NewBinarySink(journald.BinarySinkOptions{
+		vacuum := f.vacuumHook(dir)
+		s, err := journald.NewBinarySink(journald.BinarySinkOptions{
 			Dir:         dir,
 			FsyncEvery:  f.fileOpts.FsyncEvery,
 			MaxSize:     f.fileOpts.MaxSize,
@@ -344,8 +350,16 @@ func (f sinkFactory) binary(target string) (journald.Sink, string, error) {
 			TagEvery:    f.tagEvery,
 			BootID:      journal.BootID(),
 			MachineID:   journal.MachineID(),
-			RotatedHook: f.vacuumHook(dir),
+			RotatedHook: vacuum,
 		})
+		if err == nil {
+			// The limits are applied here as well as after a rotation, as
+			// systemd-journald applies them at its start. A machine that
+			// is turned off every day starts a new file each day and never
+			// rotates one: nothing was pruned there, whatever the limits.
+			vacuum("", s.CurrentPath())
+		}
+		return s, err
 	})
 	if bs == nil {
 		return nil, "", degraded

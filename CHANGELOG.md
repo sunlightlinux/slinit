@@ -125,6 +125,13 @@ verified with `git tag -v`.
   was passed to such a daemon on purpose no longer arrives; without
   `--background` nothing changes.
 
+- `slinit-journald` applies `-vacuum-age`, `-vacuum-files` and
+  `-vacuum-size` when it starts, as systemd-journald does, and not only
+  after a rotation. A machine that is turned off every day starts a new
+  file each day and never rotates one, so nothing was ever pruned there.
+  Compat: the first start may remove journal files past the limits (by
+  default older than 30 days, more than 100, or over 4 GiB together).
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine
