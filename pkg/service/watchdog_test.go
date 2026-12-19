@@ -171,6 +171,12 @@ func TestWatchdogTriggersRestartOnFailure(t *testing.T) {
 	svc.SetAutoRestart(RestartOnFailure)
 	svc.SetRestartLimits(time.Minute, 5)
 	svc.SetRestartDelay(50 * time.Millisecond)
+	// The stop at the end can come while the second start is not READY yet,
+	// and interrupts it with SIGINT. A shell that gets one while a command
+	// of its own (date) ends normally goes on to the next, so only the
+	// SIGKILL at the stop timeout ends it: by default later than the
+	// cleanup waits.
+	svc.SetStopTimeout(500 * time.Millisecond)
 	set.AddService(svc)
 	// The test returns as soon as the second start is seen, with that
 	// instance still running; without a stop its `sleep 60` outlived the
