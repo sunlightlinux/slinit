@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -45,10 +46,16 @@ type UIDPool struct {
 	// its service's next stop or unload must still close.
 	reservedDirs map[uint32][]process.ServiceDir
 	// drain: UIDs reserved only because processes were left in their
-	// service's own cgroup at its stop, with that cgroup's path. They
-	// still run under the UID; once the cgroup is empty the UID goes
-	// back to the pool (releaseDrainedLocked, at the next Allocate).
-	drain map[uint32]string
+	// service's own cgroup at its stop. They still run under the UID;
+	// once the cgroup is empty the UID goes back to the pool
+	// (releaseDrainedLocked, at the next Allocate).
+	drain map[uint32]bool
+	// cgroups are those the service of a reserved UID has run in, where
+	// processes may still have the UID: more than one when a reload gave
+	// the service another and something was left in the one before. For a
+	// draining UID, those that had processes when last asked by a stop or
+	// an unload.
+	cgroups map[uint32][]string
 	// drainDirs are the directories a draining UID was given. They were
 	// closed at the stop, and are still its service's while processes
 	// run under the UID (HeldDirs).
@@ -80,7 +87,7 @@ func NewUIDPool(min, max uint32) *UIDPool {
 		max = min
 	}
 	return &UIDPool{min: min, max: max, inUse: map[uint32]string{}, last: map[string]uint32{}, reserved: map[uint32]bool{}, reservedDirs: map[uint32][]process.ServiceDir{},
-		drain: map[uint32]string{}, drainDirs: map[uint32][]process.ServiceDir{}, unloaded: map[uint32]bool{}, unreadable: map[uint32]bool{}}
+		drain: map[uint32]bool{}, cgroups: map[uint32][]string{}, drainDirs: map[uint32][]process.ServiceDir{}, unloaded: map[uint32]bool{}, unreadable: map[uint32]bool{}}
 }
 
 // Allocate returns a free UID for owner, recording it as in use. It
@@ -109,6 +116,7 @@ func (p *UIDPool) Allocate(owner string) (uint32, error) {
 		delete(p.reserved, uid)
 		delete(p.reservedDirs, uid)
 		delete(p.drain, uid)
+		delete(p.cgroups, uid)
 		delete(p.drainDirs, uid)
 		delete(p.unloaded, uid)
 		delete(p.unreadable, uid)
@@ -140,7 +148,7 @@ func (p *UIDPool) drainingLocked() string {
 	// or unloading it, once nothing else uses the directory frees it.
 	var draining, dirs []string
 	for uid := range p.reserved {
-		if _, ok := p.drain[uid]; ok {
+		if p.drain[uid] {
 			draining = append(draining, p.inUse[uid])
 		} else {
 			dirs = append(dirs, p.inUse[uid])
@@ -186,6 +194,7 @@ func (p *UIDPool) releaseLocked(uid uint32) {
 	delete(p.reserved, uid)
 	delete(p.reservedDirs, uid)
 	delete(p.drain, uid)
+	delete(p.cgroups, uid)
 	delete(p.drainDirs, uid)
 	delete(p.unloaded, uid)
 	delete(p.unreadable, uid)
@@ -208,27 +217,45 @@ func cgroupProcesses(path string) (populated bool, err error) {
 	return true, err
 }
 
+// populatedCgroups are those of paths, each once, that cgroupProcesses
+// says hold a process, and the first error met reading one.
+func populatedCgroups(paths []string) (left []string, err error) {
+	for _, p := range paths {
+		if p == "" || slices.Contains(left, p) {
+			continue
+		}
+		populated, e := cgroupProcesses(p)
+		if populated {
+			left = append(left, p)
+		}
+		if err == nil {
+			err = e
+		}
+	}
+	return left, err
+}
+
 // HoldWhileCgroupPopulated keeps uid allocated to its owner, as Reserve
-// does, when the cgroup at cgPath has processes, or cannot be read:
+// does, when a cgroup of cgPaths has processes, or cannot be read:
 // what a stop left there still runs under uid. It reports whether the
 // UID is held; when not, the caller releases it. unloaded says the
 // owner is being unloaded, so its name goes with the UID. dirs are the
 // directories the UID was given, closed by now: while it is held they
 // are not another service's to take (HeldDirs). None given leaves those
 // of an earlier hold.
-func (p *UIDPool) HoldWhileCgroupPopulated(uid uint32, cgPath string, unloaded bool, dirs []process.ServiceDir) bool {
+func (p *UIDPool) HoldWhileCgroupPopulated(uid uint32, cgPaths []string, unloaded bool, dirs []process.ServiceDir) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if _, ok := p.inUse[uid]; !ok {
 		return false
 	}
-	populated, err := cgroupProcesses(cgPath)
-	if !populated {
+	left, err := populatedCgroups(cgPaths)
+	if len(left) == 0 {
 		return false
 	}
 	p.reserved[uid] = true
 	delete(p.reservedDirs, uid)
-	p.drain[uid] = cgPath
+	p.drain[uid], p.cgroups[uid] = true, left
 	if len(dirs) > 0 {
 		p.drainDirs[uid] = append([]process.ServiceDir(nil), dirs...)
 	}
@@ -258,9 +285,8 @@ func (p *UIDPool) noteUnreadableLocked(uid uint32, err error) {
 // processes behind. A read that fails releases nothing. Caller holds
 // p.mu.
 func (p *UIDPool) releaseDrainedLocked() {
-	for uid, path := range p.drain {
-		populated, err := cgroupProcesses(path)
-		if populated {
+	for uid := range p.drain {
+		if left, err := populatedCgroups(p.cgroups[uid]); len(left) > 0 {
 			p.noteUnreadableLocked(uid, err)
 			continue
 		}
@@ -268,6 +294,7 @@ func (p *UIDPool) releaseDrainedLocked() {
 		// is no longer a reason, the open directory still is.
 		if len(p.reservedDirs[uid]) > 0 {
 			delete(p.drain, uid)
+			delete(p.cgroups, uid)
 			delete(p.unreadable, uid)
 			continue
 		}
@@ -283,24 +310,20 @@ func (p *UIDPool) releaseDrainedLocked() {
 // of it will come to close the directory and give the UID back, so the
 // set does (ServiceSet.releaseOrphanUIDs).
 //
-// cgPath is the service's own cgroup, if it has one. A UID kept for a
-// directory was never asked about its cgroup (the stop found the
-// directory in use first), and the record that knows the path goes
-// with the unload: when the cgroup has processes, or cannot be read,
-// the UID is held for it as well, as HoldWhileCgroupPopulated holds
-// one, and Orphans does not list it until the cgroup is empty.
-func (p *UIDPool) MarkUnloaded(uid uint32, cgPath string) {
+// A UID kept for a directory was never asked about its cgroups (the
+// stop found the directory in use first): when one has processes, or
+// cannot be read, the UID is held for it as well, as
+// HoldWhileCgroupPopulated holds one, and Orphans does not list it
+// until the cgroup is empty.
+func (p *UIDPool) MarkUnloaded(uid uint32) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.reserved[uid] {
 		return
 	}
 	p.unloaded[uid] = true
-	if cgPath == "" {
-		return
-	}
-	if populated, err := cgroupProcesses(cgPath); populated {
-		p.drain[uid] = cgPath
+	if left, err := populatedCgroups(p.cgroups[uid]); len(left) > 0 {
+		p.drain[uid], p.cgroups[uid] = true, left
 		p.noteUnreadableLocked(uid, err)
 	}
 }
@@ -331,7 +354,7 @@ func (p *UIDPool) Orphans() []orphanUID {
 	p.releaseDrainedLocked()
 	var out []orphanUID
 	for uid := range p.unloaded {
-		if _, draining := p.drain[uid]; draining || !p.reserved[uid] || len(p.reservedDirs[uid]) == 0 {
+		if p.drain[uid] || !p.reserved[uid] || len(p.reservedDirs[uid]) == 0 {
 			continue
 		}
 		out = append(out, orphanUID{uid, append([]process.ServiceDir(nil), p.reservedDirs[uid]...)})
@@ -369,14 +392,22 @@ func (p *UIDPool) Forget(owner string) {
 
 // Reserve keeps uid allocated to its owner after the owner stopped: no
 // other service gets it, the owner's next Allocate does. Release ends
-// the reservation.
-func (p *UIDPool) Reserve(uid uint32, dirs []process.ServiceDir) {
+// the reservation. cgroups are those the owner ran in.
+func (p *UIDPool) Reserve(uid uint32, dirs []process.ServiceDir, cgroups ...string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if _, ok := p.inUse[uid]; ok {
 		p.reserved[uid] = true
 		p.reservedDirs[uid] = append([]process.ServiceDir(nil), dirs...)
+		p.cgroups[uid] = cgroups
 	}
+}
+
+// Cgroups are those in which processes may still have the reserved uid.
+func (p *UIDPool) Cgroups(uid uint32) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.cgroups[uid])
 }
 
 // ReservedFor returns the UID reserved for owner, if any, and the

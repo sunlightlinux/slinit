@@ -873,6 +873,11 @@ type ServiceRecord struct {
 	// after a reload changed serviceDirs. Carried in the pool with a
 	// reserved UID.
 	dynamicDirs []process.ServiceDir
+	// dynamicCgroups are the cgroups of earlier runs where processes were
+	// left with the current dynamic UID. The stop asks them as well as
+	// that of the run, which a reload may have made another one. Under
+	// queueMu.
+	dynamicCgroups []string
 	// dynamicUIDBusy: the UID came back to this service with processes
 	// still in its cgroup, which run under it
 	// (ExecParams.DynamicUIDBusy).
@@ -1225,20 +1230,24 @@ func (sr *ServiceRecord) allocateDynamicUID() error {
 	// gets there, instead of the start being refused for it.
 	sr.services.releaseOrphanUIDs(sr)
 	reserved, dirs, wasReserved := pool.ReservedFor(sr.serviceName)
+	left := pool.Cgroups(reserved)
 	uid, err := pool.Allocate(sr.serviceName)
 	if err != nil {
 		return err
 	}
 	sr.dynamicUID = uid
 	sr.dynamicDirs = nil
+	sr.dynamicCgroups = nil
 	sr.dynamicUIDBusy = false
 	if wasReserved && reserved == uid {
 		sr.dynamicDirs = dirs
 		// The UID was kept for this service, for its cgroup or for a
-		// directory: what an earlier run left in the cgroup still
-		// runs under it. One read, and only on this path; a cgroup
-		// that cannot be read counts as populated.
-		if cg := sr.OwnCgroupPath(); cg != "" {
+		// directory: what an earlier run left in its cgroup still
+		// runs under it. A read of each, and only on this path; a
+		// cgroup that cannot be read counts as populated.
+		sr.dynamicCgroups, _ = populatedCgroups(left)
+		sr.dynamicUIDBusy = len(sr.dynamicCgroups) > 0
+		if cg := sr.OwnCgroupPath(); cg != "" && !sr.dynamicUIDBusy {
 			sr.dynamicUIDBusy, _ = cgroupProcesses(cg)
 		}
 	}
@@ -1325,17 +1334,22 @@ func (sr *ServiceRecord) stopDynamicUID() {
 	}
 	dirs := sr.dynamicDirs
 	sr.dynamicDirs = nil
+	cgroups := sr.dynamicCgroups
+	sr.dynamicCgroups = nil
+	if cg := sr.OwnCgroupPath(); cg != "" {
+		cgroups = append(cgroups, cg)
+	}
 	if sr.lockDynamicServiceDirs(uid, dirs, sr.dirRefused) {
-		if cg := sr.OwnCgroupPath(); cg != "" && sr.services.UIDPool().HoldWhileCgroupPopulated(uid, cg, false, dirs) {
+		if pool := sr.services.UIDPool(); pool.HoldWhileCgroupPopulated(uid, cgroups, false, dirs) {
 			sr.dynamicUID = 0
 			sr.services.logger.Info("Service '%s': dynamic-user: UID %d stays reserved for it "+
-				"until its cgroup %s is empty", sr.serviceName, uid, cg)
+				"until its cgroup %s is empty", sr.serviceName, uid, strings.Join(pool.Cgroups(uid), ", "))
 			return
 		}
 		sr.releaseDynamicUID()
 		return
 	}
-	sr.services.UIDPool().Reserve(uid, dirs)
+	sr.services.UIDPool().Reserve(uid, dirs, cgroups...)
 	sr.dynamicUID = 0
 	sr.services.logger.Info("Service '%s': dynamic-user: UID %d stays reserved for it: "+
 		"a directory of it could not be closed", sr.serviceName, uid)
@@ -1357,7 +1371,9 @@ func (sr *ServiceRecord) unloadDynamicUID() {
 		return
 	}
 	if sr.lockDynamicServiceDirs(uid, dirs, "") {
-		if cg := sr.OwnCgroupPath(); cg != "" && pool.HoldWhileCgroupPopulated(uid, cg, true, dirs) {
+		// Where it ran, not the cgroup configured now: a reload may
+		// have set another since.
+		if pool.HoldWhileCgroupPopulated(uid, pool.Cgroups(uid), true, dirs) {
 			// Processes of it still run under the UID: the pool
 			// takes it back, and forgets the name, once they are
 			// gone.
@@ -1370,7 +1386,7 @@ func (sr *ServiceRecord) unloadDynamicUID() {
 	if sr.dynamicUser {
 		// Nothing of this service comes back to close the directory:
 		// the set does, once nothing else uses it (releaseOrphanUIDs).
-		pool.MarkUnloaded(uid, sr.OwnCgroupPath())
+		pool.MarkUnloaded(uid)
 		sr.services.logger.Error("Service '%s': dynamic-user: unloaded with a directory still open; "+
 			"UID %d stays reserved until the directory can be closed and no process of the service is left",
 			sr.serviceName, uid)

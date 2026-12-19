@@ -290,6 +290,12 @@ Since 4.22.0:
   watchdog counted its timeout from that keepalive again. It now acts no
   sooner than the service asked for, as documented.
 
+- A `dynamic-user` service that a reload had given another `cgroup` or `slice`
+  while it ran, and whose stop left a process in the old cgroup, lost its UID
+  to the pool when it was unloaded or started and stopped again, so another
+  service could be given the UID of that process. The UID is now kept until
+  every cgroup the service left a process in is empty.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // fakeCgroup is a directory standing in for a service's own cgroup:
@@ -267,7 +269,7 @@ func TestUIDPoolExhaustedNamesDrainingServices(t *testing.T) {
 			t.Fatal(err)
 		}
 		if name != "delta" { // delta is simply running
-			if !pool.HoldWhileCgroupPopulated(uid, cg, false, nil) {
+			if !pool.HoldWhileCgroupPopulated(uid, []string{cg}, false, nil) {
 				t.Fatalf("%s: UID not held with its cgroup populated", name)
 			}
 		}
@@ -287,5 +289,67 @@ func TestUIDPoolExhaustedNamesDrainingServices(t *testing.T) {
 	}
 	if strings.Contains(msg, "delta") {
 		t.Errorf("error names a running service as held: %s", msg)
+	}
+}
+
+// A reload can give a running dynamic-user service another cgroup. What its
+// stop leaves is in the one it ran in, and keeps the UID: through an unload,
+// through further runs in the new cgroup, and when the stop kept the UID for
+// a directory.
+func TestDynamicUIDHeldForTheCgroupOfTheRun(t *testing.T) {
+	for _, then := range []string{"unload", "start", "start, unload", "directory, unload"} {
+		t.Run(then, func(t *testing.T) {
+			set, _ := newTestSet()
+			pool := set.UIDPool()
+			old, oldPopulated := fakeCgroup(t)
+			next, nextPopulated := fakeCgroup(t)
+			oldPopulated(true)
+			nextPopulated(false)
+			svc, uid := dynWithCgroup(t, set, "dyn", old)
+			rec := svc.Record()
+			runsIn(rec, old)
+			set.queueMu.Lock()
+			rec.SetCgroupPath(next)
+			set.queueMu.Unlock()
+			if strings.HasPrefix(then, "directory") {
+				// One the stop does not close, and the unload can.
+				gone := filepath.Join(t.TempDir(), "gone")
+				set.queueMu.Lock()
+				rec.dynamicDirs = []process.ServiceDir{{Path: gone, Kind: "state"}}
+				rec.dirRefused = gone
+				set.queueMu.Unlock()
+			}
+			set.StopService(svc)
+			mustReachState(t, svc, StateStopped)
+
+			if strings.HasPrefix(then, "start") {
+				if again := startDyn(t, set, svc); again != uid {
+					t.Fatalf("the next start got UID %d, want its %d", again, uid)
+				}
+				if !rec.dynamicUIDBusy {
+					t.Error("the next start does not know of the process that has its UID")
+				}
+				set.StopService(svc)
+				mustReachState(t, svc, StateStopped)
+			}
+			if strings.HasSuffix(then, "unload") {
+				set.UnloadService(svc)
+			}
+			held := func() bool {
+				other, err := pool.Allocate("other") // looks at the cgroups
+				if err != nil {
+					t.Fatal(err)
+				}
+				pool.Release(other)
+				return pool.InUse(uid)
+			}
+			if !held() {
+				t.Error("the UID is free while a process in the old cgroup has it")
+			}
+			oldPopulated(false)
+			if held() {
+				t.Error("the UID is still held with the old cgroup empty")
+			}
+		})
 	}
 }
