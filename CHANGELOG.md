@@ -856,6 +856,14 @@ verified with `git tag -v`.
   have no directive in slinit, and the conversion dropped them without a
   word.
 
+- `slinit-runit-convert`: a `# comment` after the `exec` line is no longer
+  passed to the daemon as arguments, and an empty argument (`foo ""`) is
+  kept instead of vanishing. A service directory with a blank or a `$` in
+  its name is written so slinit reads it back as one word: the
+  `/bin/sh …/run` wrapper, `finish-command` and `ready-check-command`
+  split at the blank, and `working-dir`, `env-file`, `env-dir`, `chroot`
+  and `lock-file` expanded the `$` when the file was loaded.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

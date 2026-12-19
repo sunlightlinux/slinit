@@ -266,13 +266,13 @@ func convertService(dir string) (*slinitConfig, []warning, error) {
 	// execFinishCommand appends exitCode+signalNum after the configured
 	// argv, so `/bin/sh <path>` receives them as $1/$2 — matching runit.
 	if _, err := os.Stat(filepath.Join(absDir, "finish")); err == nil {
-		cfg.finishCommand = "/bin/sh " + filepath.Join(absDir, "finish")
+		cfg.finishCommand = shWrap(filepath.Join(absDir, "finish"))
 	}
 
 	// check → ready-check-command. Same /bin/sh wrap. Slinit polls the
 	// command periodically; exit 0 means ready (runit convention).
 	if _, err := os.Stat(filepath.Join(absDir, "check")); err == nil {
-		cfg.readyCheckCmd = "/bin/sh " + filepath.Join(absDir, "check")
+		cfg.readyCheckCmd = shWrap(filepath.Join(absDir, "check"))
 	}
 
 	// down (any file, touched) → manual = yes
@@ -403,7 +403,7 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 		}
 		// Remember the last exec line — that's the daemon launcher.
 		if strings.HasPrefix(line, "exec ") {
-			lastExec = strings.TrimPrefix(line, "exec ")
+			lastExec = stripShellComment(strings.TrimPrefix(line, "exec "))
 			continue
 		}
 		// Any other non-trivial line means the run script does real
@@ -415,7 +415,7 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 	if lastExec == "" {
 		// No exec line at all — the run script IS the daemon (it
 		// runs to completion). Wrap as /bin/sh.
-		cfg.command = "/bin/sh " + filepath.Join(cfg.runitDir, "run")
+		cfg.command = shWrap(filepath.Join(cfg.runitDir, "run"))
 		warns = append(warns, warning{"NOTE", "no `exec` line in run — wrapped as /bin/sh invocation"})
 		return warns
 	}
@@ -423,7 +423,7 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 	if sawComplexLogic {
 		// Shell setup before exec means we can't safely extract
 		// just the daemon — the setup matters.
-		cfg.command = "/bin/sh " + filepath.Join(cfg.runitDir, "run")
+		cfg.command = shWrap(filepath.Join(cfg.runitDir, "run"))
 		warns = append(warns, warning{"NOTE", "run script has setup logic before exec — wrapped as /bin/sh invocation"})
 		return warns
 	}
@@ -435,7 +435,7 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 	// `$(subshell)`, backticks all lose their meaning. Fall back to
 	// wrapping so the original run script keeps working as-is.
 	if hasShellMetachars(lastExec) {
-		cfg.command = "/bin/sh " + filepath.Join(cfg.runitDir, "run")
+		cfg.command = shWrap(filepath.Join(cfg.runitDir, "run"))
 		warns = append(warns, warning{"NOTE", "exec line uses shell metachars ($VAR, >, |, `…`, etc.) — wrapped as /bin/sh invocation to preserve semantics"})
 		return warns
 	}
@@ -483,12 +483,51 @@ func resolveBareCommand(s string) string {
 func joinCommand(fields []string) string {
 	out := make([]string, len(fields))
 	for i, f := range fields {
-		if strings.ContainsAny(f, " \t\"'\\") {
+		// slinit expands $VAR in a command when it loads the file.
+		f = strings.ReplaceAll(f, "$", "$$")
+		if f == "" || strings.ContainsAny(f, " \t\"'\\") {
 			f = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(f) + `"`
 		}
 		out[i] = f
 	}
 	return strings.Join(out, " ")
+}
+
+// shWrap is the command line that runs the script at path through
+// /bin/sh, with the path as one word whatever it holds.
+func shWrap(path string) string {
+	return joinCommand([]string{"/bin/sh", path})
+}
+
+// lit writes a path or name into a setting: slinit expands $VAR in
+// most of them when it loads the file, and a $ that belongs to the name
+// is written $$.
+func lit(s string) string { return strings.ReplaceAll(s, "$", "$$") }
+
+// stripShellComment cuts a trailing comment off a command line: a # at
+// the start of a word, outside quotes.
+func stripShellComment(s string) string {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			}
+		case c == '\\' && i+1 < len(s):
+			i++
+		case quote == '"':
+			if c == '"' {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '#' && (i == 0 || s[i-1] == ' ' || s[i-1] == '\t'):
+			return strings.TrimRight(s[:i], " \t")
+		}
+	}
+	return s
 }
 
 // hasShellMetachars returns true if s contains characters that need
@@ -508,6 +547,7 @@ func shellFields(s string) []string {
 	var out []string
 	var cur strings.Builder
 	inQuote := byte(0)
+	inWord := false // a quoted run starts a word even when it is empty
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		// A backslash quotes the next character, except inside '...',
@@ -516,6 +556,7 @@ func shellFields(s string) []string {
 			(inQuote == 0 || strings.IndexByte("\"\\$`", s[i+1]) >= 0) {
 			i++
 			cur.WriteByte(s[i])
+			inWord = true
 			continue
 		}
 		if inQuote != 0 {
@@ -528,18 +569,21 @@ func shellFields(s string) []string {
 		}
 		if c == '"' || c == '\'' {
 			inQuote = c
+			inWord = true
 			continue
 		}
 		if c == ' ' || c == '\t' {
-			if cur.Len() > 0 {
+			if inWord {
 				out = append(out, cur.String())
 				cur.Reset()
+				inWord = false
 			}
 			continue
 		}
 		cur.WriteByte(c)
+		inWord = true
 	}
-	if cur.Len() > 0 {
+	if inWord {
 		out = append(out, cur.String())
 	}
 	return out
@@ -700,7 +744,7 @@ func emitSlinitFile(w io.Writer, c *slinitConfig) {
 		fmt.Fprintf(w, "command = %s\n", c.command)
 	}
 	if c.argv0 != "" {
-		fmt.Fprintf(w, "command-argv0 = %s\n", c.argv0)
+		fmt.Fprintf(w, "command-argv0 = %s\n", lit(c.argv0))
 	}
 	if c.runAs != "" {
 		fmt.Fprintf(w, "run-as = %s\n", c.runAs)
@@ -709,21 +753,21 @@ func emitSlinitFile(w io.Writer, c *slinitConfig) {
 		fmt.Fprintf(w, "supplementary-groups = %s\n", strings.Join(c.supGroups, " "))
 	}
 	if c.envFile != "" {
-		fmt.Fprintf(w, "env-file = %s\n", c.envFile)
+		fmt.Fprintf(w, "env-file = %s\n", lit(c.envFile))
 		// The script sources it: quotes are not part of a value.
 		fmt.Fprintln(w, "env-file-format = systemd")
 	}
 	if c.envDir != "" {
-		fmt.Fprintf(w, "env-dir = %s\n", c.envDir)
+		fmt.Fprintf(w, "env-dir = %s\n", lit(c.envDir))
 	}
 	if c.workingDir != "" {
-		fmt.Fprintf(w, "working-dir = %s\n", c.workingDir)
+		fmt.Fprintf(w, "working-dir = %s\n", lit(c.workingDir))
 	}
 	if c.chroot != "" {
-		fmt.Fprintf(w, "chroot = %s\n", c.chroot)
+		fmt.Fprintf(w, "chroot = %s\n", lit(c.chroot))
 	}
 	if c.lockFile != "" {
-		fmt.Fprintf(w, "lock-file = %s\n", c.lockFile)
+		fmt.Fprintf(w, "lock-file = %s\n", lit(c.lockFile))
 	}
 	if c.rlimitNofile != "" {
 		fmt.Fprintf(w, "rlimit-nofile = %s\n", c.rlimitNofile)
