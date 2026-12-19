@@ -181,6 +181,16 @@ func dispatch(out io.Writer, opts options) error {
 			opts.cmd = field
 		}
 	}
+	most := 1
+	switch opts.cmd {
+	case "tags":
+		most = len(opts.args)
+	case "status":
+		most = 0
+	}
+	if len(opts.args) > most {
+		return fmt.Errorf("too many arguments for %s", opts.cmd)
+	}
 	switch opts.cmd {
 	case "tags":
 		return runTags(out, opts)
@@ -235,9 +245,9 @@ Options:
   -h, --help                   Show this help
       --version                Show package version
       --no-ask-password        Do not prompt for password (accepted, no-op)
-      --transient              Only set transient hostname
-      --static                 Only set static hostname
-      --pretty                 Only set pretty hostname
+      --transient              Only set, or print, the transient hostname
+      --static                 Only set, or print, the static hostname
+      --pretty                 Only set, or print, the pretty hostname
       --json=MODE              Output as JSON (off|pretty|short)
   -j                           Equivalent to --json=pretty on TTY, else --json=short
 

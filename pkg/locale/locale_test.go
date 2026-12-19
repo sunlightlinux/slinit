@@ -300,3 +300,14 @@ func TestWritesKeepTheFile(t *testing.T) {
 		t.Errorf("a new file has mode %v", st.Mode())
 	}
 }
+
+// The options of another section are not the keyboard's.
+func TestXorgKeyboardSection(t *testing.T) {
+	scratch(t)
+	os.MkdirAll(filepath.Dir(X11KeyboardPath), 0o755)
+	os.WriteFile(X11KeyboardPath, []byte("Section \"InputClass\"\n\tOption \"XkbLayout\" \"ro\"\nEndSection\n"+
+		"Section \"InputDevice\"\n\tOption \"XkbLayout\" \"de\"\nEndSection\n"), 0o644)
+	if x := ReadXorgKeyboard(); x.Layout != "ro" {
+		t.Errorf("layout %q, want ro", x.Layout)
+	}
+}

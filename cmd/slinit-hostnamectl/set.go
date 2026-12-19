@@ -27,15 +27,11 @@ import (
 )
 
 // runHostname implements `hostnamectl hostname [NAME]`. No args → print
-// the effective name (kernel view). With an arg, set it per scope.
+// the effective name (kernel view), or the one a scope flag names. With an
+// arg, set it per scope.
 func runHostname(out io.Writer, opts options) error {
 	if len(opts.args) == 0 {
-		var uname unix.Utsname
-		if err := unix.Uname(&uname); err != nil {
-			return fmt.Errorf("uname: %w", err)
-		}
-		fmt.Fprintln(out, cstring(uname.Nodename[:]))
-		return nil
+		return printName(out, opts.scope)
 	}
 	name := opts.args[0]
 
@@ -49,6 +45,10 @@ func runHostname(out io.Writer, opts options) error {
 		if err := validateHostname(name); err != nil {
 			return err
 		}
+	}
+
+	if sc.has(scopePretty) && name != "" && !hostname.SafeString(name, false) {
+		return fmt.Errorf("invalid pretty hostname %q", name)
 	}
 
 	if sc.has(scopeTransient) {
@@ -74,6 +74,41 @@ func runHostname(out io.Writer, opts options) error {
 	return nil
 }
 
+// printName prints one name: the static or the pretty one with that flag,
+// else the kernel's. More than one flag is an error, as in systemd.
+func printName(out io.Writer, sc scope) error {
+	switch sc {
+	case 0, scopeTransient:
+		var uname unix.Utsname
+		if err := unix.Uname(&uname); err != nil {
+			return fmt.Errorf("uname: %w", err)
+		}
+		fmt.Fprintln(out, cstring(uname.Nodename[:]))
+	case scopeStatic:
+		fmt.Fprintln(out, hostname.ReadStatic())
+	case scopePretty:
+		mi, err := hostname.LoadMachineInfo()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, mi.Get("PRETTY_HOSTNAME"))
+	default:
+		return errors.New("cannot query more than one name type at a time")
+	}
+	return nil
+}
+
+// validField says what slinit-hostnamed takes for a machine-info key.
+func validField(key, v string) bool {
+	switch key {
+	case "ICON_NAME":
+		return hostname.SafeString(v, true)
+	case "DEPLOYMENT":
+		return hostname.ValidDeployment(v)
+	}
+	return hostname.SafeString(v, false)
+}
+
 // runSimpleField implements the icon-name / chassis / deployment /
 // location subcommands: no arg → print, one arg → set (empty string
 // clears the field).
@@ -96,6 +131,9 @@ func runSimpleField(out io.Writer, key string, opts options) error {
 		if !hostname.ValidChassis(value) {
 			return fmt.Errorf("invalid chassis %q (want: desktop|laptop|convertible|server|tablet|handset|watch|embedded|vm|container)", value)
 		}
+	}
+	if value != "" && !validField(key, value) {
+		return fmt.Errorf("invalid %s %q", strings.ToLower(strings.ReplaceAll(key, "_", " ")), value)
 	}
 	mi.Set(key, value)
 	return mi.Save()

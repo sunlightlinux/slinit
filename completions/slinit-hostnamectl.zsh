@@ -13,9 +13,9 @@ _comp_slinit_hostnamectl() {
         '-j:Equivalent to --json=pretty on TTY, else --json=short'
         '--json=:Output as JSON (off|pretty|short)'
         '--no-ask-password:Do not prompt for password (accepted, no-op)'
-        '--pretty:Only set pretty hostname'
-        '--static:Only set static hostname'
-        '--transient:Only set transient hostname'
+        '--pretty:Only set, or print, the pretty hostname'
+        '--static:Only set, or print, the static hostname'
+        '--transient:Only set, or print, the transient hostname'
         '--version:Show package version'
     )
     verbs=(

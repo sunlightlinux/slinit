@@ -18,7 +18,7 @@ _comp_slinit_localectl() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        _comp_slinit_localectl_words '-h' '--help' '--no-ask-password' '--no-convert' '--no-pager' '--version'
+        _comp_slinit_localectl_words '-l' '--full' '-h' '--help' '--no-ask-password' '--no-convert' '--no-pager' '--version'
         return 0
     fi
     verb=

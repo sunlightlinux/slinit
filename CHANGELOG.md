@@ -1113,6 +1113,17 @@ verified with `git tag -v`.
   */etc/machine-info* keeps the file's mode and owner. They became 0644, so
   an rc.conf kept from other users was readable by all.
 
+- `slinit-hostnamectl`: `--static`, `--pretty` and `--transient` without a
+  *NAME* print that name alone, as in systemd: `hostnamectl --static` in a
+  script got the whole status table. An argument too many is refused, where
+  the first word of an unquoted location was stored, and so is a value
+  `slinit-hostnamed` would refuse, such as one with a newline. **status**
+  no longer takes a comment in */etc/hostname* for the name.
+
+- `slinit-localectl`: *set-x11-keymap* loads the console keymap it converts
+  to, as the daemon does, `-l`/`--full` is accepted, and options of other
+  sections of *00-keyboard.conf* are not taken for the keyboard's.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

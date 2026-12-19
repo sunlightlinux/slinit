@@ -76,7 +76,7 @@ func parseArgs(argv []string) (options, error) {
 			o.version = true
 		case a == "--no-convert":
 			o.noConvert = true
-		case a == "--no-pager" || a == "--no-ask-password":
+		case a == "--no-pager" || a == "--no-ask-password" || a == "-l" || a == "--full":
 			// accepted, nothing to do here
 		case a == "-H" || a == "--host" || strings.HasPrefix(a, "--host=") ||
 			a == "-M" || a == "--machine" || strings.HasPrefix(a, "--machine="):
@@ -161,7 +161,13 @@ func dispatch(out io.Writer, o options) error {
 		if p.Note != "" {
 			warn("%s", p.Note)
 		}
-		return p.Apply(warn)
+		if err := p.Apply(warn); err != nil {
+			return err
+		}
+		if p.VCChange {
+			locale.LoadKeys(p.VC)
+		}
+		return nil
 	case "list-x11-keymap-models":
 		return listRules(out, "model", "")
 	case "list-x11-keymap-layouts":
@@ -277,6 +283,7 @@ Options:
   -h --help                Show this help
      --version             Show package version
      --no-convert          Don't convert keyboard mappings
+  -l --full                Accepted for compatibility
      --no-pager            Accepted for compatibility
      --no-ask-password     Accepted for compatibility
 

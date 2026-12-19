@@ -56,11 +56,13 @@ variant is written.
     default when no command is given. Output is a two-column
     "Key: Value" table; empty fields are omitted. With **\--json** or
     **-j**, output is machine-readable JSON with systemd-compatible
-    field names.
+    field names. With one of **\--static**, **\--transient** and
+    **\--pretty**, only that name is printed (since 4.22.0).
 
 **hostname** [*NAME*]
 :   Without an argument, print the current system hostname (kernel
-    view). With *NAME*, set it per the active scope flags. When any
+    view), or the one **\--static** or **\--pretty** asks for (since
+    4.22.0). With *NAME*, set it per the active scope flags. When any
     of **\--static** or **\--transient** is active, *NAME* must be a
     valid POSIX hostname (1..64 chars, alphanumerics, `-` or `.` not
     at start or end, no consecutive dots, not *localhost*).
@@ -104,6 +106,10 @@ variant is written.
 **set-hostname** *NAME*, **set-icon-name**, **set-chassis**, **set-deployment**, **set-location** (since 4.6.0)
 :   The obsolete forms systemd still takes, the same as the commands
     above with an argument.
+
+A value **slinit-hostnamed** refuses, such as one with a newline, and an
+argument too many, such as an unquoted location of two words, are errors
+(since 4.22.0).
 
 # OPTIONS
 

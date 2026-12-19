@@ -5,6 +5,7 @@
 
 for __c in slinit-localectl localectl
     complete -c $__c -f
+    complete -c $__c -s l -l full -d 'Accepted for compatibility'
     complete -c $__c -s h -l help -d 'Show this help'
     complete -c $__c -l no-ask-password -d 'Accepted for compatibility'
     complete -c $__c -l no-convert -d 'Dont convert keyboard mappings'

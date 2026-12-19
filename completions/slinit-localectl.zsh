@@ -8,6 +8,8 @@ _comp_slinit_localectl() {
     local -a opts verbs verbnames
     local verb w n
     opts=(
+        '-l:Accepted for compatibility'
+        '--full:Accepted for compatibility'
         '-h:Show this help'
         '--help:Show this help'
         '--no-ask-password:Accepted for compatibility'

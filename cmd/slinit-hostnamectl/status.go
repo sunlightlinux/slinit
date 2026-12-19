@@ -57,13 +57,15 @@ type statusFields struct {
 }
 
 // runStatus collects the fields and renders them per --json / text.
-// A hostname arg after "status" is a systemd quirk (`hostnamectl status
-// NAME` is invalid); we ignore extras rather than erroring.
+// With a scope flag it prints that name alone: "hostnamectl --static".
 func runStatus(out io.Writer, opts options) error {
-	s := collectStatus()
 	if opts.jsonMode != "" && opts.jsonMode != "off" {
-		return renderJSON(out, s, opts.jsonMode)
+		return renderJSON(out, collectStatus(), opts.jsonMode)
 	}
+	if opts.scope.any() {
+		return printName(out, opts.scope)
+	}
+	s := collectStatus()
 	return renderText(out, s)
 }
 
@@ -71,7 +73,7 @@ func collectStatus() statusFields {
 	var s statusFields
 	mi, _ := hostname.LoadMachineInfo()
 
-	s.StaticHostname = hostname.ReadTrimmed(hostname.HostnamePath)
+	s.StaticHostname = hostname.ReadStatic()
 	if mi != nil {
 		s.PrettyHostname = mi.Get("PRETTY_HOSTNAME")
 		s.IconName = mi.Get("ICON_NAME")

@@ -20,6 +20,7 @@ func scratch(t *testing.T) string {
 		&locale.X11KeyboardPath: filepath.Join(root, "etc/00-keyboard.conf"),
 		&locale.RCConfPath:      filepath.Join(root, "etc/rc.conf"),
 		&xkbRules:               filepath.Join(root, "base.lst"),
+		&locale.LoadkeysBin:     filepath.Join(root, "loadkeys"),
 	} {
 		old := *p
 		*p = v
@@ -107,5 +108,25 @@ func TestListRules(t *testing.T) {
 		if got := strings.Join(strings.Fields(out.String()), ","); got != c.want {
 			t.Errorf("%s %v = %s, want %s", c.cmd, c.args, got, c.want)
 		}
+	}
+}
+
+// As slinit-localed does: the console keymap converted from the X11 layout
+// is in use at once, not only written.
+func TestSetX11KeymapLoadsTheConsoleKeymap(t *testing.T) {
+	root := scratch(t)
+	maps := filepath.Join(root, "kbd-model-map")
+	os.WriteFile(maps, []byte("de\tde\tpc105\t-\t-\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "de.map"), []byte("x"), 0o644)
+	oldM, oldD := locale.KbdModelMaps, locale.KeymapDirs
+	locale.KbdModelMaps, locale.KeymapDirs = []string{maps}, []string{root}
+	t.Cleanup(func() { locale.KbdModelMaps, locale.KeymapDirs = oldM, oldD })
+	log := filepath.Join(root, "log")
+	os.WriteFile(locale.LoadkeysBin, []byte("#!/bin/sh\necho \"$*\" >>"+log+"\n"), 0o755)
+	if err := dispatch(&bytes.Buffer{}, options{cmd: "set-x11-keymap", args: []string{"de", "pc105"}}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(log); string(b) != "-q de\n" {
+		t.Errorf("loadkeys ran with %q, want the converted keymap", b)
 	}
 }

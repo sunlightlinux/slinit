@@ -274,8 +274,20 @@ func ReadXorgKeyboard() X11 {
 	}
 	defer f.Close()
 	var x X11
+	in := false // in a Section "InputClass", as systemd-localed reads it
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
+		if fs := strings.Fields(sc.Text()); len(fs) > 0 {
+			switch {
+			case !in && fs[0] == "Section":
+				in = len(fs) == 2 && strings.Trim(fs[1], `"'`) == "InputClass"
+			case fs[0] == "EndSection":
+				in = false
+			}
+		}
+		if !in {
+			continue
+		}
 		m := xkbOption.FindStringSubmatch(sc.Text())
 		if m == nil {
 			continue

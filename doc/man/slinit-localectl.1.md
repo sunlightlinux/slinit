@@ -49,7 +49,8 @@ slinit-services' boot script loads, and loads the keymap at once.
 
 **set-x11-keymap** *LAYOUT* [*MODEL* [*VARIANT* [*OPTIONS*]]]
 :   Set the X11 layout. Unless **--no-convert**, the console keymap
-    follows when *kbd-model-map* has a row for it.
+    follows when *kbd-model-map* has a row for it, and is loaded at once
+    (since 4.22.0).
 
 **list-x11-keymap-models**, **list-x11-keymap-layouts**, **list-x11-keymap-options**, **list-x11-keymap-variants** [*LAYOUT*]
 :   From xkeyboard-config's */usr/share/X11/xkb/rules/base.lst*.
@@ -62,7 +63,7 @@ slinit-services' boot script loads, and loads the keymap at once.
 **-h**, **--help**; **--version**
 :   Help, version.
 
-**--no-pager**, **--no-ask-password**
+**--no-pager**, **--no-ask-password**, **-l**, **--full** (the last since 4.22.0)
 :   Accepted for compatibility; nothing to do here.
 
 **-H**, **--host**, **-M**, **--machine**
