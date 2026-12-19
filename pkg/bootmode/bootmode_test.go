@@ -149,3 +149,23 @@ func TestParseFromProc(t *testing.T) {
 		t.Errorf("Parse of tmp cmdline\n = %+v\n want %+v", got, want)
 	}
 }
+
+// The words of a quoted value are not selectors: the kernel keeps
+// foo="a single b" as one argument, and Fields cut it in three.
+func TestParseQuotedValue(t *testing.T) {
+	for _, c := range []struct {
+		cmdline string
+		want    Options
+	}{
+		{`quiet foo="a single b" ro`, Options{}},
+		{`foo="x emergency" bar="1 rescue"`, Options{}},
+		{`foo="a b" slinit.debug-shell bar="s"`, Options{DebugShell: true}},
+		{`foo="a b" single`, Options{Mode: Rescue}},
+		{"single\tslinit.debug", Options{Mode: Rescue, Debug: true}},
+		{`opt="unterminated emergency`, Options{}},
+	} {
+		if got := Parse(c.cmdline); got != c.want {
+			t.Errorf("Parse(%q) = %+v, want %+v", c.cmdline, got, c.want)
+		}
+	}
+}

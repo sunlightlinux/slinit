@@ -1429,6 +1429,12 @@ verified with `git tag -v`.
   intent directory that is not a regular file, and reads at most 256
   bytes of a pin. A FIFO there made boot wait for ever for a writer.
 
+- A word inside a quoted kernel parameter, as in `foo="a single b"`, no
+  longer selects a boot mode: the command line is split at white space
+  outside double quotes, as the kernel splits it, so the `1`, `s`,
+  `single`, `rescue` or `emergency` in such a value is not taken for a
+  boot-mode word.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

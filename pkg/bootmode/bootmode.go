@@ -137,7 +137,7 @@ type Options struct {
 //	  slinit.reboot-delay=<N>  — RebootDelaySec = <N> (pre-reboot pause)
 func Parse(cmdline string) Options {
 	var opts Options
-	for _, tok := range strings.Fields(cmdline) {
+	for _, tok := range fields(cmdline) {
 		key, value, hasValue := tok, "", false
 		if i := strings.IndexByte(tok, '='); i >= 0 {
 			key = tok[:i]
@@ -201,6 +201,38 @@ func Parse(cmdline string) Options {
 		}
 	}
 	return opts
+}
+
+// fields splits a command line as the kernel does (next_arg in
+// lib/cmdline.c): at white space outside double quotes. A quoted value
+// with spaces, as in foo="a single b", is one token, so the words in it
+// are never taken for selectors of their own.
+func fields(cmdline string) []string {
+	var out []string
+	start, inQuote := -1, false
+	for i := 0; i < len(cmdline); i++ {
+		c := cmdline[i]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f' {
+			if inQuote {
+				continue
+			}
+			if start >= 0 {
+				out = append(out, cmdline[start:i])
+				start = -1
+			}
+			continue
+		}
+		if start < 0 {
+			start = i
+		}
+		if c == '"' {
+			inQuote = !inQuote
+		}
+	}
+	if start >= 0 {
+		out = append(out, cmdline[start:])
+	}
+	return out
 }
 
 // ParseFromProc reads /proc/cmdline and calls Parse. Returns zero-value
