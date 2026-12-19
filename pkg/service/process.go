@@ -275,6 +275,7 @@ type ProcessService struct {
 	stopIssued       bool
 	startCut         bool // the stop under way interrupted the start (stopInterruptedStart)
 	doingSmoothRecov bool
+	recoveryUnready  bool        // the process of a smooth recovery exited before it was ready
 	paused           atomic.Bool // the service is SIGSTOP'd (pause/continue); written under queueMu
 
 	// Socket activation
@@ -3408,6 +3409,7 @@ func (s *ProcessService) startProcess() error {
 	s.pendingStopSignal = 0
 	s.watchdogAsked = false
 	s.extendOnceReady = time.Time{}
+	s.recoveryUnready = false
 	s.watchdogUSec.Store(0)
 	s.notifyStatus.Store("")
 	s.notifyErrno.Store(0)
@@ -4286,10 +4288,19 @@ func (s *ProcessService) settleReadinessBeforeExit() {
 	// the exit is acted on.
 	s.watchdogAsked = false
 	pipe, ch := s.readyPipeRead, s.readyCh
-	pending := pipe != nil && ch != nil && s.state.Load() == StateStarting
+	st := s.state.Load()
+	recovery := st == StateStarted && !s.onDemandListening()
+	pending := pipe != nil && ch != nil && (st == StateStarting || recovery)
 	s.services.queueMu.Unlock()
-	if pending && readinessSent(pipe, ch) {
+	if !pending {
+		return
+	}
+	if readinessSent(pipe, ch) {
 		s.handleReadyNotification(true)
+	} else if recovery {
+		s.services.queueMu.Lock()
+		s.recoveryUnready = true
+		s.services.queueMu.Unlock()
 	}
 }
 
@@ -4653,7 +4664,14 @@ func (s *ProcessService) dispatchAfterExitLocked(state ServiceState, exit proces
 			return
 		}
 
-		if s.smoothRecovery && s.CheckRestart() {
+		if s.recoveryUnready {
+			// As when its end of the readiness pipe is seen first
+			// (handleReadyNotification), and in dinit.
+			s.recoveryUnready = false
+			s.services.logger.Error("Service '%s': process exited before it was ready, during smooth recovery",
+				s.serviceName)
+			s.handleRecoveryFailureLocked()
+		} else if s.smoothRecovery && s.CheckRestart() {
 			// Smooth recovery: restart without notifying dependents
 			s.doingSmoothRecov = true
 			s.doSmoothRecovery()

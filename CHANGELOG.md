@@ -195,6 +195,12 @@ Since 4.22.0:
 - `EXTEND_TIMEOUT_USEC=` sent with `READY=1`, or right after it, did not
   extend `runtime-max` and the watchdog of the service that had just started.
 
+- With `smooth-recovery` and a `ready-notification`, a relaunched process that
+  ended before it was ready was sometimes relaunched again, without end when
+  there is no restart limit, and sometimes the service stopped, by which of
+  its two ends slinit saw first. The recovery has failed in both cases, as in
+  dinit.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

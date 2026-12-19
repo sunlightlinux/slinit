@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -713,5 +714,51 @@ func TestReadyOfAKeptProcessDoesNotSkipTheQueues(t *testing.T) {
 			set.StopService(s)
 			mustReachState(t, s, StateStopped)
 		}
+	}
+}
+
+// A recovered process that exits before it is ready has failed the recovery,
+// whichever the monitor hears of first, the exit or the end of the readiness
+// pipe. A child that holds the pipe open makes it the exit.
+func TestSmoothRecoveryThatExitsUnreadyHasFailed(t *testing.T) {
+	for _, ready := range []bool{false, true} {
+		set, _ := newTestSet()
+		svc := NewProcessService(set, "smooth-unready")
+		runs := filepath.Join(t.TempDir(), "runs")
+		say := ""
+		if ready {
+			say = "echo ready >&3;"
+		}
+		svc.SetCommand([]string{"/bin/sh", "-c", "echo >> " + runs + "; n=$(wc -l < " + runs + ")\n" +
+			"if [ $n = 2 ]; then sleep 60 & " + say + " exit 1; fi; echo ready >&3; exec sleep 60"})
+		svc.SetReadyNotification(3, "")
+		svc.SetSmoothRecovery(true)
+		svc.SetRestartDelay(0)
+		svc.SetStartTimeout(0)
+		set.AddService(svc)
+		set.StartService(svc)
+		mustReachState(t, svc, StateStarted)
+		first := lockedPID(set, svc)
+		syscall.Kill(first, syscall.SIGKILL)
+		count := func() int {
+			b, _ := os.ReadFile(runs)
+			return strings.Count(string(b), "\n")
+		}
+		if ready {
+			// One that was ready is recovered again.
+			waitUntil(t, "a third run", func() bool { return count() == 3 })
+		} else {
+			mustReachState(t, svc, StateStopped)
+			if n := count(); n != 2 {
+				t.Errorf("%d runs, want 2", n)
+			}
+			set.queueMu.Lock()
+			if svc.stopReason != ReasonFailed {
+				t.Errorf("stop reason %v, want failed", svc.stopReason)
+			}
+			set.queueMu.Unlock()
+		}
+		set.StopService(svc)
+		mustReachState(t, svc, StateStopped)
 	}
 }
