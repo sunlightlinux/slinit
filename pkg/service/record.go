@@ -5596,11 +5596,15 @@ func (sr *ServiceRecord) Started() {
 	}
 	// A restart asked for while this start could not be interrupted
 	// (restartStarting). What waits for this service goes on waiting.
-	if sr.restartOnceUp && !sr.IsStartPinned() {
+	if sr.restartOnceUp {
 		sr.restartOnceUp = false
-		sr.restarting = true
-		sr.Restart()
-		return
+		if !sr.IsStartPinned() {
+			sr.restarting = true
+			sr.Restart()
+			return
+		}
+		// Pinned since, it stays up. Who waits for the stop is told.
+		sr.notifyListeners(EventStopCancelled)
 	}
 	if sr.followStoppingDependency() && !sr.IsStartPinned() {
 		return

@@ -269,6 +269,40 @@ func TestRestartDuringTheRestartDelay(t *testing.T) {
 	}
 }
 
+// A start pin that comes before the start under way is over keeps the
+// service up. The restart that was to follow is off, and its client is told.
+func TestRestartCalledOffByAPin(t *testing.T) {
+	for _, pinned := range []string{"s", "dept"} {
+		t.Run(pinned, func(t *testing.T) {
+			ss, conn, dir := restartRig(t, map[string]string{
+				"a":    "type = internal\n",
+				"s":    "type = scripted\ncommand = /bin/sh -c \"echo >> @DIR@/runs; while test ! -e @DIR@/go; do sleep 0.02; done\"\nstart-timeout = 0\n",
+				"dept": restartSleeper + "depends-on: s\n",
+			})
+			if err := cmdStart(conn, "dept", false, true); err != nil {
+				t.Fatal(err)
+			}
+			runs := func() int { b, _ := os.ReadFile(filepath.Join(dir, "runs")); return len(b) }
+			restartUntil(t, "the start of s", func() bool { return runs() == 1 })
+			done := make(chan error, 1)
+			go func() { done <- cmdRestart(conn, "s", false, false, false, false) }()
+			restartUntil(t, "the restart to be noted", ss.ClientRestartPending)
+			ss.PinStartService(ss.FindService(pinned, false))
+			defer ss.UnpinService(ss.FindService(pinned, false))
+			if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err == nil || !strings.Contains(err.Error(), "cancelled") {
+				t.Errorf("restart: %v, want it cancelled", err)
+			}
+			restartUntil(t, "dept STARTED", restartIs(ss, "dept", service.StateStarted))
+			if n := runs(); n != 1 {
+				t.Errorf("%d runs, want 1", n)
+			}
+		})
+	}
+}
+
 // Masked while it is starting, a service is stopped by a restart and its
 // start refused, as before a restart was one request there.
 func TestRestartOfAMaskedStartingService(t *testing.T) {
