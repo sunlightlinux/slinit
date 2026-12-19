@@ -1583,6 +1583,11 @@ verified with `git tag -v`.
   destination for a file is made as a file; it was made as a directory,
   which failed too.
 
+- A command written without a slash (`ExecStart=mydaemon`) is found in the
+  `PATH` the service gets when slinit's own does not lead to it. PID 1
+  often has no `PATH`: such a service then failed to start unless it had
+  a sandbox, and `ExecSearchPath=` was no help. Hooks too.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

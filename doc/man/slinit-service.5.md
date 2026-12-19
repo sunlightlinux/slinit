@@ -1104,7 +1104,11 @@ confinement only.
 **exec-search-path**=*path*
 :   Override `PATH=` for the child. Replaces an existing PATH=
     entry rather than appending, so operators don't have to chase
-    which duplicate wins.
+    which duplicate wins. A command written without a slash that
+    slinit's own *PATH* does not lead to (PID 1 often has none) is
+    looked up in the one the service gets, this setting's or another,
+    hooks included (since 4.22.0; before, only a service started through
+    **slinit-runner** found it).
 
 **standard-input-file**=*path* (since 3.1.6)
 :   Read the service's stdin from *path*. The counterpart of **logfile**

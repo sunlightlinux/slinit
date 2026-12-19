@@ -271,6 +271,9 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		cmd.Env = InheritedEnv(params.Env, params.InheritEnv)
 	}
 	baseEnv := os.Environ()
+	if params.Chroot == "" {
+		findInOwnPath(cmd, command[0])
+	}
 
 	// Set process group so we can signal the group later
 	cmd.SysProcAttr = &syscall.SysProcAttr{

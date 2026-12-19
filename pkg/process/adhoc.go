@@ -129,6 +129,9 @@ func RunAdhocStarted(cmd *exec.Cmd, started func(pid int)) error {
 		cmd.WaitDelay = AdhocOutputDelay
 	}
 	PrepareAdhoc(cmd)
+	if len(cmd.Args) > 0 && (cmd.SysProcAttr == nil || cmd.SysProcAttr.Chroot == "") {
+		findInOwnPath(cmd, cmd.Args[0])
+	}
 	status, err := adhocThroughRunner(cmd)
 	if err != nil {
 		return err
