@@ -177,3 +177,42 @@ func TestSaveCompiledDoesNotFollowTmpSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// systemd's catalog directory holds systemd.catalog and one file per
+// language. A reader of English must get the plain entries, not those
+// of the translation that sorts last; a locale asks for its own.
+func TestLoadDirsTranslations(t *testing.T) {
+	dir := t.TempDir()
+	const id = "f77379a8490b408bbe5f6940505a777b"
+	write := func(name, subject string) {
+		t.Helper()
+		body := "-- " + id + "\nSubject: " + subject + "\n\nbody\n"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("systemd.catalog", "started")
+	write("systemd.de.catalog", "gestartet")
+	write("systemd.pt_BR.catalog", "iniciado")
+	write("systemd.zh_TW.catalog", "yi")
+	for _, tc := range []struct{ lang, want string }{
+		{"", "started"},
+		{"C", "started"},
+		{"en_US.UTF-8", "started"},
+		{"de_DE.UTF-8", "gestartet"},
+		{"de", "gestartet"},
+		{"pt_BR.UTF-8", "iniciado"},
+	} {
+		t.Setenv("LC_ALL", "")
+		t.Setenv("LC_MESSAGES", "")
+		t.Setenv("LANG", tc.lang)
+		c, err := LoadDirs(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := c.Lookup(id)
+		if e == nil || e.Headers["Subject"] != tc.want {
+			t.Errorf("LANG=%q: Subject %v, want %q", tc.lang, e, tc.want)
+		}
+	}
+}
