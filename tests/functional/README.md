@@ -561,6 +561,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 492 | trigger-env | a service its `.path` unit starts has `TRIGGER_UNIT` and `TRIGGER_PATH`, one started by hand has neither; `slinitctl kill --kill-whom=main` reaches the main process and not its child, a plain `kill` both; `show` has `NeedDaemonReload` and `FreezerState` (4.23.0) |
 | 493 | alias-dropins | `alias493.service` is a link to `real493.service`: the drop-ins of both names apply, whichever name starts it (4.23.0) |
 | 502 | path-unit-oneshot | a `.path` unit (`PathChanged=`) with a `Type=oneshot` service from `/etc/systemd/system` (4.23.0): loading starts nothing, and each of three files put in the directory one after the other runs the service, where only the first did |
+| 518 | path-changed-attributes | `start-on-path-changed` fires for a `chmod` alone, of a file and of an entry of a watched directory (4.23.0); reading them fires nothing |
 
 ## How It Works
 

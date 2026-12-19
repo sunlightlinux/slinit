@@ -149,6 +149,67 @@ func TestChangedFiresOnCloseWrite(t *testing.T) {
 	}
 }
 
+// A change of the metadata fires, as IN_ATTRIB does in systemd: of a file,
+// of a directory and of an entry of it. Reading does not, and a change made
+// while the service runs is not told at the re-arm, so a job that touches
+// its own path is not run again for it.
+func TestChangedFiresOnAttributes(t *testing.T) {
+	stamp := time.Unix(1, 0)
+	for _, trig := range []Trigger{TriggerChanged, TriggerModified} {
+		for name, change := range map[string]func(dir, file string) (watched string, err error){
+			"touch":          func(_, f string) (string, error) { return f, os.Chtimes(f, stamp, stamp) },
+			"chmod":          func(_, f string) (string, error) { return f, os.Chmod(f, 0o600) },
+			"chmod dir":      func(d, _ string) (string, error) { return d, os.Chmod(d, 0o700) },
+			"touch an entry": func(d, f string) (string, error) { return d, os.Chtimes(f, stamp, stamp) },
+		} {
+			t.Run(trig.String()+"/"+name, func(t *testing.T) {
+				w := newWatcher(t)
+				dir := t.TempDir()
+				file := filepath.Join(dir, "f")
+				if err := os.WriteFile(file, []byte("a"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				watched, err := change(dir, file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The marker's fire comes after any the read caused.
+				marker := filepath.Join(t.TempDir(), "marker")
+				var fired, seen atomic.Int32
+				r := add(t, w, watched, trig, func() { fired.Add(1) })
+				add(t, w, marker, TriggerExists, func() { seen.Add(1) })
+				if _, err := os.ReadFile(file); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(marker, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if !waitFire(t, &seen, 1, 10*time.Second) || fired.Load() != 0 {
+					t.Fatalf("marker %d, fired %d after a read, want 1 and 0", seen.Load(), fired.Load())
+				}
+				if _, err := change(dir, file); err != nil {
+					t.Fatal(err)
+				}
+				if !waitFire(t, &fired, 1, 10*time.Second) {
+					t.Fatal("did not fire")
+				}
+				if _, err := change(dir, file); err != nil {
+					t.Fatal(err)
+				}
+				r.Rearm()
+				marker2 := marker + "2"
+				add(t, w, marker2, TriggerExists, func() { seen.Add(1) })
+				if err := os.WriteFile(marker2, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if !waitFire(t, &seen, 2, 10*time.Second) || fired.Load() != 1 {
+					t.Errorf("marker %d, fired %d: a change made while it ran fired the re-armed path", seen.Load(), fired.Load())
+				}
+			})
+		}
+	}
+}
+
 // TestChangedWaitsForMissingPath: a changed/modified path missing at
 // registration was refused ("requires existing path") and the service
 // never watched it. As in systemd, its appearance is a change: it fires,

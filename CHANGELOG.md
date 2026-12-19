@@ -104,6 +104,15 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   sends one entry. With `--after-cursor`/`-c`, the cursor wins and the
   entries after it are shown, as in journalctl.
 
+- `start-on-path-changed` and `start-on-path-modified` fire when the
+  metadata of the path changes as well: `touch`, `chmod`, `chown`, an
+  extended attribute, a hard link, for a directory also on one of its
+  entries. systemd's `PathChanged=` and `PathModified=` do; a path unit whose
+  trigger is a `touch` of an existing file started nothing here, unless the
+  tool opened the file for writing. Compat: a service with one of the two is
+  now started by a bare `chmod` or `chown` of what it watches. What changes
+  while it runs does not count, as before.
+
 ### Added
 
 - `slinit-journald --vacuum-keep-free BYTES` prunes the oldest rotated

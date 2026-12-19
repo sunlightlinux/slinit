@@ -47,8 +47,10 @@ const (
 	// does when armed.
 	TriggerExists Trigger = 1
 	// TriggerChanged fires when the path is written and closed (file),
-	// has entries created/removed/renamed (directory), or appears,
-	// disappears or is replaced.
+	// has entries created/removed/renamed (directory), has its metadata
+	// changed (IN_ATTRIB: touch, chmod, chown, an extended attribute; of
+	// an entry too, for a directory), or appears, disappears or is
+	// replaced: path.c's flags for PathChanged=.
 	TriggerChanged Trigger = 2
 	// TriggerModified is TriggerChanged plus every write (IN_MODIFY).
 	TriggerModified Trigger = 3
@@ -666,7 +668,7 @@ func (w *Watcher) watchStep(s *spec, initial, rearm bool) (good, again bool, err
 		if serr != nil {
 			break
 		}
-		mask := uint32(unix.IN_CLOSE_WRITE | selfGone)
+		mask := uint32(unix.IN_CLOSE_WRITE | unix.IN_ATTRIB | selfGone)
 		if s.trigger == TriggerModified {
 			mask |= unix.IN_MODIFY
 		}
@@ -1088,7 +1090,7 @@ func specEvent(s *spec, wd int32, mask uint32, name string) int {
 		}
 		switch s.trigger {
 		case TriggerChanged, TriggerModified:
-			writes := uint32(unix.IN_CLOSE_WRITE)
+			writes := uint32(unix.IN_CLOSE_WRITE | unix.IN_ATTRIB)
 			if s.trigger == TriggerModified {
 				writes |= unix.IN_MODIFY
 			}

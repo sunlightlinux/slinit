@@ -4813,7 +4813,10 @@ a second service naming a path another one watched got no watch).
 **start-on-path-changed**=*path*
 :   Fire when *path* is written and closed (file) or has entries
     created/removed/renamed (directory). Uses **IN_CLOSE_WRITE** plus
-    directory mutation events. A file's parent directory is also
+    directory mutation events. A change of the metadata fires as well
+    (**IN_ATTRIB**, since 4.23.0: **touch**, **chmod**, **chown**, an
+    extended attribute, a hard link made or removed), of the file or the
+    directory and, for a directory, of an entry in it; reading does not. A file's parent directory is also
     watched for the file's name, so replacing it by renaming another
     file over it, or removing it, also fires, and the trigger keeps
     working on the replacement. As in systemd, *path* appearing or
