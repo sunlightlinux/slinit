@@ -620,6 +620,13 @@ func (ss *ServiceSet) timerFire(s Service, what string, armed func(*ServiceRecor
 	_, scripted := s.(*ScriptedService)
 	env := timerTriggerEnv(s.Name())
 	switch st := r.state.Load(); {
+	case st == StateStarted && (r.startSkipped || scripted) && !r.IsStartPinned() && r.hardDependentUp() != "":
+		// Its stop would wait for that service to stop, or take it
+		// down: neither is what a timer does to the units after a
+		// oneshot, or after a unit a condition skipped.
+		ss.logger.Info("Service '%s': %s fired; '%s' depends on it and is up, so the job is not run again",
+			s.Name(), what, r.hardDependentUp())
+		return false
 	case st == StateStarted && r.startSkipped && !r.IsStartPinned():
 		// A condition skipped the last start: systemd checks the
 		// conditions again at every elapse, so start it over.
@@ -641,16 +648,6 @@ func (ss *ServiceSet) timerFire(s Service, what string, armed func(*ServiceRecor
 			ss.logger.Info("Service '%s': %s fired; pinned started, so the job is not run again", s.Name(), what)
 			return false
 		}
-		for _, d := range r.dependents {
-			if d.IsHard() && d.From.State() != StateStopped {
-				// Its stop would wait for that service to stop, or
-				// take it down: neither is what a timer does to the
-				// units after a oneshot.
-				ss.logger.Info("Service '%s': %s fired; '%s' depends on it and is up, so the job is not run again",
-					s.Name(), what, d.From.Name())
-				return false
-			}
-		}
 		ss.logger.Info("Service '%s': %s fired; running the job again", s.Name(), what)
 		r.rerunJob = true
 		r.tellNext(env)
@@ -660,4 +657,16 @@ func (ss *ServiceSet) timerFire(s Service, what string, armed func(*ServiceRecor
 	}
 	ss.processQueuesLocked()
 	return true
+}
+
+// hardDependentUp names a service that is up, or on its way up or down,
+// and has a hard dependency on sr; "" when there is none. Caller holds
+// queueMu.
+func (sr *ServiceRecord) hardDependentUp() string {
+	for _, d := range sr.dependents {
+		if d.IsHard() && d.From.State() != StateStopped {
+			return d.From.Name()
+		}
+	}
+	return ""
 }

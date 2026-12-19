@@ -336,6 +336,11 @@ Since 4.22.0:
   not react to the path any more until it was stopped by hand. The next
   change has its conditions checked again.
 
+- A timer (`start-on-calendar`, `start-on-*-sec`) of a service whose start a
+  condition had skipped stopped the services that depend on it, and left
+  them stopped. It leaves the service alone now while one of them is up, as
+  it does a scripted job.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
