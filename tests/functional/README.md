@@ -8,7 +8,7 @@ script inside the guest via a virtio-serial channel, and validates the output.
 ## Usage
 
 ```bash
-# Run all tests (416 cases)
+# Run all tests (417 cases)
 ./tests/functional/run-tests.sh
 
 # Run a single test
