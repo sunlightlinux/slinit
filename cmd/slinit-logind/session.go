@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1217,7 +1218,7 @@ var terminateGrace = 5 * time.Second
 // of the session kept running, no longer tracked by anything — loginctl
 // terminate-user left the user's desktop up and running.
 //
-// Only pids read from the session's own cgroup.procs are signalled, and
+// Only pids read from the scope's own cgroups are signalled, and
 // the SIGKILL goes through the scope's cgroup.kill, so nothing outside
 // the scope is reached. The follow-up is asynchronous, so the bus handler
 // does not wait out the grace period.
@@ -1369,27 +1370,35 @@ func (m *manager) killSession(id, who string, sig int32) *dbus.Error {
 	if !scopeUnderCgroupFS(rec.Scope) {
 		return errBadSessionID(id)
 	}
-	// Full-tree kill: signal every PID in cgroup.procs.
+	// Full-tree kill: signal every process in the scope.
 	for _, pid := range scopeProcs(rec.Scope) {
 		_ = killPID(pid, sig)
 	}
 	return nil
 }
 
-// scopeProcs lists the pids in a session's scope, from its cgroup.procs.
-// A variable because the tests cannot create a cgroup to put a process
-// in.
+// scopeProcs lists the pids in a session's scope and the child cgroups
+// made in it, from each one's cgroup.procs, as systemd's
+// cg_kill_recursive walks them. A cgroup that goes away meanwhile has
+// none. A variable because the tests cannot create a cgroup to put a
+// process in.
 var scopeProcs = func(scope string) []int {
-	b, err := os.ReadFile(scope + "/cgroup.procs")
-	if err != nil {
-		return nil
-	}
 	var pids []int
-	for _, line := range strings.Fields(string(b)) {
-		if pid, err := strconv.Atoi(line); err == nil {
-			pids = append(pids, pid)
+	_ = filepath.WalkDir(scope, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil // gone, or a file: the rest still counts
 		}
-	}
+		b, err := os.ReadFile(filepath.Join(path, "cgroup.procs"))
+		if err != nil {
+			return nil
+		}
+		for _, line := range strings.Fields(string(b)) {
+			if pid, err := strconv.Atoi(line); err == nil {
+				pids = append(pids, pid)
+			}
+		}
+		return nil
+	})
 	return pids
 }
 
