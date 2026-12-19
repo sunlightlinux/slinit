@@ -319,15 +319,12 @@ func configureTermios(fd int, baud string) error {
 	// Character format: 8-bit chars, one stop bit, enable receiver.
 	t.Cflag = t.Cflag&^unix.PARENB&^unix.CSIZE | unix.CREAD | unix.CS8 | unix.HUPCL
 
-	if baud != "" {
-		if speed, ok := baudLookup[baud]; ok {
-			// Set both input and output speeds — for serial ports
-			// they must match; for VTs the kernel ignores.
-			t.Ispeed = speed
-			t.Ospeed = speed
-			// Older kernels also read baud from Cflag CBAUD bits;
-			// setting Ispeed/Ospeed via TCSETS covers modern paths.
-		}
+	// The speed is in the CBAUD bits of Cflag: TCSETS does not pass
+	// Ispeed and Ospeed to the kernel. Input follows output when its own
+	// bits are clear. B0 would hang the line up; it means "as it is".
+	if speed, ok := baudLookup[baud]; ok && speed != unix.B0 {
+		t.Cflag = t.Cflag&^(unix.CBAUD|unix.CIBAUD) | speed
+		t.Ispeed, t.Ospeed = speed, speed
 	}
 
 	return ioctlTermios(fd, unix.TCSETS, &t)

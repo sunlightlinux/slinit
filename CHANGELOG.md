@@ -981,6 +981,11 @@ verified with `git tag -v`.
   `sysctl.d` or `binfmt.d` hides the files of its name in the directories
   below and is otherwise skipped, as in systemd. It made the exit status 1.
 
+- `slinit-getty`: the baud rate is set. It was put in fields the kernel
+  does not read from `TCSETS`, so a serial line kept the speed it had, and
+  a console at another one showed garbage. Compat: a wrong rate in a
+  service's command, harmless until now, takes effect; 0 leaves the speed.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

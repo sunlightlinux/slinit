@@ -69,8 +69,8 @@ supporting the classic getty argument shape (any existing
 :   Serial baud rate as a decimal integer. Accepted values:
     0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400,
     4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800,
-    921600, 1500000. Any other value is ignored. Has no effect on
-    virtual terminals.
+    921600, 1500000. Any other value is ignored, and 0 leaves the
+    speed as it is. Has no effect on virtual terminals.
 
 *TERM*
 :   Value exported as *TERM* in the login environment. Omitted:

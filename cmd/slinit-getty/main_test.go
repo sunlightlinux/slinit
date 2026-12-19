@@ -247,3 +247,31 @@ func TestReclaimTTY(t *testing.T) {
 		t.Errorf("%s: uid %d gid %d mode %o, want 0 5 620", slave, st.Uid, st.Gid, st.Mode&0o777)
 	}
 }
+
+// TCSETS takes the speed from Cflag; Ispeed and Ospeed, which getty set,
+// stay in user space, and the line kept the speed it had.
+func TestConfigureTermiosSetsTheSpeed(t *testing.T) {
+	ptmx, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Skipf("no pty: %v", err)
+	}
+	defer unix.Close(ptmx)
+	speed := func() uint32 {
+		got, err := unix.IoctlGetTermios(ptmx, unix.TCGETS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Cflag & unix.CBAUD
+	}
+	for _, tc := range []struct {
+		baud string
+		want uint32
+	}{{"9600", unix.B9600}, {"115200", unix.B115200}, {"", unix.B115200}, {"0", unix.B115200}, {"7", unix.B115200}} {
+		if err := configureTermios(ptmx, tc.baud); err != nil {
+			t.Fatal(err)
+		}
+		if got := speed(); got != tc.want {
+			t.Errorf("after baud %q: speed bits %#o, want %#o", tc.baud, got, tc.want)
+		}
+	}
+}
