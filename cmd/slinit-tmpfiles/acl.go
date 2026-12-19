@@ -260,37 +260,54 @@ func effectiveExec(es []aclEntry) bool {
 // completeACL resolves X, adds the owner, group and other entries the
 // text left out (baseACL), and computes the mask an ACL with named
 // entries needs (acl_calc_mask: the union of the named entries and the
-// group's), unless one was given and recompute is false. old is the
-// access ACL the file has, nil when it has none.
-func completeACL(es []aclEntry, mode uint32, recompute bool, old []aclEntry) []aclEntry {
+// group's), unless one was given and recompute is false. base is the
+// ACL a+ adds to (nil for a replace), add the entries of the line, and
+// old the access ACL the file has, nil when it has none.
+func completeACL(base, add []aclEntry, mode uint32, recompute bool, old []aclEntry) []aclEntry {
 	// X executes on a directory, or when something may execute the file
-	// already or will by this ACL (systemd's parse_acl_cond_exec).
+	// already or will by this ACL. As systemd's parse_acl_cond_exec, the
+	// check looks at the ACL the file has, or gets, from the entries
+	// that are not conditional: the X entries are left out of it, or an
+	// entry could grant itself the x that decides on it.
 	isDir := mode&unix.S_IFMT == unix.S_IFDIR
-	base := baseACL(mode, old)
-	merged := append([]aclEntry{}, es...)
-	for _, b := range base {
-		dup := false
-		for _, e := range es {
-			dup = dup || e.tag == b.tag
-		}
-		if !dup {
-			merged = append(merged, b)
+	fill := baseACL(mode, old)
+	var check []aclEntry
+	for _, e := range add {
+		if !e.execIfDir {
+			check = append(check, e)
 		}
 	}
-	anyExec := effectiveExec(merged)
-	have := map[uint16]bool{}
-	out := make([]aclEntry, 0, len(es)+4)
-	for _, e := range es {
+	if base != nil {
+		check = mergeACL(base, check)
+	} else {
+		have := map[uint16]bool{}
+		for _, e := range check {
+			have[e.tag] = true
+		}
+		for _, f := range fill {
+			if !have[f.tag] {
+				check = append(check, f)
+			}
+		}
+	}
+	anyExec := effectiveExec(check)
+	resolved := make([]aclEntry, 0, len(add))
+	for _, e := range add {
 		if e.execIfDir && (isDir || anyExec) {
 			e.perm |= 1
 		}
 		e.execIfDir = false
-		have[e.tag] = true
-		out = append(out, e)
+		resolved = append(resolved, e)
 	}
-	for _, b := range base {
+	out := mergeACL(base, resolved)
+	have := map[uint16]bool{}
+	for _, e := range out {
+		have[e.tag] = true
+	}
+	for _, b := range fill {
 		if !have[b.tag] {
 			out = append(out, b)
+			have[b.tag] = true
 		}
 	}
 	if !have[aclUser] && !have[aclGroup] && !have[aclMask] {
@@ -414,7 +431,9 @@ func aclAt(dirfd int, name, path string, spec aclSpec, modify, recursive bool) e
 			if modify {
 				oldACL = base
 			} else if old, err := getxattrAll(inode, attr); err == nil {
-				oldACL, _ = decodeACL(old)
+				if oldACL, err = decodeACL(old); err != nil {
+					return fmt.Errorf("%s: %s: %w", path, attr, err)
+				}
 			} else if err != unix.ENODATA && err != unix.EOPNOTSUPP && err != unix.ENOTSUP {
 				return &os.PathError{Op: "getxattr " + attr, Path: path, Err: err}
 			}
@@ -422,7 +441,7 @@ func aclAt(dirfd int, name, path string, spec aclSpec, modify, recursive bool) e
 		// A mask there or on the line is kept, as systemd's
 		// calc_acl_mask_if_needed keeps one; it is computed only when
 		// named entries need one and there is none.
-		acl := completeACL(mergeACL(base, add), st.Mode, false, oldACL)
+		acl := completeACL(base, add, st.Mode, false, oldACL)
 		if negativeACL(acl) {
 			kind := "access"
 			if attr == xattrACLDefault {

@@ -33,7 +33,7 @@ func TestParseACL(t *testing.T) {
 // The base entries come from the mode, a named entry brings a mask, X
 // executes on a directory only, and the xattr round-trips.
 func TestCompleteACL(t *testing.T) {
-	es := completeACL([]aclEntry{{tag: aclGroup, perm: 4, id: 7}, {tag: aclUser, perm: 7, id: 5, execIfDir: true}}, unix.S_IFREG|0o640, false, nil)
+	es := completeACL(nil, []aclEntry{{tag: aclGroup, perm: 4, id: 7}, {tag: aclUser, perm: 7, id: 5, execIfDir: true}}, unix.S_IFREG|0o640, false, nil)
 	got := map[uint16]uint16{}
 	for _, e := range es {
 		got[e.tag] = e.perm
