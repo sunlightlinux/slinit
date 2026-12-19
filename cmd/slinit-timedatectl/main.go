@@ -125,6 +125,16 @@ func parseArgs(argv []string) (options, error) {
 			opts.property = append(opts.property, argv[i])
 		case strings.HasPrefix(a, "--property="):
 			opts.property = append(opts.property, strings.TrimPrefix(a, "--property="))
+		case a == "-P":
+			if i+1 >= len(argv) {
+				return opts, errors.New("-P requires an argument")
+			}
+			i++
+			opts.property, opts.value = append(opts.property, argv[i]), true
+		case strings.HasPrefix(a, "-p"):
+			opts.property = append(opts.property, a[2:])
+		case strings.HasPrefix(a, "-P"):
+			opts.property, opts.value = append(opts.property, a[2:]), true
 		case a == "-H" || a == "--host":
 			if i+1 >= len(argv) {
 				return opts, errors.New("--host requires an argument")
@@ -165,6 +175,18 @@ func parseArgs(argv []string) (options, error) {
 }
 
 func dispatch(out io.Writer, opts options) error {
+	// An argument too many is refused before anything changes: an unquoted
+	// "set-time 10:00 tomorrow" set the clock to today's 10:00.
+	most := 1
+	switch opts.cmd {
+	case "status", "show", "list-timezones":
+		most = 0
+	case "ntp-servers", "revert":
+		most = len(opts.args)
+	}
+	if len(opts.args) > most {
+		return fmt.Errorf("too many arguments for %s", opts.cmd)
+	}
 	switch opts.cmd {
 	case "status":
 		return runStatus(out, opts, "text")
@@ -217,9 +239,12 @@ Options:
       --version                Show slinit version
       --no-pager               Do not pipe output into a pager
       --no-ask-password        Accepted (no prompt)
-      --adjust-system-clock    With set-local-rtc: also adjust system clock
+      --adjust-system-clock    With set-local-rtc: write the RTC in any case
       --json=MODE              JSON output (off|pretty|short)
   -j                           Shorthand for --json=pretty (TTY) or short
+  -p, --property=NAME          With show: only the properties of this name
+  -P NAME                      Equivalent to --value --property=NAME
+      --value                  With show: print only the values
 
 Not supported by slinit-timedatectl (parsed but rejected):
   -H, --host=[USER@]HOST       Remote host (D-Bus over SSH)

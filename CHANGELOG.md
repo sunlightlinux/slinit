@@ -214,6 +214,12 @@ verified with `git tag -v`.
   out. `slinit-systemd-convert` converts a file named `foo@bar.service`, and
   still refuses the bare template.
 
+- `slinit-timedatectl show`: `-p`/`--property=` and `--value` work, where
+  they were accepted and ignored, and `-P NAME` is systemd's short form of
+  the two: `timedatectl show -P NTPSynchronized` prints *yes*. `set-time`
+  takes the other forms of systemd.time(7): a date alone, *tomorrow*,
+  *+1h 30min*, a time zone at the end. Since 4.22.0.
+
 ### Fixed
 
 - A service suspended with `slinitctl pause` is no longer ended by its
@@ -1081,6 +1087,14 @@ verified with `git tag -v`.
   or `/etc/timezone` cannot be written, the change of zone is still
   announced and applied to the kernel and a local-time hardware clock, and
   the error says what happened.
+
+- `slinit-timedatectl`: *set-local-rtc* rewrites the hardware clock when it
+  changes how that is read. It kept the old contents, so the next boot's
+  clock was wrong by the time zone's offset. *set-time* writes the hardware
+  clock too, as does *set-timezone* when it keeps local time; a failure is
+  a warning. `set-time` with a second argument, such as an unquoted date
+  and time, is refused, and an `@` or relative time out of range no longer
+  sets another time.
 
 ## [4.21.1] — 2026-12-18
 

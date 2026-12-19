@@ -8,13 +8,17 @@ _comp_slinit_timedatectl() {
     local -a opts verbs verbnames
     local verb w n
     opts=(
-        '--adjust-system-clock:With set-local-rtc\: also adjust system clock'
+        '-P:Equivalent to --value --property=NAME'
+        '--adjust-system-clock:With set-local-rtc\: write the RTC in any case'
         '-h:Show this help'
         '--help:Show this help'
         '-j:Shorthand for --json=pretty (TTY) or short'
         '--json=:output (off|pretty|short)'
         '--no-ask-password:Accepted (no prompt)'
         '--no-pager:Do not pipe output into a pager'
+        '-p:With show\: only the properties of this name'
+        '--property=:With show\: only the properties of this name'
+        '--value:With show\: print only the values'
         '--version:Show slinit version'
     )
     verbs=(

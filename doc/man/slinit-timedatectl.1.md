@@ -62,7 +62,8 @@ concurrent readers never observe an inconsistent state.
 **show**
 :   Emit the same fields as **KEY=VALUE** lines with timestamps in
     microseconds since the Unix epoch, matching the systemd
-    D-Bus-property dump format.
+    D-Bus-property dump format. **\--property** and **\--value** narrow
+    it down.
 
 **set-time** *TIME*
 :   Set the system clock. Accepted forms:
@@ -74,6 +75,14 @@ concurrent readers never observe an inconsistent state.
     - *HH:MM[:SS]* — today's date at the given time
     - Relative: *+5min*, *-2h*, *+1d*, *+30s* (unit suffixes match
       **systemd-analyze**(1) timespan)
+    - since 4.22.0, anything else **systemd.time**(7) takes: a date
+      alone, *tomorrow*, *+1h 30min*, a time zone at the end
+
+    The hardware clock is written too (since 4.22.0; before, the next
+    boot started from the old time). Where that fails, as on a machine
+    without one or without **hwclock**(8), the change stands and a
+    warning is printed. Quote a *TIME* with a space in it: a second
+    argument is refused.
 
 **set-timezone** *ZONE*
 :   Validate *ZONE* against */usr/share/zoneinfo* and update
@@ -84,7 +93,8 @@ concurrent readers never observe an inconsistent state.
     rc.conf without one is left alone. A zone's name is made of
     letters, digits, `-`, `_`, `+` and single slashes. *UTC* is always
     taken: where no such zone is installed, */etc/localtime* is removed,
-    which means the same (since 4.22.0).
+    which means the same (since 4.22.0). With the hardware clock in
+    local time, it is rewritten in the new zone's (since 4.22.0).
 
 **list-timezones**
 :   Print every known zone, one per line, sorted. Prefers
@@ -95,10 +105,13 @@ concurrent readers never observe an inconsistent state.
 **set-local-rtc** *BOOL* [**\--adjust-system-clock**]
 :   Record whether the RTC keeps local time (*BOOL* = true / yes /
     on / 1) or UTC (false / no / off / 0) by writing */etc/adjtime*
-    line 3. With **\--adjust-system-clock**, also shell out to
-    **hwclock**(8) to re-write the hardware clock under the new
-    interpretation; when hwclock is not on **PATH** a clear error is
-    returned rather than silently succeeding.
+    line 3. When that changes the mode, the hardware clock is rewritten
+    to match with **hwclock**(8), and a failure to do so is a warning
+    (since 4.22.0; before, it kept the old contents, and the next boot's
+    clock was wrong by the zone's offset). With
+    **\--adjust-system-clock** it is rewritten even if the mode stays the
+    same, and a failure is an error. This differs from systemd, where the
+    option sets the system clock from the hardware clock.
 
 **set-ntp** *BOOL*
 :   Enable or disable the local time-sync service. slinit-timedatectl
@@ -135,9 +148,17 @@ concurrent readers never observe an inconsistent state.
     otherwise.
 
 **-p**, **\--property**=*NAME*
-:   Accepted for compatibility. Not currently used to filter output.
+:   With **show**, print only the property *NAME*; may be given more than
+    once (since 4.22.0; before, it was accepted and ignored).
 
-**-a**, **\--all**, **\--value**, **\--monitor**
+**\--value**
+:   With **show**, print the values without their names (since 4.22.0;
+    before, it was accepted and ignored).
+
+**-P** *NAME*
+:   The same as **\--value \--property**=*NAME* (since 4.22.0).
+
+**-a**, **\--all**, **\--monitor**
 :   Accepted for compatibility. No runtime effect.
 
 # UNSUPPORTED

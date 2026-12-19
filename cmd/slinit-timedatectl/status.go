@@ -18,6 +18,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/timedate"
@@ -43,7 +45,7 @@ func runStatus(out io.Writer, opts options, mode string) error {
 		return renderJSON(out, s, opts.jsonMode)
 	}
 	if mode == "show" {
-		return renderShow(out, s)
+		return renderShow(out, s, opts)
 	}
 	return renderText(out, s)
 }
@@ -124,19 +126,29 @@ func renderText(out io.Writer, s statusFields) error {
 
 // renderShow implements the `show` subcommand: KEY=VALUE lines with
 // booleans as `yes`/`no` and timestamps as microseconds-since-epoch,
-// matching systemd's D-Bus property dump.
-func renderShow(out io.Writer, s statusFields) error {
-	fmt.Fprintf(out, "Timezone=%s\n", s.Timezone)
-	fmt.Fprintf(out, "LocalRTC=%s\n", yesNo(s.RTCInLocalTZ))
-	fmt.Fprintf(out, "CanNTP=%s\n", yesNo(s.CanNTP))
-	fmt.Fprintf(out, "NTP=%s\n", yesNo(s.NTPServiceRunning))
-	fmt.Fprintf(out, "NTPSynchronized=%s\n", yesNo(s.SystemClockSynchronized))
-	fmt.Fprintf(out, "TimeUSec=%d\n", s.LocalTime.UnixMicro())
+// matching systemd's D-Bus property dump. --property keeps only the
+// properties named, in the dump's order; --value prints the values alone.
+func renderShow(out io.Writer, s statusFields, opts options) error {
+	show := func(name, value string) {
+		if len(opts.property) > 0 && !slices.Contains(opts.property, name) {
+			return
+		}
+		if !opts.value {
+			value = name + "=" + value
+		}
+		fmt.Fprintln(out, value)
+	}
+	show("Timezone", s.Timezone)
+	show("LocalRTC", yesNo(s.RTCInLocalTZ))
+	show("CanNTP", yesNo(s.CanNTP))
+	show("NTP", yesNo(s.NTPServiceRunning))
+	show("NTPSynchronized", yesNo(s.SystemClockSynchronized))
+	show("TimeUSec", strconv.FormatInt(s.LocalTime.UnixMicro(), 10))
 	if s.RTCTimeValid {
-		fmt.Fprintf(out, "RTCTimeUSec=%d\n", s.RTCTime.UnixMicro())
+		show("RTCTimeUSec", strconv.FormatInt(s.RTCTime.UnixMicro(), 10))
 	}
 	if s.NTPService != "" {
-		fmt.Fprintf(out, "NTPService=%s\n", s.NTPService)
+		show("NTPService", s.NTPService)
 	}
 	return nil
 }

@@ -1,4 +1,4 @@
-package main
+package timedate
 
 import (
 	"reflect"
@@ -16,7 +16,7 @@ func TestSetKernelTimezoneSealsTheWarpFirst(t *testing.T) {
 	setKernelTZ = func(m int32) { calls = append(calls, m) }
 	t.Cleanup(func() { setKernelTZ = orig })
 
-	setKernelTimezone(time.FixedZone("EET", 2*3600))
+	SetKernelTimezone(time.FixedZone("EET", 2*3600))
 	if want := []int32{0, -120}; !reflect.DeepEqual(calls, want) {
 		t.Errorf("settimeofday timezones = %v, want %v (zero first)", calls, want)
 	}

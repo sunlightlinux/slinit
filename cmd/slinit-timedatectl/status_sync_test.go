@@ -6,12 +6,12 @@ import "testing"
 // collectStatus consult, so no test reaches the host's slinit or bus.
 func stubNTP(t *testing.T, svc string, running, known, busRunning, busKnown, synced bool) *int {
 	busCalls := 0
-	of, os_, ob, on := findNTPServiceFunc, serviceStateFunc, ntpOverBus, ntpSynchronized
-	findNTPServiceFunc = func() string { return svc }
+	of, os_, ob, on := findNTPServicesFunc, serviceStateFunc, ntpOverBus, ntpSynchronized
+	findNTPServicesFunc = func() []string { return []string{svc} }
 	serviceStateFunc = func(string) (bool, bool) { return running, known }
 	ntpOverBus = func() (bool, bool) { busCalls++; return busRunning, busKnown }
 	ntpSynchronized = func() bool { return synced }
-	t.Cleanup(func() { findNTPServiceFunc, serviceStateFunc, ntpOverBus, ntpSynchronized = of, os_, ob, on })
+	t.Cleanup(func() { findNTPServicesFunc, serviceStateFunc, ntpOverBus, ntpSynchronized = of, os_, ob, on })
 	return &busCalls
 }
 

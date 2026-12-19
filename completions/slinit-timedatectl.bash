@@ -18,7 +18,7 @@ _comp_slinit_timedatectl() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        _comp_slinit_timedatectl_words '--adjust-system-clock' '-h' '--help' '-j' '--json=' '--no-ask-password' '--no-pager' '--version'
+        _comp_slinit_timedatectl_words '-P' '--adjust-system-clock' '-h' '--help' '-j' '--json=' '--no-ask-password' '--no-pager' '-p' '--property=' '--value' '--version'
         if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *= ]]; then
             compopt -o nospace 2>/dev/null
         fi

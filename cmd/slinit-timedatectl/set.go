@@ -5,10 +5,9 @@
 // set-timezone swaps /etc/localtime atomically via a tmp-symlink +
 // rename dance, and optionally writes /etc/timezone (Debian-family
 // distros consult that file for hostname-independent timezone
-// display). set-local-rtc rewrites /etc/adjtime line 3, and — with
-// --adjust-system-clock — nudges the RTC to the new interpretation
-// via hwclock's convention (write current wall time expressed under
-// the new mode).
+// display). set-local-rtc rewrites /etc/adjtime line 3, and — to keep
+// the time kept — writes the RTC under the new interpretation through
+// hwclock, or the next boot would read the old contents as the new kind.
 //
 // set-ntp is a best-effort adapter: for each of a small list of
 // known time-sync services (systemd-timesyncd, chronyd, ntpd,
@@ -23,17 +22,38 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/godbus/dbus/v5"
 
+	"github.com/sunlightlinux/slinit/pkg/sdtime"
 	"github.com/sunlightlinux/slinit/pkg/timedate"
 )
 
+// What changes the machine; variables so tests do not.
+var (
+	setSystemTime = timedate.SetSystemTime
+	rtcFromSystem = timedate.WriteRTCFromSystem
+	setKernelTZ   = timedate.SetKernelTimezone
+	stderr        = io.Writer(os.Stderr)
+)
+
+// syncRTC writes the hardware clock from the system clock. A machine can be
+// without one, or without hwclock(8), so a failure is only told of, as
+// slinit-timedated logs it.
+func syncRTC() {
+	if err := rtcFromSystem(timedate.RTCInLocal()); err != nil {
+		fmt.Fprintf(stderr, "timedatectl: the hardware clock was not updated: %v\n", err)
+	}
+}
+
 // runSetTime parses TIME per systemd's accepted forms and calls
-// clock_settime(CLOCK_REALTIME).
+// clock_settime(CLOCK_REALTIME); the RTC follows, since the next boot
+// starts from it.
 func runSetTime(opts options) error {
 	if len(opts.args) == 0 {
 		return errors.New("set-time requires a TIME argument")
@@ -42,7 +62,11 @@ func runSetTime(opts options) error {
 	if err != nil {
 		return err
 	}
-	return timedate.SetSystemTime(t)
+	if err := setSystemTime(t); err != nil {
+		return err
+	}
+	syncRTC()
+	return nil
 }
 
 // parseTime accepts (in order of specificity):
@@ -52,6 +76,8 @@ func runSetTime(opts options) error {
 //   - short form    15:04:05             (today, local TZ)
 //   - relative      +5min, -2h, +30s
 //   - special       "now" (yields time.Now)
+//   - anything else systemd.time(7) takes: a date alone, "tomorrow",
+//     "+1h 30min", a time zone at the end
 //
 // The `now` injection point makes the parser deterministic under
 // unit test.
@@ -65,12 +91,18 @@ func parseTime(s string, now func() time.Time) (time.Time, error) {
 		if err != nil {
 			return time.Time{}, fmt.Errorf("invalid @epoch %q: %w", s, err)
 		}
+		if !(f >= 0 && f < 1<<53) { // NaN too
+			return time.Time{}, fmt.Errorf("@epoch %q is out of range", s)
+		}
 		sec := int64(f)
 		nsec := int64((f - float64(sec)) * 1e9)
 		return time.Unix(sec, nsec), nil
 	case strings.HasPrefix(s, "+") || strings.HasPrefix(s, "-"):
 		d, err := parseRelative(s)
 		if err != nil {
+			if t, serr := sdtime.Parse(s, now()); serr == nil {
+				return t, nil
+			}
 			return time.Time{}, err
 		}
 		return now().Add(d), nil
@@ -93,6 +125,9 @@ func parseTime(s string, now func() time.Time) (time.Time, error) {
 		n := now()
 		return time.Date(n.Year(), n.Month(), n.Day(),
 			t.Hour(), t.Minute(), 0, 0, time.Local), nil
+	}
+	if t, err := sdtime.Parse(s, now()); err == nil {
+		return t, nil
 	}
 	return time.Time{}, fmt.Errorf("cannot parse time %q", s)
 }
@@ -144,7 +179,11 @@ func parseRelative(s string) (time.Duration, error) {
 	if err != nil {
 		return 0, fmt.Errorf("invalid duration %q: %w", s, err)
 	}
-	return time.Duration(f * float64(mul)), nil
+	d := f * float64(mul)
+	if math.Abs(d) >= math.MaxInt64 {
+		return 0, fmt.Errorf("duration %q is too large", s)
+	}
+	return time.Duration(d), nil
 }
 
 // runSetTimezone validates + atomically swaps /etc/localtime, and
@@ -154,12 +193,26 @@ func runSetTimezone(opts options) error {
 	if len(opts.args) == 0 {
 		return errors.New("set-timezone requires a ZONE argument")
 	}
-	return timedate.SetTimezone(opts.args[0])
+	zone := opts.args[0]
+	if err := timedate.SetTimezone(zone); err != nil {
+		return err
+	}
+	// As slinit-timedated does: the kernel's offset follows, and so does
+	// an RTC in local time, which just changed meaning.
+	if loc, err := time.LoadLocation(zone); err == nil {
+		setKernelTZ(loc)
+	}
+	if timedate.RTCInLocal() {
+		syncRTC()
+	}
+	return nil
 }
 
-// runSetLocalRTC parses BOOL, writes /etc/adjtime, and — when
-// --adjust-system-clock is set — re-writes the RTC hardware register
-// so the previously-recorded fields carry the new interpretation.
+// runSetLocalRTC parses BOOL, writes /etc/adjtime and, when that changes
+// the mode, the RTC: left holding UTC and read as local time, or the
+// other way round, it made the next boot's clock wrong by the zone's
+// offset. With --adjust-system-clock the RTC is written even if the mode
+// stays, and failing to is an error.
 func runSetLocalRTC(opts options) error {
 	if len(opts.args) == 0 {
 		return errors.New("set-local-rtc requires a BOOL argument")
@@ -172,13 +225,16 @@ func runSetLocalRTC(opts options) error {
 	if b {
 		mode = "LOCAL"
 	}
+	was := timedate.RTCInLocal()
 	if err := timedate.WriteAdjtimeMode(mode); err != nil {
 		return err
 	}
 	if opts.adjustClock {
-		if err := timedate.WriteRTCFromSystem(b); err != nil {
+		if err := rtcFromSystem(b); err != nil {
 			return fmt.Errorf("adjust RTC: %w", err)
 		}
+	} else if b != was {
+		syncRTC()
 	}
 	return nil
 }
@@ -222,17 +278,22 @@ func parseBool(s string) (bool, error) {
 	return false, fmt.Errorf("invalid boolean %q (want yes/no, true/false, 1/0, on/off)", s)
 }
 
-// detectNTPService returns the first NTP-shaped service present on the
-// host, whether it is running, and whether that could be found out (not
+// detectNTPService returns the NTP-shaped service that runs on the host,
+// else the first one present, whether it is running, and whether that could be found out (not
 // without access to slinit's control socket). Used only by status output
 // — set-ntp uses findNTPService for the same probe minus the running
 // check.
 func detectNTPService() (svc string, running, known bool) {
-	svc = findNTPServiceFunc()
-	if svc == "" {
+	all := findNTPServicesFunc()
+	if len(all) == 0 {
 		return "", false, true
 	}
-	running, known = serviceStateFunc(svc)
+	svc = all[0]
+	for _, s := range all {
+		if running, known = serviceStateFunc(s); running {
+			return s, true, true
+		}
+	}
 	if !known {
 		// Without the control socket, ask slinit-timedated, which runs
 		// as root, the way systemd's timedatectl asks timedated: its
@@ -242,11 +303,11 @@ func detectNTPService() (svc string, running, known bool) {
 	return svc, running, known
 }
 
-// findNTPServiceFunc and serviceStateFunc are variables so tests need
+// findNTPServicesFunc and serviceStateFunc are variables so tests need
 // neither the host's service directories nor a running slinit.
 var (
-	findNTPServiceFunc = timedate.FindNTPService
-	serviceStateFunc   = timedate.ServiceState
+	findNTPServicesFunc = timedate.FindNTPServices
+	serviceStateFunc    = timedate.ServiceState
 )
 
 // ntpBusTimeout bounds ntpOverBus, the connection included. A variable for

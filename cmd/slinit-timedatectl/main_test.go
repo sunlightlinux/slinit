@@ -138,7 +138,7 @@ func TestRenderShow(t *testing.T) {
 		SystemClockSynchronized: true,
 	}
 	var buf bytes.Buffer
-	if err := renderShow(&buf, s); err != nil {
+	if err := renderShow(&buf, s, options{}); err != nil {
 		t.Fatalf("renderShow: %v", err)
 	}
 	txt := buf.String()
