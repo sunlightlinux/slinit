@@ -391,8 +391,8 @@ func (ss *ServiceSet) ReplaceService(oldSvc, newSvc Service) bool {
 		return false
 	}
 	// Remove old alias
-	if alias := oldSvc.Record().Provides(); alias != "" {
-		delete(ss.aliases, alias)
+	if alias := oldSvc.Record().Provides(); alias != "" && alias != newSvc.Record().Provides() {
+		ss.dropAliasLocked(alias, oldSvc)
 	}
 	// An alias registered for the service otherwise (a systemd alias
 	// symlink the loader followed) moves to the replacement.
@@ -436,8 +436,22 @@ func (ss *ServiceSet) UnregisterAlias(alias string, svc Service) {
 	}
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
-	if ss.aliases[alias] == svc {
-		delete(ss.aliases, alias)
+	ss.dropAliasLocked(alias, svc)
+}
+
+// dropAliasLocked takes alias from svc, if svc has it: another service
+// may provide the same name and have it since. One that still provides it
+// gets it back. Caller holds mu.
+func (ss *ServiceSet) dropAliasLocked(alias string, svc Service) {
+	if ss.aliases[alias] != svc {
+		return
+	}
+	delete(ss.aliases, alias)
+	for _, s := range ss.records {
+		if s != svc && s.Record().Provides() == alias {
+			ss.aliases[alias] = s
+			return
+		}
 	}
 }
 
@@ -447,13 +461,10 @@ func (ss *ServiceSet) RemoveService(svc Service) {
 	defer ss.mu.Unlock()
 	delete(ss.records, svc.Name())
 	ss.unindexRelationsLocked(svc.Name())
-	if alias := svc.Record().Provides(); alias != "" {
-		delete(ss.aliases, alias)
-	}
-	// And any other alias naming it: none may outlive the service.
+	// Every alias naming it: none may outlive the service.
 	for a, s := range ss.aliases {
 		if s == svc {
-			delete(ss.aliases, a)
+			ss.dropAliasLocked(a, svc)
 		}
 	}
 }
@@ -545,7 +556,12 @@ func (ss *ServiceSet) unloadService(svc Service, allowed func() bool) bool {
 	if ph != nil {
 		ss.AddService(ph)
 	}
+	muxes := ss.dropSharedLoggerLocked(rec)
 	ss.queueMu.Unlock()
+
+	for _, m := range muxes {
+		m.Close() // waits for its readers, so not under the lock
+	}
 
 	if ss.OnServiceUnloaded != nil {
 		ss.OnServiceUnloaded(svc)
@@ -1496,6 +1512,49 @@ func (ss *ServiceSet) GetSharedLogMux(loggerName string) *SharedLogMux {
 	ss.muxMu.Lock()
 	defer ss.muxMu.Unlock()
 	return ss.sharedLogMuxes[loggerName]
+}
+
+// dropSharedLoggerLocked forgets what the shared loggers keep for an
+// unloaded service: its entry as a producer, and the mux of a logger
+// that neither is loaded nor has a loaded producer any more. Each mux has
+// a pipe, and a goroutine when it is lossy, kept until slinit exits
+// otherwise. It returns the muxes to close. Caller holds queueMu.
+func (ss *ServiceSet) dropSharedLoggerLocked(rec *ServiceRecord) []*SharedLogMux {
+	ss.muxMu.Lock()
+	defer ss.muxMu.Unlock()
+	if len(ss.sharedLogMuxes) == 0 {
+		return nil
+	}
+	var out []*SharedLogMux
+	for logger, mux := range ss.sharedLogMuxes {
+		mux.forgetProducer(rec.serviceName)
+		if logger != rec.serviceName && logger != rec.sharedLoggerName || ss.sharedLoggerUsed(logger, mux) {
+			continue
+		}
+		delete(ss.sharedLogMuxes, logger)
+		out = append(out, mux)
+	}
+	return out
+}
+
+// sharedLoggerUsed reports whether the mux of logger is still needed: the
+// logger or a service that logs to it is loaded, or one that a reload gave
+// another logger still runs with its output in this one.
+func (ss *ServiceSet) sharedLoggerUsed(logger string, mux *SharedLogMux) bool {
+	if ss.FindService(logger, false) != nil {
+		return true
+	}
+	for _, name := range mux.ProducerNames() {
+		if s := ss.FindService(name, false); s != nil && s.Record().state.Load() != StateStopped {
+			return true
+		}
+	}
+	for _, s := range ss.ListServices() {
+		if s.Record().sharedLoggerName == logger {
+			return true
+		}
+	}
+	return false
 }
 
 // RemoveSharedLogMux closes and removes the shared log mux for a logger.

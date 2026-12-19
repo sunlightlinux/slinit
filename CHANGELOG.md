@@ -586,6 +586,15 @@ verified with `git tag -v`.
   `provides`): the logger got none of the output, as it looked under its
   own name.
 
+- Unloading a `shared-logger` and the services that log to it left its pipe
+  (and, with `shared-logger-lossy`, a goroutine) until slinit exited, once
+  per logger name, and an entry per producer name. They now go with the
+  last service that needs them.
+
+- Two services with the same `provides` name: unloading either took the name
+  away from the other one too, so it could not be found by it until it was
+  loaded again.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

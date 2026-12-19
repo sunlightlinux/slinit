@@ -58,6 +58,7 @@ type SharedLogMux struct {
 	// writer emits a synthetic report line at most every
 	// reportInterval when drops > 0.
 	queue          chan []byte
+	writerStop     chan struct{} // closed to end lossyWriter
 	writerDone     chan struct{}
 	dropCount      atomic.Uint64
 	reportInterval time.Duration
@@ -100,6 +101,7 @@ func NewSharedLogMuxWithOptions(opts SharedLogMuxOptions) (*SharedLogMux, error)
 			m.reportInterval = defaultLossyReportInterval
 		}
 		m.queue = make(chan []byte, size)
+		m.writerStop = make(chan struct{})
 		m.writerDone = make(chan struct{})
 		crashguard.Go("service.NewSharedLogMuxWithOptions/lossyWriter", m.lossyWriter)
 	}
@@ -203,6 +205,15 @@ func (m *SharedLogMux) RemoveProducer(name string) {
 	<-p.doneCh
 }
 
+// forgetProducer drops the entry of a producer that has been unloaded. Its
+// reader is left to finish: it ends with the pipe, once the last lines
+// are through.
+func (m *SharedLogMux) forgetProducer(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.producers, name)
+}
+
 // ProducerCount returns the number of active producers.
 func (m *SharedLogMux) ProducerCount() int {
 	m.mu.Lock()
@@ -236,7 +247,12 @@ func (m *SharedLogMux) Close() {
 		producers = append(producers, p)
 	}
 	m.producers = make(map[string]*sharedLogProducer)
+	loggerR := m.loggerR
 	m.mu.Unlock()
+
+	// The read end first: a reader or the lossy writer may sit in a write
+	// to a full pipe nobody reads any more, and only this ends it.
+	loggerR.Close()
 
 	// Stop all readers
 	for _, p := range producers {
@@ -245,14 +261,11 @@ func (m *SharedLogMux) Close() {
 		<-p.doneCh
 	}
 
-	// Lossy mode: tear down the writer goroutine before closing the
-	// mux pipe. The writer might be blocked on Write to loggerW (a
-	// silent logger fills the OS pipe buffer), so we first close the
-	// read end to break the pipe with EPIPE, then close the queue so
-	// the writer sees the sentinel and returns.
+	// Lossy mode: end the writer goroutine too. The queue itself stays
+	// open: the last reader of an unloaded or restarted producer may
+	// still be sending to it.
 	if m.queue != nil {
-		m.loggerR.Close()
-		close(m.queue)
+		close(m.writerStop)
 		<-m.writerDone
 		m.loggerW.Close()
 		return
@@ -260,7 +273,6 @@ func (m *SharedLogMux) Close() {
 
 	// Classic mode: no writer goroutine to coordinate with.
 	m.loggerW.Close()
-	m.loggerR.Close()
 }
 
 // readProducer reads lines from a producer's pipe and writes them prefixed
@@ -346,7 +358,13 @@ func (m *SharedLogMux) lossyWriter() {
 		m.writerMu.Unlock()
 	}
 
-	for buf := range m.queue {
+	for {
+		var buf []byte
+		select {
+		case buf = <-m.queue:
+		case <-m.writerStop:
+			return
+		}
 		m.writerMu.Lock()
 		_, err := m.loggerW.Write(buf)
 		m.writerMu.Unlock()
@@ -360,9 +378,6 @@ func (m *SharedLogMux) lossyWriter() {
 			emitReport()
 		}
 	}
-	// Queue closed → final flush of the drop counter so the last few
-	// dropped lines are not silently forgotten.
-	emitReport()
 }
 
 // ReplaceLoggerPipe replaces the mux's logger pipe (used when logger restarts).
