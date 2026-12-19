@@ -4594,7 +4594,8 @@ func (sr *ServiceRecord) CanInterruptStop() bool {
 func (sr *ServiceRecord) Start() { sr.startWith(nil) }
 
 // startWith is Start, and has the run that it starts find env (nil: nothing)
-// in its environment. Not one that goes on, as the stop was called off.
+// in its environment. Not one that goes on, as the stop was called off
+// while its process was still there.
 func (sr *ServiceRecord) startWith(env []string) {
 	if sr.pinnedStopped {
 		return
@@ -4619,7 +4620,7 @@ func (sr *ServiceRecord) startWith(env []string) {
 	sr.onceRun = false
 
 	was := sr.state.Load()
-	if was == StateStopped {
+	if was == StateStopped || was == StateStopping {
 		sr.tellNext(env)
 	}
 	sr.doStart()
@@ -5296,7 +5297,13 @@ func (sr *ServiceRecord) doStart() {
 			}
 			return
 		}
-		sr.nextEnv = nil // this run goes on
+		if sr.self.PID() > 0 {
+			sr.nextEnv = nil // this run goes on
+		} else if sr.nextEnv == nil {
+			// Nothing of it does: the start runs the command of a scripted
+			// service again, for who asks now.
+			sr.tellNext(nil)
+		}
 		sr.notifyListeners(EventStopCancelled)
 	} else {
 		if sr.restartPending {
@@ -5721,7 +5728,9 @@ func (sr *ServiceRecord) Started() {
 			sr.Restart()
 			return
 		}
-		// Pinned since, it stays up. Who waits for the stop is told.
+		// Pinned since, it stays up. Who waits for the stop is told, and
+		// this run, its automatic restarts too, is what it was.
+		sr.nextEnv = nil
 		sr.notifyListeners(EventStopCancelled)
 	}
 	if sr.followStoppingDependency() && !sr.IsStartPinned() {

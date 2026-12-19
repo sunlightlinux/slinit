@@ -148,3 +148,96 @@ func TestTriggerEnvOfAStartWhileStopping(t *testing.T) {
 		})
 	}
 }
+
+// A start that calls the stop off, while that waits for a dependent, goes
+// on with the process there is; a job without one is run again, for the one
+// who asks now.
+func TestTriggerEnvOfAStopCalledOff(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start func(set *ServiceSet, s, holder Service)
+		want  []string
+	}{
+		{"by hand", func(set *ServiceSet, s, _ Service) { set.StartService(s) }, nil},
+		{"by another path", func(set *ServiceSet, s, _ Service) { set.StartPathActivated(s, "/y") }, []string{"PATH=/y", "UNIT=job.path"}},
+		{"by a dependent", func(set *ServiceSet, _, holder Service) { set.StartService(holder) }, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			set, _ := newTestSet()
+			out := filepath.Join(t.TempDir(), "env")
+			job := NewScriptedService(set, "job")
+			job.SetStartCommand([]string{"/bin/sh", "-c", "env > " + out + ".tmp; mv " + out + ".tmp " + out})
+			set.AddService(job)
+			svcs := addTestSvcs(t, set, "holder", "other")
+			holder, other := svcs[0], svcs[1]
+			holder.Record().AddDep(job, DepRegular)
+			other.Record().AddDep(job, DepRegular)
+			holder.autoStop = false
+			set.StartPathActivated(job, "/x")
+			if got := triggerVars(t, out); len(got) != 2 {
+				t.Fatalf("started by a path: %q", got)
+			}
+			mustReachState(t, job, StateStarted)
+			set.StartService(holder)
+			set.StopService(job)
+			if job.State() != StateStopping {
+				t.Fatal("setup:", job.State())
+			}
+			tc.start(set, job, other)
+			set.WithGraphLock(func() { holder.Stopped(); set.processQueuesLocked() })
+			if got := triggerVars(t, out); !slices.Equal(got, tc.want) {
+				t.Errorf("TRIGGER_ variables %q, want %q", got, tc.want)
+			}
+			mustReachState(t, job, StateStarted)
+		})
+	}
+	t.Run("with its process", func(t *testing.T) {
+		set, _ := newTestSet()
+		s := NewProcessService(set, "daemon")
+		s.SetCommand([]string{"/bin/sleep", "300"})
+		set.AddService(s)
+		holder := addTestSvcs(t, set, "holder")[0]
+		holder.Record().AddDep(s, DepRegular)
+		holder.autoStop = false
+		set.StartPathActivated(s, "/x")
+		mustReachState(t, s, StateStarted)
+		pid := s.PID()
+		set.StartService(holder)
+		set.StopService(s)
+		set.StartService(s)
+		mustReachState(t, s, StateStarted)
+		if s.PID() != pid || s.monitorEnv.Load() == nil {
+			t.Errorf("pid %d -> %d, told %v", pid, s.PID(), s.monitorEnv.Load())
+		}
+		set.WithGraphLock(func() { holder.Stopped(); set.processQueuesLocked() })
+		set.StopService(s)
+		mustReachState(t, s, StateStopped)
+	})
+}
+
+// A restart asked for during the start and called off by a start pin leaves
+// the run what it was, its automatic restarts too.
+func TestTriggerEnvOfARestartAPinCalledOff(t *testing.T) {
+	set, _ := newTestSet()
+	s := addTestSvcs(t, set, "j")[0]
+	s.autoStart = false
+	s.Record().SetAutoRestart(RestartAlways)
+	set.StartPathActivated(s, "/x")
+	if _, ok := set.RestartService(s); !ok || s.State() != StateStarting {
+		t.Fatal("setup:", s.State())
+	}
+	set.PinStartService(s)
+	set.WithGraphLock(func() { s.Started(); set.processQueuesLocked() })
+	set.UnpinService(s)
+	if s.State() != StateStarted {
+		t.Fatal("setup:", s.State())
+	}
+	gen := s.startGen.Load()
+	s.endProcess(ExitStatus{})
+	if s.startGen.Load() == gen {
+		t.Fatal("not restarted")
+	}
+	if m := s.monitorEnv.Load(); m == nil || !slices.Equal(*m, pathTriggerEnv("j", "/x")) {
+		t.Error("the automatic restart was not told of the path")
+	}
+}
