@@ -93,3 +93,17 @@ func TestSystemdSocketXAttrWarns(t *testing.T) {
 		}
 	}
 }
+
+// A quoted name in a unit list is no unit name to systemd either; it is
+// dropped with a note that says so, not one about unit types.
+func TestSystemdQuotedUnitListNames(t *testing.T) {
+	dir := t.TempDir()
+	p := writeUnit(t, dir, "foo.service", "[Unit]\nAfter=\"bar.service\" \"baz.service\"\n[Service]\nExecStart=/bin/true\n")
+	c, warns, err := ConvertSystemdUnitIn(p, []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.after) != 0 || !sockWarned(warns, "a quoted name is no unit name") || sockWarned(warns, "only .service and .socket") {
+		t.Errorf("after %v, warnings %v", c.after, warns)
+	}
+}

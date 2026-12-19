@@ -2652,6 +2652,23 @@ func splitUnitRefs(v, self string) (deps, dropped, selfRefs []string) {
 // the unit itself.
 func noteDroppedTargets(key string, targets, self []string) []SystemdWarning {
 	var warns []SystemdWarning
+	// systemd does not unquote a unit list (config_parse_unit_deps reads
+	// it without EXTRACT_UNQUOTE): After="a.service" names a unit with
+	// quotes in its name, which it logs and ignores. Said as that, not as
+	// an unsupported unit type.
+	var quoted []string
+	targets = slices.DeleteFunc(slices.Clone(targets), func(t string) bool {
+		if strings.ContainsAny(t, `"'`) {
+			quoted = append(quoted, strings.Trim(t, `"'`))
+			return true
+		}
+		return false
+	})
+	if len(quoted) > 0 {
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+			"%s: %q dropped — a quoted name is no unit name: systemd does not unquote unit lists and ignores it too; write it without the quotes if the dependency is meant",
+			key, strings.Join(quoted, " "))})
+	}
 	if len(targets) > 0 {
 		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
 			"%s=%s dropped — only .service and .socket units become slinit dependencies (slinit has no targets, mounts or devices as services); "+

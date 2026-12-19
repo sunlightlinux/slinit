@@ -713,6 +713,10 @@ verified with `git tag -v`.
   socket unit are reported as not carried over (slinit sets no extended
   attribute on its sockets); they were a generic note.
 
+- systemd units: a quoted name in a unit list (`After="a.service" "b.service"`)
+  is reported as what it is to systemd, a name with quotes in it that
+  systemd logs and ignores, instead of as an unsupported unit type.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
