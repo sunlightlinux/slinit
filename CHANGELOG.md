@@ -1678,6 +1678,10 @@ verified with `git tag -v`.
   a failure with a listed status, slinit does not. It spoke of *0*, after
   which neither does.
 
+- `slinitctl start` of a service that is still stopping waits until it has
+  started. It failed with "stopped instead of starting" when the stop was
+  over, and the service came up right after.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -2814,7 +2814,7 @@ func cmdStart(conn net.Conn, name string, pin bool, noWait bool) error {
 func awaitStartOutcome(conn net.Conn, handle uint32, name string) error {
 	// Events that arrived before the command reply were stashed by
 	// readReply; check those first.
-	if event, ok := takeServiceEvent(handle, isStartOutcome); ok {
+	if event, ok := takeServiceEvent(handle, endsStart); ok {
 		return startOutcomeFor(event, name)
 	}
 
@@ -2833,7 +2833,7 @@ func awaitStartOutcome(conn net.Conn, handle uint32, name string) error {
 			continue
 		}
 		recordServiceEvent(rply, payload)
-		if event, ok := takeServiceEvent(handle, isStartOutcome); ok {
+		if event, ok := takeServiceEvent(handle, endsStart); ok {
 			return startOutcomeFor(event, name)
 		}
 	}
@@ -2914,6 +2914,14 @@ type pendingEvent struct {
 	handle uint32
 	event  uint8
 	v4     bool // the transition's v4 packet, its last, has been read
+	again  bool // the service was to start again when it was sent
+}
+
+// endsStart reports whether a recorded event ends a start attempt. A
+// Stopped does not when the service starts again after it: a start asked
+// for during a stop begins once that stop is over.
+func endsStart(p pendingEvent) bool {
+	return isStartOutcome(p.event) && !(p.event == control.SvcEventStopped && p.again)
 }
 
 // isStartOutcome reports whether an event ends a start attempt.
@@ -2939,31 +2947,38 @@ func recordServiceEvent(rply uint8, payload []byte) {
 	var handle uint32
 	var event uint8
 	var err error
+	var target service.ServiceState
 	if rply == control.InfoServiceEvent5 {
-		handle, event, _, err = control.DecodeServiceEvent5(payload)
+		var st control.ServiceStatusInfo5
+		handle, event, st, err = control.DecodeServiceEvent5(payload)
+		target = st.TargetState
 	} else {
-		handle, event, _, err = control.DecodeServiceEvent(payload)
+		var st control.ServiceStatusInfo
+		handle, event, st, err = control.DecodeServiceEvent(payload)
+		target = st.TargetState
 	}
 	if err != nil || !isOutcomeEvent(event) {
 		return
 	}
 	v4 := rply == control.InfoServiceEvent
 	// The daemon sends v5 and v4 for the same transition; one entry per
-	// (handle, event) pair is enough.
+	// (handle, event) pair is enough. The last one says what comes next.
+	again := target == service.StateStarted
 	for i := range pendingEvents {
 		if p := &pendingEvents[i]; p.handle == handle && p.event == event {
 			p.v4 = p.v4 || v4
+			p.again = again
 			return
 		}
 	}
-	pendingEvents = append(pendingEvents, pendingEvent{handle, event, v4})
+	pendingEvents = append(pendingEvents, pendingEvent{handle, event, v4, again})
 }
 
 // takeServiceEvent removes and returns the first recorded event for the
 // handle that accept admits, if any.
-func takeServiceEvent(handle uint32, accept func(uint8) bool) (uint8, bool) {
+func takeServiceEvent(handle uint32, accept func(pendingEvent) bool) (uint8, bool) {
 	for i, p := range pendingEvents {
-		if p.handle == handle && accept(p.event) {
+		if p.handle == handle && accept(p) {
 			pendingEvents = append(pendingEvents[:i], pendingEvents[i+1:]...)
 			return p.event, true
 		}
