@@ -15,7 +15,7 @@ import (
 type cgroupDrain struct {
 	path     string
 	exit     process.ChildExit
-	deadline time.Time
+	deadline time.Time // of a stop: while the service is up, it waits for good
 	stopping bool      // a stop has signalled the cgroup
 	killAt   time.Time // when a stop sends the final kill; zero: never
 	killed   bool      // the shutdown's last kill reached it
@@ -39,11 +39,17 @@ func (s *ProcessService) startDrainLocked(path string, exit process.ChildExit) {
 	crashguard.Go1("service.startDrainLocked/waitDrain", s.waitDrain, d)
 }
 
-// waitDrain polls cgroup.events until the cgroup is empty or the time is
-// up, then hands the exit to the state machine, as the service is by then:
-// a stop may have begun since.
+// waitDrain polls cgroup.events until the cgroup is empty or the time of a
+// stop is up, then hands the exit to the state machine, as the service is by
+// then: a stop may have begun since. A wait that goes on for long is most
+// likely the service's normal life, and looks less often.
 func (s *ProcessService) waitDrain(d *cgroupDrain) {
+	begun := time.Now()
 	for !s.drainStep(d) {
+		if s.state.Load() == StateStarted && time.Since(begun) > cgroupDrainTimeout {
+			time.Sleep(cgroupDrainSlowPollInterval)
+			continue
+		}
 		time.Sleep(cgroupDrainPollInterval)
 	}
 }
@@ -68,6 +74,11 @@ func (s *ProcessService) drainStep(d *cgroupDrain) bool {
 		}
 	} else if populated && !d.stopping && s.state.Load() == StateStopping && s.stopIssued && !s.drainSpared() {
 		s.stopDrainLocked() // put off until the stop-command's end
+	}
+	if populated && (s.state.Load() != StateStopping || !s.stopIssued) {
+		// The service goes on in these processes, for as long as they do
+		// (one that is to stop waits for its dependents first).
+		d.deadline = now.Add(cgroupDrainTimeout)
 	}
 	if populated && now.Before(d.deadline) {
 		if !d.killed && s.services.finalKill.Load() && s.state.Load() == StateStopping {

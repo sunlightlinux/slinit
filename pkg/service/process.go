@@ -2069,12 +2069,16 @@ func (s *ProcessService) PID() int {
 // GetExitStatus returns the exit status of the last process.
 func (s *ProcessService) GetExitStatus() ExitStatus { return s.exitStatus }
 
-// cgroupDrainTimeout caps how long exit-type=cgroup will wait for the
-// delegated cgroup to become unpopulated before proceeding anyway. Kept
+// cgroupDrainTimeout caps how long a stop of an exit-type=cgroup service
+// waits for the cgroup to become unpopulated before proceeding anyway. Kept
 // generous — the operator asked for cgroup drain, so we honour it even
 // when it's slow; but a permanently-stuck worker must not deadlock the
-// service manager.
+// service manager. While the service is up there is no cap.
 const cgroupDrainTimeout = 30 * time.Second
+
+// cgroupDrainSlowPollInterval is the cadence once the service has gone on
+// without its main process for longer than that.
+const cgroupDrainSlowPollInterval = time.Second
 
 // cgroupDrainPollInterval is the poll cadence for cgroup.events. Fast
 // enough for interactive stop, coarse enough that a 30s wait is at most

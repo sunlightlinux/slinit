@@ -1877,9 +1877,11 @@ error. Repeat the line for several targets.
 
 **exit-type**=*main*|*cgroup*
 :   With *cgroup* the service is not considered stopped when the
-    main pid exits — slinit polls *cgroup.events* every 200ms and
-    only transitions to STOPPED when the delegated cgroup drains
-    (30s cap). Useful when the entry-point fork-exec's a real
+    main pid exits — slinit polls *cgroup.events* and only
+    transitions to STOPPED when the delegated cgroup drains, however
+    long that takes (since 4.22.0; before, for 30 s at most, after which
+    the service ended and what was left ran on). A stop waits for it for
+    30 s beyond the final kill. Useful when the entry-point fork-exec's a real
     worker and returns immediately. A stop meanwhile sends the stop
     signal to the cgroup, and the final kill after **stop-timeout**
     (since 4.22.0; before, it left the processes running), as does one

@@ -1664,7 +1664,9 @@ verified with `git tag -v`.
   group too.** What a shell started with `&` before it exited was killed
   with the process group at that exit, and the service stopped at once;
   only a process that had left the group was waited for. It is now the
-  service until it ends, as with systemd's `ExitType=cgroup`.
+  service until it ends, as with systemd's `ExitType=cgroup`. The wait was
+  also given up after 30 s, and with `restart` the next run came beside
+  what was left of the last; it has no limit now while the service is up.
 
 - `stderr-logfile`: what a process writes to stderr just before it ends
   reaches the file. It could be cut off by the stop, so the error message
@@ -1703,7 +1705,7 @@ verified with `git tag -v`.
   when it has no `Slice=`: slinit reads the end, or the main process, of
   such a service from a cgroup of its own, and there was none. Compat: a
   unit with `ExitType=cgroup` now does go on until the processes its main
-  process left have ended, for 30 s at most.
+  process left have ended.
 
 - `slinitctl signal` and `kill` of an `exit-type = cgroup` service whose
   main process has ended signal the processes left in its cgroup. They

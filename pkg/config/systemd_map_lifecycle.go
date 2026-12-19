@@ -98,7 +98,7 @@ func sdRegisterLifecycle() {
 	registerService("SendSIGKILL", sdRule{key: "survive-final-kill-signal", conv: lcSendSIGKILL})
 	registerService("TimeoutStartFailureMode", sdRule{key: "timeout-start-failure-mode", conv: lcWord})
 	registerService("TimeoutStopFailureMode", sdRule{key: "timeout-stop-failure-mode", conv: lcStopFailureMode})
-	registerService("ExitType", sdRule{key: "exit-type", conv: lcExitType})
+	registerService("ExitType", sdRule{key: "exit-type"})
 	registerService("OOMPolicy", sdRule{key: "oom-policy", conv: lcWord})
 	registerService("RuntimeMaxSec", sdRule{custom: lcRuntimeMaxRule})
 	registerService("RuntimeRandomizedExtraSec", sdRule{key: "runtime-randomized-extra", conv: lcSeconds("infinity")})
@@ -762,14 +762,6 @@ func lcStopFailureMode(v string) (string, []SystemdWarning, error) {
 	if v == "abort" {
 		return v, []SystemdWarning{{"NOTE", "TimeoutStopFailureMode=abort: slinit waits timeout-abort-sec after the " +
 			"SIGABRT before final-kill-signal, 0 unless set by hand; systemd waits TimeoutAbortSec=, else TimeoutStopSec="}}, nil
-	}
-	return v, nil, nil
-}
-
-func lcExitType(v string) (string, []SystemdWarning, error) {
-	if v == "cgroup" {
-		return v, []SystemdWarning{{"NOTE", "ExitType=cgroup → exit-type = cgroup; slinit waits for the cgroup to " +
-			"empty for 30 s at most after the main process has ended, systemd for as long as it takes"}}, nil
 	}
 	return v, nil, nil
 }

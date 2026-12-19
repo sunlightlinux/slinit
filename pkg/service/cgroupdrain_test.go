@@ -316,3 +316,29 @@ func TestFinishCommandWaitsForTheDrain(t *testing.T) {
 		})
 	}
 }
+
+// While the service is up it lasts as long as the processes in its cgroup:
+// the limit on the wait is for a stop. The service ended after 30 s, and
+// the processes ran on, beside those of the next run with restart = yes.
+func TestDrainHasNoLimitWhileTheServiceIsUp(t *testing.T) {
+	set, svc, worker, _, empty := drainFixture(t, nil)
+	look := func() (held bool, left time.Duration) {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		if svc.drain == nil {
+			return false, 0
+		}
+		return true, time.Until(svc.drain.deadline)
+	}
+	waitUntil(t, "the wait for the cgroup", func() bool { held, _ := look(); return held })
+	set.queueMu.Lock()
+	svc.drain.deadline = time.Now().Add(-time.Second) // 30 s have gone by
+	set.queueMu.Unlock()
+	waitUntil(t, "another look at the cgroup", func() bool { held, left := look(); return !held || left > 0 })
+	if held, _ := look(); !held || svc.State() != StateStarted {
+		t.Errorf("state %v: the service ended with a process of it still there", svc.State())
+	}
+	_ = worker.Process.Kill()
+	empty()
+	mustReachState(t, svc, StateStopped)
+}
