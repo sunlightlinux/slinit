@@ -105,3 +105,34 @@ func TestHealthCheckWaitsForAFrozenService(t *testing.T) {
 		t.Errorf("a check cut across by the freeze counted: %d failures", hc.ConsecutiveFailures())
 	}
 }
+
+// A frozen service can be killed. The run that follows is not frozen, also
+// when it does not wait for the dependents to stop, and so without the
+// thaw a stop begins with.
+func TestANewRunIsNotHeldStill(t *testing.T) {
+	set, _ := newTestSet()
+	dir, depDir := t.TempDir(), t.TempDir()
+	svc := NewProcessService(set, "p")
+	svc.SetCommand(trappingMain(t, dir))
+	svc.Record().SetAutoRestart(RestartAlways)
+	dep := NewProcessService(set, "dep")
+	dep.SetCommand(trappingMain(t, depDir, "TERM:")) // slow to stop
+	dep.Record().AddDep(svc, DepRegular)
+	pid := startStopTest(t, set, svc, dir)
+	startStopTest(t, set, dep, depDir)
+	cg := t.TempDir()
+	set.queueMu.Lock()
+	svc.Record().SetCgroupPath(cg)
+	set.queueMu.Unlock()
+	if err := svc.Record().Freeze(); err != nil {
+		t.Fatal(err)
+	}
+	killIfAlive(pid)
+	waitUntil(t, "the next run", func() bool {
+		p := svc.PID()
+		return p > 0 && p != pid && svc.State() == StateStarted
+	})
+	if svc.Record().heldStill() {
+		t.Error("the new run counts as frozen: no watchdog and no health check acts on it")
+	}
+}

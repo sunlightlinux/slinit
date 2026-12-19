@@ -5639,6 +5639,14 @@ func (sr *ServiceRecord) Stopped() {
 	//
 	// Failure is the normal case while anything is still inside, so it
 	// is deliberately silent at anything above Debug.
+	//
+	// Thawed first if need be: a service that was killed while frozen can
+	// come here with no BringDown before, and the next run would count as
+	// frozen (heldStill), or not start in a cgroup that still is.
+	if sr.frozen.Load() {
+		sr.thawForStop()
+		sr.frozen.Store(false)
+	}
 	sr.removeOwnCgroup()
 
 	// tty-vhangup hangs the terminal up after the service as well as

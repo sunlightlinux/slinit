@@ -421,7 +421,8 @@ verified with `git tag -v`.
 - **A frozen service is not ended by its watchdog.** `slinitctl freeze` on
   a service with `watchdog-timeout` had it stopped, and restarted, once the
   timeout had passed: frozen, it can send no keepalive. The watchdog now
-  waits for the thaw and counts from there, as in systemd.
+  waits for the thaw and counts from there, as in systemd. A service killed
+  while frozen is not taken for frozen in its next run.
 
 - A descriptor sent with an sd_notify message could stop slinit. slinit
   closed what it did not keep, and at the service's end what the store
