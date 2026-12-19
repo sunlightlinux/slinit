@@ -5362,6 +5362,12 @@ func (sr *ServiceRecord) doStart() {
 			// restart rather than counting it twice: disarm the timer
 			// and fall through to initiateStart below.
 			sr.self.CancelPendingRestart()
+			if wasDesired == StateStopped && sr.nextEnv == nil {
+				// A stop for good came meanwhile, which a start pin
+				// put off: a dependent asks for another run, which
+				// is not told of what started that one.
+				sr.tellNext(nil)
+			}
 		} else if !sr.countedActive {
 			sr.countedActive = true
 			sr.services.ServiceActive(sr.self)
@@ -5765,6 +5771,9 @@ func (sr *ServiceRecord) Started() {
 		// service is up meanwhile, and a dependent waiting for it to
 		// start must hear so, or it waits for good (dinit returns here
 		// too).
+		// A restart asked for during the start is off too, and the run
+		// stays what it was.
+		sr.nextEnv = nil
 		sr.notifyWaitingDependents()
 		return
 	}

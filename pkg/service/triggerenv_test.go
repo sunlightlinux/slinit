@@ -216,29 +216,77 @@ func TestTriggerEnvOfAStopCalledOff(t *testing.T) {
 }
 
 // A restart asked for during the start and called off by a start pin leaves
-// the run what it was, its automatic restarts too.
+// the run what it was, its automatic restarts too. So it does where the pin
+// put a stop off as well, until a start took that back.
 func TestTriggerEnvOfARestartAPinCalledOff(t *testing.T) {
-	set, _ := newTestSet()
-	s := addTestSvcs(t, set, "j")[0]
-	s.autoStart = false
-	s.Record().SetAutoRestart(RestartAlways)
-	set.StartOnPath(s, "/x", func() {})
-	if _, ok := set.RestartService(s); !ok || s.State() != StateStarting {
-		t.Fatal("setup:", s.State())
+	for _, stop := range []bool{false, true} {
+		set, _ := newTestSet()
+		s := addTestSvcs(t, set, "j")[0]
+		s.autoStart = false
+		s.Record().SetAutoRestart(RestartAlways)
+		set.StartOnPath(s, "/x", func() {})
+		if _, ok := set.RestartService(s); !ok || s.State() != StateStarting {
+			t.Fatal("setup:", s.State())
+		}
+		set.PinStartService(s)
+		if stop {
+			set.StopService(s)
+		}
+		set.WithGraphLock(func() { s.Started(); set.processQueuesLocked() })
+		if stop {
+			set.StartService(s)
+		}
+		set.UnpinService(s)
+		if s.State() != StateStarted {
+			t.Fatal("setup:", s.State())
+		}
+		gen := s.startGen.Load()
+		s.endProcess(ExitStatus{})
+		if s.startGen.Load() == gen {
+			t.Fatal("not restarted")
+		}
+		if m := s.monitorEnv.Load(); m == nil || !slices.Equal(*m, pathTriggerEnv("j", "/x")) {
+			t.Errorf("stop %v: the automatic restart was not told of the path", stop)
+		}
 	}
-	set.PinStartService(s)
-	set.WithGraphLock(func() { s.Started(); set.processQueuesLocked() })
-	set.UnpinService(s)
-	if s.State() != StateStarted {
-		t.Fatal("setup:", s.State())
-	}
-	gen := s.startGen.Load()
-	s.endProcess(ExitStatus{})
-	if s.startGen.Load() == gen {
-		t.Fatal("not restarted")
-	}
-	if m := s.monitorEnv.Load(); m == nil || !slices.Equal(*m, pathTriggerEnv("j", "/x")) {
-		t.Error("the automatic restart was not told of the path")
+}
+
+// A start pin puts off a stop for good that comes in the restart-delay. A
+// dependent that starts the service then asks for another run, which is not
+// told of the path; the restart itself, left to come, is.
+func TestTriggerEnvOfAPinnedRestartDelay(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		set, _ := newTestSet()
+		v := addTestSvcs(t, set, "j", "d")
+		s, d := v[0], v[1]
+		d.Record().AddDep(s, DepRegular)
+		s.Record().SetAutoRestart(RestartAlways)
+		s.delayRestart = true
+		set.StartOnPath(s, "/x", func() {})
+		s.endProcess(ExitStatus{})
+		if s.State() != StateStopped || !s.restartPending {
+			t.Fatal("setup:", s.State())
+		}
+		set.PinStartService(s)
+		want := pathTriggerEnv("j", "/x")
+		if stop {
+			set.StopService(s)
+			want = nil
+		}
+		set.StartService(d)
+		if !stop {
+			s.fireRestartDelay()
+		}
+		if s.State() != StateStarted {
+			t.Fatalf("stop %v: not started: %v", stop, s.State())
+		}
+		var got []string
+		if m := s.monitorEnv.Load(); m != nil {
+			got = *m
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("stop %v: told %q, want %q", stop, got, want)
+		}
 	}
 }
 

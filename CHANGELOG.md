@@ -330,8 +330,9 @@ Since 4.22.0:
 - A service started by `on-failure`, `on-success`, a timer or a watched path
   has `MONITOR_*` or `TRIGGER_*` variables for that run. A start by hand, or
   by a dependent, that came while the run was still stopping was told the
-  same; it is told nothing now. What ends the old run (`stop-command`,
-  `finish-command`) goes on finding the old run's.
+  same; it is told nothing now, nor is a dependent's start of a service that
+  was stopped, under a start pin, in its `restart-delay`. What ends the old
+  run (`stop-command`, `finish-command`) goes on finding the old run's.
 
 - A systemd unit that is a link to a file outside the unit directories
   (`systemctl link /opt/app.service`, a link under another name) was taken
