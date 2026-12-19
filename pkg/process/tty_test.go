@@ -360,21 +360,36 @@ func openPty(t *testing.T) (*os.File, string) {
 	return master, "/dev/pts/" + strconv.Itoa(n)
 }
 
-// readPty reads what was written to the slave; "" when nothing was.
-func readPty(t *testing.T, master *os.File) string {
+// readPty reads what was written to slave; "" when nothing was. The kernel
+// hands each write to the master from a work queue, so a read can come
+// between two of them: an end mark written after them tells that all is there.
+func readPty(t *testing.T, master *os.File, slave string) string {
 	t.Helper()
-	pfd := []unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}
-	// The bytes are there by the time the write returns; the wait is only
-	// for the pty's own work queue on a busy machine.
-	if n, err := unix.Poll(pfd, 5000); err != nil || n == 0 {
-		return ""
-	}
-	buf := make([]byte, 256)
-	n, err := master.Read(buf)
+	const end = "<end>"
+	f, err := os.OpenFile(slave, os.O_WRONLY|syscall.O_NOCTTY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(buf[:n])
+	defer f.Close()
+	if _, err := f.WriteString(end); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	buf := make([]byte, 256)
+	pfd := []unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}
+	for !strings.HasSuffix(string(got), end) {
+		if n, err := unix.Poll(pfd, 10000); err == unix.EINTR {
+			continue
+		} else if err != nil || n == 0 {
+			t.Fatalf("the end mark did not come: read %q, %v", got, err)
+		}
+		n, err := master.Read(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, buf[:n]...)
+	}
+	return strings.TrimSuffix(string(got), end)
 }
 
 // After a stop, tty-reset takes back the modes the service left: a pager
@@ -410,7 +425,7 @@ func TestRevertTTYReset(t *testing.T) {
 		tio.Iflag&(unix.IGNCR|unix.ICRNL) != unix.ICRNL || tio.Oflag&unix.OPOST == 0 || tio.Cc[unix.VINTR] != 3 {
 		t.Errorf("modes after the reset: iflag %o oflag %o lflag %o intr %d", tio.Iflag, tio.Oflag, tio.Lflag, tio.Cc[unix.VINTR])
 	}
-	if got := readPty(t, master); got != ttySoftReset || strings.Contains(got, "\033c") {
+	if got := readPty(t, master, slave); got != ttySoftReset || strings.Contains(got, "\033c") {
 		t.Errorf("written to the terminal: %q, want %q", got, ttySoftReset)
 	}
 }
@@ -427,7 +442,7 @@ func TestRevertTTYClears(t *testing.T) {
 	if err := RevertTTY(slave, TTYRevert{VTDisallocate: true}); err != nil {
 		t.Fatalf("RevertTTY: %v", err)
 	}
-	if got := readPty(t, master); !strings.Contains(got, "\033[3J") {
+	if got := readPty(t, master, slave); !strings.Contains(got, "\033[3J") {
 		t.Errorf("written to the terminal: %q, want the scrollback cleared", got)
 	}
 }
@@ -480,7 +495,7 @@ func TestRevertTTYOpensASerialLineOnce(t *testing.T) {
 	if opens != 1 {
 		t.Errorf("the terminal was opened %d times, want once", opens)
 	}
-	if got, want := readPty(t, master), ttySoftReset+ttyClear; got != want {
+	if got, want := readPty(t, master, slave), ttySoftReset+ttyClear; got != want {
 		t.Errorf("written to the terminal: %q, want %q", got, want)
 	}
 }
