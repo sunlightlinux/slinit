@@ -693,6 +693,18 @@ func (ss *ServiceSet) RestartService(svc Service) (gen uint64, ok bool) {
 	r.Restart()
 	ss.propagateStop(svc)
 	ss.processQueuesLocked()
+	if r.desired.Load() == StateStopped && r.startGen.Load() == gen {
+		// propagates-stop-to names a service this one depends on, and
+		// its stop took this one along for good. A start brings both
+		// back (stopprop.go), and does not take that stop back.
+		for _, dep := range r.dependsOn {
+			if d := dep.To.Record(); dep.IsHard() && d.state.Load() == StateStopping && d.desired.Load() == StateStopped {
+				d.MarkRestarting()
+			}
+		}
+		svc.Start()
+		ss.processQueuesLocked()
+	}
 	return gen, true
 }
 

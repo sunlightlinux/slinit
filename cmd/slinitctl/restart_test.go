@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -129,3 +130,29 @@ func TestRestartFiresOnSuccess(t *testing.T) {
 }
 
 const restartSleeper = "type = process\ncommand = /bin/sh -c \"exec sleep 100\"\n"
+
+// A service that stops one it depends on (propagates-stop-to) comes back
+// with it after dinit's restart request, which no start follows.
+func TestRestartThatStopsItsDependency(t *testing.T) {
+	ss, conn, _ := restartRig(t, map[string]string{
+		"a":   restartSleeper + "depends-on: dep\npropagates-stop-to: dep\n",
+		"dep": restartSleeper,
+	})
+	stops := &restartStops{}
+	ss.FindService("dep", false).Record().AddListener(stops)
+	if r := restartRequest(t, conn, control.CmdStopService, "a", 0x04); r != control.RplyACK {
+		t.Fatalf("restart: reply %d", r)
+	}
+	restartUntil(t, "dep stopped", func() bool { return stops.n.Load() == 1 })
+	for _, n := range []string{"dep", "a"} {
+		restartUntil(t, n+" STARTED again", restartIs(ss, n, service.StateStarted))
+	}
+}
+
+type restartStops struct{ n atomic.Int32 }
+
+func (s *restartStops) ServiceEvent(_ service.Service, e service.ServiceEvent) {
+	if e == service.EventStopped {
+		s.n.Add(1)
+	}
+}
