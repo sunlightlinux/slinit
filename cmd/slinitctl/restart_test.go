@@ -112,3 +112,20 @@ func TestRestartPinIsAnsweredACK(t *testing.T) {
 		t.Error("not pinned")
 	}
 }
+
+// The stop half of a restart asked for starts what on-success names.
+func TestRestartFiresOnSuccess(t *testing.T) {
+	for _, noWait := range []bool{false, true} {
+		ss, conn, _ := restartRig(t, map[string]string{
+			"a":    restartSleeper + "on-success: next\n",
+			"next": "type = internal\n",
+		})
+		if err := cmdRestart(conn, "a", false, false, false, noWait); err != nil {
+			t.Errorf("restart: %v", err)
+		}
+		restartUntil(t, "next STARTED", restartIs(ss, "next", service.StateStarted))
+		restartUntil(t, "a STARTED", restartIs(ss, "a", service.StateStarted))
+	}
+}
+
+const restartSleeper = "type = process\ncommand = /bin/sh -c \"exec sleep 100\"\n"

@@ -5881,6 +5881,10 @@ func (sr *ServiceRecord) Stopped() {
 		// starts the count of restart-steps anew, as Start does.
 		if asked {
 			sr.backoffRestarts = 0
+			// Its stop half is a stop asked for to on-success: see below.
+			if sr.broughtUp && sr.stoppedAs() != endFailed {
+				sr.services.queueOnSuccess(sr.self)
+			}
 		}
 		if !rerun && !asked && sr.self.ScheduleRestartWithBackoff() {
 			sr.restartPending = true
