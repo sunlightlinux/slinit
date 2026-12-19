@@ -1,0 +1,5 @@
+[Unit]
+Description=prints what started it
+
+[Service]
+ExecStart=/bin/sh -c 'env | grep ^TRIGGER_ > /run/test-492.env; echo end >> /run/test-492.env; exec sleep 1000'
