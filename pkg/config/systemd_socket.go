@@ -551,15 +551,67 @@ type sdSocket struct {
 	fdname  string // FileDescriptorName=, "" for the unit's name
 }
 
-// sdSocketIgnored are [Socket] settings that change nothing slinit has
-// to reproduce for the daemon to work, or that only concern systemd's
-// own bookkeeping; they are left out without a word.
+// sdSocketIgnored are [Socket] settings left out without a word, as they
+// act only through one that is reported itself: TimeoutSec= on the unit's
+// Exec*= commands, DeferTriggerMaxSec= on DeferTrigger=, MessageQueue*= on
+// ListenMessageQueue=.
 var sdSocketIgnored = map[string]bool{
-	"RemoveOnStop": true, "TriggerLimitIntervalSec": true,
-	"TriggerLimitBurst": true, "PollLimitIntervalSec": true, "PollLimitBurst": true,
-	"DeferTrigger": true, "DeferTriggerMaxSec": true,
-	"TimeoutSec": true, "FlushPending": true,
+	"TimeoutSec": true, "DeferTriggerMaxSec": true,
 	"MessageQueueMaxMessages": true, "MessageQueueMessageSize": true,
+}
+
+// sdSocketLimits are systemd's rate limits of a socket unit, in the order
+// they are reported in.
+var sdSocketLimits = []string{"TriggerLimitIntervalSec", "TriggerLimitBurst", "PollLimitIntervalSec", "PollLimitBurst"}
+
+// sdSocketLimitNotes reports the rate limits set to another value than
+// systemd's default (socket_add_extras in src/core/socket.c); vals has the
+// last assignment of each.
+func sdSocketLimitNotes(name string, vals map[string]string, accept bool) []SystemdWarning {
+	var warns []SystemdWarning
+	var set []string
+	for _, key := range sdSocketLimits {
+		val := vals[key]
+		if val == "" {
+			continue
+		}
+		if strings.HasSuffix(key, "IntervalSec") {
+			us, ok := sdTimespanUsec(val)
+			if !ok {
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s is no time span; ignored", name, key, val)})
+				continue
+			}
+			if us == 2_000_000 {
+				continue
+			}
+		} else {
+			n, err := strconv.ParseUint(val, 10, 32)
+			if err != nil {
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s is no number; ignored", name, key, val)})
+				continue
+			}
+			def := uint64(20)
+			if key == "PollLimitBurst" {
+				def = 15
+			}
+			if accept {
+				def *= 10
+			}
+			if n == def {
+				continue
+			}
+		}
+		set = append(set, key+"="+val)
+	}
+	if len(set) == 0 {
+		return warns
+	}
+	why := "the service is started with its sockets, so no client triggers it; with socket-activation = on-demand " +
+		"slinit's own limit applies, 20 launches in 2 s"
+	if accept {
+		why = "slinit-inetd limits the connections open at a time (socket-max-connections), not how fast they come"
+	}
+	return append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s not carried: %s", name, strings.Join(set, " "), why)})
 }
 
 // readSystemdSocket reads one socket unit and its drop-ins. It returns
@@ -580,6 +632,8 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 	}
 	accept, writable := false, false
 	v6only := false // BindIPv6Only=ipv6-only
+	flush, removeOnStop := false, false
+	limits := map[string]string{} // sdSocketLimits
 	for _, text := range texts {
 		section := ""
 		for _, raw := range joinSystemdLines(text) {
@@ -757,6 +811,17 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					continue
 				}
 				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s has no slinit equivalent", name, key, val)})
+			case "TriggerLimitIntervalSec", "TriggerLimitBurst", "PollLimitIntervalSec", "PollLimitBurst":
+				limits[key] = val
+			case "FlushPending":
+				warns = append(warns, setBool(&flush, name, key, val)...)
+			case "RemoveOnStop":
+				warns = append(warns, setBool(&removeOnStop, name, key, val)...)
+			case "DeferTrigger":
+				if b, err := systemdBool(val); val != "" && (err != nil || b) {
+					warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: DeferTrigger=%s not carried: slinit does not put the "+
+						"start off while a service in conflict is up", name, val)})
+				}
 			case "XAttrEntryPoint", "XAttrListen", "XAttrAccept":
 				// They label the listening (and, for XAttrAccept=, the
 				// accepted) socket's inode with a user.* attribute, for
@@ -818,6 +883,20 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 	}
 	if len(s.listens) == 0 {
 		return nil, warns
+	}
+	warns = append(warns, sdSocketLimitNotes(name, limits, accept)...)
+	if flush && !accept { // systemd flushes no Accept=yes socket
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: FlushPending=yes not carried: what waits on the sockets when the "+
+			"service's process ends is left for the next one, where systemd drops it", name)})
+	}
+	if removeOnStop {
+		// A Unix socket's file and its links go at a stop in any case.
+		for _, l := range s.listens {
+			if path, ok := strings.CutPrefix(l, "fifo:"); ok {
+				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: RemoveOnStop=yes not carried for the FIFO %s: slinit "+
+					"leaves it in place, and uses it again at the next start", name, path)})
+			}
+		}
 	}
 	warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s read: the service is started with its sockets (%s)", name, strings.Join(s.listens, " "))})
 	return s, warns

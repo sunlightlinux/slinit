@@ -398,6 +398,12 @@ Since 4.22.0:
   checks each binary file under DIR (exit 1 if one fails), and `--verify`
   with neither is an error.
 
+- The settings of a systemd socket unit that slinit does not carry are
+  reported when they are set to something else than the default:
+  `TriggerLimitIntervalSec=`, `TriggerLimitBurst=`, `PollLimitIntervalSec=`,
+  `PollLimitBurst=`, `FlushPending=yes`, `DeferTrigger=`, and
+  `RemoveOnStop=yes` for a FIFO. They were dropped without a word.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
