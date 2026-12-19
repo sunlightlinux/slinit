@@ -2,7 +2,20 @@
 
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// onSeat0 makes seat0 the only seat there is.
+func onSeat0(t *testing.T) {
+	t.Helper()
+	prev := seatKnown
+	seatKnown = func(id string) bool { return id == "seat0" }
+	t.Cleanup(func() { seatKnown = prev })
+}
 
 // Ctrl+Alt+Shift+Esc on one device emits SecureAttentionKey; Esc alone,
 // or the modifiers spread over two devices, does not; nothing at all
@@ -17,7 +30,8 @@ func TestSecureAttentionKey(t *testing.T) {
 	if cfg.SecureAttentionKey != actionSecureAttentionKey {
 		t.Fatalf("parsed %q", cfg.SecureAttentionKey)
 	}
-	w := &buttonWatcher{m: &manager{inhibitors: newInhibitRegistry()}, cfg: cfg}
+	onSeat0(t)
+	w := &buttonWatcher{m: &manager{inhibitors: newInhibitRegistry()}, cfg: cfg, seat: "seat0"}
 	press := func(dev int, code uint16, v int32) { w.secureAttentionKey(dev, code, v) }
 
 	press(3, keyEsc, 1)
@@ -49,7 +63,8 @@ func TestSecureAttentionKeyModifiers(t *testing.T) {
 	t.Cleanup(func() { sakHook = nil })
 	cfg := defaultButtonConfig()
 	cfg.SecureAttentionKey = actionSecureAttentionKey
-	w := &buttonWatcher{m: &manager{inhibitors: newInhibitRegistry()}, cfg: cfg}
+	onSeat0(t)
+	w := &buttonWatcher{m: &manager{inhibitors: newInhibitRegistry()}, cfg: cfg, seat: "seat0"}
 	for _, k := range []uint16{keyLeftShift, keyRightShift, keyLeftCtrl, keyLeftAlt} {
 		w.secureAttentionKey(5, k, 1)
 	}
@@ -63,5 +78,65 @@ func TestSecureAttentionKeyModifiers(t *testing.T) {
 	w.secureAttentionKey(5, keyEsc, 1)
 	if n != 1 {
 		t.Error("modifiers survived SYN_DROPPED")
+	}
+}
+
+// HandleSecureAttentionKey= alone is reason enough to watch the devices;
+// without another key or the lid configured the watcher never started.
+func TestSecureAttentionKeyStartsTheWatcher(t *testing.T) {
+	cfg := defaultButtonConfig()
+	if newButtonWatcher(&manager{}, cfg).enabled() {
+		t.Error("enabled with every handler on ignore")
+	}
+	cfg.SecureAttentionKey = actionSecureAttentionKey
+	if !newButtonWatcher(&manager{}, cfg).enabled() {
+		t.Error("not enabled with HandleSecureAttentionKey= set")
+	}
+}
+
+// The signal names the seat of the keyboard, and only a seat there is, as
+// systemd's: a display manager answers it on that seat. It named seat0
+// whatever keyboard the keys were on.
+func TestSecureAttentionKeySeat(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	if err := os.MkdirAll(filepath.Join(stateRoot, "seats"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"seat0", "seat-two"} {
+		if err := writeJSONAtomic(filepath.Join(stateRoot, "seats", s+".json"), Seat{ID: s}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in := newFakeInput(t, 3, keyPower, keyEsc)
+	prev := deviceSeatFunc
+	deviceSeatFunc = func(f *os.File) string {
+		return map[string]string{"event0": "seat0", "event1": "seat-two", "event2": "seat-gone"}[filepath.Base(f.Name())]
+	}
+	t.Cleanup(func() { deviceSeatFunc = prev })
+	seen := make(chan string, 8)
+	sakHook = func(seat string) { seen <- seat }
+	t.Cleanup(func() { sakHook = nil })
+
+	cfg := defaultButtonConfig()
+	cfg.SecureAttentionKey = actionSecureAttentionKey
+	startWatcher(t, newButtonWatcher(w.m, cfg))
+	// event2 first: had it been announced, it would come before the rest.
+	for _, dev := range []int{2, 1, 0} {
+		for _, k := range []uint16{keyLeftCtrl, keyLeftAlt, keyLeftShift, keyEsc} {
+			in.key(t, dev, k, 1)
+		}
+		if dev == 2 {
+			waitUntil(t, 10*time.Second, "the first keyboard to be read", func() bool { return in.drained(t, 2) })
+			continue
+		}
+		want := map[int]string{0: "seat0", 1: "seat-two"}[dev]
+		select {
+		case got := <-seen:
+			if got != want {
+				t.Errorf("event%d: SecureAttentionKey on %q, want %q", dev, got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("event%d: no SecureAttentionKey", dev)
+		}
 	}
 }

@@ -168,7 +168,9 @@ func TestLidRecheckDoesNotRepeatEdgeOnlyActions(t *testing.T) {
 	cfg.LidSwitch = actionSecureAttentionKey
 	cfg.LidSwitchExternalPower = actionSecureAttentionKey
 	cfg.HoldoffTimeout = 0
+	onSeat0(t)
 	w, _ := watcherWithStub(t, cfg)
+	w.seat = "seat0"
 	w.handle(evSW, swLID, 1)
 	if n != 1 {
 		t.Fatalf("the close emitted %d SecureAttentionKey, want 1", n)

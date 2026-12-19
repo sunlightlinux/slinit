@@ -1043,7 +1043,9 @@ with it.
     block lock holds it back. Default *ignore*, as every key here: with
     it set the watcher also reads the keyboards that have an Esc key,
     which slinit does not do unasked (systemd's default is
-    *secure-attention-key*). The four keys must be held on one keyboard.
+    *secure-attention-key*). The four keys must be held on one keyboard,
+    and the signal names the seat that keyboard is on; a seat there is
+    not gets none.
 
 **HandlePowerKey**=, **HandleSuspendKey**=, **HandleHibernateKey**=,
 **HandleRebootKey**=

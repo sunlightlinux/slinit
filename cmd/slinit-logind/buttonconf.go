@@ -495,13 +495,14 @@ func (c *buttonConfig) lidAction(docked, externalPower bool) buttonAction {
 // through here, so each lands on the announced shutdown path and the
 // sleep handshake rather than on a door of its own.
 func (m *manager) doAction(action buttonAction) *dbus.Error {
-	return m.doActionOpts(action, false)
+	return m.doActionOpts(action, "", false)
 }
 
 // doActionOpts is doAction; ignoreBlock lets a sleep through a block lock
 // on sleep (a key or lid set to *IgnoreInhibited=yes). Delay locks are
-// waited out either way.
-func (m *manager) doActionOpts(action buttonAction, ignoreBlock bool) *dbus.Error {
+// waited out either way. seat is where the key pressed is, "" for an
+// action no key asked for.
+func (m *manager) doActionOpts(action buttonAction, seat string, ignoreBlock bool) *dbus.Error {
 	switch action {
 	case actionLock:
 		return m.lockAllSessions(true)
@@ -527,7 +528,7 @@ func (m *manager) doActionOpts(action buttonAction, ignoreBlock bool) *dbus.Erro
 		v.ignoreBlock = ignoreBlock
 		return m.sleep(v)
 	case actionSecureAttentionKey:
-		m.emitSecureAttentionKey("seat0")
+		m.emitSecureAttentionKey(seat)
 	}
 	return nil
 }
@@ -567,8 +568,13 @@ func (m *manager) selectSleep() (sleepVerb, *dbus.Error) {
 var sakHook func(seat string)
 
 // emitSecureAttentionKey is systemd 257's SecureAttentionKey(seat_id,
-// object_path) on the manager, for the display manager to act on.
+// object_path) on the manager, for the display manager to act on: only
+// for a key pressed on a seat there is, as systemd's.
 func (m *manager) emitSecureAttentionKey(seat string) {
+	if seat == "" || !seatKnown(seat) {
+		m.dbgf("secure attention key on seat %q: no such seat", seat)
+		return
+	}
 	if sakHook != nil {
 		sakHook(seat)
 	}
@@ -576,8 +582,7 @@ func (m *manager) emitSecureAttentionKey(seat string) {
 	if m.conn == nil {
 		return
 	}
-	path := dbus.ObjectPath("/org/freedesktop/login1/seat/" + seat)
-	m.emit(dbus.ObjectPath(objPath), iface+".SecureAttentionKey", seat, path)
+	m.emit(dbus.ObjectPath(objPath), iface+".SecureAttentionKey", seat, seatPath(seat))
 }
 
 // actionInhibitClass is the block-lock class an action is held back by.

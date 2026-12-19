@@ -753,6 +753,13 @@ verified with `git tag -v`.
   releasing the power key of one keyboard does not end a press on another,
   and unplugging one does not forget the other's (systemd bea4920bef).
 
+- `slinit-logind`: *HandleSecureAttentionKey=* works with every other key
+  and the lid left on *ignore*; the input devices were not watched then.
+  The *SecureAttentionKey* signal names the seat the keyboard is on, and
+  is sent only for a key pressed on a seat there is, as in systemd; it
+  named seat0 whatever the keyboard, and with no key pressed at all for
+  `IdleAction=secure-attention-key`.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

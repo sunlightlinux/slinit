@@ -119,10 +119,11 @@ type buttonWatcher struct {
 	lastFailure string
 
 	// held are the devices the loop follows, by path; dev is the
-	// descriptor of the one whose events it is handling. Both touched
-	// only by the loop goroutine.
+	// descriptor of the one whose events it is handling, and seat the
+	// seat that one is on. Touched only by the loop goroutine.
 	held map[string]*os.File
 	dev  int
+	seat string
 
 	// pressed holds the long-press timer of each key held down, on each
 	// device, that has a long-press action; nil once that action has
@@ -186,7 +187,7 @@ func (w *buttonWatcher) enabled() bool {
 	for _, a := range []buttonAction{
 		w.cfg.PowerKey, w.cfg.SuspendKey, w.cfg.HibernateKey, w.cfg.RebootKey,
 		w.cfg.PowerKeyLongPress, w.cfg.SuspendKeyLongPress,
-		w.cfg.HibernateKeyLongPress, w.cfg.RebootKeyLongPress,
+		w.cfg.HibernateKeyLongPress, w.cfg.RebootKeyLongPress, w.cfg.SecureAttentionKey,
 		w.cfg.LidSwitch, w.cfg.LidSwitchExternalPower, w.cfg.LidSwitchDocked,
 	} {
 		if a != actionIgnore {
@@ -340,7 +341,7 @@ func (w *buttonWatcher) run() {
 
 // drain reads whatever events are queued on one device.
 func (w *buttonWatcher) drain(f *os.File) {
-	w.dev = int(f.Fd())
+	w.dev, w.seat = int(f.Fd()), deviceSeatFunc(f)
 	buf := make([]byte, evdevEventSize*16)
 	for {
 		n, err := unix.Read(int(f.Fd()), buf)
@@ -462,7 +463,7 @@ func (w *buttonWatcher) secureAttentionKey(dev int, code uint16, value int32) bo
 		return true
 	}
 	if m := w.mods[dev]; code == keyEsc && value == 1 && m&modShift != 0 && m&modCtrl != 0 && m&modAlt != 0 {
-		w.act(w.cfg.SecureAttentionKey, "", "secure attention key", true, true)
+		w.act(w.cfg.SecureAttentionKey, w.seat, "", "secure attention key", true, true)
 		return true
 	}
 	return code == keyEsc
@@ -502,10 +503,10 @@ func (w *buttonWatcher) keyDown(code uint16, k keyBinding) {
 	// No long action, or the same one as the short (systemd skips the
 	// timer then too): act now.
 	if k.long == actionIgnore || k.long == k.short {
-		w.act(k.short, k.inhibitClass, k.name, k.ignoreInhibited, true)
+		w.act(k.short, w.seat, k.inhibitClass, k.name, k.ignoreInhibited, true)
 		return
 	}
-	key := heldKey{w.dev, code}
+	key, seat := heldKey{w.dev, code}, w.seat
 	w.mu.Lock()
 	if w.pressed == nil {
 		w.pressed = map[heldKey]*time.Timer{}
@@ -522,7 +523,7 @@ func (w *buttonWatcher) keyDown(code uint16, k keyBinding) {
 		}
 		w.mu.Unlock()
 		if held && !w.stopped() {
-			w.act(k.long, k.inhibitClass, k.name+" (long press)", k.ignoreInhibited, true)
+			w.act(k.long, seat, k.inhibitClass, k.name+" (long press)", k.ignoreInhibited, true)
 		}
 	})
 	w.pressed[key] = t
@@ -548,7 +549,7 @@ func (w *buttonWatcher) keyUp(code uint16, k keyBinding) {
 	}
 	delete(w.pressed, key)
 	w.mu.Unlock()
-	w.act(k.short, k.inhibitClass, k.name, k.ignoreInhibited, true)
+	w.act(k.short, w.seat, k.inhibitClass, k.name, k.ignoreInhibited, true)
 }
 
 // forgetPresses drops every key held down without acting on it: the
@@ -614,7 +615,7 @@ func (w *buttonWatcher) lidClosed(edge bool) {
 	if !edge {
 		what = "lid closed (re-check)"
 	}
-	w.act(action, "handle-lid-switch", what, w.cfg.LidSwitchIgnoreInhibited, edge)
+	w.act(action, w.seat, "handle-lid-switch", what, w.cfg.LidSwitchIgnoreInhibited, edge)
 }
 
 // noteLidState records the lid's state as a device reports it, and
@@ -685,7 +686,18 @@ func switchDocked() bool {
 	return false
 }
 
-// act runs one action, after checking nothing has inhibited it.
+// deviceSeatFunc is the seat an input device is on, from udev's database
+// (ID_SEAT; seat0 when unset). A variable for the tests.
+var deviceSeatFunc = func(f *os.File) string {
+	var st unix.Stat_t
+	if unix.Fstat(int(f.Fd()), &st) != nil {
+		return ""
+	}
+	return readDeviceDB(fmt.Sprintf("c%d:%d", unix.Major(uint64(st.Rdev)), unix.Minor(uint64(st.Rdev)))).seat
+}
+
+// act runs one action, after checking nothing has inhibited it. seat is
+// the one the key or switch is on.
 //
 // Two kinds of lock count, as in systemd. The key's own (handle-power-key,
 // handle-lid-switch, ...) does whenever its holder's session is in the
@@ -700,7 +712,7 @@ func switchDocked() bool {
 // holds the action back is not logged each time (only with --debug). A
 // failure is logged either way, as systemd logs it; a re-check does not
 // repeat the line it logged last.
-func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string, ignoreInhibited, edge bool) {
+func (w *buttonWatcher) act(action buttonAction, seat, inhibitClass, what string, ignoreInhibited, edge bool) {
 	if action == actionIgnore {
 		return
 	}
@@ -731,7 +743,7 @@ func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string, igno
 	}
 
 	failed := ""
-	if err := w.m.doActionOpts(action, ignoreInhibited); err != nil {
+	if err := w.m.doActionOpts(action, seat, ignoreInhibited); err != nil {
 		failed = fmt.Sprintf("%s action %s failed: %v", what, action, err)
 	}
 	if edge || failed == "" || failed != w.lastFailure {

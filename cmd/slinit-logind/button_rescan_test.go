@@ -70,6 +70,16 @@ func (in *fakeInput) key(t *testing.T, dev int, code uint16, value int32) {
 	}
 }
 
+// drained reports whether everything written to the device was read.
+func (in *fakeInput) drained(t *testing.T, dev int) bool {
+	t.Helper()
+	n, err := unix.IoctlGetInt(int(in.w[dev].Fd()), unix.TIOCINQ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n == 0
+}
+
 // startWatcher runs the loop itself and ends it with the test, before
 // the seams it uses are put back.
 func startWatcher(t *testing.T, w *buttonWatcher) {
@@ -89,6 +99,7 @@ func TestRescanKeepsHeldDevices(t *testing.T) {
 	var sak atomic.Int32
 	sakHook = func(string) { sak.Add(1) }
 	t.Cleanup(func() { sakHook = nil })
+	onSeat0(t)
 	cfg := defaultButtonConfig()
 	cfg.PowerKey = actionSuspend
 	cfg.SecureAttentionKey = actionSecureAttentionKey
