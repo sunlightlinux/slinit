@@ -320,7 +320,7 @@ func sdNoteSharedOpts(units []sdReadSocket) []SystemdWarning {
 		k := sdSocketOptKeys[key]
 		var without []string
 		for _, u := range units {
-			if v := *k.field(&u.opts); v == "" || v == "no" { // "no" is what an unset one does
+			if v := *k.field(&u.opts); v == "" || v == "no" || v == "off" { // "no" is what an unset one does
 				without = append(without, u.name)
 			}
 		}
@@ -328,7 +328,7 @@ func sdNoteSharedOpts(units []sdReadSocket) []SystemdWarning {
 			continue
 		}
 		for _, u := range units {
-			if v := *k.field(&u.opts); v != "" && v != "no" {
+			if v := *k.field(&u.opts); v != "" && v != "no" && v != "off" {
 				notes = append(notes, SystemdWarning{"NOTE", fmt.Sprintf(
 					"%s: %s=%s applies to every listener of the service, also those of %s, which do not set it: slinit has one set of socket options per service",
 					u.name, key, v, strings.Join(without, " "))})
@@ -428,6 +428,7 @@ type sdSocketOpts struct {
 	// those settings ("" = not set).
 	passCred, passSec, passPktInfo, keepAlive string
 	rcvbuf, sndbuf, backlog                   string
+	dirMode, priority, timestamping           string
 	symlinks                                  []string // Symlinks=, from every unit
 	maxConn, maxPerSource                     string   // for Accept=yes only
 	setEnv                                    []string // ExecStartPost=systemctl set-environment, from every unit
@@ -446,6 +447,9 @@ var sdSocketOptKeys = map[string]struct {
 	"ReceiveBuffer":   {"socket-receive-buffer", func(o *sdSocketOpts) *string { return &o.rcvbuf }},
 	"SendBuffer":      {"socket-send-buffer", func(o *sdSocketOpts) *string { return &o.sndbuf }},
 	"Backlog":         {"socket-backlog", func(o *sdSocketOpts) *string { return &o.backlog }},
+	"DirectoryMode":   {"socket-directory-mode", func(o *sdSocketOpts) *string { return &o.dirMode }},
+	"Priority":        {"socket-priority", func(o *sdSocketOpts) *string { return &o.priority }},
+	"Timestamping":    {"socket-timestamping", func(o *sdSocketOpts) *string { return &o.timestamping }},
 }
 
 // sdSocketOptValue checks a per-listener setting's value against the
@@ -466,6 +470,35 @@ func sdSocketOptValue(key, val string) (string, error) {
 			return "", fmt.Errorf("not a backlog slinit takes (1 to %d)", math.MaxInt32)
 		}
 		return val, nil
+	case "DirectoryMode":
+		m, err := strconv.ParseUint(val, 8, 32)
+		if err != nil || m == 0 || m > 0o777 {
+			return "", fmt.Errorf("not a mode slinit takes (octal, 001 to 777)")
+		}
+		return fmt.Sprintf("%04o", m), nil
+	case "Priority":
+		n, err := strconv.ParseUint(val, 10, 31)
+		if err != nil {
+			return "", fmt.Errorf("not a priority slinit takes (0 to %d)", math.MaxInt32)
+		}
+		return strconv.FormatUint(n, 10), nil
+	case "Timestamping":
+		switch val {
+		case "off", "us", "ns":
+			return val, nil
+		case "usec", "µs", "μs": // the micro sign and the Greek letter
+			return "us", nil
+		case "nsec":
+			return "ns", nil
+		}
+		// Also a boolean, as socket_timestamping_from_string_harder.
+		if b, err := systemdBool(val); err == nil {
+			if b {
+				return "ns", nil
+			}
+			return "off", nil
+		}
+		return "", fmt.Errorf("not off, us or ns")
 	default:
 		// systemd's parse_boolean.
 		switch strings.ToLower(val) {
@@ -517,15 +550,11 @@ type sdSocket struct {
 // to reproduce for the daemon to work, or that only concern systemd's
 // own bookkeeping; they are left out without a word.
 var sdSocketIgnored = map[string]bool{
-	"DirectoryMode": true, "RemoveOnStop": true,
-	"KeepAliveTimeSec": true, "KeepAliveIntervalSec": true, "KeepAliveProbes": true,
-	"NoDelay": true, "Priority": true,
-	"IPTOS": true, "IPTTL": true, "Mark": true, "TriggerLimitIntervalSec": true,
+	"RemoveOnStop": true, "TriggerLimitIntervalSec": true,
 	"TriggerLimitBurst": true, "PollLimitIntervalSec": true, "PollLimitBurst": true,
-	"DeferAcceptSec": true, "DeferTrigger": true, "DeferTriggerMaxSec": true,
-	"TimeoutSec": true, "Timestamping": true, "FlushPending": true,
-	"PipeSize": true, "MessageQueueMaxMessages": true, "MessageQueueMessageSize": true,
-	"FreeBind": true, "Transparent": true, "Broadcast": true,
+	"DeferTrigger": true, "DeferTriggerMaxSec": true,
+	"TimeoutSec": true, "FlushPending": true,
+	"MessageQueueMaxMessages": true, "MessageQueueMessageSize": true,
 }
 
 // readSystemdSocket reads one socket unit and its drop-ins. It returns
@@ -651,7 +680,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: SocketProtocol=%s has no slinit equivalent (mptcp and mptcp-auto do)", name, val)})
 				}
 			case "PassCredentials", "PassSecurity", "PassPacketInfo", "KeepAlive",
-				"ReceiveBuffer", "SendBuffer", "Backlog":
+				"ReceiveBuffer", "SendBuffer", "Backlog", "DirectoryMode", "Priority", "Timestamping":
 				f := sdSocketOptKeys[key].field(&s.opts)
 				if val == "" {
 					*f = "" // an empty assignment is the default again
@@ -663,6 +692,10 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					continue
 				}
 				*f = v
+				if m, err := strconv.ParseUint(v, 8, 32); key == "DirectoryMode" && err == nil && m&0o022 != 0 {
+					warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: DirectoryMode=%s: slinit makes the directories under its umask "+
+						"(0022 unless slinit --umask says otherwise), which takes the write permission of group and others away", name, val)})
+				}
 			case "MaxConnections", "MaxConnectionsPerSource":
 				f := &s.opts.maxConn
 				least := uint64(1)
@@ -719,8 +752,12 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 				// no extended attribute on its sockets, and a service
 				// that needs the label has to set it itself.
 				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s not carried: slinit sets no extended attribute on its sockets", name, key, val)})
+			case "BindToDevice":
+				if val != "" {
+					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: BindToDevice=%s not carried: slinit cannot bind a socket to an interface; the port is open on every interface", name, val)})
+				}
 			case "PassFileDescriptorsToExec",
-				"SmackLabel", "SmackLabelIPIn", "SmackLabelIPOut", "SELinuxContextFromNet", "BindToDevice",
+				"SmackLabel", "SmackLabelIPIn", "SmackLabelIPOut", "SELinuxContextFromNet",
 				"ExecStartPre", "ExecStopPre", "ExecStopPost", "TCPCongestion", "ReusePortGroup":
 				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s has no slinit equivalent", name, key, val)})
 			default:

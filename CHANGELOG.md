@@ -227,6 +227,15 @@ verified with `git tag -v`.
   takes the other forms of systemd.time(7): a date alone, *tomorrow*,
   *+1h 30min*, a time zone at the end. Since 4.22.0.
 
+- `socket-directory-mode`, `socket-priority`, `socket-timestamping` and
+  `socket-non-blocking`: systemd's `DirectoryMode=`, `Priority=` and
+  `Timestamping=` of a socket unit and the service's `NonBlocking=`, which
+  are read from units now. The first three were dropped without a word, so
+  the directory of a socket a unit keeps to its user with
+  `DirectoryMode=0700` (gpg-agent, ssh-agent) was made 0755. The other
+  socket settings slinit has no form for (`NoDelay=`, `Mark=`, `FreeBind=`
+  and the like) are noted, and `BindToDevice=` is a warning. Since 4.22.0.
+
 ### Fixed
 
 - A service suspended with `slinitctl pause` is no longer ended by its

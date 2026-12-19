@@ -548,14 +548,16 @@ func TestSystemdSocketProtocol(t *testing.T) {
 func TestSystemdSocketOptions(t *testing.T) {
 	dir := t.TempDir()
 	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/a\nPassCredentials=yes\nPassSecurity=on\n"+
-		"PassPacketInfo=true\nKeepAlive=yes\nReceiveBuffer=8M\nSendBuffer=16K\nBacklog=64\n")
+		"PassPacketInfo=true\nKeepAlive=yes\nReceiveBuffer=8M\nSendBuffer=16K\nBacklog=64\n"+
+		"DirectoryMode=0700\nPriority=6\nTimestamping=usec\n")
 	desc, warns := sockConvert(t, dir, sockSvc)
 	want := service.SocketOptions{FDNames: []string{"foo.socket"}, PassCredentials: true, PassSecurity: true,
-		PassPacketInfo: true, KeepAlive: true, ReceiveBuffer: 8 << 20, SendBuffer: 16 << 10, Backlog: 64}
+		PassPacketInfo: true, KeepAlive: true, ReceiveBuffer: 8 << 20, SendBuffer: 16 << 10, Backlog: 64,
+		DirectoryMode: 0o700, Priority: 7, Timestamping: "us"}
 	if !reflect.DeepEqual(desc.SocketOpts, want) {
 		t.Errorf("options %+v,\nwant %+v", desc.SocketOpts, want)
 	}
-	for _, k := range []string{"PassCredentials", "PassSecurity", "PassPacketInfo", "KeepAlive", "ReceiveBuffer", "SendBuffer", "Backlog"} {
+	for _, k := range []string{"PassCredentials", "PassSecurity", "PassPacketInfo", "KeepAlive", "ReceiveBuffer", "SendBuffer", "Backlog", "DirectoryMode", "Priority", "Timestamping"} {
 		if sockWarned(warns, k) {
 			t.Errorf("%s noted: %v", k, warns)
 		}
@@ -563,13 +565,18 @@ func TestSystemdSocketOptions(t *testing.T) {
 
 	dir = t.TempDir()
 	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/a\nReceiveBuffer=3G\nBacklog=0\nKeepAlive=perhaps\n"+
-		"PassCredentials=yes\nPassCredentials=\n")
+		"PassCredentials=yes\nPassCredentials=\nDirectoryMode=0999\nPriority=high\nTimestamping=ms\n"+
+		"NoDelay=yes\nBindToDevice=eth0\n")
 	desc, warns = sockConvert(t, dir, sockSvc)
 	if desc.SocketOpts.ReceiveBuffer != 0 || desc.SocketOpts.Backlog != 0 || desc.SocketOpts.KeepAlive ||
-		desc.SocketOpts.PassCredentials {
+		desc.SocketOpts.PassCredentials || desc.SocketOpts.DirectoryMode != 0 || desc.SocketOpts.Priority != 0 ||
+		desc.SocketOpts.Timestamping != "" {
 		t.Errorf("refused or reset values carried: %+v", desc.SocketOpts)
 	}
-	for _, w := range []string{"ReceiveBuffer=3G left out", "Backlog=0 left out", "KeepAlive=perhaps left out"} {
+	for _, w := range []string{"ReceiveBuffer=3G left out", "Backlog=0 left out", "KeepAlive=perhaps left out",
+		"DirectoryMode=0999 left out", "Priority=high left out", "Timestamping=ms left out",
+		// What slinit has no setting for is said, not skipped.
+		"NoDelay=yes not carried", "BindToDevice=eth0 not carried"} {
 		if !sockWarned(warns, w) {
 			t.Errorf("no %q in %v", w, warns)
 		}
@@ -697,5 +704,31 @@ func TestParseSocketSetEnvironment(t *testing.T) {
 		if err == nil {
 			t.Errorf("accepted %q", bad)
 		}
+	}
+}
+
+// NonBlocking= of the service is for the listeners it is handed; an
+// Accept=yes instance, which gets a connection, says that it is lost.
+func TestSystemdNonBlocking(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/a\n")
+	desc, warns := sockConvert(t, dir, sockSvc+"NonBlocking=true\n")
+	if !desc.SocketOpts.NonBlocking || sockWarned(warns, "NonBlocking") {
+		t.Errorf("non-blocking %v, warnings %v", desc.SocketOpts.NonBlocking, warns)
+	}
+	desc, warns = sockConvert(t, dir, sockSvc+"NonBlocking=true\nNonBlocking=perhaps\n")
+	if !desc.SocketOpts.NonBlocking || !sockWarned(warns, "NonBlocking=perhaps") {
+		t.Errorf("after a bad value: non-blocking %v, warnings %v", desc.SocketOpts.NonBlocking, warns)
+	}
+
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/a\nAccept=yes\n")
+	p := writeUnit(t, dir, "foo@.service", sockSvc+"NonBlocking=yes\n")
+	cfg, warns, err := ConvertSystemdAcceptUnitIn(p, "foo", []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := cfg.hasMapped("socket-non-blocking"); ok || !sockWarned(warns, "NonBlocking=yes not carried") {
+		t.Errorf("Accept=yes: socket-non-blocking %q, warnings %v", v, warns)
 	}
 }

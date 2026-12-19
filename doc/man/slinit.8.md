@@ -782,7 +782,10 @@ and **PassCredentials=**, **PassSecurity=**, **PassPacketInfo=**,
 become **socket-pass-credentials**, **socket-pass-security**,
 **socket-pass-packet-info**, **socket-keepalive**,
 **socket-receive-buffer**, **socket-send-buffer** and
-**socket-backlog**, and **Symlinks=** becomes **socket-symlinks** when
+**socket-backlog**, **DirectoryMode=**, **Priority=** and
+**Timestamping=** become **socket-directory-mode**, **socket-priority**
+and **socket-timestamping**, the service's **NonBlocking=** becomes
+**socket-non-blocking** (since 4.22.0), and **Symlinks=** becomes **socket-symlinks** when
 the service has one Unix socket or FIFO (since 4.14.0), so a daemon written to be handed its sockets
 (**LISTEN_FDS**) is started with them. An **ExecStartPost=systemctl
 \--user set-environment** *NAME*=*VALUE* (how *dbus.socket* publishes

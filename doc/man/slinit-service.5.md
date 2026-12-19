@@ -4193,7 +4193,17 @@ mlockall       = current+future
     (4096), which differs only on a host that raised somaxconn past
     that. A *udp:* listener has no backlog and is left alone.
 
-    An option the kernel refuses — this one or any of the socket options
+**socket-priority**=*N* (since 4.22.0)
+:   Set **SO_PRIORITY** on the listeners, the priority of what is sent
+    from them: systemd's **Priority=**. *N* is 0 to 2147483647; a value
+    above 6 needs **CAP_NET_ADMIN**.
+
+**socket-timestamping**=*off*|*us*|*ns* (since 4.22.0)
+:   Set **SO_TIMESTAMP** (*us*) or **SO_TIMESTAMPNS** (*ns*) on the
+    listeners, so the service receives the time each message arrived with
+    it: systemd's **Timestamping=**. Default *off*.
+
+    An option the kernel refuses — these or any of the socket options
     above — does not stop the service from starting: as in systemd, it
     is logged ("failed to set ... socket option, ignoring") and the
     socket is passed without it. A refusal
@@ -4212,6 +4222,21 @@ mlockall       = current+future
     way *dbus.socket* publishes *DBUS_SESSION_BUS_ADDRESS* and
     *gcr-ssh-agent.socket* *SSH_AUTH_SOCK*, becomes this setting; any
     other *ExecStartPost=* of a socket unit is reported and left out.
+
+**socket-directory-mode**=*octal* (since 4.22.0)
+:   The mode of the directories slinit makes for a Unix socket or a FIFO
+    of **socket-listen**, and for **socket-symlinks**: systemd's
+    **DirectoryMode=**. Default *0755*. *0700* keeps other users from the
+    socket whatever its own mode. A directory that is already there keeps
+    its mode, and slinit's umask (*0022* unless **slinit \--umask** says
+    otherwise) is taken off.
+
+**socket-non-blocking**=*yes*|*no* (since 4.22.0)
+:   Pass the **socket-listen** descriptors with **O_NONBLOCK** set:
+    systemd's **NonBlocking=**. Descriptors from the fd store and
+    **open-file** are not changed. Default *no*, which leaves them as
+    slinit opened them: in blocking mode, but for *fifo:*, *netlink:*,
+    *special:* and *special-rw:*. Not with **socket-accept**.
 
 **socket-symlinks**=*path* ... (since 4.14.0)
 :   Symlinks to the service's Unix socket, made once it is bound and

@@ -158,6 +158,10 @@ var KnownSettings = map[string]OperatorType{
 	"socket-receive-buffer":   OpEquals,
 	"socket-send-buffer":      OpEquals,
 	"socket-backlog":          OpEquals,
+	"socket-directory-mode":   OpEquals,
+	"socket-priority":         OpEquals,
+	"socket-timestamping":     OpEquals,
+	"socket-non-blocking":     OpEquals,
 	"socket-symlinks":         OpEquals | OpPlusEqual,
 
 	"socket-max-connections":            OpEquals,

@@ -37,7 +37,8 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 		} else {
 			o.FDNames = []string{name}
 		}
-	case "socket-pass-credentials", "socket-pass-security", "socket-pass-packet-info", "socket-keepalive":
+	case "socket-pass-credentials", "socket-pass-security", "socket-pass-packet-info", "socket-keepalive",
+		"socket-non-blocking":
 		b, err := parseBool(value)
 		if err != nil {
 			return fmt.Errorf("%s: %w", setting, err)
@@ -49,6 +50,8 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 			o.PassSecurity = b
 		case "socket-pass-packet-info":
 			o.PassPacketInfo = b
+		case "socket-non-blocking":
+			o.NonBlocking = b
 		default:
 			o.KeepAlive = b
 		}
@@ -75,6 +78,30 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 			return fmt.Errorf("socket-backlog: want a number from 1 to %d, not %q", math.MaxInt32, value)
 		}
 		o.Backlog = int(n)
+	case "socket-directory-mode":
+		m, err := parseDirMode(setting, value)
+		if err != nil {
+			return err
+		}
+		if *m == 0 {
+			return fmt.Errorf("socket-directory-mode: a directory of mode 000 is of no use")
+		}
+		o.DirectoryMode = *m
+	case "socket-priority":
+		n, err := strconv.ParseUint(strings.TrimSpace(value), 10, 31)
+		if err != nil {
+			return fmt.Errorf("socket-priority: want a number from 0 to %d, not %q", math.MaxInt32, value)
+		}
+		o.Priority = int64(n) + 1
+	case "socket-timestamping":
+		switch v := strings.TrimSpace(value); v {
+		case "off":
+			o.Timestamping = ""
+		case "us", "ns":
+			o.Timestamping = v
+		default:
+			return fmt.Errorf("socket-timestamping: want off, us or ns, not %q", value)
+		}
 	case "socket-symlinks":
 		// Space-separated absolute paths, as systemd's Symlinks=; `=`
 		// replaces the list (empty clears it), `+=` adds.
@@ -192,6 +219,9 @@ func validateSocketOptions(desc *ServiceDescription) error {
 		// slinit counts nothing: the cap could never apply.
 		return fmt.Errorf("socket-max-connections and socket-max-connections-per-source " +
 			"need socket-accept (a service handed its listener accepts for itself)")
+	}
+	if o.NonBlocking && desc.SocketAccept {
+		return fmt.Errorf("socket-non-blocking cannot be used with socket-accept (the service gets connections, not listeners)")
 	}
 	if o.AcceptFDs != "" && !desc.SocketAccept {
 		return fmt.Errorf("socket-accept-fds needs socket-accept (without it the service gets its listeners, not connections)")

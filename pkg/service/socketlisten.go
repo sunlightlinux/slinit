@@ -278,14 +278,14 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 	var base string
 	if !abstract {
 		// Its directory is created as systemd creates it
-		// (DirectoryMode=0755): a socket under /run/<daemon>/ is commonly
+		// (DirectoryMode=, 0755 by default): a socket under /run/<daemon>/ is commonly
 		// listened on before the daemon has ever run to make the
 		// directory. It is resolved, made, and the stale socket removed
 		// relative to it, under safepath's rule: a symlink the service's
 		// user planted on the path does not have root remove and replace
 		// a socket of the same name elsewhere (another daemon's).
 		var err error
-		dfd, base, err = safepath.MkdirParentFor(addr, 0o755, pathSelf())
+		dfd, base, err = safepath.MkdirParentFor(addr, s.socketOpts.dirMode(), pathSelf())
 		if err != nil {
 			return nil, fmt.Errorf("socket directory: %w", err)
 		}
@@ -404,7 +404,7 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 func (s *ProcessService) openFIFO(path string) (*os.File, error) {
 	// Resolved and made, and the FIFO made and opened relative to its
 	// directory, under safepath's rule, as a socket's (openUnixSocket).
-	dfd, base, err := safepath.MkdirParentFor(path, 0o755, pathSelf())
+	dfd, base, err := safepath.MkdirParentFor(path, s.socketOpts.dirMode(), pathSelf())
 	if err != nil {
 		return nil, fmt.Errorf("fifo directory: %w", err)
 	}

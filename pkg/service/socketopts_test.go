@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -468,5 +469,92 @@ func TestSocketSetEnvironmentOncePerOpening(t *testing.T) {
 	}
 	if has() {
 		t.Error("the restart, with the socket kept open, set the variable again")
+	}
+}
+
+// socket-priority and socket-timestamping are read back from the kernel.
+func TestSocketPriorityTimestamping(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	for _, tc := range []struct {
+		o        SocketOptions
+		prio     int
+		us, ns   bool
+		describe string
+	}{
+		{SocketOptions{Priority: 6 + 1, Timestamping: "us"}, 6, true, false, "6, us"},
+		{SocketOptions{Priority: 3 + 1, Timestamping: "ns"}, 3, false, true, "3, ns"},
+		{SocketOptions{}, 0, false, false, "unset"},
+	} {
+		s, log := openWithOpts(t, tc.o, sock, "udp4:127.0.0.1:0")
+		for i, fd := range s.listenFDs() {
+			if v := getInt(t, fd, unix.SOL_SOCKET, unix.SO_PRIORITY); v != tc.prio {
+				t.Errorf("%s: listener %d: SO_PRIORITY %d, want %d", tc.describe, i, v, tc.prio)
+			}
+			// The kernel answers SO_TIMESTAMP only when it is not the ns form.
+			us, ns := getInt(t, fd, unix.SOL_SOCKET, unix.SO_TIMESTAMP) != 0, getInt(t, fd, unix.SOL_SOCKET, unix.SO_TIMESTAMPNS) != 0
+			if us != tc.us || ns != tc.ns {
+				t.Errorf("%s: listener %d: SO_TIMESTAMP %v, SO_TIMESTAMPNS %v", tc.describe, i, us, ns)
+			}
+		}
+		if errs, _ := log.logged(); errs != "" {
+			t.Errorf("%s: errors logged: %s", tc.describe, errs)
+		}
+		s.closeSocket()
+	}
+}
+
+// socket-directory-mode is the mode of each directory made for a socket, a
+// FIFO and a socket-symlink; one that is there already keeps its own.
+func TestSocketDirectoryMode(t *testing.T) {
+	old := unix.Umask(0o022)
+	defer unix.Umask(old)
+	for _, tc := range []struct {
+		mode uint32
+		want os.FileMode
+	}{{0o700, 0o700}, {0o711, 0o711}, {0, 0o755}} {
+		base := t.TempDir()
+		if err := os.Chmod(base, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		o := SocketOptions{DirectoryMode: tc.mode, Symlinks: []string{filepath.Join(base, "l/link")}}
+		openWithOpts(t, o, filepath.Join(base, "a/b/s.sock"))
+		openWithOpts(t, SocketOptions{DirectoryMode: tc.mode}, "fifo:"+filepath.Join(base, "f/pipe"))
+		for _, d := range []string{"a", "a/b", "l", "f"} {
+			fi, err := os.Stat(filepath.Join(base, d))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fi.Mode().Perm() != tc.want {
+				t.Errorf("socket-directory-mode %04o: %s is %04o, want %04o", tc.mode, d, fi.Mode().Perm(), tc.want)
+			}
+		}
+		if fi, err := os.Stat(base); err != nil || fi.Mode().Perm() != 0o755 {
+			t.Errorf("the directory that was there: %v, %v", fi.Mode(), err)
+		}
+	}
+}
+
+// With socket-non-blocking every listener reaches the child with O_NONBLOCK,
+// which the Fd() that os/exec calls on it must not take away.
+func TestSocketNonBlocking(t *testing.T) {
+	dir := t.TempDir()
+	for _, on := range []bool{true, false} {
+		s, _ := openWithOpts(t, SocketOptions{NonBlocking: on}, filepath.Join(dir, "s"), "tcp4:127.0.0.1:0", "udp4:127.0.0.1:0")
+		for i, f := range append([]*os.File{s.socketFD}, s.socketFDs...) {
+			c := exec.Command("/bin/sh", "-c", "sed -n 's/^flags:[[:space:]]*//p' /proc/self/fdinfo/3")
+			c.ExtraFiles = []*os.File{f}
+			out, err := c.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			flags, err := strconv.ParseUint(strings.TrimSpace(string(out)), 8, 32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := flags&unix.O_NONBLOCK != 0; got != on {
+				t.Errorf("socket-non-blocking %v: listener %d has flags %o", on, i, flags)
+			}
+		}
+		s.closeSocket()
 	}
 }

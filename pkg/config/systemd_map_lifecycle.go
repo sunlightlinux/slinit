@@ -112,6 +112,7 @@ func sdRegisterLifecycle() {
 	registerService("BusName", sdRule{custom: lcBusName})
 	registerService("FileDescriptorStoreMax", sdRule{key: "file-descriptor-store-max", conv: lcUnsigned})
 	registerService("FileDescriptorStorePreserve", sdRule{key: "file-descriptor-store-preserve", conv: lcFDStorePreserve})
+	registerService("NonBlocking", sdRule{custom: lcNonBlocking})
 	registerService("ExecCondition", sdRule{custom: lcExecCondition})
 	registerService("RemainAfterExit", sdRule{custom: lcRemainAfterExit})
 	// A rule, not a gap: the bespoke case for WatchdogSec= is reached
@@ -127,7 +128,6 @@ func sdRegisterLifecycle() {
 	for k, why := range map[string]string{
 		"TimeoutAbortSec": "it bounds the wait after a watchdog abort, and slinit's timeout-abort-sec instead puts a SIGABRT " +
 			"phase into every stop timeout; with TimeoutStopFailureMode=abort, set timeout-abort-sec by hand",
-		"NonBlocking":            "the socket descriptors slinit passes keep the blocking mode they were created with",
 		"RefreshOnReload":        "slinit's reload does not refresh credentials or extension images",
 		"USBFunctionDescriptors": "slinit does not set up USB FunctionFS endpoints; write the descriptors from an ExecStartPre= script",
 		"USBFunctionStrings":     "slinit does not set up USB FunctionFS endpoints; write the strings from an ExecStartPre= script",
@@ -467,6 +467,25 @@ func lcBool(v string) (string, []SystemdWarning, error) {
 		return "yes", nil, nil
 	}
 	return "no", nil, nil
+}
+
+// lcNonBlocking: NonBlocking= → socket-non-blocking, for the listeners. An
+// instance of an Accept=yes socket gets a connection, which slinit-inetd
+// passes as it accepted it.
+func lcNonBlocking(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	v, warns, err := lcBool(strings.TrimSpace(trimQuotes(val)))
+	if err != nil {
+		return []SystemdWarning{exIgnored(key, val, err)}
+	}
+	if cfg.acceptTmpl {
+		if v == "yes" {
+			warns = append(warns, SystemdWarning{"NOTE", "NonBlocking=yes not carried: with Accept=yes slinit-inetd passes " +
+				"each connection in blocking mode"})
+		}
+		return warns
+	}
+	cfg.setMapped("socket-non-blocking", v)
+	return warns
 }
 
 // lcSendSIGKILL: SendSIGKILL=no is survive-final-kill-signal = yes.

@@ -2954,7 +2954,8 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 	case "socket-fdname", "socket-pass-credentials", "socket-pass-security", "socket-pass-packet-info",
 		"socket-keepalive", "socket-receive-buffer", "socket-send-buffer", "socket-backlog",
 		"socket-symlinks", "socket-max-connections", "socket-max-connections-per-source",
-		"socket-set-environment", "socket-accept-fds":
+		"socket-set-environment", "socket-accept-fds", "socket-directory-mode", "socket-priority",
+		"socket-timestamping", "socket-non-blocking":
 		return applySocketOption(desc, setting, value, op, serviceArg)
 	case "socket-activation":
 		switch value {

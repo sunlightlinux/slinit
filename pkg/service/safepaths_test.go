@@ -315,7 +315,7 @@ func TestFIFOListenNoLink(t *testing.T) {
 func TestSocketSymlinkRefusesPlantedDirLink(t *testing.T) {
 	asRootAmongUserFiles(t)
 	base, victim := plantedLink(t)
-	made, errs := createSocketSymlinks("/run/x.sock", []string{filepath.Join(base, "sub", "l")})
+	made, errs := createSocketSymlinks("/run/x.sock", []string{filepath.Join(base, "sub", "l")}, 0o755)
 	if len(made) != 0 || len(errs) == 0 {
 		t.Error("socket-symlinks followed a service user's symlink")
 	}

@@ -1769,6 +1769,12 @@ func (s *ProcessService) openSocket() error {
 		if _, _, special := specialListen(path); !special && !strings.HasPrefix(path, "fifo:") { // socket options are for sockets
 			s.applySocketOptions(fd, path)
 		}
+		if s.socketOpts.NonBlocking {
+			if fd, err = nonBlockingFile(fd); err != nil {
+				s.closeSocket()
+				return fmt.Errorf("socket-listen[%d] %q: %w", i, path, err)
+			}
+		}
 		if i == 0 {
 			s.socketFD = fd
 		} else {

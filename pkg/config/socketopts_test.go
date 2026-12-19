@@ -84,6 +84,15 @@ func TestSocketOptionsParse(t *testing.T) {
 		{name: "backlog", body: listen + "socket-backlog = 128\n", want: service.SocketOptions{Backlog: 128}},
 		{name: "backlog 0", body: listen + "socket-backlog = 0\n", err: "socket-backlog: want a number"},
 		{name: "backlog past INT_MAX", body: listen + "socket-backlog = 2147483648\n", err: "socket-backlog"},
+		{name: "directory mode, priority, timestamping", body: listen + "socket-directory-mode = 0700\nsocket-priority = 6\nsocket-timestamping = us\nsocket-non-blocking = yes\n",
+			want: service.SocketOptions{DirectoryMode: 0o700, Priority: 7, Timestamping: "us", NonBlocking: true}},
+		{name: "priority 0 is one", body: listen + "socket-priority = 0\n", want: service.SocketOptions{Priority: 1}},
+		{name: "timestamping off", body: listen + "socket-timestamping = ns\nsocket-timestamping = off\n"},
+		{name: "directory mode 0", body: listen + "socket-directory-mode = 0000\n", err: "socket-directory-mode"},
+		{name: "directory mode no mode", body: listen + "socket-directory-mode = rwx\n", err: "socket-directory-mode"},
+		{name: "negative priority", body: listen + "socket-priority = -1\n", err: "socket-priority"},
+		{name: "timestamping garbage", body: listen + "socket-timestamping = ms\n", err: "socket-timestamping"},
+		{name: "non-blocking with accept", body: listen + "socket-accept = yes\nsocket-non-blocking = yes\n", err: "socket-non-blocking"},
 		{name: "bad boolean", body: listen + "socket-keepalive = maybe\n", err: "socket-keepalive"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

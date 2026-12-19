@@ -39,6 +39,15 @@ type SocketOptions struct {
 	// the default, the kernel's somaxconn (systemd's SOMAXCONN, which
 	// the kernel caps at somaxconn too).
 	Backlog int
+	// DirectoryMode is the mode of the directories made for a Unix socket,
+	// a FIFO or a socket-symlink, less the umask; 0 is the default, 0755.
+	DirectoryMode uint32
+	// Priority is SO_PRIORITY plus one; 0 leaves the kernel's default.
+	Priority int64
+	// Timestamping is "us" (SO_TIMESTAMP) or "ns" (SO_TIMESTAMPNS); "" is off.
+	Timestamping string
+	// NonBlocking passes the listeners with O_NONBLOCK set.
+	NonBlocking bool
 	// Symlinks are made to the service's Unix socket once it is bound
 	// and removed when it is closed (socket-symlinks). The loader
 	// guarantees one Unix socket-listen to point them at.
@@ -125,6 +134,15 @@ func (o *SocketOptions) apply(fd int) []socketOptionError {
 			errs = append(errs, socketOptionError{"packet info", unix.EAFNOSUPPORT})
 		}
 	}
+	switch o.Timestamping {
+	case "us":
+		set("timestamping", unix.SOL_SOCKET, unix.SO_TIMESTAMP, 1)
+	case "ns":
+		set("timestamping", unix.SOL_SOCKET, unix.SO_TIMESTAMPNS, 1)
+	}
+	if o.Priority > 0 {
+		set("SO_PRIORITY", unix.SOL_SOCKET, unix.SO_PRIORITY, int(o.Priority-1))
+	}
 	if o.ReceiveBuffer > 0 {
 		if err := setSocketBuffer(fd, unix.SO_RCVBUF, unix.SO_RCVBUFFORCE, o.ReceiveBuffer); err != nil {
 			errs = append(errs, socketOptionError{"SO_RCVBUF/SO_RCVBUFFORCE", err})
@@ -147,6 +165,30 @@ func (o *SocketOptions) apply(fd int) []socketOptionError {
 		}
 	}
 	return errs
+}
+
+// dirMode is the mode of the directories made for the sockets.
+func (o *SocketOptions) dirMode() uint32 {
+	if o.DirectoryMode != 0 {
+		return o.DirectoryMode
+	}
+	return 0o755
+}
+
+// nonBlockingFile returns f's descriptor with O_NONBLOCK set, as a new file,
+// and closes f. f itself would not do: the Fd() that hands a listener to the
+// child puts a file Go opened for its own poller back into blocking mode.
+func nonBlockingFile(f *os.File) (*os.File, error) {
+	defer f.Close()
+	fd, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, 3)
+	if err != nil {
+		return nil, fmt.Errorf("socket-non-blocking: %w", err)
+	}
+	if err := unix.SetNonblock(fd, true); err != nil {
+		unix.Close(fd)
+		return nil, fmt.Errorf("socket-non-blocking: %w", err)
+	}
+	return os.NewFile(uintptr(fd), f.Name()), nil
 }
 
 // setSocketBuffer is systemd's fd_set_rcvbuf / fd_set_sndbuf: the plain
@@ -212,6 +254,16 @@ func (o *SocketOptions) show(p func(k, v string)) {
 	if o.Backlog > 0 {
 		p("Backlog", strconv.Itoa(o.Backlog))
 	}
+	if o.DirectoryMode != 0 {
+		p("DirectoryMode", fmt.Sprintf("%04o", o.DirectoryMode))
+	}
+	if o.Priority > 0 {
+		p("Priority", strconv.FormatInt(o.Priority-1, 10))
+	}
+	if o.Timestamping != "" {
+		p("Timestamping", o.Timestamping)
+	}
+	yes("NonBlocking", o.NonBlocking)
 	if len(o.Symlinks) > 0 {
 		p("Symlinks", strings.Join(o.Symlinks, " "))
 	}
@@ -326,7 +378,7 @@ func (s *ProcessService) linkSocket() {
 	if target == "" || len(s.socketOpts.Symlinks) == 0 {
 		return
 	}
-	made, errs := createSocketSymlinks(target, s.socketOpts.Symlinks)
+	made, errs := createSocketSymlinks(target, s.socketOpts.Symlinks, s.socketOpts.dirMode())
 	s.socketLinks = append(s.socketLinks, made...)
 	for _, err := range errs {
 		s.services.logger.Error("Service '%s': socket-symlinks: %v", s.serviceName, err)
@@ -360,13 +412,13 @@ func openLinkDir(dir string) (int, error) {
 // target, left by a run that did not clean up, is taken as made, and
 // anything else — a file, a directory, a symlink elsewhere — is left
 // alone and reported.
-func createSocketSymlinks(target string, links []string) ([]socketLink, []error) {
+func createSocketSymlinks(target string, links []string, dirMode uint32) ([]socketLink, []error) {
 	var made []socketLink
 	var errs []error
 	for _, l := range links {
 		// The directory is resolved and made under safepath's rule, as
 		// a socket's is (openUnixSocket), and the link made relative to it.
-		dfd, base, err := safepath.MkdirParentFor(l, 0o755, pathSelf())
+		dfd, base, err := safepath.MkdirParentFor(l, dirMode, pathSelf())
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: directory: %w", l, err))
 			continue
