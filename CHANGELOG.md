@@ -301,6 +301,11 @@ Since 4.22.0:
   stop for good meanwhile took it to STOPPED while a service that depends on
   it was still stopping. It waits for the dependent now.
 
+- With `delegate`, the next start removes the cgroup an earlier stop had to
+  leave, once nothing runs in it. After a reload that had given the running
+  service another `cgroup` or `slice`, it removed what it found in the new one,
+  which could be an administrator's, and the old one stayed.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

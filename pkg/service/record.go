@@ -568,9 +568,10 @@ type ServiceRecord struct {
 	// cgroupTreeDone: cgroupTreeHold has removed the cgroup already, so
 	// the Stopped under way does not. Under queueMu.
 	cgroupTreeDone bool
-	// cgroupLeft: the last stop could not remove the cgroup, so what is in
-	// it is the service's own (removeDeadCgroup). Under queueMu.
-	cgroupLeft bool
+	// cgroupLeft is a cgroup of an earlier run that its stop could not
+	// remove, so what is in it is the service's own (removeDeadCgroup); ""
+	// for none. Under queueMu.
+	cgroupLeft string
 	// cronHeld: Stopped waits for a cron run. Under queueMu.
 	cronHeld bool
 	// cgroupHeld: cgroupTreeHold's goroutine is at work. Under queueMu.
@@ -4128,11 +4129,19 @@ func (sr *ServiceRecord) removeOwnCgroup() {
 		// holding processes survives untouched.
 		remove = removeCgroupTreeFunc
 	}
-	err := remove(path)
-	sr.cgroupLeft = err != nil
+	sr.noteCgroupRemoval(path, remove(path))
+}
+
+// noteCgroupRemoval notes what became of the removal of path at a stop. One
+// that an earlier stop left, before a reload set another, stays noted.
+// Caller holds queueMu.
+func (sr *ServiceRecord) noteCgroupRemoval(path string, err error) {
 	if err != nil {
+		sr.cgroupLeft = path
 		sr.services.logger.Info("Service '%s': cgroup %s not reclaimed: %v",
 			sr.serviceName, path, err)
+	} else if sr.cgroupLeft == path {
+		sr.cgroupLeft = ""
 	}
 }
 
@@ -4142,12 +4151,17 @@ func (sr *ServiceRecord) removeOwnCgroup() {
 // ended nothing looked again. The tree they left may hand controllers down
 // over more levels than process.StartProcess takes them out of, and the
 // start would fail. Only after such a stop: before the first start the
-// cgroup and its limits may be an administrator's. A relaunch of a STARTED
+// cgroup and its limits may be an administrator's. So it is the cgroup of
+// that run which is removed, also where a reload has set another since,
+// unless it is another service's now. A relaunch of a STARTED
 // service leaves the cgroup, which is being watched. Before the pre-start commands, which may prepare cgroups
 // of their own. Caller holds queueMu.
 func (sr *ServiceRecord) removeDeadCgroup() {
-	path := sr.OwnCgroupPath()
-	if path == "" || !sr.cgroupLeft || !sr.delegated() || sr.state.Load() != StateStarting {
+	path := sr.cgroupLeft
+	if path == "" || !sr.delegated() || sr.state.Load() != StateStarting {
+		return
+	}
+	if path != sr.OwnCgroupPath() && sr.cgroupHolders()(filepath.Clean(path)) != "" {
 		return
 	}
 	if populated, err := readCgroupPopulated(path); err != nil || populated {
@@ -4158,7 +4172,7 @@ func (sr *ServiceRecord) removeDeadCgroup() {
 			sr.serviceName, path, err)
 		return
 	}
-	sr.cgroupLeft = false
+	sr.cgroupLeft = ""
 }
 
 // removeWholeCgroupTree is process.RemoveWholeCgroupTree, with the time a
@@ -4258,12 +4272,8 @@ func (sr *ServiceRecord) cgroupTreeHold() bool {
 
 // cgroupTreeRemoved notes that removeOwnCgroup has nothing left to do.
 func (sr *ServiceRecord) cgroupTreeRemoved(path string, err error) {
-	sr.cgroupLeft = err != nil
 	sr.cgroupTreeDone = true
-	if err != nil {
-		sr.services.logger.Info("Service '%s': cgroup %s not reclaimed: %v",
-			sr.serviceName, path, err)
-	}
+	sr.noteCgroupRemoval(path, err)
 }
 
 func (sr *ServiceRecord) EffectiveCgroupPath() string {
