@@ -318,3 +318,32 @@ func TestOpenSkipsUnreadableEntry(t *testing.T) {
 		t.Fatalf("got %v, want [one three]", got)
 	}
 }
+
+// A file in which no entry can be read is not an empty journal.
+func TestOpenReportsAFileWithNoReadableEntry(t *testing.T) {
+	dir := t.TempDir()
+	path := buildFile(t, dir, "a.journal", []string{"one", "two"})
+	r, err := journalbin.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offs, err := r.EntryOffsets()
+	r.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, off := range offs {
+		if _, err := f.WriteAt([]byte{0xEE}, int64(off)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.Close()
+	if j, err := Open(dir); err == nil {
+		j.Close()
+		t.Error("opened as an empty journal")
+	}
+}

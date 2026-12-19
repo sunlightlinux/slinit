@@ -137,21 +137,31 @@ func (j *Journal) rebuildIndex() error {
 	var all []mergedEntry
 	for ri, r := range j.readers {
 		// An entry that cannot be read is left out, as sd_journal
-		// does: the rest of the query still has its entries.
+		// does: the rest of the query still has its entries. A file
+		// with none that can is an error, not an empty journal.
 		offs, err := r.EntryOffsets()
 		if err != nil {
 			return err
 		}
+		var bad error
+		read := 0
 		for _, off := range offs {
 			evt, err := r.ReadEntryAt(off)
 			if err != nil {
+				if bad == nil {
+					bad = err
+				}
 				continue
 			}
+			read++
 			all = append(all, mergedEntry{
 				realtime:  uint64(evt.Ts / 1000),
 				readerIdx: ri,
 				offset:    off,
 			})
+		}
+		if bad != nil && read == 0 {
+			return bad
 		}
 	}
 	sort.SliceStable(all, func(i, k int) bool {
