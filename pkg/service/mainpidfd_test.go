@@ -102,3 +102,51 @@ func TestMainPIDFD(t *testing.T) {
 		t.Errorf("main pid %d, want %d", svc.PID(), child)
 	}
 }
+
+// What MAINPIDFD=1 is refused for is counted and logged as MAINPID='s
+// refusals are: a sender that repeats it is heard out for a burst.
+func TestMainPIDFDRefusalsAreBounded(t *testing.T) {
+	svc, child, logger := mainPIDFDService(t)
+	count := func() int {
+		logger.mu.Lock()
+		defer logger.mu.Unlock()
+		return len(logger.errors)
+	}
+	before := count()
+	for range 200 {
+		svc.Record().handleNotify(process.ParseNotifyMessage([]byte("MAINPIDFD=1")), nil)
+		// No pid at all, with an id: a refusal like any.
+		svc.Record().handleNotify(process.ParseNotifyMessage([]byte("MAINPID=x\nMAINPIDFDID=7")), nil)
+	}
+	if n := count() - before; n != 2 {
+		t.Errorf("%d error lines for 400 messages, want the reason and the notice that the rest is ignored", n)
+	}
+	if !logger.hasError("MAINPIDFD=1 from pid") || logger.hasError("is not a pid") {
+		t.Error("the reason logged is not MAINPIDFD='s")
+	}
+	if svc.PID() == child {
+		t.Error("the child was adopted")
+	}
+}
+
+// The pidfd of MAINPIDFD=1 is not for FDSTORE=1 in the same message, adopted
+// or not, and is closed.
+func TestMainPIDFDIsNotStored(t *testing.T) {
+	svc, child, _ := mainPIDFDService(t)
+	svc.Record().SetFDStoreMax(4)
+	for _, pid := range []int{os.Getppid(), child} {
+		fd, err := unix.PidfdOpen(pid, 0)
+		if err != nil {
+			t.Skip(err)
+		}
+		f := os.NewFile(uintptr(fd), "pidfd")
+		svc.Record().handleNotify(process.ParseNotifyMessage([]byte("MAINPIDFD=1\nFDSTORE=1")), []*os.File{f})
+		if n := svc.Record().FDStore().Len(); n != 0 {
+			t.Errorf("%d descriptors stored", n)
+		}
+		waitUntil(t, "the pidfd to be closed", func() bool { return f.Close() != nil })
+	}
+	if svc.PID() != child {
+		t.Error("the child was not adopted")
+	}
+}

@@ -129,17 +129,19 @@ const (
 // have passed to another by the time slinit reads the message. MAINPIDFD=1
 // brings a pidfd, and goes before MAINPID= as in systemd; MAINPIDFDID= is
 // the inode id of one, and counts where the kernel has them. The check is
-// for a process held by a pidfd (process.AdoptProcess).
-func (sr *ServiceRecord) notifiedMainPID(msg process.NotifyMessage, fds []*os.File) (pid int, same func(pid int) error) {
+// for a process held by a pidfd (process.AdoptProcess); with pid -1 it says
+// why there is none.
+func notifiedMainPID(msg process.NotifyMessage, fds []*os.File) (pid int, same func(pid int) error) {
 	switch {
 	case msg.MainPIDFD:
 		if len(fds) != 1 {
-			sr.services.logger.Error("Service '%s': MAINPIDFD=1 came with %d descriptors, want one", sr.serviceName, len(fds))
-			return -1, nil
+			return -1, func(int) error {
+				return fmt.Errorf("MAINPIDFD=1 came with %d descriptors, want one", len(fds))
+			}
 		}
 		f := fds[0]
 		if pid = process.PidfdPid(f); pid == 0 {
-			return -1, nil
+			return -1, func(int) error { return errors.New("the descriptor is not the pidfd of a running process") }
 		}
 		return pid, func(pid int) error {
 			if process.PidfdPid(f) != pid {
@@ -147,7 +149,7 @@ func (sr *ServiceRecord) notifiedMainPID(msg process.NotifyMessage, fds []*os.Fi
 			}
 			return nil
 		}
-	case msg.HasMainPIDFDID:
+	case msg.HasMainPIDFDID && msg.MainPID > 0:
 		return msg.MainPID, func(pid int) error {
 			if msg.MainPIDFDID == 0 {
 				return errors.New("MAINPIDFDID= is not a number")
@@ -193,6 +195,11 @@ func (s *ProcessService) adoptMainPID(pid, sender int, same func(pid int) error)
 		return
 	}
 	s.lastRejectedMainPID = pid
+	if pid < 0 && same != nil {
+		s.services.logger.Error("Service '%s': MAINPIDFD=1 from pid %d refused: %v",
+			s.serviceName, sender, err)
+		return
+	}
 	if pid < 0 {
 		s.services.logger.Error("Service '%s': MAINPID= from pid %d is not a pid, ignoring",
 			s.serviceName, sender)
@@ -206,6 +213,9 @@ func (s *ProcessService) adoptMainPID(pid, sender int, same func(pid int) error)
 // allow it. Caller holds queueMu.
 func (s *ProcessService) adoptMainPIDLocked(pid, sender int, same func(pid int) error) error {
 	if pid <= 0 {
+		if same != nil {
+			return same(pid)
+		}
 		return errors.New("not a pid")
 	}
 	if pid == s.pid {

@@ -1654,8 +1654,13 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 		if a, ok := sr.self.(interface {
 			adoptMainPID(pid, sender int, same func(pid int) error)
 		}); ok {
-			pid, same := sr.notifiedMainPID(msg, fds)
+			pid, same := notifiedMainPID(msg, fds)
 			a.adoptMainPID(pid, msg.SenderPID, same)
+		}
+		if msg.MainPIDFD && len(fds) == 1 {
+			// It was for that: not for FDSTORE=1 in the same message.
+			sr.fdCloser.Close(fds[0])
+			fds, msg.FDStore = nil, false
 		}
 	}
 	// NOTIFYACCESS= governs the messages after this one.
