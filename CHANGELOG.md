@@ -1515,6 +1515,10 @@ verified with `git tag -v`.
   left to read the zone file is followed once it has; calendar timers and
   `cron-calendar` kept the old zone until the next change.
 
+- `slinit-supervise-daemon`: a signal, or a `--stop`, that came right after
+  `--start` returned could end the supervisor before it handled signals: the
+  daemon was not started, and the pidfiles stayed.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -187,3 +187,31 @@ func waitExit(pid int, timeout time.Duration) bool {
 	}
 	return !processAlive(pid)
 }
+
+// A signal sent as soon as --start has returned, so as soon as the
+// pidfile is there, is the supervisor's to act on: it ended it, with the
+// daemon never started and the pidfiles left behind.
+func TestSignalRightAfterStart(t *testing.T) {
+	bin := buildBinary(t)
+	for i := range 5 {
+		dir := t.TempDir()
+		pidfile := filepath.Join(dir, "svc.pid")
+		if code, out := runBin(t, bin, nil, "svc", "--start", "--pidfile", pidfile,
+			"--retry", "TERM/5/KILL/5", "/bin/sleep", "--", "60"); code != 0 {
+			t.Fatalf("--start: exit %d: %s", code, out)
+		}
+		pid := pidOf(t, pidfile)
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		for end := time.Now().Add(20 * time.Second); processAlive(pid); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				syscall.Kill(pid, syscall.SIGKILL)
+				t.Fatalf("round %d: the supervisor is still there", i)
+			}
+		}
+		if left, _ := filepath.Glob(pidfile + "*"); len(left) > 0 {
+			t.Fatalf("round %d: left behind: %v", i, left)
+		}
+	}
+}
