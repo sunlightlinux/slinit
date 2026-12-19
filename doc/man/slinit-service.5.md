@@ -323,8 +323,11 @@ what tells you the oldest slinit your configuration will run on. See
     as the child's supplementary group set before the **run-as** drop.
     Accepts `+=` to accumulate across lines. Unresolvable names are
     logged and skipped; numeric fallback allows namespace-managed
-    GIDs with no `/etc/group` entry. Meaningful only when **run-as**
-    is set — without a UID drop the parent's group set is inherited.
+    GIDs with no `/etc/group` entry. Without **run-as** a service of
+    root's, and its hooks, get these groups as well, as in systemd (since
+    4.22.0; before, the setting did nothing then). A user's own slinit,
+    which may not set groups, and a service with **namespace-user**
+    and no **run-as** still ignore it.
 
     Example: a postgres service needing `ssl-cert` for
     `/etc/ssl/private` reads:
