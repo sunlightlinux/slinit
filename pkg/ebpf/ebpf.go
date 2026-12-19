@@ -65,6 +65,19 @@ func encode(p []Insn) []byte {
 
 func ptr(b []byte) uint64 { return uint64(uintptr(unsafe.Pointer(&b[0]))) }
 
+// retryAgain calls load again while it fails with EAGAIN: the verifier
+// gives up with that when a signal is pending, and the Go runtime sends
+// its own threads one (SIGURG) to preempt a goroutine. Bounded, as in
+// libbpf, so that a load that always says so ends in an error.
+func retryAgain(load func() (int, error)) (int, error) {
+	for i := 0; ; i++ {
+		fd, err := load()
+		if err != unix.EAGAIN || i == 30 {
+			return fd, err
+		}
+	}
+}
+
 // Load loads a program and returns its fd. name (at most 15 bytes)
 // tells slinit's programs apart on a cgroup (Replace). A program the
 // verifier refuses is loaded again with its log, for the error.
@@ -88,7 +101,7 @@ func Load(progType, attachType uint32, name string, p []Insn) (int, error) {
 		}
 		copy(attr[48:64], name)
 		ne.PutUint32(attr[68:], attachType) // expected_attach_type
-		fd, err := bpf(unix.BPF_PROG_LOAD, attr)
+		fd, err := retryAgain(func() (int, error) { return bpf(unix.BPF_PROG_LOAD, attr) })
 		runtime.KeepAlive(code)
 		runtime.KeepAlive(license)
 		runtime.KeepAlive(logBuf)

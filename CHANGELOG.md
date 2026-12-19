@@ -1244,6 +1244,11 @@ verified with `git tag -v`.
   `LC_ALL`, `LC_MESSAGES` or `LANG` names its language; run
   `--update-catalog` again to rebuild a cache made before.
 
+- A start with a device, IP or bind filter no longer fails now and then with
+  "resource temporarily unavailable". The kernel gives up checking an eBPF
+  program when a signal arrives, and the Go runtime sends itself signals;
+  the load is tried again.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
