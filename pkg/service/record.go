@@ -1660,6 +1660,11 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 			w.overrideWatchdog(msg.WatchdogUSec)
 		}
 	}
+	if msg.Stopping {
+		if n, ok := sr.self.(interface{ notifyStopping() }); ok {
+			n.notifyStopping()
+		}
+	}
 	if msg.Ready || msg.Watchdog {
 		if n, ok := sr.self.(interface{ sdNotify(ready, watchdog bool) }); ok {
 			n.sdNotify(msg.Ready, msg.Watchdog)

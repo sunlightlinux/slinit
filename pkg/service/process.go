@@ -1752,6 +1752,27 @@ func (s *ProcessService) extendTimeout(d time.Duration) {
 	s.extendRunLocked(until)
 }
 
+// notifyStopping is STOPPING=1: the service is on its way down by itself.
+// systemd then gives it TimeoutStopSec= to end, in place of RuntimeMaxSec=
+// and the watchdog; here those two fire no sooner than stop-timeout from
+// now, or not at all where stop-timeout is off. Nothing else ends it: a
+// service without either may take its time.
+func (s *ProcessService) notifyStopping() {
+	if !s.lockForNotify() {
+		return // the listener is being stopped under queueMu
+	}
+	defer s.services.queueMu.Unlock()
+	if s.state.Load() != StateStarted || s.pid <= 0 {
+		return
+	}
+	if s.stopTimeout <= 0 {
+		s.cancelRuntimeMaxTimer()
+		s.stopWatchdogWatcherLocked()
+		return
+	}
+	s.extendRunLocked(time.Now().Add(s.stopTimeout))
+}
+
 // extendRunLocked is extendTimeout for what runs against a service that is
 // up: runtime-max and the watchdog. Caller holds queueMu.
 func (s *ProcessService) extendRunLocked(until time.Time) {

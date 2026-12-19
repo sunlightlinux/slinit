@@ -239,6 +239,11 @@ Since 4.22.0:
   new setting is now for the next start, as documented for a reload; a process
   relaunched by `smooth-recovery` stays in the old cgroup.
 
+- A service that sent `STOPPING=1` and was writing out its data could still
+  be stopped, and counted as failed, by `runtime-max-sec` or by its
+  watchdog. It now has `stop-timeout` from that message first, as it has
+  `TimeoutStopSec=` in systemd.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
