@@ -5523,11 +5523,23 @@ are set — a getty configures a specific tty and doesn't want
     `ioctl(/dev/tty0, VT_DISALLOCATE, N)` BEFORE open so the
     subsequent open reallocates a fresh VT with clean screen
     buffer / escape mode. Silently skipped on non-VT paths
-    (serial ports, ptys, `/dev/console`).
+    (serial ports, ptys, `/dev/console`). Each time the service stops
+    (since 4.22.0) the VT is deallocated again, as systemd's
+    *TTYVTDisallocate=* does, and what cannot be, the VT on the screen or
+    a terminal that is no VT, is cleared with its scrollback, so the next
+    user does not read what this one did.
 
 **tty-reset**=*yes*|*no*
 :   Write ESC c (RIS — Reset to Initial State) so prior escape
-    mode / color state / cursor position doesn't leak in.
+    mode / color state / cursor position doesn't leak in. Since 4.22.0
+    this is systemd's *TTYReset=* in full: the line settings (raw mode, no
+    echo, special characters) go back to the usual ones and pending input
+    is dropped, a VT goes back to text mode and the default keyboard mode,
+    and the same is done each time the service stops, so a program killed
+    in raw or graphics mode does not leave the terminal unusable. After
+    the stop a soft reset is written, which keeps what is on the screen.
+    The speed and the other hardware settings of a serial line are not
+    touched.
 
 Load-bearing ordering: (1) VT_DISALLOCATE first — frees the VT
 number, next open reallocates clean. (2) Open TTY. (3) Hang up

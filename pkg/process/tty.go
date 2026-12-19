@@ -101,6 +101,7 @@ func setupTTY(p ExecParams) (*os.File, error) {
 		}
 	}
 	if p.TTYReset {
+		resetTTYModes(int(fd.Fd()))
 		// ESC c = RIS (Reset to Initial State) — full terminal
 		// reset per ECMA-48. Ignored errors are fine: on a device
 		// that doesn't understand the sequence, the bytes are
@@ -119,7 +120,7 @@ func setupTTY(p ExecParams) (*os.File, error) {
 	return fd, nil
 }
 
-// ErrHangupNotPermitted is HangupTTY's answer when slinit lacks
+// ErrHangupNotPermitted is RevertTTY's answer when slinit lacks
 // CAP_SYS_ADMIN, which TIOCVHANGUP needs: it did not try.
 var ErrHangupNotPermitted = errors.New("tty hangup needs CAP_SYS_ADMIN")
 
@@ -138,30 +139,41 @@ func sysAdminEffective() bool {
 // while it runs. A variable so tests can stand in for it.
 var hangupCapable = sync.OnceValue(sysAdminEffective)
 
-// HangupTTY hangs up the terminal at path (TIOCVHANGUP), as tty-vhangup
-// does before a service runs, for after it has stopped: systemd hangs
-// TTYPath= up on both sides (exec_context_tty_reset from
-// exec_context_revert_tty, when the service goes dead), so nothing the
-// service left behind keeps the terminal. "@console" is resolved as
-// setupTTY resolves it.
+// TTYRevert says what RevertTTY does to a service's terminal.
+type TTYRevert struct {
+	Reset         bool // tty-reset
+	Hangup        bool // tty-vhangup
+	VTDisallocate bool // tty-vt-disallocate
+}
+
+// RevertTTY is the after-stop half of tty-reset, tty-vhangup and
+// tty-vt-disallocate, in systemd's order (exec_context_tty_reset from
+// exec_context_revert_tty, when the service goes dead): what the service
+// left in the terminal's modes, who still holds it and what it shows do
+// not reach the next user. "@console" is resolved as setupTTY resolves it.
 //
 // Its caller holds the scheduling lock, so nothing here may wait on the
 // terminal:
-//   - Without CAP_SYS_ADMIN (a user instance) the ioctl cannot succeed,
-//     and the tty is not opened at all (ErrHangupNotPermitted): the last
-//     close of a serial line with output pending under stalled flow
-//     control drains for up to closing_wait, 30 s by default.
 //   - Opened O_NONBLOCK, unlike setupTTY's open: a serial line waiting
-//     for carrier would otherwise hold the caller.
-//   - After a hangup the close does not drain (the file is hung up). If
-//     the ioctl fails anyway, the close is left to a goroutine nobody
-//     waits for.
+//     for carrier would otherwise hold the caller. The escape sequences are
+//     written the same way, and lost where the output is stalled.
+//   - After a hangup the close does not drain (the file is hung up), and
+//     a VT has nothing to drain. Any other close may, for up to
+//     closing_wait (30 s by default), when it is the last one of a serial
+//     line with output pending under stalled flow control, so it is left
+//     to a goroutine nobody waits for.
+//   - Without CAP_SYS_ADMIN (a user instance) the hangup cannot succeed;
+//     asked for that alone, the tty is not opened (ErrHangupNotPermitted).
 //
 // Best-effort, as systemd's: an error is returned for the caller to
 // note, and changes nothing else.
-func HangupTTY(path string) error {
-	if !hangupCapable() {
-		return ErrHangupNotPermitted
+func RevertTTY(path string, r TTYRevert) error {
+	hangup := r.Hangup && hangupCapable()
+	if !r.Reset && !hangup && !r.VTDisallocate {
+		if r.Hangup {
+			return ErrHangupNotPermitted
+		}
+		return nil
 	}
 	if path == "@console" {
 		resolved, err := resolveConsolePath()
@@ -170,38 +182,153 @@ func HangupTTY(path string) error {
 		}
 		path = resolved
 	}
-	fd, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOCTTY|syscall.O_NONBLOCK, 0)
+	var err error
+	if r.Reset || hangup {
+		err = resetHangupTTY(path, r.Reset, hangup)
+	}
+	if r.VTDisallocate && !vtDisallocate(path) {
+		// Not a VT, or the one on the screen: cleared, with its
+		// scrollback, as systemd does.
+		if cerr := clearTTY(path); err == nil {
+			err = cerr
+		}
+	}
+	return err
+}
+
+// resetHangupTTY resets and hangs up the terminal at path.
+func resetHangupTTY(path string, reset, hangup bool) error {
+	fd, err := openTTYNonblock(path, os.O_RDWR)
 	if err != nil {
 		return err
 	}
-	if err := unix.IoctlSetInt(int(fd.Fd()), unix.TIOCVHANGUP, 0); err != nil {
-		crashguard.Go("process.HangupTTY/Close", func() { fd.Close() })
+	if reset {
+		resetTTYModes(fd)
+		// Not the ESC c of setupTTY, which clears the screen and with it
+		// the last thing the service said.
+		_, _ = unix.Write(fd, []byte(ttySoftReset))
+	}
+	if !hangup {
+		closeTTY(path, fd, false)
+		return nil
+	}
+	err = unix.IoctlSetInt(fd, unix.TIOCVHANGUP, 0)
+	closeTTY(path, fd, err == nil)
+	return err
+}
+
+// ttySoftReset is the sequence of systemd's terminal_reset_ansi_seq: soft
+// reset, default palette and colours, line wrap on, and the rest of the
+// screen from the start of the cursor's line on erased.
+const ttySoftReset = "\033[!p\033]104\033\\\033[0m\033[?7h\033[1G\033[0J"
+
+// clearTTY clears the terminal at path and its scrollback (the second half
+// of systemd's vt_disallocate).
+func clearTTY(path string) error {
+	fd, err := openTTYNonblock(path, os.O_WRONLY)
+	if err != nil {
 		return err
 	}
-	return fd.Close()
+	_, err = unix.Write(fd, []byte("\033[r\033[H\033[3J\033c"))
+	closeTTY(path, fd, false)
+	return err
+}
+
+// openTTYNonblock opens path, which has to be a terminal: the sequences
+// above are not for a file that stands in its place.
+func openTTYNonblock(path string, mode int) (int, error) {
+	fd, err := unix.Open(path, mode|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	if _, err := unix.IoctlGetTermios(fd, unix.TCGETS); err != nil {
+		unix.Close(fd)
+		return -1, &os.PathError{Op: "tcgetattr", Path: path, Err: err}
+	}
+	return fd, nil
+}
+
+// closeTTY closes a descriptor of the terminal at path, off the caller's
+// goroutine when the close may drain the line (see RevertTTY).
+func closeTTY(path string, fd int, hungUp bool) {
+	if hungUp || vtNumber(path) != 0 {
+		unix.Close(fd)
+		return
+	}
+	crashguard.Go("process.RevertTTY/Close", func() { unix.Close(fd) })
+}
+
+// resetTTYModes puts the terminal's software modes back to a sane state, as
+// systemd's terminal_reset_ioctl: not exclusive, a VT in text mode with the
+// default keyboard mode (a graphical program that died leaves neither), and
+// the line settings a shell expects. Speed and parity are the hardware's and
+// are left alone, as is output still pending. Best-effort: each ioctl fails
+// where it does not apply.
+func resetTTYModes(fd int) {
+	const (
+		kdsetmode, kdText               = 0x4b3a, 0
+		kdskbmode, kXlate, kUnicode int = 0x4b45, 1, 3
+	)
+	_ = unix.IoctlSetInt(fd, unix.TIOCNXCL, 0)
+	_ = unix.IoctlSetInt(fd, kdsetmode, kdText)
+	kb := kUnicode
+	if b, err := os.ReadFile("/sys/module/vt/parameters/default_utf8"); err == nil && strings.TrimSpace(string(b)) == "0" {
+		kb = kXlate
+	}
+	_ = unix.IoctlSetInt(fd, uint(kdskbmode), kb)
+	t, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	if err != nil {
+		return
+	}
+	t.Iflag &^= unix.IGNBRK | unix.BRKINT | unix.ISTRIP | unix.INLCR | unix.IGNCR | unix.IUCLC
+	t.Iflag |= unix.ICRNL | unix.IMAXBEL | unix.IUTF8
+	t.Oflag |= unix.ONLCR | unix.OPOST
+	t.Cflag |= unix.CREAD
+	t.Lflag = unix.ISIG | unix.ICANON | unix.IEXTEN | unix.ECHO | unix.ECHOE | unix.ECHOK | unix.ECHOCTL | unix.ECHOKE
+	for i, c := range map[int]uint8{
+		unix.VINTR: 3, unix.VQUIT: 28, unix.VERASE: 127, unix.VKILL: 21, unix.VEOF: 4,
+		unix.VSTART: 17, unix.VSTOP: 19, unix.VSUSP: 26, unix.VLNEXT: 22, unix.VWERASE: 23,
+		unix.VREPRINT: 18, unix.VEOL: 0, unix.VEOL2: 0, unix.VTIME: 0, unix.VMIN: 1,
+	} {
+		t.Cc[i] = c
+	}
+	_ = unix.IoctlSetTermios(fd, unix.TCSETS, t)
+	_ = unix.IoctlSetInt(fd, unix.TCFLSH, unix.TCIFLUSH)
+}
+
+// vtNumber is N for the virtual terminal /dev/ttyN, 1 to 63, and 0 for
+// any other path.
+func vtNumber(path string) int {
+	numStr, ok := strings.CutPrefix(path, "/dev/tty")
+	if !ok {
+		return 0
+	}
+	n, err := strconv.Atoi(numStr)
+	if err != nil || n < 1 || n > 63 {
+		return 0
+	}
+	return n
 }
 
 // vtDisallocate: for a virtual-terminal path like /dev/tty3, extract
 // N=3 and ioctl(/dev/tty0, VT_DISALLOCATE, N). No-op on non-VT paths
-// (serial, pty, generic tty). ioctl errors are ignored — the operator
-// asked to try, worst case the terminal keeps its prior state.
-func vtDisallocate(path string) {
+// (serial, pty, generic tty). It reports whether the kernel freed the VT;
+// before a start that is ignored: the operator asked to try, worst case
+// the terminal keeps its prior state.
+func vtDisallocate(path string) bool {
 	const vtDisallocateIoctl = 0x5608
-	numStr := strings.TrimPrefix(path, "/dev/tty")
-	if numStr == path { // no /dev/tty prefix
-		return
-	}
-	n, err := strconv.Atoi(numStr)
-	if err != nil || n < 1 || n > 63 {
-		return
+	n := vtNumber(path)
+	if n == 0 {
+		return false
 	}
 	// /dev/tty0 is the "current" VT and accepts the ioctl on behalf
 	// of any allocated N. Fall back silently on open failure.
 	f, err := os.OpenFile("/dev/tty0", syscall.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
-		return
+		return false
 	}
 	defer f.Close()
-	_, _, _ = unix.Syscall(unix.SYS_IOCTL, f.Fd(),
+	_, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(),
 		uintptr(vtDisallocateIoctl), uintptr(n))
+	return errno == 0
 }

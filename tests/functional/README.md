@@ -540,6 +540,8 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 405 | template-instance | `foo@bar` with only `foo@.service` on disk: the instance starts, its specifiers are its own, and so does the instance its `Wants=` names |
 | 415 | slinit-mount-expiry | `slinit-mount`: idle mounts are taken down, a direct one too, one in use stays, and nothing is left mounted after the stop (4.21.1: a direct mount never expired and stayed after the stop); needs autofs, as 277 |
 | 418 | ssd-user-capabilities | `slinit-start-stop-daemon` and `slinit-supervise-daemon` with `--capabilities` and a user: the daemon runs as that user with that one capability, and can be stopped (4.21.1: it never started) |
+| 430 | tty-reset-after-stop | `tty-reset` (4.22.0): a service that leaves `/dev/tty9` raw and without echo is stopped, and the terminal has line mode and echo again; without `tty-reset` `/dev/tty8` stays raw, and a service started on it with `tty-reset` finds it reset |
+| 431 | socket-unit-options | a socket unit shaped like `rpcbind.socket` (4.22.0): `0.0.0.0` and `[::]` on one port with `BindIPv6Only=ipv6-only` both open and the IPv4 one is IPv4 alone; `DirectoryMode=0700` on the directory made for its Unix socket; `NonBlocking=yes` passes every listener with `O_NONBLOCK` |
 
 ## How It Works
 

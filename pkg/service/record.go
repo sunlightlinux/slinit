@@ -3714,9 +3714,9 @@ func (sr *ServiceRecord) SetTTYVHangup(b bool)          { sr.ttyVHangup = b }
 func (sr *ServiceRecord) SetTTYVTDisallocate(b bool)    { sr.ttyVTDisallocate = b }
 func (sr *ServiceRecord) SetTTYReset(b bool)            { sr.ttyReset = b }
 
-// ttyHangup hangs up a service's tty-path after it stops (Stopped); a
-// variable so a test can see the call without a terminal to hang up.
-var ttyHangup = process.HangupTTY
+// ttyRevert resets, hangs up and clears a service's tty-path after it stops
+// (Stopped); a variable so a test can see the call without a terminal.
+var ttyRevert = process.RevertTTY
 
 // TTYPath returns the tty device path (empty = no TTY handling).
 func (sr *ServiceRecord) TTYPath() string { return sr.ttyPath }
@@ -5649,16 +5649,16 @@ func (sr *ServiceRecord) Stopped() {
 	}
 	sr.removeOwnCgroup()
 
-	// tty-vhangup hangs the terminal up after the service as well as
-	// before it (setupTTY), as systemd does on the way to dead
-	// (exec_context_revert_tty): what the service left behind loses the
-	// tty. Best-effort and silent, as before the start. Synchronous, so a
-	// restart's getty cannot open the tty before this hangup: HangupTTY
-	// never waits on the terminal (it skips the tty without
-	// CAP_SYS_ADMIN, as a user instance is, and closes it off the lock
-	// when the ioctl fails).
-	if sr.ttyVHangup && sr.ttyPath != "" {
-		_ = ttyHangup(sr.ttyPath)
+	// tty-reset, tty-vhangup and tty-vt-disallocate act on the terminal
+	// after the service as well as before it (setupTTY), as systemd does
+	// on the way to dead (exec_context_revert_tty): what the service left
+	// behind loses the tty, and its modes and screen do not stay.
+	// Best-effort and silent, as before the start. Synchronous, so a
+	// restart's getty cannot open the tty before this: RevertTTY never
+	// waits on the terminal.
+	if sr.ttyPath != "" && (sr.ttyReset || sr.ttyVHangup || sr.ttyVTDisallocate) {
+		_ = ttyRevert(sr.ttyPath, process.TTYRevert{
+			Reset: sr.ttyReset, Hangup: sr.ttyVHangup, VTDisallocate: sr.ttyVTDisallocate})
 	}
 
 	// Close the directories of a dynamic-user service, then give its

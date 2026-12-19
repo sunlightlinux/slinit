@@ -263,7 +263,7 @@ func TestSetupTTYVHangupHangsUpPriorHolder(t *testing.T) {
 	}
 }
 
-// HangupTTY is the after-stop half of tty-vhangup: whoever still holds
+// RevertTTY does the after-stop half of tty-vhangup: whoever still holds
 // the tty (what the service left behind) is hung up.
 func TestHangupTTYHangsUpHolder(t *testing.T) {
 	if os.Geteuid() != 0 {
@@ -288,8 +288,8 @@ func TestHangupTTYHangsUpHolder(t *testing.T) {
 	}
 	defer left.Close()
 
-	if err := HangupTTY(slave); err != nil {
-		t.Fatalf("HangupTTY: %v", err)
+	if err := RevertTTY(slave, TTYRevert{Hangup: true}); err != nil {
+		t.Fatalf("RevertTTY: %v", err)
 	}
 	if _, err := left.Write([]byte("x")); err == nil {
 		t.Error("the holder can still write: the tty was not hung up")
@@ -300,12 +300,12 @@ func TestHangupTTYMissing(t *testing.T) {
 	old := hangupCapable
 	hangupCapable = func() bool { return true }
 	defer func() { hangupCapable = old }()
-	if err := HangupTTY(filepath.Join(t.TempDir(), "no-tty")); err == nil {
+	if err := RevertTTY(filepath.Join(t.TempDir(), "no-tty"), TTYRevert{Hangup: true}); err == nil {
 		t.Error("no error for a tty that does not exist")
 	}
 }
 
-// Without CAP_SYS_ADMIN the ioctl cannot succeed, and HangupTTY does not
+// Without CAP_SYS_ADMIN the ioctl cannot succeed, and RevertTTY does not
 // open the tty at all: the close of a serial line it would leave behind
 // could drain for closing_wait (30 s) under the caller's lock. It says
 // so, rather than fail on the open.
@@ -313,9 +313,9 @@ func TestHangupTTYSkipsWithoutCapability(t *testing.T) {
 	old := hangupCapable
 	hangupCapable = func() bool { return false }
 	defer func() { hangupCapable = old }()
-	err := HangupTTY(filepath.Join(t.TempDir(), "no-tty"))
+	err := RevertTTY(filepath.Join(t.TempDir(), "no-tty"), TTYRevert{Hangup: true})
 	if !errors.Is(err, ErrHangupNotPermitted) {
-		t.Errorf("HangupTTY without the capability: %v, want ErrHangupNotPermitted (and no open)", err)
+		t.Errorf("RevertTTY without the capability: %v, want ErrHangupNotPermitted (and no open)", err)
 	}
 }
 
@@ -338,5 +338,109 @@ func TestHangupCapableMatchesCapEff(t *testing.T) {
 	}
 	if got := sysAdminEffective(); got != want {
 		t.Errorf("CAP_SYS_ADMIN effective = %v, CapEff says %v", got, want)
+	}
+}
+
+// openPty returns a pty's master and the path of its slave.
+func openPty(t *testing.T) (*os.File, string) {
+	t.Helper()
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Skipf("no pty support: %v", err)
+	}
+	t.Cleanup(func() { master.Close() })
+	if err := unix.IoctlSetPointerInt(int(master.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	n, err := unix.IoctlGetInt(int(master.Fd()), unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return master, "/dev/pts/" + strconv.Itoa(n)
+}
+
+// readPty reads what was written to the slave; "" when nothing was.
+func readPty(t *testing.T, master *os.File) string {
+	t.Helper()
+	pfd := []unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}
+	// The bytes are there by the time the write returns; the wait is only
+	// for the pty's own work queue on a busy machine.
+	if n, err := unix.Poll(pfd, 5000); err != nil || n == 0 {
+		return ""
+	}
+	buf := make([]byte, 256)
+	n, err := master.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(buf[:n])
+}
+
+// After a stop, tty-reset takes back the modes the service left: a pager
+// killed in raw mode without echo leaves a terminal a shell cannot use. The
+// sequence written is the soft one; ESC c would wipe the service's last
+// words.
+func TestRevertTTYReset(t *testing.T) {
+	master, slave := openPty(t)
+	left, err := os.OpenFile(slave, os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer left.Close()
+	fd := int(left.Fd())
+	tio, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tio.Lflag = 0
+	tio.Iflag = unix.IGNCR
+	tio.Oflag = 0
+	tio.Cc[unix.VINTR] = 7
+	if err := unix.IoctlSetTermios(fd, unix.TCSETS, tio); err != nil {
+		t.Fatal(err)
+	}
+	if err := RevertTTY(slave, TTYRevert{Reset: true}); err != nil {
+		t.Fatalf("RevertTTY: %v", err)
+	}
+	if tio, err = unix.IoctlGetTermios(fd, unix.TCGETS); err != nil {
+		t.Fatal(err)
+	}
+	if tio.Lflag&(unix.ECHO|unix.ICANON|unix.ISIG) != unix.ECHO|unix.ICANON|unix.ISIG ||
+		tio.Iflag&(unix.IGNCR|unix.ICRNL) != unix.ICRNL || tio.Oflag&unix.OPOST == 0 || tio.Cc[unix.VINTR] != 3 {
+		t.Errorf("modes after the reset: iflag %o oflag %o lflag %o intr %d", tio.Iflag, tio.Oflag, tio.Lflag, tio.Cc[unix.VINTR])
+	}
+	if got := readPty(t, master); got != ttySoftReset || strings.Contains(got, "\033c") {
+		t.Errorf("written to the terminal: %q, want %q", got, ttySoftReset)
+	}
+}
+
+// What tty-vt-disallocate cannot free, a terminal that is no VT, is cleared
+// with its scrollback after a stop.
+func TestRevertTTYClears(t *testing.T) {
+	master, slave := openPty(t)
+	left, err := os.OpenFile(slave, os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer left.Close()
+	if err := RevertTTY(slave, TTYRevert{VTDisallocate: true}); err != nil {
+		t.Fatalf("RevertTTY: %v", err)
+	}
+	if got := readPty(t, master); !strings.Contains(got, "\033[3J") {
+		t.Errorf("written to the terminal: %q, want the scrollback cleared", got)
+	}
+}
+
+// The path is an administrator's, but a file standing at it is not written to.
+func TestRevertTTYNotATerminal(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(p, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RevertTTY(p, TTYRevert{Reset: true, VTDisallocate: true}); err == nil {
+		t.Error("no error for a regular file")
+	}
+	if b, err := os.ReadFile(p); err != nil || string(b) != "kept" {
+		t.Errorf("the file holds %q, %v", b, err)
 	}
 }

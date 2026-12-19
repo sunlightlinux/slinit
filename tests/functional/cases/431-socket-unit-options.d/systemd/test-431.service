@@ -1,0 +1,6 @@
+[Unit]
+Description=handed non-blocking listeners
+
+[Service]
+NonBlocking=yes
+ExecStart=/bin/sh -c '{ echo "fds $LISTEN_FDS"; for n in 3 4 5; do [ ! -e /proc/self/fd/$n ] || grep ^flags: /proc/self/fdinfo/$n; done; } > /run/test-431.tmp; mv /run/test-431.tmp /run/test-431.out; exec sleep 1000'

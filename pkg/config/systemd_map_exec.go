@@ -72,13 +72,13 @@ func sdRegisterExec() {
 	// The TTY cluster. slinit acts on tty-path only, where systemd acts
 	// on TTYPath= (or /dev/console) whenever the service touches a TTY.
 	registerService("TTYPath", sdRule{custom: mapTTYPath})
-	registerService("TTYReset", sdRule{key: "tty-reset", conv: ttyBoolConv("TTYReset",
-		"systemd resets the terminal before and after the service runs; slinit before only")})
-	// Hung up before and after the service runs in both (since 4.15.0).
+	// Reset and hung up before and after the service runs in both (since
+	// 4.22.0 and 4.15.0).
+	registerService("TTYReset", sdRule{key: "tty-reset", conv: ttyBoolConv("TTYReset", "")})
 	registerService("TTYVHangup", sdRule{key: "tty-vhangup", conv: ttyBoolConv("TTYVHangup", "")})
 	registerService("TTYVTDisallocate", sdRule{key: "tty-vt-disallocate", conv: ttyBoolConv("TTYVTDisallocate",
-		"systemd deallocates the VT before and after the service runs, and clears a non-VT terminal with ANSI sequences; "+
-			"slinit deallocates a VT before only, and leaves other terminals alone")})
+		"before the service runs, slinit leaves alone what it cannot deallocate (the VT on the screen, a terminal that is no VT), "+
+			"where systemd clears it; after the service both clear it")})
 	registerService("TTYRows", exScalar("tty-rows", ttySizeConv))
 	registerService("TTYColumns", exScalar("tty-columns", ttySizeConv))
 
