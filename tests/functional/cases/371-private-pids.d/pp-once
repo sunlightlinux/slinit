@@ -1,0 +1,4 @@
+# Its first process is PID 1 of a namespace of its own here too.
+type = scripted
+private-pids = yes
+command = /bin/sh -c "mkdir -p /run/371; echo $$$$ > /run/371/once"

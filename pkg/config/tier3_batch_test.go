@@ -204,3 +204,24 @@ func TestParsePrivatePIDs(t *testing.T) {
 		t.Fatalf("%+v %v", desc.PrivatePIDs, err)
 	}
 }
+
+// private-pids reaches the record of both types that have it: a scripted
+// service used to be loaded without it, and without a word.
+func TestPrivatePIDsApplied(t *testing.T) {
+	dir := t.TempDir()
+	for _, typ := range []string{"process", "scripted"} {
+		writeServiceFile(t, dir, "pp-"+typ, "type = "+typ+"\ncommand = /bin/true\nprivate-pids = yes\n")
+	}
+	set := service.NewServiceSet(&testReloadLogger{})
+	dl := NewDirLoader(set, []string{dir})
+	set.SetLoader(dl)
+	for _, typ := range []string{"process", "scripted"} {
+		svc, err := dl.LoadService("pp-" + typ)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(service.RenderShow(svc), "PrivatePIDs=yes\n") {
+			t.Errorf("type = %s: private-pids not applied", typ)
+		}
+	}
+}

@@ -31,6 +31,10 @@ c=$(cat /run/371/tcount 2>/dev/null)
 assert_eq "$([ -n "$c" ] && [ "$c" -le 3 ] && echo few || echo "$c")" "few" "and that /proc is the namespace's"
 assert_eq "$(cat /proc/sys/kernel/domainname)" "$(cat /proc/sys/kernel/domainname | grep -v '^371$')" "the host's domainname was not changed"
 
+slinitctl --system start pp-once > /dev/null 2>&1
+wait_for_service pp-once STARTED 10
+assert_eq "$(cat /run/371/once 2>/dev/null)" "1" "so does the start command of a scripted service"
+
 out=$(slinitctl --system start pp-bg 2>&1)
 assert_eq "$(echo "$out" | grep -c 'could not be loaded')" "1" "a bgprocess with private-pids is refused"
 assert_eq "$(slinit-check -d /etc/slinit.d pp-bg 2>&1 | grep -c 'private-pids is not supported for type = bgprocess')" "1" "and slinit-check says why"

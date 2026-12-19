@@ -3255,6 +3255,9 @@ kernel stacks filters and takes the most restrictive result.
     Control processes (**stop-command**, **reload-command**) stay in
     slinit's PID namespace, as systemd's do, so *$MAINPID* names the
     service there.
+    For **type**=*scripted* it applies to the start command since 4.22.0
+    (before, the setting was ignored): what that command leaves running
+    is killed when it exits.
     Refused for **type**=*bgprocess*: the kernel kills a PID namespace
     with its first process, and the launcher exits by design. Needs
     privilege to mount, so a **slinit --user** service with it fails to

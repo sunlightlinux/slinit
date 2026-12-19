@@ -1032,6 +1032,7 @@ func (dl *DirLoader) updateTypeSpecificFields(svc service.Service, desc *Service
 		s.SetVTTY(desc.VTTYEnabled, desc.VTTYScrollback, dl.vttySockDir())
 	case *service.ScriptedService:
 		s.SetStartCommand(desc.Command)
+		s.Record().SetPrivatePIDs(desc.PrivatePIDs)
 		s.SetStopCommand(desc.StopCommand)
 		s.SetWorkingDir(desc.WorkingDir)
 		s.SetEnvFile(desc.EnvFiles...)

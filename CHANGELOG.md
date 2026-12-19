@@ -1774,6 +1774,12 @@ verified with `git tag -v`.
   tomorrow at midnight, while today's start was still to come. `show` has
   its time as `OnCalendarPendingTimestamp`.
 
+- `private-pids` (`PrivatePIDs=`) was ignored, without a word, for a
+  `type = scripted` service (`Type=oneshot`): its start command ran in the
+  host's PID namespace. It has one of its own now. Compatibility: a process
+  that command leaves in the background is killed when the command exits, as
+  under systemd; take `private-pids` out where one is wanted.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
