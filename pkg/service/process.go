@@ -3494,6 +3494,18 @@ func (s *ProcessService) handleReadyNotification(ready bool) {
 		return
 	}
 
+	if ready && (s.waitingForDeps || s.waitingForStartSlot || s.waitingForConsole) {
+		// The process is one of the run before, which a start kept when
+		// it cancelled that run's stop, and still waits for its
+		// dependencies: BringUp, after them, finds the process and ends
+		// the start. Only what was armed for the process is settled.
+		s.cancelTimer()
+		if keepPipe {
+			s.keepReadingReadyPipe()
+		}
+		return
+	}
+
 	if ready {
 		// Child signaled readiness
 		s.cancelTimer()
