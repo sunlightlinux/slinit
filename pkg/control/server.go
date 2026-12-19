@@ -287,7 +287,7 @@ func (s *Server) acceptLoop(listener net.Listener, stopCh chan struct{}) {
 			case <-stopCh:
 				return
 			default:
-				if acceptDelay == 0 || time.Since(logged) >= acceptErrorReport {
+				if time.Since(logged) >= acceptErrorReport {
 					logged = time.Now()
 					s.logger.Error("Control socket accept error: %v", err)
 				}

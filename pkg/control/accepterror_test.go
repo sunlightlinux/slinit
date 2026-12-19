@@ -13,7 +13,7 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
-// shortListener has no descriptor for a client the first n times, then
+// shortListener has no descriptor for most clients the first n times, then
 // closes done.
 type shortListener struct {
 	net.Listener
@@ -23,6 +23,12 @@ type shortListener struct {
 }
 
 func (l *shortListener) Accept() (net.Conn, error) {
+	if l.n%3 == 0 { // now and then one is free
+		l.n--
+		c, peer := net.Pipe()
+		peer.Close()
+		return c, nil
+	}
 	if l.n--; l.n == 0 {
 		close(l.done)
 	}
@@ -34,7 +40,8 @@ func (l *shortListener) Accept() (net.Conn, error) {
 }
 
 // A client waiting while slinit has no descriptor for it fails every
-// accept; one line says so, not one for each.
+// accept; one line says so, not one for each, nor one for each time that
+// a descriptor came free in between.
 func TestAcceptErrorIsLoggedOnce(t *testing.T) {
 	for name, loop := range map[string]func(*Server, net.Listener, chan struct{}){
 		"control":   (*Server).acceptLoop,

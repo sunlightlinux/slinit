@@ -155,7 +155,7 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 			if errors.Is(err, net.ErrClosed) {
 				return
 			}
-			if delay == 0 || time.Since(logged) >= acceptErrorReport {
+			if time.Since(logged) >= acceptErrorReport {
 				logged = time.Now()
 				s.logger.Error("Read-only control socket accept error: %v", err)
 			}
