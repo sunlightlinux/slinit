@@ -188,6 +188,8 @@ verified with `git tag -v`.
   service is loaded (`/var`, `/srv`) was watched under the mount, and
   never started the service. Every path is looked at again once the boot
   is over, and `start-on-path-make-directory` makes what the mount hid.
+  A path of `start-on-path-changed` or `start-on-path-modified` that only
+  came, or went, with the mount has not changed, and starts nothing.
 
 - A shutdown no longer waits for its timeout when a service with `options
   = stops-last`, or one it depends on, has a soft dependency

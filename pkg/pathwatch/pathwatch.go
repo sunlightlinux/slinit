@@ -160,6 +160,7 @@ type spec struct {
 	existed bool   // changed/modified: the path existed at the last check
 	touched []bool // slots the current watch step added (index in slots())
 	lost    bool   // needs re-watching by Run (error, overflow)
+	mounted bool   // lost for a Recheck: a mount is not a change
 	failing bool   // the last watch attempt failed (logged once)
 	notDir  bool   // directory-not-empty on a non-directory (logged once)
 }
@@ -519,6 +520,11 @@ func (w *Watcher) watchSpec(s *spec, initial, rearm bool) bool {
 	s.armMu.Lock()
 	defer s.armMu.Unlock()
 
+	w.mu.Lock()
+	holder, mounted := s.holderLocked(), s.mounted
+	s.mounted = false
+	w.mu.Unlock()
+
 	var err error
 	for step := 0; step < maxWalkSteps; step++ {
 		w.mu.Lock()
@@ -553,6 +559,12 @@ func (w *Watcher) watchSpec(s *spec, initial, rearm bool) bool {
 		recovered := s.failing
 		s.failing = false
 		s.lost = false
+		if mounted && good && holder >= 0 && (s.trigger == TriggerChanged || s.trigger == TriggerModified) {
+			// It came or went. With the directory it was in, under or
+			// on a mount, that is no change of the path, as it is none
+			// at the first check.
+			good = slices.Contains(s.compWds, holder)
+		}
 		w.mu.Unlock()
 		if recovered {
 			w.logger.Info("pathwatch: %s %q is watched again", s.trigger, s.path)
@@ -582,6 +594,21 @@ func (w *Watcher) watchSpec(s *spec, initial, rearm bool) bool {
 			s.trigger, s.path, err, rearmInterval)
 	}
 	return false
+}
+
+// holderLocked is the watch on the directory the path, or what is missing
+// of it, is in or is to appear in; -1 when there is none. Caller holds w.mu.
+func (s *spec) holderLocked() int32 {
+	if !s.existed {
+		if len(s.compWds) == 0 || s.compWds[0] < 0 {
+			return -1 // "/", which no mount hides and compWds does not have
+		}
+		return s.ancWd
+	}
+	if n := len(s.compWds); n > 1 {
+		return s.compWds[n-2]
+	}
+	return -1
 }
 
 // watchComponents watches every component of s's path, as far as it
@@ -886,11 +913,17 @@ func (w *Watcher) rearmLost() {
 // Recheck has Run watch every path afresh and check its condition, as
 // after a queue overflow: for mounts, which inotify does not report. A
 // file system mounted over a directory on the way leaves the watch on
-// what it hides.
+// what it hides. A changed or modified path that the mount brought or hid
+// has not changed.
 func (w *Watcher) Recheck() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.allLostLocked()
+	for r := range w.regs {
+		for _, s := range r.specs {
+			s.mounted = true
+		}
+	}
 	w.kickLocked()
 }
 

@@ -615,3 +615,96 @@ func TestRecheck(t *testing.T) {
 		t.Error("Recheck did not find the path")
 	}
 }
+
+// What a mount on the way hides or brings is not a change of the path: the
+// Recheck after the boot's mounts only notes it. One whose directory is
+// the same, and whose event was not heard, is a change.
+func TestRecheckAfterMount(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		before, after bool // the path exists
+		mount         bool
+		want          int32
+	}{
+		{"appears with the mount", false, true, true, 0},
+		{"hidden by the mount", true, false, true, 0},
+		{"made meanwhile", false, true, false, 1},
+		{"removed meanwhile", true, false, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, err := New(testLogger{t}) // Run is not started: see below
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.Close()
+			defer close(w.done)
+			top := t.TempDir()
+			dir := filepath.Join(top, "srv")
+			set := func(dir string, exists bool) {
+				t.Helper()
+				err := os.MkdirAll(dir, 0o755)
+				if err == nil && exists {
+					err = os.WriteFile(filepath.Join(dir, "flag"), nil, 0o644)
+				} else if err == nil {
+					if err = os.Remove(filepath.Join(dir, "flag")); os.IsNotExist(err) {
+						err = nil
+					}
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			set(dir, tc.before)
+			var fired atomic.Int32
+			add(t, w, filepath.Join(dir, "flag"), TriggerChanged, func() { fired.Add(1) })
+			if tc.mount {
+				// Another directory in its place, as a mount puts one.
+				if err := os.Rename(dir, filepath.Join(top, "under")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set(dir, tc.after)
+			// No event of it is heard, as of a mount.
+			var buf [4096]byte
+			if _, err := unix.Read(w.fd, buf[:]); err != nil {
+				t.Fatal(err)
+			}
+			w.Recheck()
+			w.rearmLost()
+			if got := fired.Load(); got != tc.want {
+				t.Errorf("fired %d times, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// "/" has no component to watch.
+func TestWatchRoot(t *testing.T) {
+	for _, trig := range []Trigger{TriggerExists, TriggerDirNotEmpty} {
+		w := newWatcher(t)
+		var fired atomic.Int32
+		add(t, w, "/", trig, func() { fired.Add(1) })
+		if !waitFire(t, &fired, 1, 10*time.Second) {
+			t.Errorf("%v / did not fire", trig)
+		}
+	}
+	w := newWatcher(t)
+	r := add(t, w, "/", TriggerChanged, func() {})
+	w.Recheck()
+	waitUntilSettled(t, w, r)
+}
+
+func waitUntilSettled(t *testing.T, w *Watcher, r *Registration) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		w.mu.Lock()
+		busy := !r.fired && (r.specs[0].lost || r.specs[0].mounted)
+		w.mu.Unlock()
+		if !busy {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("the path was not looked at again")
+		}
+	}
+}

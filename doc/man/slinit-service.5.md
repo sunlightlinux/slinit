@@ -4469,7 +4469,8 @@ one for good). A file system mounted over a directory on the path is
 something inotify does not report: every path is looked at again once
 the boot service has started or failed, or after two minutes if it still
 has not, which covers those the boot mounts (since 4.22.0), but not one
-mounted later. When the kernel's inotify queue
+mounted later. A changed or modified path that only came or went with
+the mount does not fire. When the kernel's inotify queue
 overflows and events are lost, every watched path is checked again:
 a condition that holds fires then, and so does a changed or modified
 path that appeared or went away meanwhile; a write to a file that
