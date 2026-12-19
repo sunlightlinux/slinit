@@ -255,6 +255,61 @@ func TestSmoothRecoveryReopensTheDeadListener(t *testing.T) {
 	}
 }
 
+// A recovery that fails because a socket cannot be opened again drops the
+// environment its env-generator made, which the next start would have used,
+// and every socket; the next start opens them all.
+func TestSmoothRecoveryFailedReopenLeavesNothing(t *testing.T) {
+	dir := t.TempDir()
+	ps := []string{filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "c")}
+	set, _ := newTestSet()
+	s := newOnDemand(t, set, "smooth", ps[0], []string{"/bin/sleep", "60"})
+	s.Record().SetSocketPaths(ps)
+	s.SetSocketOnDemand(false)
+	s.SetSmoothRecovery(true)
+	s.SetRestartDelay(0)
+	s.envGenerator = "/bin/echo A=1"
+	defer stopAndWait(t, set, s)
+	set.StartService(s)
+	if got := waitState(t, s, StateStarted, 10*time.Second); got != StateStarted {
+		t.Fatal(got)
+	}
+	pid := lockedPID(set, s)
+	set.WithGraphLock(func() {
+		unix.Shutdown(int(s.socketFDs[0].Fd()), unix.SHUT_RDWR)
+		os.Remove(ps[1])
+		if err := os.WriteFile(ps[1], nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	})
+	unix.Kill(pid, unix.SIGKILL)
+	if got := waitState(t, s, StateStopped, 10*time.Second); got != StateStopped {
+		t.Fatalf("%v though a socket could not be opened again", got)
+	}
+	set.WithGraphLock(func() {
+		s.envMu.Lock()
+		fresh := s.startEnvFresh
+		s.envMu.Unlock()
+		if fresh {
+			t.Error("the environment of the failed recovery is kept for the next start")
+		}
+		if s.pid > 0 || s.doingSmoothRecov || s.socketFD != nil || s.socketFDs != nil || len(s.socketFiles) != 0 {
+			t.Errorf("left: pid %d, recovering %v, sockets %v %v, files %v", s.pid, s.doingSmoothRecov, s.socketFD, s.socketFDs, s.socketFiles)
+		}
+	})
+	os.Remove(ps[1])
+	set.StartService(s)
+	if got := waitState(t, s, StateStarted, 10*time.Second); got != StateStarted {
+		t.Fatalf("start after it: %v", got)
+	}
+	for _, p := range ps {
+		if c, err := net.Dial("unix", p); err != nil {
+			t.Error(err)
+		} else {
+			c.Close()
+		}
+	}
+}
+
 // A listener shut down between the trigger and the launch, by a process an
 // earlier run left: the one process due is launched, as in systemd, which
 // does not look at the socket either, and then the service fails.
