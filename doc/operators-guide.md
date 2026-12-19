@@ -629,6 +629,11 @@ it and the lock goes with it. The locks survive a restart of
 whose holder still has the descriptor), so a screen locker's delay lock
 is still honoured after the supervisor restarts the daemon.
 
+The devices a compositor holds survive it too if the daemon's service has
+`file-descriptor-store-max = 256` (since 4.22.0). Set it: without it, a
+session that was open when `slinit-logind` restarted keeps reading its
+keyboards from the background.
+
 Taking a lock asks polkitd (`org.freedesktop.login1.inhibit-*`), as
 systemd-logind does, so a rule can refuse a user a `handle-power-key` lock;
 with no polkitd on the bus the built-in defaults decide, and when polkitd

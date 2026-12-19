@@ -14,10 +14,8 @@
 // behind it is the one that took control, and its user may have it. A bus
 // name alone will not do; a restarted bus daemon counts from :1.0 again.
 //
-// The devices handed out before are not recovered: the daemon's
-// descriptors went with it. They are the compositor's, neither paused on
-// a VT switch nor revoked, as after any restart so far. systemd keeps
-// them in its service manager's descriptor store.
+// The devices handed out before come back with it, where the service
+// manager kept the daemon's descriptors of them (fdstore.go).
 package main
 
 import (
@@ -119,9 +117,15 @@ func (m *manager) rememberController(id, controller string, owner nameOwner) {
 // controller. They are adopted in the order of their records, though: a
 // greeter and the session started from it can share a VT, and the last to
 // be given it, the session, has to own it.
+//
+// One whose devices came back from the store is asked about a third time,
+// for longer, after the others: left without its controller, it would
+// lose them.
 func (m *manager) adoptControllers() {
 	recs := loadSessionRecords()
 	adopt := make([]func(), len(recs))
+	late := make([]bool, len(recs))
+	defer m.settleReturned()
 	var wg sync.WaitGroup
 	for i, rec := range recs {
 		if rec.Controller == "" {
@@ -133,7 +137,9 @@ func (m *manager) adoptControllers() {
 				owner, err = busNameOwner(m, rec.Controller, adoptAsk)
 			}
 			if err != nil && !errors.Is(err, errNameGone) {
-				fmt.Fprintf(os.Stderr, "slinit-logind: session %s: cannot tell whether %s is still its controller: %v\n", rec.ID, rec.Controller, err)
+				if late[i] = hasReturned(rec.ID); !late[i] {
+					sayUnknownController(rec, err)
+				}
 				return
 			}
 			adopt[i] = func() { m.adoptController(rec.ID, rec.Controller, owner, err == nil) }
@@ -145,6 +151,21 @@ func (m *manager) adoptControllers() {
 			f()
 		}
 	}
+	for i, rec := range recs {
+		if !late[i] || m.ending.begun() || m.conn != nil && m.conn.Context().Err() != nil {
+			continue
+		}
+		owner, err := busNameOwner(m, rec.Controller, busNameTimeout)
+		if err != nil && !errors.Is(err, errNameGone) {
+			sayUnknownController(rec, err)
+			continue
+		}
+		m.adoptController(rec.ID, rec.Controller, owner, err == nil)
+	}
+}
+
+func sayUnknownController(rec SessionRecord, err error) {
+	fmt.Fprintf(os.Stderr, "slinit-logind: session %s: cannot tell whether %s is still its controller: %v\n", rec.ID, rec.Controller, err)
 }
 
 // adoptWait bounds the start's wait for adoptControllers: no login may
@@ -182,6 +203,7 @@ func (m *manager) adoptController(id, controller string, owner nameOwner, there 
 	if rec.SeatID != "" {
 		m.attachVT(controller, rec, retakeVT)
 	}
+	giveBackDevices(id, controller)
 	m.dbgf("session %s: %s is in control of it again", id, controller)
 }
 

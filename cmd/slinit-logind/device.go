@@ -172,6 +172,8 @@ func endControl(id string) {
 	}
 	closeSessionDevicesLocked(id)
 	delete(devices, id)
+	// Those of before a restart not given back yet.
+	refuseReturnedLocked(func(d storedDevice) bool { return d.session == id })
 }
 
 func closeSessionDevicesLocked(id string) {
@@ -181,6 +183,7 @@ func closeSessionDevicesLocked(id string) {
 	}
 	for key, f := range sd.files {
 		dropAndClose(f)
+		sd.forgetDeviceLocked(id, key)
 		delete(sd.files, key)
 		delete(sd.ids, key)
 		delete(sd.paused, key)
@@ -375,6 +378,7 @@ func resumeDevicesLocked(id string, sd *sessionDevices) []devNote {
 			}
 			_ = f.Close()
 			sd.files[key] = g
+			sd.saveDeviceLocked(id, key) // the old one is revoked
 			f = g
 		}
 		delete(sd.paused, key)
@@ -466,6 +470,8 @@ var (
 	// devNotesSending says a goroutine is sending them.
 	devNotes        []devNote
 	devNotesSending bool
+	// devNotesHeld keeps them back (holdDevNotes).
+	devNotesHeld bool
 	// devNotesSent is closed when that goroutine is done.
 	devNotesSent chan struct{}
 	// spawnDevNotes runs the sender; a variable so the tests can send
@@ -525,7 +531,7 @@ var sendDevNoteFunc = (*manager).sendDevNote
 // It may be called with devicesMu held.
 func (m *manager) sendDevNotes() {
 	devNotesMu.Lock()
-	start := len(devNotes) > 0 && !devNotesSending
+	start := len(devNotes) > 0 && !devNotesSending && !devNotesHeld
 	if start {
 		devNotesSending, devNotesSent = true, make(chan struct{})
 	}
@@ -533,6 +539,15 @@ func (m *manager) sendDevNotes() {
 	if start {
 		spawnDevNotes(m.drainDevNotes)
 	}
+}
+
+// holdDevNotes keeps the notes in the queue, or no longer. Clients take a
+// signal for the daemon's by who owns its bus name when it comes, so what
+// the start of a daemon finds to tell waits until it has the name.
+func holdDevNotes(hold bool) {
+	devNotesMu.Lock()
+	devNotesHeld = hold
+	devNotesMu.Unlock()
 }
 
 // flushDevNotes has the queued notes sent and waits until they are. Only
@@ -713,6 +728,7 @@ func takeDevice(id, controller string, major, minor uint32) (dbus.UnixFD, bool, 
 		}
 		sd.ids[key] = ident
 	}
+	sd.saveDeviceLocked(id, key)
 	// A "gone" still waiting is about an earlier hold of the device.
 	forgetDevNotesLocked(id, controller, key)
 	return fd, inactive, nil
@@ -772,6 +788,7 @@ func dropDeviceLocked(id string, sd *sessionDevices, key devKey) {
 		return
 	}
 	dropAndClose(f)
+	sd.forgetDeviceLocked(id, key)
 	delete(sd.files, key)
 	delete(sd.ids, key)
 	delete(sd.paused, key)
@@ -806,6 +823,7 @@ func (m *manager) watchControllers(ready chan<- struct{}) {
 		dbus.WithMatchMember("NameOwnerChanged"),
 	); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: cannot watch bus names, a dead compositor will keep its session taken: %v\n", err)
+		m.settleReturned()
 		return
 	}
 	ch := make(chan *dbus.Signal, 64)

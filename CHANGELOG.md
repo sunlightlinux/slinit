@@ -289,6 +289,17 @@ verified with `git tag -v`.
   service has, and a `logfile` beside it. Such a service refused to load with
   it. Since 4.22.0.
 
+- `slinit-logind` keeps the devices it handed to a compositor
+  (*TakeDevice*) over a restart, as systemd-logind does. With
+  `file-descriptor-store-max = 256` in its service description, the daemon's
+  descriptors are held in slinit's store and come back to the next daemon,
+  which pauses and revokes them on a VT switch, on release and at the end of
+  the session as before the restart, and makes up for a switch or a logout
+  that happened in between. A device goes back only to the session and the
+  controller that held it; any other is revoked. Without the directive, or
+  under an init with no such store, nothing changes: devices handed out before
+  a restart are neither paused nor revoked after it.
+
 ### Fixed
 
 - A service suspended with `slinitctl pause` is no longer ended by its

@@ -375,7 +375,31 @@ one the daemon before set, or the kernel has put it back to automatic
 since. A controller that has set its own, as an X server does to answer
 the release signal itself, keeps it.
 
-The devices already handed out are not kept: after a restart the
+The devices already handed out are kept over a restart when the
+daemon's service has a descriptor store (since 4.22.0). Its service
+description needs
+
+    file-descriptor-store-max = 256
+
+(*FileDescriptorStoreMax=* under systemd), which is also the most
+devices the daemon keeps there. The service manager then holds a copy of
+each descriptor and passes it to the next daemon, which goes on pausing
+and revoking the device as before. A VT switch that happened while no
+daemon ran is made up for: the devices of a session in the background
+are paused, those of one that came to the front resumed, and the
+controller is told, as it is of a device unplugged meanwhile. A device
+goes back only to the session and the controller that held it, once that
+controller has its control back, and only if the descriptor is that
+device. Any other is stopped and closed: that of a session that ended or
+of a controller that left while no daemon ran, and that of a controller
+the bus daemon does not answer for, asked a third time for up to 10
+seconds. That compositor has to be started again. A device that leaves
+its session leaves the store. The store belongs to the service: it
+survives a crash and **slinitctl restart**, not **slinitctl stop**, nor a
+restart limit that was reached.
+
+Without a store, under a service manager that has none, or before 4.22.0,
+they are not kept: after a restart the
 compositor's descriptors of them still work, but they are neither paused
 on a VT switch nor revoked when their session lets go of them or ends.
 An X server stops using its own when it answers the release signal, and

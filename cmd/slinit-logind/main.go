@@ -1197,6 +1197,12 @@ func main() {
 	uaccessEnabled = true
 	vtHandling = true
 
+	// The devices of before a restart (fdstore.go), before anything can
+	// fail: they are in this process alone until they are stored again.
+	devStore = newDeviceStore(os.Getenv("NOTIFY_SOCKET"))
+	_ = os.Unsetenv("NOTIFY_SOCKET") // not for the commands we run
+	receiveDevices(passedFDs())
+
 	// Ensure state dirs exist so PAM's later create-session writes
 	// don't have to race on mkdir.
 	for _, d := range []string{"sessions", "users", "seats"} {
@@ -1299,6 +1305,7 @@ func main() {
 	// belongs to a leader that is already gone, and watch the leaders
 	// that are still alive.
 	m.reapDeadSessions()
+	refuseOrphanDevices()
 	// And the scopes of sessions that are already gone.
 	m.sweepOrphanScopes()
 	// Ensure the always-on seat0 object exists so `loginctl seat-status`
@@ -1337,6 +1344,11 @@ func (m *manager) takeNames(adopted <-chan struct{}) error {
 	if m.debug {
 		fmt.Fprintf(os.Stderr, "slinit-logind: registered as %s at %s\n", busName, objPath)
 	}
+
+	// What the controllers of before a restart are owed about their
+	// devices.
+	holdDevNotes(false)
+	m.sendDevNotes()
 
 	// A shutdown PID 1 already has scheduled (by a slinit-logind that
 	// restarted since, or slinitctl shutdown) is announced at its time
