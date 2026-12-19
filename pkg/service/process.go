@@ -1435,10 +1435,15 @@ func (s *ProcessService) fireHealthCheckStop(pid int) {
 	s.services.queueMu.Lock()
 	defer s.services.queueMu.Unlock()
 
-	if pid <= 0 || s.pid != pid || s.state.Load() != StateStarted {
+	// With exit-type = cgroup the service may go on with no main process.
+	if s.pid != pid || pid <= 0 && s.drain == nil || s.state.Load() != StateStarted {
 		return
 	}
-	s.services.logger.Error("Service '%s': unhealthy, stopping process %d", s.serviceName, pid)
+	if pid > 0 {
+		s.services.logger.Error("Service '%s': unhealthy, stopping process %d", s.serviceName, pid)
+	} else {
+		s.services.logger.Error("Service '%s': unhealthy, stopping what is in its cgroup", s.serviceName)
+	}
 
 	// On-demand: the process is not the service, as for the watchdog.
 	// Its exit puts the service back to listening, and a client still

@@ -1814,6 +1814,9 @@ verified with `git tag -v`.
   given it another `cgroup` or `slice` meanwhile. The signal went to the new
   one, and the processes in the old one ran on.
 
+- `healthcheck-command` stops an unhealthy `exit-type = cgroup` service whose
+  main process has ended. The verdict was dropped, and no check followed.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

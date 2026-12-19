@@ -435,3 +435,30 @@ func TestStopOfADrainingServiceAfterAReloadChangedItsCgroup(t *testing.T) {
 	empty()
 	mustReachState(t, svc, StateStopped)
 }
+
+// A health check goes on after the main process, and its verdict is on the
+// processes that are the service now.
+func TestHealthCheckStopsADrainingService(t *testing.T) {
+	bad := filepath.Join(t.TempDir(), "bad")
+	set, svc, _, done, empty := drainFixture(t, func(s *ProcessService) {
+		s.SetHealthCheck([]string{"/bin/sh", "-c", "[ ! -e " + bad + " ]"}, 200*time.Millisecond, 0, 2, nil)
+	})
+	waitUntil(t, "the wait for the cgroup", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		return svc.drain != nil
+	})
+	if err := os.WriteFile(bad, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ws := <-done:
+		if ws.Signal() != syscall.SIGTERM {
+			t.Errorf("ended with %v, want SIGTERM", ws.Signal())
+		}
+	case <-time.After(10 * time.Second):
+		t.Errorf("state %v: the unhealthy service goes on, unchecked", svc.State())
+	}
+	empty()
+	mustReachState(t, svc, StateStopped)
+}
