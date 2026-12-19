@@ -12,6 +12,11 @@ tty_word() { # 1 = terminal, 2 = word of stty -a
     stty -a < "$1" 2>/dev/null | tr ' ;' '\n\n' | grep -x -- "$2"
 }
 
+# Somebody has the terminals open all along: the kernel itself resets a VT's
+# line settings at its last close, and would hide what slinit does.
+sleep 1000 < /dev/tty8 & hold8=$!
+sleep 1000 < /dev/tty9 & hold9=$!
+
 for s in "test-430 9 yes" "test-430n 8 no"; do
     set -- $s
     cat > /etc/slinit.d/$1 <<SVC
@@ -48,5 +53,6 @@ i=0
 while [ ! -e /run/test-430b.modes ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
 assert_eq "$(tr ' ;' '\n\n' < /run/test-430b.modes | grep -x icanon)" "icanon" "a service started on a raw terminal finds it reset"
 slinitctl --system stop test-430b >/dev/null 2>&1
+kill $hold8 $hold9
 
 test_summary
