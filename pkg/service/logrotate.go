@@ -131,6 +131,8 @@ type LogRotator struct {
 	// failure in a row is logged, or the daemon log got one per line.
 	alertOpenFailed bool
 	fileOpenFailed  bool
+	// The same for writes to them.
+	alertWrites, fileWrites writeState
 
 	// openFiles holds the log-file and alert-file as last opened, for
 	// Close to read without mu: a reader blocked writing to a FIFO
@@ -763,10 +765,10 @@ func (lr *LogRotator) processLine(line []byte) {
 	// Check size-based rotation. Pending lines count as written; if
 	// this line would not fit, write them out first, as their size
 	// was not added for any that failed.
-	if lr.maxSize > 0 && lr.currentSize+int64(len(lr.pend)+len(out)) > lr.maxSize &&
+	if lr.maxSize > 0 && lr.currentSize+lr.fileWrites.owed()+int64(len(lr.pend)+len(out)) > lr.maxSize &&
 		!time.Now().Before(lr.rotateRetryAt) {
 		lr.flushPendLocked()
-		if lr.currentSize+int64(len(out)) > lr.maxSize {
+		if lr.currentSize+lr.fileWrites.owed()+int64(len(out)) > lr.maxSize {
 			lr.rotateLocked()
 		}
 	}
@@ -870,7 +872,6 @@ func (lr *LogRotator) flushPendLocked() {
 	lr.pend, lr.pendEnds = pend[:0], ends[:0]
 	n, err := lr.fileWrite(pend)
 	if err == nil {
-		lr.currentSize += int64(n)
 		return
 	}
 	start := 0
@@ -878,9 +879,9 @@ func (lr *LogRotator) flushPendLocked() {
 		line := pend[start:end]
 		switch {
 		case end <= n:
-			lr.currentSize += int64(len(line))
+			lr.fileWrites.failed = false
 		case start <= n: // the line whose write the error came from
-			lr.writeFailedLocked(line, err)
+			lr.writeFailedLocked(line[n-start:], err)
 		default:
 			lr.writeLineLocked(line)
 		}
@@ -888,7 +889,49 @@ func (lr *LogRotator) flushPendLocked() {
 	}
 }
 
+// writeState is what the writes of lines to a file have come to.
+type writeState struct {
+	failed bool // the last one failed, and that was logged
+	torn   bool // the file ends in part of a line
+}
+
+// owed is how much the next write adds to the file before its lines.
+func (st *writeState) owed() int64 {
+	if st.torn {
+		return 1
+	}
+	return 0
+}
+
+// write writes b, whole lines, with w, and returns how much of b it wrote
+// and how much the file grew. A full filesystem takes part of a line: what
+// follows starts a line of its own.
+func (st *writeState) write(w func([]byte) (int, error), b []byte) (n, grown int, err error) {
+	if st.torn {
+		if n, err := w([]byte{'\n'}); err != nil {
+			return 0, n, err
+		}
+		st.torn, grown = false, 1
+	}
+	n, err = w(b)
+	if err != nil && n > 0 && b[n-1] != '\n' {
+		st.torn = true
+	}
+	return n, grown + n, err
+}
+
+// fileWrite writes whole lines to the log file. Must be called with mu
+// held.
 func (lr *LogRotator) fileWrite(b []byte) (int, error) {
+	n, grown, err := lr.fileWrites.write(lr.rawFileWrite, b)
+	lr.currentSize += int64(grown)
+	if err == nil {
+		lr.fileWrites.failed = false
+	}
+	return n, err
+}
+
+func (lr *LogRotator) rawFileWrite(b []byte) (int, error) {
 	if lr.writeFile != nil {
 		return lr.writeFile(lr.file, b)
 	}
@@ -898,31 +941,43 @@ func (lr *LogRotator) fileWrite(b []byte) (int, error) {
 // writeLineLocked writes one line to the log file. Must be called with
 // mu held.
 func (lr *LogRotator) writeLineLocked(out []byte) {
-	n, err := lr.fileWrite(out)
-	if err == nil {
-		lr.currentSize += int64(n)
-		return
+	if n, err := lr.fileWrite(out); err != nil {
+		lr.writeFailedLocked(out[n:], err)
 	}
-	lr.writeFailedLocked(out, err)
 }
 
-// writeFailedLocked handles a line whose write failed with err. Must be
-// called with mu held.
-func (lr *LogRotator) writeFailedLocked(out []byte, err error) {
-	// svlogd Nmin analogue: if the filesystem is full and we have
-	// rotated files we can sacrifice, drain oldest ones down to
-	// minFiles and retry the write once. Better a shorter log history
+// writeFailedLocked handles a line whose write failed with err; rest is
+// what the file did not get of it. Must be called with mu held.
+func (lr *LogRotator) writeFailedLocked(rest []byte, err error) {
+	// svlogd Nmin analogue: if the filesystem is full, or the files'
+	// owner is over quota, and we have rotated files we can sacrifice,
+	// drain oldest ones down to minFiles and retry the write once. Better a shorter log history
 	// than a lost stream of live events. We deliberately do NOT loop
 	// on retries — a persistent ENOSPC after the drain means the
 	// current-file writes themselves are the problem (large lines,
 	// tiny partition), which retry cannot fix.
-	if lr.minFiles > 0 && errors.Is(err, syscall.ENOSPC) {
-		if lr.freeSpaceLocked() {
-			if n2, err2 := lr.fileWrite(out); err2 == nil {
-				lr.currentSize += int64(n2)
-			}
+	if lr.minFiles > 0 && (errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)) &&
+		lr.freeSpaceLocked() {
+		torn := lr.fileWrites.torn
+		lr.fileWrites.torn = false // the rest of the line goes after its start
+		n, err2 := lr.fileWrite(rest)
+		if err2 == nil {
+			return
 		}
+		if n == 0 {
+			lr.fileWrites.torn = torn
+		}
+		err = err2
 	}
+	if lr.file == nil {
+		return // not open, and that was logged
+	}
+	if !lr.fileWrites.failed && lr.logger != nil {
+		lr.logger.Error(
+			"Service '%s': logfile write failed (%s): %v; lines are lost to it until it can be written",
+			lr.serviceName, lr.filePath, err)
+	}
+	lr.fileWrites.failed = true
 }
 
 // decorateLine returns a new buffer of the form:
@@ -1034,15 +1089,16 @@ func (lr *LogRotator) writeAlertLocked(out []byte) {
 		lr.alertFile = f
 		lr.openFiles[1].Store(f)
 	}
-	if _, err := lr.alertFile.Write(out); err != nil && lr.logger != nil {
-		// Don't latch — a transient ENOSPC/EIO on the alert file
-		// shouldn't permanently disable the channel. Persistent errors
-		// will keep re-appearing in the daemon log until the operator
-		// intervenes, which is the intended signal.
+	// Each line is tried, so the channel works again as soon as the file
+	// can be written; a line in the daemon log for each that could not
+	// be would fill what room is left there.
+	_, _, err := lr.alertWrites.write(lr.alertFile.Write, out)
+	if err != nil && !lr.alertWrites.failed && lr.logger != nil {
 		lr.logger.Error(
-			"Service '%s': alert-file write failed: %v",
+			"Service '%s': alert-file write failed: %v; its lines are lost until it can be written",
 			lr.serviceName, err)
 	}
+	lr.alertWrites.failed = err != nil
 }
 
 // openFileLocked opens the logfile for appending. Must be called with mu held.
@@ -1076,6 +1132,9 @@ func (lr *LogRotator) openFileLocked() error {
 	info, err := f.Stat()
 	if err == nil {
 		lr.currentSize = info.Size()
+		if lr.currentSize == 0 {
+			lr.fileWrites.torn = false // a new file
+		}
 	}
 	lr.fileRegular = err == nil && info.Mode().IsRegular()
 	lr.file = f

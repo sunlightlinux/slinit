@@ -151,7 +151,12 @@ func runRotatorLines(t *testing.T, cfg LogRotatorConfig, lines []string, chunks 
 		}
 		out.files = append(out.files, label+":"+string(b))
 	}
-	out.msgs = lg.snapshot()
+	for _, m := range lg.snapshot() {
+		out.msgs = append(out.msgs, strings.ReplaceAll(m, dir, "DIR"))
+	}
+	// A batch is written, and can fail, after its last line was looked
+	// at: the rate limit's message may come before the write's.
+	sort.Strings(out.msgs)
 	evs, _ := buf.Snapshot()
 	for _, e := range evs {
 		if e.Unit == "batch" {

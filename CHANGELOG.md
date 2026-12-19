@@ -1457,6 +1457,16 @@ verified with `git tag -v`.
   closed. `file-descriptor-store-preserve` still says whether they outlive
   a service that stays down.
 
+- Log files of a service that slinit writes itself (with rotation, filters
+  or an alert file), on a full or read-only filesystem:
+  - the failed writes are logged, once until one succeeds; without
+    `log-min-files` the lines were lost without a word;
+  - the part of a line that still fitted is no longer joined to the next
+    line written, and is counted in the size rotation goes by;
+  - `log-min-files` also makes room when the quota of the files' owner is
+    used up, and the line that did not fit is completed, not repeated;
+  - `alert-file`: one message in slinit's log, not one for each line.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
