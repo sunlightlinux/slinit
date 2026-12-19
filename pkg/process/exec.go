@@ -324,16 +324,19 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	if params.PTYSlave != "" {
 		var err error
 		ptySlaveFd, err = os.OpenFile(params.PTYSlave, os.O_RDWR|syscall.O_NOCTTY, 0)
-		if err == nil {
-			undo = append(undo, func() { ptySlaveFd.Close() })
-			cmd.Stdin = ptySlaveFd
-			cmd.Stdout = ptySlaveFd
-			cmd.Stderr = ptySlaveFd
-			cmd.SysProcAttr.Setpgid = false
-			cmd.SysProcAttr.Setsid = true
-			cmd.SysProcAttr.Setctty = true
-			cmd.SysProcAttr.Ctty = 0 // fd 0 (stdin) = pty slave
+		if err != nil {
+			// Without it the process ran on /dev/null and an attach to
+			// its terminal showed nothing, with no word of why.
+			return 0, nil, &ExecError{Stage: StageDoExec, Err: fmt.Errorf("virtual tty: %w", err)}
 		}
+		undo = append(undo, func() { ptySlaveFd.Close() })
+		cmd.Stdin = ptySlaveFd
+		cmd.Stdout = ptySlaveFd
+		cmd.Stderr = ptySlaveFd
+		cmd.SysProcAttr.Setpgid = false
+		cmd.SysProcAttr.Setsid = true
+		cmd.SysProcAttr.Setctty = true
+		cmd.SysProcAttr.Ctty = 0 // fd 0 (stdin) = pty slave
 	}
 
 	// Console handling: open /dev/console (or an operator-picked TTY
