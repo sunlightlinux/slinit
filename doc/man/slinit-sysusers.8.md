@@ -172,6 +172,16 @@ Missing fields at end-of-line are treated as **-**
     of those directories. The credential *sysusers.extra* is not
     shown.
 
+**\--root** *DIR* (since 4.23.0)
+:   Create the accounts in the system under *DIR*, as **systemd-sysusers
+    --root** does, for an installer or an image build: the directories
+    are those under *DIR*, the account files and *etc/login.defs* are
+    *DIR*'s own, and **useradd**, **groupadd**, **usermod** and
+    **gpasswd** are run with their **--root** option. Names are not asked
+    of the host's NSS, and an ID given as a path (**u foo /srv/x**) names
+    that path inside *DIR*, links in it never leading out. Not with
+    **\--dirs**, which keeps its directories as written.
+
 **-h**, **\--help**
 :   Print a usage summary and exit.
 

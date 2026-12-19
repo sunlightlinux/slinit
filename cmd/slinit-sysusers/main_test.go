@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/internal/confdir"
@@ -753,5 +754,82 @@ func TestUserAddArgsRootShell(t *testing.T) {
 	e, _ = parseLine(`u root 0 - - /bin/zsh`)
 	if got := strings.Join(userAddArgs(e, noGroups), " "); !strings.Contains(got, "--shell /bin/zsh") {
 		t.Errorf("useradd args: %q", got)
+	}
+}
+
+// With --root the shadow-utils get --root first, the files are the
+// tree's, NSS is not asked, and a link in the tree does not leave it.
+func TestRootTree(t *testing.T) {
+	host := t.TempDir()
+	root := filepath.Join(host, "tree")
+	for _, d := range []string{"etc/sysusers.d", "usr/lib/sysusers.d", "srv"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(p, c string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, "etc/passwd"), "root:x:0:0::/root:/bin/sh\n")
+	write(filepath.Join(root, "etc/group"), "root:x:0:\n")
+	write(filepath.Join(root, "etc/login.defs"), "SYS_UID_MAX 500\n")
+	// A file outside the tree that a link inside it names absolutely.
+	write(filepath.Join(host, "outside.conf"), "g leaked 1\n")
+	write(filepath.Join(root, "usr/lib/sysusers.d/a.conf"), "g tree 400\n")
+	if err := os.Symlink(filepath.Join(host, "outside.conf"), filepath.Join(root, "etc/sysusers.d/b.conf")); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(root, "usr/lib/sysusers.d/c.conf"), "u svc - - /srv\n")
+
+	oldP, oldG, oldL, oldD, oldLook, oldRun := passwdFile, groupFile, loginDefsPath, rootDir, lookPath, runCmd
+	t.Cleanup(func() {
+		passwdFile, groupFile, loginDefsPath, rootDir, lookPath, runCmd = oldP, oldG, oldL, oldD, oldLook, oldRun
+	})
+	if err := setRoot(root); err != nil {
+		t.Fatal(err)
+	}
+	if passwdFile != filepath.Join(root, "etc/passwd") || loginDefsPath != filepath.Join(root, "etc/login.defs") {
+		t.Fatalf("files: %s %s", passwdFile, loginDefsPath)
+	}
+	if got := withRoot([]string{"--system", "x"}); strings.Join(got, " ") != "--root "+root+" --system x" {
+		t.Errorf("withRoot = %q", got)
+	}
+	if nssLookup("passwd", "root") {
+		t.Error("NSS was asked under --root")
+	}
+	var seen []string
+	lookPath = func(string) (string, error) { return "/fake", nil }
+	runCmd = func(bin string, args ...string) error {
+		seen = append(seen, bin+" "+strings.Join(args, " "))
+		return nil
+	}
+	var out, errb bytes.Buffer
+	rc := run(prefixDirs(rootDir, defaultDirs), false, &out, &errb)
+	// The link to the host's file dangles inside the tree: one failure,
+	// the rest applies.
+	if rc != 1 || !strings.Contains(errb.String(), "b.conf") {
+		t.Fatalf("rc=%d: %s", rc, errb.String())
+	}
+	joined := strings.Join(seen, "\n")
+	if strings.Contains(joined, "leaked") {
+		t.Errorf("a link led out of the root:\n%s", joined)
+	}
+	if !strings.Contains(joined, "groupadd --system --gid 400 tree") {
+		t.Errorf("the tree's own file was not read:\n%s", joined)
+	}
+	// An ID given as a path is the owner of that path in the tree.
+	write(filepath.Join(host, "owner"), "")
+	if err := os.Symlink(filepath.Join(host, "owner"), filepath.Join(root, "srv/link")); err != nil {
+		t.Fatal(err)
+	}
+	var st syscall.Stat_t
+	if err := statInRoot("/srv/link", &st); err == nil {
+		t.Error("statInRoot followed a link out of the tree")
+	}
+	if err := statInRoot("/srv", &st); err != nil {
+		t.Errorf("statInRoot /srv: %v", err)
 	}
 }

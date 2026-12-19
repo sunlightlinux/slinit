@@ -159,6 +159,13 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   after the files of `sysctl.d`. Since 4.23.0. Nothing changes for a run
   without these.
 
+- `slinit-sysusers --root DIR` creates the accounts of the system under
+  DIR, as `systemd-sysusers --root`, for installers and image builds: the
+  configuration directories, the account files and `login.defs` are
+  DIR's, `useradd`, `groupadd`, `usermod` and `gpasswd` get their own
+  `--root`, the host's NSS is not asked, and a link inside DIR never
+  leads out of it. Since 4.23.0. Without it nothing changes.
+
 ### Fixed
 
 - `slinit-mount` did not look at the oldest protocol version the server

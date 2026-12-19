@@ -38,6 +38,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/sunlightlinux/slinit/internal/confdir"
+	"github.com/sunlightlinux/slinit/internal/safepath"
+	"golang.org/x/sys/unix"
 )
 
 // defaultDirs is in ascending precedence: for the same file name a
@@ -84,9 +86,17 @@ func main() {
 	tldr := flag.Bool("tldr", false, "as --cat-config, without comments and empty lines")
 	inline := flag.Bool("inline", false, "systemd-sysusers form: the arguments are configuration lines")
 	replace := flag.String("replace", "", "systemd-sysusers form: the given configuration stands in for this file")
+	root := flag.String("root", "", "operate on the system under this directory (shadow-utils get --root)")
 	flag.Parse()
 
 	dirs := defaultDirs
+	if *root != "" {
+		if err := setRoot(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit-sysusers: %v\n", err)
+			os.Exit(1)
+		}
+		dirs = prefixDirs(rootDir, defaultDirs)
+	}
 	if dirsFlag != "" {
 		dirs = strings.Split(dirsFlag, ",")
 	}
@@ -415,7 +425,7 @@ func collect(dirs []string) map[string]string {
 func parseFile(path string, warn io.Writer) ([]entry, int, error) {
 	// Read whole: a bufio.Scanner stops at a line over 64 KiB, and the
 	// file's other lines went with it.
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -619,7 +629,7 @@ func splitFields(line string) ([]string, error) {
 // left the user uncreated.
 func idFromPath(e entry) string {
 	var st syscall.Stat_t
-	if err := syscall.Stat(e.idOrGid, &st); err != nil {
+	if err := statInRoot(e.idOrGid, &st); err != nil {
 		return ""
 	}
 	id, file, db, key := st.Uid, passwdFile, "passwd", "SYS_UID_MAX"
@@ -658,7 +668,7 @@ var loginDefsPath = "/etc/login.defs"
 
 // loginDefsMax is key from login.defs, 999 when unset.
 func loginDefsMax(key string) uint32 {
-	if b, err := os.ReadFile(loginDefsPath); err == nil {
+	if b, err := readFile(loginDefsPath); err == nil {
 		for _, l := range strings.Split(string(b), "\n") {
 			l, _, _ = strings.Cut(l, "#")
 			f := strings.Fields(l)
@@ -675,7 +685,7 @@ func loginDefsMax(key string) uint32 {
 // fileHasID reports whether a passwd- or group-format file has an entry
 // with ID id (the third field).
 func fileHasID(path, id string) bool {
-	b, err := os.ReadFile(path)
+	b, err := readFile(path)
 	if err != nil {
 		return false
 	}
@@ -801,7 +811,7 @@ func userAddArgs(e entry, groupExists func(string) bool) []string {
 // defaultRootShell is systemd's default_root_shell: bash when the
 // system has it, /bin/sh otherwise. A variable so a test can fix it.
 var defaultRootShell = func() string {
-	if _, err := os.Stat("/bin/bash"); err == nil {
+	if _, err := os.Stat(filepath.Join(rootDir, "/bin/bash")); err == nil {
 		return "/bin/bash"
 	}
 	return "/bin/sh"
@@ -871,7 +881,7 @@ var (
 	groupFile  = "/etc/group"
 	lookPath   = exec.LookPath
 	runCmd     = func(bin string, args ...string) error {
-		cmd := exec.Command(bin, args...)
+		cmd := exec.Command(bin, withRoot(args)...)
 		cmd.Stdout = os.Stderr
 		cmd.Stderr = os.Stderr
 		return cmd.Run()
@@ -885,6 +895,9 @@ var (
 // account of the same name would shadow it. A system without getent
 // falls back to the files alone.
 var nssLookup = func(db, name string) bool {
+	if rootDir != "" {
+		return false // the host's NSS says nothing about another tree
+	}
 	bin, err := exec.LookPath("getent")
 	if err != nil {
 		return false
@@ -912,7 +925,7 @@ func groupExists(name string) bool {
 func fileHasName(path, name string) bool {
 	// Read whole: a group with very many members is a line over the 64
 	// KiB a bufio.Scanner takes, and the names after it were not seen.
-	b, err := os.ReadFile(path)
+	b, err := readFile(path)
 	if err != nil {
 		return false
 	}
@@ -979,7 +992,7 @@ func validHome(p string) bool {
 
 // groupGID is the GID of the group called name in the group file, or "".
 func groupGID(name string) string {
-	b, _ := os.ReadFile(groupFile)
+	b, _ := readFile(groupFile)
 	for _, l := range strings.Split(string(b), "\n") {
 		if f := strings.Split(l, ":"); len(f) > 2 && f[0] == name {
 			return f[2]
@@ -991,7 +1004,7 @@ func groupGID(name string) string {
 // groupNameForGID is the name of the group with GID gid, from the group
 // file or NSS, or "".
 func groupNameForGID(gid string) string {
-	if b, err := os.ReadFile(groupFile); err == nil {
+	if b, err := readFile(groupFile); err == nil {
 		for _, l := range strings.Split(string(b), "\n") {
 			if f := strings.Split(l, ":"); len(f) > 2 && f[2] == gid {
 				return f[0]
@@ -1004,6 +1017,9 @@ func groupNameForGID(gid string) string {
 // nssGroupName asks NSS (getent) for the name of group gid; a variable
 // for the tests.
 var nssGroupName = func(gid string) string {
+	if rootDir != "" {
+		return ""
+	}
 	bin, err := exec.LookPath("getent")
 	if err != nil {
 		return ""
@@ -1056,7 +1072,7 @@ func allocID(kind string, both bool) (string, error) {
 	asUser, asGroup := kind == "u", kind == "g" || both
 	used := map[uint32]bool{}
 	collect := func(file string) {
-		b, _ := os.ReadFile(file)
+		b, _ := readFile(file)
 		for _, l := range strings.Split(string(b), "\n") {
 			if f := strings.Split(l, ":"); len(f) > 2 {
 				if n, err := strconv.ParseUint(f[2], 10, 32); err == nil {
@@ -1103,4 +1119,80 @@ func allocID(kind string, both bool) (string, error) {
 func setPool(rs []idRange) {
 	idPool = append(idPool[:0], rs...)
 	sort.Slice(idPool, func(i, j int) bool { return idPool[i].hi > idPool[j].hi })
+}
+
+// rootDir is --root: the tree the account database lives in. Empty for
+// the running system. The shadow-utils get --root too, and chroot into
+// it, so the files are edited in place with their own locking.
+var rootDir string
+
+// setRoot makes dir the root; "/" is no root at all. The files and the
+// login.defs are then those of the tree.
+func setRoot(dir string) error {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if st, err := os.Stat(abs); err != nil || !st.IsDir() {
+		return fmt.Errorf("--root %s: not a directory", dir)
+	}
+	if abs == "/" {
+		return nil
+	}
+	rootDir = abs
+	passwdFile = filepath.Join(abs, "etc/passwd")
+	groupFile = filepath.Join(abs, "etc/group")
+	loginDefsPath = filepath.Join(abs, "etc/login.defs")
+	return nil
+}
+
+// prefixDirs puts root in front of every directory.
+func prefixDirs(root string, dirs []string) []string {
+	out := make([]string, len(dirs))
+	for i, d := range dirs {
+		out[i] = filepath.Join(root, d)
+	}
+	return out
+}
+
+// withRoot is the argv of a shadow-utils tool under --root: its own
+// option comes first, before the account options.
+func withRoot(args []string) []string {
+	if rootDir == "" {
+		return args
+	}
+	return append([]string{"--root", rootDir}, args...)
+}
+
+// statInRoot is stat(2) of path as seen from the root: ".." and
+// symlinks, absolute ones too, stay inside it, so a tree that is
+// someone else's cannot name the host's files.
+func statInRoot(path string, st *syscall.Stat_t) error {
+	if rootDir == "" {
+		return syscall.Stat(path, st)
+	}
+	fd, err := safepath.OpenInRoot(rootDir, path, unix.O_PATH)
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(fd)
+	return syscall.Fstat(fd, st)
+}
+
+// readFile is os.ReadFile, except that a file inside the --root tree is
+// read as the tree sees it: a link in it pointing at an absolute path
+// means that path in the tree, not on the host.
+func readFile(path string) ([]byte, error) {
+	if rootDir != "" {
+		if rel, err := filepath.Rel(rootDir, path); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+			fd, err := safepath.OpenInRoot(rootDir, rel, syscall.O_RDONLY)
+			if err != nil {
+				return nil, err
+			}
+			f := os.NewFile(uintptr(fd), path)
+			defer f.Close()
+			return io.ReadAll(f)
+		}
+	}
+	return os.ReadFile(path)
 }
