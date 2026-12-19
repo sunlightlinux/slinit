@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/service"
 	"github.com/sunlightlinux/slinit/pkg/shutdown"
 )
@@ -101,5 +102,22 @@ func TestCancelOperandsAreTheMessage(t *testing.T) {
 	d, msg, err := parseOperands(o.operands, o.cancel, time.Now())
 	if err != nil || d != 0 || msg != "false alarm" {
 		t.Errorf("shutdown -c false alarm: %v %q %v", d, msg, err)
+	}
+}
+
+// The version reply is the server's minimum compatible version, then its
+// own: both are checked.
+func TestCheckVersionPayload(t *testing.T) {
+	le := func(a, b uint16) []byte { return []byte{byte(a), byte(a >> 8), byte(b), byte(b >> 8)} }
+	if err := checkVersionPayload(le(control.MinCompatVersion, control.CPVersion)); err != nil {
+		t.Errorf("a current server refused: %v", err)
+	}
+	if control.MinCompatVersion > 0 {
+		if err := checkVersionPayload(le(control.MinCompatVersion, control.MinCompatVersion-1)); err == nil {
+			t.Error("a server older than the minimum was accepted")
+		}
+	}
+	if err := checkVersionPayload(le(control.CPVersion+1, control.CPVersion+1)); err == nil {
+		t.Error("a server that no longer accepts this client was accepted")
 	}
 }
