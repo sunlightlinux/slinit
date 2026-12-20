@@ -855,6 +855,13 @@ Since 4.22.0:
   grace period to save (1.5 of 3 seconds by default) had all of it before;
   `--shutdown-grace` gives it more.
 
+- Where several names have one UID, a service gets the `HOME`, `USER`,
+  `LOGNAME` and `SHELL` of the name its `run-as` gives, as under systemd. It
+  got those of the first line of `/etc/passwd` with that UID, also for a name
+  that only NSS knows (LDAP, sssd); that one has no `SHELL` now. Compat: a
+  service that relied on the home of the first name sets it itself, with
+  `environment = HOME=/its/home`.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

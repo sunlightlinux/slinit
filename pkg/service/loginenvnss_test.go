@@ -2,7 +2,11 @@ package service
 
 import (
 	"context"
+	"os"
 	"os/user"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/internal/nss"
@@ -14,7 +18,7 @@ const nssOnlyUID = 3999999990
 // in /etc/passwd (LDAP, sssd): any name, at home in /home/NAME.
 func nssOnlyUsers(t *testing.T) {
 	t.Helper()
-	if _, err := passwdFileEntry(nssOnlyUID); err == nil {
+	if _, err := passwdFileEntry(nssOnlyUID, ""); err == nil {
 		t.Skip("the uid is taken on this machine")
 	}
 	oldName, oldID := nss.LookupUser, nss.LookupUserID
@@ -85,4 +89,51 @@ func TestDefaultEnvOfANumberIsNobodyElses(t *testing.T) {
 	svc.Record().idsResolved(ids, err)
 	set.queueMu.Unlock()
 	wantLogin(t, svc, "")
+}
+
+// Names that share a uid have each their own USER and HOME, and SHELL from
+// their own line in /etc/passwd, or none. They had those of the first line
+// with the uid. Numbers still do.
+func TestDefaultEnvOfNamesWithOneUID(t *testing.T) {
+	nssOnlyUsers(t)
+	swapVar(t, &passwdFile, filepath.Join(t.TempDir(), "passwd"))
+	if err := os.WriteFile(passwdFile, []byte(
+		"other:x:5:5::/home/other:/bin/other\n"+
+			"ldapb:x:5:5::/nowhere:/bin/wrong\n"+ // another uid than NSS tells
+			"first:x:3999999990:5::/home/first:/bin/first\n"+
+			"second:x:3999999990:5::/home/second:/bin/second\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set, _ := newTestSet()
+	dyn := runsAs(t, set, "second")
+	dyn.Record().dynamicUID = nssOnlyUID
+	for _, tc := range []struct {
+		svc         *ProcessService
+		name, shell string
+	}{
+		{runsAs(t, set, "first"), "first", "/bin/first"},
+		{runsAs(t, set, "second"), "second", "/bin/second"},
+		{runsAs(t, set, "second:7"), "second", "/bin/second"},
+		{runsAs(t, set, "ldapa"), "ldapa", ""},
+		{runsAs(t, set, "ldapb"), "ldapb", ""},
+		{runsAs(t, set, "3999999990:7"), "first", "/bin/first"},
+		{dyn, "first", "/bin/first"},
+	} {
+		env := tc.svc.Record().withDefaultEnv([]string{"PATH=/bin"}, nssOnlyUID, nil)
+		want := "PATH=/bin HOME=/home/" + tc.name + " USER=" + tc.name + " LOGNAME=" + tc.name
+		if tc.shell != "" {
+			want += " SHELL=" + tc.shell
+		}
+		if got := strings.Join(env, " "); !sameWords(got, want) {
+			t.Errorf("run-as %s: %s, want %s", tc.svc.Name(), got, want)
+		}
+	}
+}
+
+// sameWords compares two lists of words in any order.
+func sameWords(a, b string) bool {
+	x, y := strings.Fields(a), strings.Fields(b)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(x, y)
 }

@@ -24,7 +24,7 @@ func fakeLookup(uid uint32) (passwdEntry, error) {
 func stubPasswd(t *testing.T) {
 	t.Helper()
 	old := lookupPasswd
-	lookupPasswd = fakeLookup
+	lookupPasswd = func(uid uint32, _ string) (passwdEntry, error) { return fakeLookup(uid) }
 	t.Cleanup(func() { lookupPasswd = old })
 }
 
@@ -127,11 +127,11 @@ func TestFindPasswdEntry(t *testing.T) {
 	const passwd = "root:x:0:0:root:/root:/bin/bash\n" +
 		"broken:line\n" +
 		"znc:x:4242:4242:ZNC:/var/lib/znc:/sbin/nologin\n"
-	pw, err := findPasswdEntry(bufio.NewScanner(strings.NewReader(passwd)), 4242)
+	pw, err := findPasswdEntry(bufio.NewScanner(strings.NewReader(passwd)), 4242, "")
 	if err != nil || pw != (passwdEntry{name: "znc", home: "/var/lib/znc", shell: "/sbin/nologin"}) {
 		t.Errorf("findPasswdEntry(4242) = %+v, %v", pw, err)
 	}
-	if _, err := findPasswdEntry(bufio.NewScanner(strings.NewReader(passwd)), 5); err == nil {
+	if _, err := findPasswdEntry(bufio.NewScanner(strings.NewReader(passwd)), 5, ""); err == nil {
 		t.Error("findPasswdEntry(5) found an entry that is not there")
 	}
 }

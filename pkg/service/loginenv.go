@@ -25,9 +25,13 @@ type passwdEntry struct {
 	name, home, shell string
 }
 
-// lookupPasswd finds uid's passwd entry. A variable so tests do not
-// depend on the host's /etc/passwd.
-var lookupPasswd = passwdFileEntry
+// lookupPasswd finds uid's passwd entry, the one of that name when it is not
+// "". A variable so tests do not depend on the host's /etc/passwd, as
+// passwdFile is.
+var (
+	lookupPasswd = passwdFileEntry
+	passwdFile   = "/etc/passwd"
+)
 
 // SetRunAsUser notes who the look-up of the service's run-as found, with the
 // uid SetRunAs is given; nil when it took none. Caller holds queueMu.
@@ -36,36 +40,40 @@ func (sr *ServiceRecord) SetRunAsUser(u *user.User) { sr.runAsUser = u }
 // RunAsUser is the user SetRunAsUser noted.
 func (sr *ServiceRecord) RunAsUser() *user.User { return sr.runAsUser }
 
-// passwdOf is uid's entry in /etc/passwd, and for a run-as user who is not
-// there (LDAP, sssd) what the look-up of this service's run-as found, which
-// has no shell. It asks nobody itself: it runs under queueMu. A number that
-// was not looked up, and a dynamic user's, has no name but one in /etc/passwd:
-// who else had it is not this service's user.
+// passwdOf is the passwd entry of the user the service runs as. Several names
+// may have one uid, so it is the entry of who the look-up of this service's
+// run-as found, as systemd's is (get_user_creds): its line in /etc/passwd, or
+// for one who is not there (LDAP, sssd) what the look-up told, which has no
+// shell. It asks nobody itself: it runs under queueMu. A number that was not
+// looked up, and a dynamic user's, has the first line of that uid or none: who
+// else had it is not this service's user.
 func (sr *ServiceRecord) passwdOf(uid uint32) (passwdEntry, error) {
-	pw, err := lookupPasswd(uid)
-	if u := sr.runAsUser; err != nil && u != nil && sr.DynamicUID() == 0 &&
-		u.Uid == strconv.FormatUint(uint64(uid), 10) {
-		return passwdEntry{name: u.Username, home: u.HomeDir}, nil
+	u := sr.runAsUser
+	if u == nil || sr.DynamicUID() != 0 || u.Uid != strconv.FormatUint(uint64(uid), 10) {
+		return lookupPasswd(uid, "")
 	}
-	return pw, err
+	if pw, err := lookupPasswd(uid, u.Username); err == nil {
+		return pw, nil
+	}
+	return passwdEntry{name: u.Username, home: u.HomeDir}, nil
 }
 
 // passwdFileEntry reads uid's entry in /etc/passwd.
-func passwdFileEntry(uid uint32) (passwdEntry, error) {
-	f, err := os.Open("/etc/passwd")
+func passwdFileEntry(uid uint32, name string) (passwdEntry, error) {
+	f, err := os.Open(passwdFile)
 	if err != nil {
 		return passwdEntry{}, err
 	}
 	defer f.Close()
-	return findPasswdEntry(bufio.NewScanner(f), uid)
+	return findPasswdEntry(bufio.NewScanner(f), uid, name)
 }
 
-// findPasswdEntry scans passwd(5) lines for uid.
-func findPasswdEntry(sc *bufio.Scanner, uid uint32) (passwdEntry, error) {
+// findPasswdEntry scans passwd(5) lines for uid, and name if it is not "".
+func findPasswdEntry(sc *bufio.Scanner, uid uint32, name string) (passwdEntry, error) {
 	want := strconv.FormatUint(uint64(uid), 10)
 	for sc.Scan() {
 		fields := strings.Split(sc.Text(), ":")
-		if len(fields) < 7 || fields[2] != want {
+		if len(fields) < 7 || fields[2] != want || name != "" && fields[0] != name {
 			continue
 		}
 		return passwdEntry{name: fields[0], home: fields[5], shell: fields[6]}, nil
@@ -73,7 +81,7 @@ func findPasswdEntry(sc *bufio.Scanner, uid uint32) (passwdEntry, error) {
 	if err := sc.Err(); err != nil {
 		return passwdEntry{}, err
 	}
-	return passwdEntry{}, fmt.Errorf("uid %d not in /etc/passwd", uid)
+	return passwdEntry{}, fmt.Errorf("uid %d not in %s", uid, passwdFile)
 }
 
 // withDefaultEnv adds to env, the service's own variables, the defaults

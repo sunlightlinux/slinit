@@ -1191,8 +1191,11 @@ confinement only.
       who is not in `/etc/passwd` but whom NSS knows (LDAP, sssd) gets
       them without *SHELL* (since 4.23.0; before, none), unless
       **run-as** is numbers only, user and group, which takes no
-      look-up. A UID nobody has, or a **dynamic-user** one, gets none
-      of them, and the start goes ahead.
+      look-up. Where several names have one UID, they are those of the
+      name in **run-as**, with *SHELL* from its own line in
+      `/etc/passwd` or not set (since 4.23.0; before, all were of the
+      first line with the UID). A UID nobody has, or a
+      **dynamic-user** one, gets none of them, and the start goes ahead.
     * *PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin* when the
       process would otherwise have no *PATH* at all, with or without
       **run-as**. A *PATH* from anywhere, slinit's own included, is left
