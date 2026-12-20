@@ -130,10 +130,11 @@ func TestOnDemandUnhealthyProcessIsRestartLimited(t *testing.T) {
 	if len(seen) != 3 {
 		t.Errorf("%d processes launched, want 3 (two endings allowed, the third fails the service)", len(seen))
 	}
+	// The sockets close after the state changes, under the same lock.
+	set.queueMu.Lock()
 	if _, err := os.Stat(sock); err == nil {
 		t.Error("socket still there after the service failed")
 	}
-	set.queueMu.Lock()
 	failed, end := svc.Record().IsFailed(), svc.Record().stoppedAs()
 	set.queueMu.Unlock()
 	if !failed || end != endFailed {
