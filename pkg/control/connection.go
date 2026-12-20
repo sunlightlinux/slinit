@@ -2653,7 +2653,11 @@ func (c *Connection) handleRunAction(payload []byte) error {
 	// Only the tail is kept: the reply carries at most one packet of
 	// it, and CombinedOutputAdhoc buffered all of it, so an action that
 	// printed without end (`yes`) grew PID 1's memory without end.
+	// In a process group of its own: in PID 1's, an action that signals
+	// its group (`kill 0`, `trap 'kill 0' EXIT`) signalled PID 1 too,
+	// which takes SIGTERM as a request to reboot.
 	execCmd := exec.Command(cmd[0], cmd[1:]...)
+	execCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	tail := &tailBuffer{max: MaxPayloadSize}
 	execCmd.Stdout = tail
 	execCmd.Stderr = tail
