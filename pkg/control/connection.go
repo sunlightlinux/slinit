@@ -3070,8 +3070,17 @@ func (c *Connection) handleRunAction(payload []byte) error {
 	// In a process group of its own: in PID 1's, an action that signals
 	// its group (`kill 0`, `trap 'kill 0' EXIT`) signalled PID 1 too,
 	// which takes SIGTERM as a request to reboot.
-	execCmd := exec.Command(cmd[0], cmd[1:]...)
+	//
+	// It runs for as long as it likes, its client gone or not, but not
+	// longer than the server: Stop waits for it, so the group is sent a
+	// SIGTERM then, and the action a SIGKILL two seconds later (RunAdhoc's
+	// WaitDelay).
+	execCmd := exec.CommandContext(c.server.context(), cmd[0], cmd[1:]...)
 	execCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	execCmd.Cancel = func() error {
+		defer crashguard.Guard("control.runAction cancel")
+		return syscall.Kill(-execCmd.Process.Pid, syscall.SIGTERM)
+	}
 	tail := &tailBuffer{max: MaxPayloadSize}
 	execCmd.Stdout = tail
 	execCmd.Stderr = tail

@@ -223,6 +223,15 @@ func (s *Server) Start(ctx context.Context) error {
 	return nil
 }
 
+// context ends when the server is stopped. Tests run handlers of a server
+// that was never started.
+func (s *Server) context() context.Context {
+	if s.ctx == nil {
+		return context.Background()
+	}
+	return s.ctx
+}
+
 // Stop closes the listener and all active connections.
 func (s *Server) Stop() error {
 	if s.cancel != nil {

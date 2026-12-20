@@ -835,6 +835,9 @@ Since 4.22.0:
 - `shutdown HH:MM` with a time that has passed today went off an hour early
   or late when the clocks changed in the night.
 
+- A slinit that is not PID 1 did not exit while an `extra-command` was still
+  running. The command is ended now.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
