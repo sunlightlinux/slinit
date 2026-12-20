@@ -1981,6 +1981,24 @@ kernel stacks filters and takes the most restrictive result.
     when **namespace-user=yes**; *count* must be positive. Several
     mappings may be given with `+=`; a plain `=` replaces the list.
 
+    **run-as** names IDs of the namespace: with *0:100000:65536* and
+    **run-as** = *1000* the service is UID 101000 on the host. Without
+    **run-as** it is slinit's own user where the map has that one
+    (*0:0:65536*), and else the namespace's root, UID 100000 on the host
+    in the first example. With only one of the two maps given, the other
+    ID stays slinit's own: a service with a **namespace-uid-map** alone is
+    in root's group on the host. Its credentials, its
+    **runtime-directory** and the like, and a delegated cgroup belong to
+    that host user, and
+    **remove-ipc** removes that user's objects; with **dynamic-user** the
+    directories stay the pool UID's. A map without the ID the service is
+    to run as fails the start. A hook, which runs outside the namespace,
+    is the host's user of the **run-as** number. (Since the release
+    after 4.0.6; before, a
+    service without **run-as** whose map left slinit's user out kept
+    running as it on the host, and the files went to the host's user of
+    the **run-as** number.)
+
 ## CGROUPS (cgroup v2)
 
 **cgroup**=*path* (alias **run-in-cgroup**)

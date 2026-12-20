@@ -54,16 +54,25 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		}
 	}
 
+	// Who the process is on the host: with a namespace-user not the IDs
+	// of run-as, which are the namespace's.
+	ids, err := params.userNSIDs()
+	if err != nil {
+		return 0, nil, &ExecError{Stage: StageDoExec, Err: err}
+	}
+
 	// Create the service's runtime/state/cache/logs/configuration
 	// directories before the child starts, owned by the run-as user.
 	// A failure aborts the start: a service that cannot get its
 	// StateDirectory must not run as if it had one.
 	if len(params.ServiceDirs) > 0 {
 		var pool *UIDRange
-		if params.DynamicUser {
+		dirUID, dirGID := ids.uid, ids.gid
+		if params.DynamicUser { // whose directories are told by the pool's UIDs
 			pool = &UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}
+			dirUID, dirGID = params.RunAsUID, params.RunAsGID
 		}
-		if err := ensureServiceDirsWarn(params.ServiceDirs, params.RunAsUID, params.RunAsGID, pool, params.Warn); err != nil {
+		if err := ensureServiceDirsWarn(params.ServiceDirs, dirUID, dirGID, pool, params.Warn); err != nil {
 			return 0, nil, &ExecError{Stage: StageDoExec, Err: err}
 		}
 	}
@@ -80,12 +89,11 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	// directory that is already mounted and leaves cleanup to the
 	// service's stop.
 	var credDir string
-	var err error
 	ownCreds := false
 	if len(params.Credentials) > 0 && params.ReuseCredentials && credentialsMounted(params.ServiceName) {
 		credDir = CredentialsDir(params.ServiceName)
 	} else {
-		credDir, err = SetupCredentials(params.ServiceName, params.Credentials, params.RunAsUID, params.RunAsGID)
+		credDir, err = SetupCredentials(params.ServiceName, params.Credentials, ids.uid, ids.gid)
 		if err != nil {
 			return 0, nil, &ExecError{Stage: StageDoExec, Err: err}
 		}
@@ -299,6 +307,26 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 				cmd.SysProcAttr.GidMappings = []syscall.SysProcIDMap{
 					{ContainerID: 0, HostID: os.Getgid(), Size: 1},
 				}
+			}
+			// The map leaves slinit's user out: the process becomes the
+			// namespace's root, see userNSIDs. So does the runner that
+			// drops to run-as later; where the namespace has no root it
+			// stays as it is, and fails at the drop.
+			first := ids
+			if deferRunAsToRunner {
+				root := params
+				root.RunAsUID, root.RunAsGID, root.SupplementaryGIDs = 0, 0, nil
+				if first, err = root.userNSIDs(); err != nil {
+					first = userNSIDs{}
+				}
+			}
+			if first.become {
+				cmd.SysProcAttr.Credential = &syscall.Credential{Uid: first.insideUID, Gid: first.insideGID}
+			}
+			// Without setgroups(2) a process that changes its user
+			// would keep slinit's supplementary groups.
+			if first.become || setsCredential {
+				cmd.SysProcAttr.GidMappingsEnableSetgroups = setgroupsAllowed()
 			}
 		}
 	}
@@ -670,11 +698,11 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			ctrls = AvailableControllers(filepath.Dir(params.CgroupPath))
 		}
 		uid, gid := -1, -1
-		if params.RunAsUID != 0 {
-			uid = int(params.RunAsUID)
+		if ids.uid != 0 {
+			uid = int(ids.uid)
 		}
-		if params.RunAsGID != 0 {
-			gid = int(params.RunAsGID)
+		if ids.gid != 0 {
+			gid = int(ids.gid)
 		}
 		if err := DelegateCgroup(params.CgroupPath, ctrls, uid, gid); err != nil {
 			// Not fatal, and said out loud: the service still starts, but

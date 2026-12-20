@@ -3694,9 +3694,13 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	// system state. Runs on the queueMu goroutine — the sweep is
 	// bounded (walks a small procfs table) so we don't defer it.
 	if s.Record().RemoveIPCEnabled() {
-		uid := s.effectiveRunAsUID()
-		if uid != 0 {
-			removeIPCForUID(uid)
+		if uid := s.effectiveRunAsUID(); uid != 0 {
+			// Who it was on the host: in a namespace-user the UID is
+			// the namespace's, and on the host somebody else's.
+			host, ok := process.HostUID(s.Record().cloneflags, s.Record().uidMappings, uid)
+			if ok && host != 0 {
+				removeIPCForUID(host)
+			}
 		}
 	}
 
