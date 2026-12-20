@@ -548,6 +548,10 @@ Since 4.22.0:
   ssh, answers *InteractiveAuthorizationRequired*, as with systemd, and not
   *AccessDenied*, which is for a prompt that was dismissed.
 
+- slinit-logind: nobody is asked for a password in vain, by *ActivateSession*
+  for a session with no seat or VT, which has nothing to bring to the front,
+  or by *SetRebootToBootLoaderEntry* for an entry that does not exist.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

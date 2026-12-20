@@ -425,6 +425,58 @@ func TestNoLockWhilePrompting(t *testing.T) {
 	}
 }
 
+// No password is asked for what cannot happen: a session with no seat or no
+// VT has nothing to bring to the front, and a boot loader entry that is not
+// there cannot be set. The answers are those of a call with no prompt, and of
+// polkit's yes.
+func TestNoPromptInVain(t *testing.T) {
+	w, _, _ := promptBus(t)
+	bob := w.caller(":1.bob", 1001, 777, "")
+	w.session(SessionRecord{ID: "c5", UserID: 1000, Remote: true, Class: "user"})
+	w.session(SessionRecord{ID: "c6", UserID: 1000, SeatID: "seat1", Class: "user"})
+	fakeLoader(t, loaderFeatureEntryOnce, "a.conf")
+	var asked []string
+	grant := false
+	w.m.polkit = &polkit.Checker{
+		UID: func(dbus.Sender) (uint32, error) { return 1001, nil },
+		Check: func(_ dbus.Sender, action string, _ map[string]string, interactive bool) (bool, bool, error) {
+			asked = append(asked, fmt.Sprintf("%s %v", strings.TrimPrefix(action, "org.freedesktop.login1."), interactive))
+			return grant, !grant && !interactive, nil
+		},
+	}
+	const need = "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"
+	chvt := []string{"chvt false"}
+	for _, c := range []struct {
+		what            string
+		call            func() *dbus.Error
+		refused, agreed string
+		asked           []string
+	}{
+		{"a session with no seat", func() *dbus.Error { return w.m.ActivateSession(bob, promptMsg, "c5") }, need, "", chvt},
+		{"a session with no VT", func() *dbus.Error { return w.m.ActivateSession(bob, promptMsg, "c6") }, need, "", chvt},
+		{"a session with no VT, through its seat",
+			func() *dbus.Error { return w.m.ActivateSessionOnSeat(bob, promptMsg, "c6", "seat1") }, need, "", chvt},
+		{"an entry that is not there", func() *dbus.Error { return w.m.SetRebootToBootLoaderEntry(bob, promptMsg, "b.conf") },
+			"org.freedesktop.DBus.Error.NotSupported", "org.freedesktop.DBus.Error.NotSupported", nil},
+		{"an entry that cannot be", func() *dbus.Error { return w.m.SetRebootToBootLoaderEntry(bob, promptMsg, "a b") },
+			"org.freedesktop.DBus.Error.InvalidArgs", "org.freedesktop.DBus.Error.InvalidArgs", nil},
+	} {
+		for _, grant = range []bool{false, true} {
+			asked = nil
+			want, got := c.refused, ""
+			if grant {
+				want = c.agreed
+			}
+			if err := c.call(); err != nil {
+				got = err.Name
+			}
+			if got != want || !slices.Equal(asked, c.asked) {
+				t.Errorf("%s, polkit says %v: %q, asked %q; want %q, asked %q", c.what, grant, got, asked, want, c.asked)
+			}
+		}
+	}
+}
+
 // With nobody there to put up the prompt (an ssh login with no agent),
 // polkitd answers a call that allows one as it does any other: it would
 // take a password. The caller hears that, as from systemd, and not that

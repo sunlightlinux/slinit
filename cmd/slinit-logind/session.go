@@ -1360,8 +1360,11 @@ func errNotOnSeat(id, seat string) *dbus.Error {
 // activateIfAllowed activates rec's session if the caller may switch its
 // seat's VT. The session is read again after that, as polkit may have
 // prompted: only the one asked about, still on that seat, comes to the front.
+// One with no seat or VT has nothing to bring there (activateSession), and
+// nobody is asked for a password for that.
 func (m *manager) activateIfAllowed(sender dbus.Sender, msg dbus.Message, rec SessionRecord, what string) *dbus.Error {
-	if err := m.mayChvt(sender, rec.SeatID, what, dbusservice.MayPrompt(msg, false)); err != nil {
+	prompt := dbusservice.MayPrompt(msg, false) && rec.SeatID != "" && rec.VTNr != 0
+	if err := m.mayChvt(sender, rec.SeatID, what, prompt); err != nil {
 		return err
 	}
 	now, err := sessionStill(rec)
