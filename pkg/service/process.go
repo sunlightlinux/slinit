@@ -1173,7 +1173,10 @@ func (s *ProcessService) startWatchdogWatcher() {
 		s.services.logger.Info("Service '%s': watchdog armed (timeout=%v)",
 			s.serviceName, d)
 	}
-	crashguard.Go4("service.startWatchdogWatcher/watchdogLoop", s.watchdogLoop, pipe, timeout, stop, done)
+	sock := s.notifySock // teardown clears the field under queueMu
+	crashguard.Go("service.startWatchdogWatcher/watchdogLoop", func() {
+		s.watchdogLoop(pipe, sock, timeout, stop, done)
+	})
 }
 
 // watchdogEOFGrace is how long a watcher that read EOF waits for the
@@ -1221,8 +1224,8 @@ func (s *ProcessService) watchdogDue(d time.Duration) time.Time {
 //   - stop is closed → BringDown / handleChildExit asked us to quit
 //     (the child is gone or being shut down explicitly; the regular
 //     paths handle that case)
-func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
-	stop, done chan struct{},
+func (s *ProcessService) watchdogLoop(pipe *os.File, sock *process.NotifySocketListener,
+	timeout time.Duration, stop, done chan struct{},
 ) {
 	defer close(done)
 
@@ -1290,6 +1293,21 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 				s.watchdogKick.Store(monoNow())
 				continue
 			}
+			// slinit itself may be what was late: a read past its
+			// deadline does not look at the pipe.
+			if keepaliveWaiting(pipe, sock, buf) {
+				s.watchdogKick.Store(monoNow())
+				continue
+			}
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			d = effectiveWatchdog(timeout, s.watchdogUSec.Load())
+			if d <= 0 || time.Now().Before(s.watchdogDue(d)) {
+				continue // an extension was waiting
+			}
 			s.services.logger.Error("Service '%s': watchdog timeout (%v) — restarting",
 				s.serviceName, d)
 			s.services.NoteWatchdogMiss()
@@ -1325,6 +1343,38 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 			return
 		}
 	}
+}
+
+// watchdogSyncWait bounds the wait for what is queued on the notify socket,
+// once the watchdog has expired. A variable for the tests.
+var watchdogSyncWait = time.Second
+
+// keepaliveWaiting reports whether the service has sent a keepalive that
+// slinit had not read when the timeout ran out, and takes it: one on the
+// pipe, or one still on the notify socket (sock, nil without one). A slinit
+// that got no CPU time, or was swapped out, for as long as the timeout would
+// otherwise stop a service that is well. systemd gives its watchdog timer a
+// lower priority than its notify socket for the same reason.
+func keepaliveWaiting(pipe *os.File, sock *process.NotifySocketListener, buf []byte) bool {
+	if sock != nil {
+		sock.Sync(watchdogSyncWait)
+	}
+	// A read with a deadline in the past fails before it looks. This one
+	// does not wait, so stopWatchdogWatcherLocked need not wake it; the loop
+	// sets the next deadline.
+	if pipe.SetReadDeadline(time.Time{}) != nil {
+		return false
+	}
+	rc, err := pipe.SyscallConn()
+	if err != nil {
+		return false
+	}
+	n := 0
+	err = rc.Read(func(fd uintptr) bool {
+		n, _ = syscall.Read(int(fd), buf)
+		return true
+	})
+	return err == nil && n > 0
 }
 
 // restartWatchdog counts the watchdog timeout from now, for a service

@@ -688,6 +688,11 @@ Since 4.22.0:
 - While an immediate shutdown ran its `system-down` hooks, a query or cancel
   of the scheduled shutdown from another client waited for them.
 
+- A service that sent its watchdog keepalives in time is not stopped as hung
+  when slinit itself was held up for as long as `watchdog-timeout`, by a busy
+  or swapping machine: a keepalive that waits to be read, on the readiness
+  pipe or the notify socket, is taken before the timeout counts as a miss.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
