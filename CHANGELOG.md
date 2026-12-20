@@ -24,6 +24,40 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.23.0] — 2026-12-20
+
+**A journal that loses nothing while its daemon starts, more of systemd's
+behaviour in slinit-logind and the unit reader, and a service's own
+credentials and namespace to itself.** Two hundred and nineteen commits on
+top of 4.22.0, most of them fixes. One directive is new,
+`start-on-path-rerun`. Two wire commands, `CmdSignalMain` (72) and
+`CmdServiceNeedsReload` (73), and one reply, `RplyJournalPart` (124), are
+added; the control protocol stays at version 7. Install all of slinit's
+programs from the same version: the journal fixes need both `slinit` and
+`slinit-journald`, the credentials `slinit` and `slinit-runner`. It is a
+minor because of what changes for an existing setup. Every behaviour change
+is listed below with its Compat note; the ones most likely to be met first:
+
+- **`loginctl terminate-user` ends the user's service manager too**, a
+  lingering user's as well. Linger stays enabled.
+- **An empty `KillExcludeUsers=` in `logind.conf` spares nobody**, root
+  included.
+- **A systemd oneshot with `PathChanged=` or `PathModified=` runs at every
+  change of the path**, and both, like `start-on-path-changed` and
+  `start-on-path-modified`, react to `touch`, `chmod` and `chown` too.
+- **The drop-ins of a systemd unit's other names are read**, so an override
+  written for an alias, which had no effect, now applies.
+- **`slinit-journalctl -n 0` shows no entry.** Say `-n all` for all of them.
+- **`loginctl` and `slinit-inhibit` may ask for a password** where a polkit
+  agent runs, instead of being refused at once; `--no-ask-password` keeps a
+  script from waiting.
+- **A `namespace-user` service whose map leaves root out runs as the user the
+  map gives it.** What it wrote before as root has to be given to that user
+  on the host once.
+- **A service with a mount namespace sees only its own credentials** below
+  `/run/credentials`.
+- **`slinit-nspawn` exits with 0 when its container powers off**, not 130.
+
 ### Security
 
 - On a kernel before 5.6, or under a seccomp filter that refuses `openat2`,
@@ -99,8 +133,6 @@ verified with `git tag -v`.
   Sockets, timers and path units read `socket.d/`, `timer.d/` and `path.d/`
   and those of their dash prefixes (`foo-.socket.d/`), not `service.d/`.
   Compat: rename the file if it was meant to replace the unit's own.
-
-Three fixes that are in 4.22.0 and were left out of its notes:
 
 - A systemd oneshot with a path unit of `PathChanged=` or `PathModified=`
   runs at every change of the path, as in systemd, through the new
@@ -307,8 +339,6 @@ Three fixes that are in 4.22.0 and were left out of its notes:
 - The time limit of a `stop-command` was read without the lock a reload
   sets it under, so a stop at that moment could take a wrong one. It is
   read before the command runs. (In 4.22.0.)
-
-Since 4.22.0:
 
 - slinit-logind: a login on a terminal within milliseconds of the last
   session's end there, as a getty that logs a user in by itself makes one,
