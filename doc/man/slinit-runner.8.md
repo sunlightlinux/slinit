@@ -213,6 +213,18 @@ and **\--syscall-filter** carries **system-call-filter**).
     shared (the kernel makes them slaves for a new user namespace), and
     the namespace stays slave.
 
+**\--private-credentials**=*DIR*|*none* (since 4.23.0)
+:   Cover */run/credentials* with an empty read-only tmpfs that holds
+    only *DIR*, the service's own directory in it, or with one that
+    cannot be entered. Done after **\--private-mounts** and the private
+    */proc* and before the sandbox, whose settings apply on top; slinit passes it together with
+    **\--private-mounts**. With **\--chroot**, the jail's
+    */run/credentials* is covered too when it is the same directory.
+    Nothing is done where the directory does not exist, or where a path of
+    the sandbox other than an **\--inaccessible-path** lies below it, links
+    followed, and is not *DIR* or below it. Refused by the kernel under
+    **\--user-namespace**, it is a warning.
+
 **\--user-namespace** (since 4.21.0)
 :   Say that slinit cloned the runner into a user namespace made for the
     service; slinit passes it with **namespace-user** and

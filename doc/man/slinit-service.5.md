@@ -2035,6 +2035,24 @@ the orderly one for them, with a note.
     read-only before exec. The mount is torn down when the service
     stops.
 
+    A service with a mount namespace (**namespace-mount**, or any
+    sandbox setting that implies it) sees its own directory in
+    `/run/credentials` and not those of other services, also when it runs
+    as the same user or as root; without credentials of its own it sees
+    none, and it cannot add any there. One whose **bind-paths** or
+    **bind-read-only-paths** (source or destination),
+    **temporary-filesystem**, **read-only-paths**, **read-write-paths**,
+    **no-exec-paths** or **exec-paths** name a path below
+    `/run/credentials`, also through a symbolic link, sees the whole
+    directory; naming its own directory does not count, and naming
+    `/run/credentials` itself or a directory above it shows only its own.
+    One whose **namespace-user** map has no ID 0 sees the whole directory
+    as well, with a warning. In a **chroot** the same holds where the
+    jail's */run/credentials* is the host's (*/run* bound into the jail);
+    the host's directory under another path is not covered.
+    (Since 4.23.0; systemd does the same.) A service without a mount
+    namespace, and a hook, can read what its user can.
+
     Multiple credentials may be added with **+=** or by repeating
     the setting; ordering is preserved. Credential names may not
     contain `/` or NUL.

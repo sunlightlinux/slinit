@@ -708,6 +708,10 @@ type ExecParams struct {
 	// identity, see setPrivateUsers. Not with CLONE_NEWUSER in
 	// Cloneflags, whose maps it would replace; the loader refuses both.
 	PrivateUsers string
+
+	// credentialsDir is $CREDENTIALS_DIRECTORY of this start, "" for none
+	// (StartProcess sets it).
+	credentialsDir string
 }
 
 // setsCredential reports whether the process is started with a credential

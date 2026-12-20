@@ -46,6 +46,11 @@ verified with `git tag -v`.
   user's objects; they follow the map now. The sandbox settings work with
   such a map, where the start failed. Compat: see Changed.
 
+- **A service with a mount namespace no longer sees other services'
+  credentials.** `/run/credentials` holds only its own directory there, as
+  under systemd; a sandboxed service of the same user, or of root, could
+  read the others'. Compat: see Changed.
+
 ### Changed
 
 - `loginctl terminate-user` (*TerminateUser*, and *Terminate* on the user
@@ -144,6 +149,17 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   slinit's user nor ID 0 needs a `run-as` it does have: the start fails
   otherwise and says so. Maps that hold root (`0:0:65536`) and
   `private-users` are not affected.
+
+- `/run/credentials` in the mount namespace of a service (`namespace-mount`
+  or the sandbox settings) is read-only and holds its own credentials
+  alone. A service that is to read another's, a backup say, names that
+  directory in `bind-read-only-paths`
+  (`/run/credentials/other:/run/credentials/other`), and then sees them
+  all; so does one with any other sandbox path below `/run/credentials`.
+  Naming `/run/credentials` itself, or `/run`, shows only its own, and a
+  path that leads there only through an earlier bind is not recognised: the
+  start fails, name it directly. Install
+  `slinit` and `slinit-runner` from the same version.
 
 ### Added
 

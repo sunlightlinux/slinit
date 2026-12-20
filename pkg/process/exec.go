@@ -103,6 +103,13 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		}
 		ownCreds = credDir != ""
 	}
+	params.credentialsDir = credDir
+	if params.Cloneflags&syscall.CLONE_NEWNS != 0 && os.Geteuid() == 0 {
+		// There before the runner covers it: made later, for another
+		// service, it would be uncovered in this one's namespace. Where
+		// it cannot be made no service gets credentials either.
+		_ = os.Mkdir(credentialsRoot, 0o755)
+	}
 
 	// Everything acquired from here until the child is started is
 	// released by undo if StartProcess returns without starting it.
@@ -1886,6 +1893,14 @@ func wrapWithRunner(p ExecParams) []string {
 	// one the runner would remount the host's /.
 	if p.Cloneflags&syscall.CLONE_NEWNS != 0 {
 		args = append(args, "--private-mounts")
+		// The other services' credentials are hidden there, as under
+		// systemd, unless the description names one of them: the runner
+		// tells, which can look the paths up.
+		own := "none"
+		if p.credentialsDir != "" {
+			own = p.credentialsDir
+		}
+		args = append(args, "--private-credentials="+own)
 	}
 	// In a user namespace made for the service the runner must not take
 	// an owner the map leaves out for a container's host root: see
