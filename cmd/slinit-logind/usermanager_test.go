@@ -381,13 +381,13 @@ func TestSetUserLingerStartsAndStopsTheManager(t *testing.T) {
 	t.Cleanup(func() { passwdPath = prevPW })
 	fakeBus(t, map[dbus.Sender]uint32{":1.root": 0})
 	c := recordCtl(t)
-	if err := m.SetUserLinger(":1.root", 1000, true, false); err != nil {
+	if err := m.SetUserLinger(":1.root", dbus.Message{}, 1000, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.wait(1); !slices.Equal(got, []string{"start user-manager@1000"}) {
 		t.Fatalf("after enable-linger: %q", got)
 	}
-	if err := m.SetUserLinger(":1.root", 1000, false, false); err != nil {
+	if err := m.SetUserLinger(":1.root", dbus.Message{}, 1000, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.wait(2); !slices.Equal(got, []string{"start user-manager@1000", "stop user-manager@1000"}) {
@@ -442,8 +442,8 @@ func TestTerminateUserStopsTheManager(t *testing.T) {
 		delay time.Duration
 		calls func(m *manager) *dbus.Error
 	}{
-		{"lingering", time.Hour, func(m *manager) *dbus.Error { return m.TerminateUser(root, 1000) }},
-		{"infinity", -1, func(m *manager) *dbus.Error { return (&userObject{m: m, uid: 1000}).Terminate(root) }},
+		{"lingering", time.Hour, func(m *manager) *dbus.Error { return m.TerminateUser(root, dbus.Message{}, 1000) }},
+		{"infinity", -1, func(m *manager) *dbus.Error { return (&userObject{m: m, uid: 1000}).Terminate(root, dbus.Message{}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, _, _ := lingerUserWorld(t, tc.delay)

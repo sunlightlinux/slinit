@@ -21,10 +21,10 @@ func TestKillRefusesInvalidSignals(t *testing.T) {
 	uo := &userObject{m: m, uid: 1000}
 	for _, sig := range []int32{0, -1, 65, 1000} {
 		for name, err := range map[string]*dbus.Error{
-			"KillSession":  m.KillSession(root, "c1", "all", sig),
-			"Session.Kill": so.Kill(root, "leader", sig),
-			"KillUser":     m.KillUser(root, 1000, sig),
-			"User.Kill":    uo.Kill(root, sig),
+			"KillSession":  m.KillSession(root, dbus.Message{}, "c1", "all", sig),
+			"Session.Kill": so.Kill(root, dbus.Message{}, "leader", sig),
+			"KillUser":     m.KillUser(root, dbus.Message{}, 1000, sig),
+			"User.Kill":    uo.Kill(root, dbus.Message{}, sig),
 		} {
 			if err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
 				t.Errorf("%s(signal %d): got %v, want InvalidArgs", name, sig, err)
@@ -32,10 +32,10 @@ func TestKillRefusesInvalidSignals(t *testing.T) {
 		}
 	}
 	// A real signal still goes through (nobody is in the fake scope).
-	if err := m.KillSession(root, "c1", "all", 15); err != nil {
+	if err := m.KillSession(root, dbus.Message{}, "c1", "all", 15); err != nil {
 		t.Errorf("KillSession(SIGTERM): %v", err)
 	}
-	if err := m.KillUser(root, 1000, 64); err != nil {
+	if err := m.KillUser(root, dbus.Message{}, 1000, 64); err != nil {
 		t.Errorf("KillUser(64): %v", err)
 	}
 }
@@ -51,7 +51,7 @@ func TestSwitchToRefusesNoSuchVT(t *testing.T) {
 		sender dbus.Sender
 		vt     uint32
 	}{{root, 0}, {bob, 0}, {root, 64}, {root, 1 << 31}} {
-		if err := seat.SwitchTo(c.sender, c.vt); err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
+		if err := seat.SwitchTo(c.sender, dbus.Message{}, c.vt); err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
 			t.Errorf("SwitchTo(%d) from %s: %v, want InvalidArgs", c.vt, c.sender, err)
 		}
 	}

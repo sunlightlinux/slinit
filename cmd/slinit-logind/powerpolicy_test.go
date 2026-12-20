@@ -101,7 +101,7 @@ func TestActiveLocalUserMayPowerOffButNotHalt(t *testing.T) {
 	if got, _ := w.m.CanHalt(a); got != "no" {
 		t.Errorf("CanHalt = %q, want no", got)
 	}
-	if !denied(w.m.Halt(a, false)) || !denied(w.m.HaltWithFlags(a, dbus.Message{}, 0)) {
+	if !denied(w.m.Halt(a, dbus.Message{}, false)) || !denied(w.m.HaltWithFlags(a, dbus.Message{}, 0)) {
 		t.Error("Halt from a user must be refused")
 	}
 }
@@ -173,10 +173,10 @@ func TestUserPowerRefusals(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			w := newPowerWorld(t, 3)
 			s := c.setup(w)
-			if !denied(w.m.PowerOff(s, false)) {
+			if !denied(w.m.PowerOff(s, dbus.Message{}, false)) {
 				t.Error("PowerOff not refused")
 			}
-			if !denied(w.m.Suspend(s, false)) {
+			if !denied(w.m.Suspend(s, dbus.Message{}, false)) {
 				t.Error("Suspend not refused")
 			}
 			if got, _ := w.m.CanPowerOff(s); got != "no" {
@@ -196,7 +196,7 @@ func TestUserPowerRefusedWhenForegroundUnknown(t *testing.T) {
 	if !sessionIsActive(SessionRecord{SeatID: "seat0", VTNr: 2}) {
 		t.Fatal("precondition: with the VT unknown the display rule calls it active")
 	}
-	if !denied(w.m.PowerOff(a, false)) {
+	if !denied(w.m.PowerOff(a, dbus.Message{}, false)) {
 		t.Error("PowerOff granted with the foreground unknown")
 	}
 }
@@ -214,7 +214,7 @@ func TestUserPowerHonoursBlockInhibitors(t *testing.T) {
 	}
 	defer f.Close()
 
-	if !blockedByLock(w.m.PowerOff(a, false)) || !blockedByLock(w.m.Reboot(a, false)) {
+	if !blockedByLock(w.m.PowerOff(a, dbus.Message{}, false)) || !blockedByLock(w.m.Reboot(a, dbus.Message{}, false)) {
 		t.Error("power-off/reboot granted over a shutdown block lock")
 	}
 	if got, _ := w.m.CanPowerOff(a); got != "no" {
@@ -400,7 +400,7 @@ func TestPowerPolkitRefusals(t *testing.T) {
 		t.Errorf("HaltWithFlags(INTERACTIVE) asked %v", f.asked)
 	}
 	f.asked = nil
-	_ = w.m.Halt(a, true)
+	_ = w.m.Halt(a, dbus.Message{}, true)
 	if len(f.asked) != 1 || f.asked[0] != "org.freedesktop.login1.halt (interactive)" {
 		t.Errorf("Halt(true) asked %v", f.asked)
 	}
@@ -456,10 +456,10 @@ func TestPowerPolkitdFailureRefuses(t *testing.T) {
 		if err := w.m.authorizePower(desk, "poweroff", false, true); !denied(err) {
 			t.Errorf("%v: PowerOff %v, want AccessDenied", perr, err)
 		}
-		if err := w.m.authorizeCancel(desk, "poweroff"); !denied(err) {
+		if err := w.m.authorizeCancel(desk, "poweroff", false); !denied(err) {
 			t.Errorf("%v: CancelScheduledShutdown %v, want AccessDenied", perr, err)
 		}
-		if err := w.m.authorizeActionInteractive(desk, "org.freedesktop.login1.set-reboot-to-firmware-setup", "SetRebootToFirmwareSetup", true); !denied(err) {
+		if err := w.m.authorizeAction(desk, "org.freedesktop.login1.set-reboot-to-firmware-setup", "SetRebootToFirmwareSetup", true); !denied(err) {
 			t.Errorf("%v: firmware setup %v, want AccessDenied", perr, err)
 		}
 		// Can* says so, rather than "yes" for a call that is refused.
@@ -537,13 +537,13 @@ func TestEveryPowerMethodPassesInteractive(t *testing.T) {
 	a := w.caller(":1.a", 1000, 10, "c2")
 	f := w.polkitd(func(string) (bool, bool, error) { return false, false, nil })
 	calls := map[string]func(bool) *dbus.Error{
-		"PowerOff":             func(i bool) *dbus.Error { return w.m.PowerOff(a, i) },
-		"Reboot":               func(i bool) *dbus.Error { return w.m.Reboot(a, i) },
-		"Halt":                 func(i bool) *dbus.Error { return w.m.Halt(a, i) },
-		"Suspend":              func(i bool) *dbus.Error { return w.m.Suspend(a, i) },
-		"Hibernate":            func(i bool) *dbus.Error { return w.m.Hibernate(a, i) },
-		"HybridSleep":          func(i bool) *dbus.Error { return w.m.HybridSleep(a, i) },
-		"SuspendThenHibernate": func(i bool) *dbus.Error { return w.m.SuspendThenHibernate(a, i) },
+		"PowerOff":             func(i bool) *dbus.Error { return w.m.PowerOff(a, dbus.Message{}, i) },
+		"Reboot":               func(i bool) *dbus.Error { return w.m.Reboot(a, dbus.Message{}, i) },
+		"Halt":                 func(i bool) *dbus.Error { return w.m.Halt(a, dbus.Message{}, i) },
+		"Suspend":              func(i bool) *dbus.Error { return w.m.Suspend(a, dbus.Message{}, i) },
+		"Hibernate":            func(i bool) *dbus.Error { return w.m.Hibernate(a, dbus.Message{}, i) },
+		"HybridSleep":          func(i bool) *dbus.Error { return w.m.HybridSleep(a, dbus.Message{}, i) },
+		"SuspendThenHibernate": func(i bool) *dbus.Error { return w.m.SuspendThenHibernate(a, dbus.Message{}, i) },
 	}
 	flag := func(i bool) uint64 {
 		if i {
@@ -641,11 +641,11 @@ func TestCancelIgnoresLocksForUsers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if err := w.m.authorizeCancel(a, "reboot"); err != nil {
+	if err := w.m.authorizeCancel(a, "reboot", false); err != nil {
 		t.Errorf("without polkit, the active user's cancel: %v", err)
 	}
 	f := w.polkitd(func(action string) (bool, bool, error) { return action == "org.freedesktop.login1.reboot", false, nil })
-	if err := w.m.authorizeCancel(a, "reboot"); err != nil || len(f.asked) != 1 || f.asked[0] != "org.freedesktop.login1.reboot" {
+	if err := w.m.authorizeCancel(a, "reboot", false); err != nil || len(f.asked) != 1 || f.asked[0] != "org.freedesktop.login1.reboot" {
 		t.Errorf("with polkit: %v, asked %v", err, f.asked)
 	}
 }

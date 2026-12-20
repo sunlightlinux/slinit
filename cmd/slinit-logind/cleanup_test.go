@@ -79,10 +79,10 @@ func TestSetUserLinger(t *testing.T) {
 	m := &manager{inhibitors: newInhibitRegistry()}
 	t.Cleanup(func() { m.userMgrs.inflight.Wait() }) // enable-linger's start
 
-	if err := m.SetUserLinger(":1.alice", 1000, true, false); err == nil {
+	if err := m.SetUserLinger(":1.alice", dbus.Message{}, 1000, true, false); err == nil {
 		t.Error("a user enabled linger (root's alone)")
 	}
-	if err := m.SetUserLinger(":1.root", 1000, true, false); err != nil {
+	if err := m.SetUserLinger(":1.root", dbus.Message{}, 1000, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if !userLingers("alice") {
@@ -98,13 +98,13 @@ func TestSetUserLinger(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dirs[1], "alice"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SetUserLinger(":1.root", 1000, false, false); err != nil {
+	if err := m.SetUserLinger(":1.root", dbus.Message{}, 1000, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if userLingers("alice") {
 		t.Error("still lingering after disable-linger")
 	}
-	if err := m.SetUserLinger(":1.root", 4242, true, false); err == nil || err.Name != "org.freedesktop.login1.NoSuchUser" {
+	if err := m.SetUserLinger(":1.root", dbus.Message{}, 4242, true, false); err == nil || err.Name != "org.freedesktop.login1.NoSuchUser" {
 		t.Errorf("unknown uid: %v, want NoSuchUser", err)
 	}
 	if userLingers("../etc") || userLingers("") {

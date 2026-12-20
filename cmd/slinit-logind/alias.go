@@ -147,36 +147,36 @@ func (a *sessionAlias) resolve(sender dbus.Sender) (*sessionObject, *dbus.Error)
 	return &sessionObject{m: a.m, id: rec.ID}, nil
 }
 
-func (a *sessionAlias) Terminate(sender dbus.Sender) *dbus.Error {
+func (a *sessionAlias) Terminate(sender dbus.Sender, msg dbus.Message) *dbus.Error {
 	so, err := a.resolve(sender)
 	if err != nil {
 		return err
 	}
-	return so.Terminate(sender)
+	return so.Terminate(sender, msg)
 }
 
-func (a *sessionAlias) Activate(sender dbus.Sender) *dbus.Error {
+func (a *sessionAlias) Activate(sender dbus.Sender, msg dbus.Message) *dbus.Error {
 	so, err := a.resolve(sender)
 	if err != nil {
 		return err
 	}
-	return so.Activate(sender)
+	return so.Activate(sender, msg)
 }
 
-func (a *sessionAlias) Lock(sender dbus.Sender) *dbus.Error {
+func (a *sessionAlias) Lock(sender dbus.Sender, msg dbus.Message) *dbus.Error {
 	so, err := a.resolve(sender)
 	if err != nil {
 		return err
 	}
-	return so.Lock(sender)
+	return so.Lock(sender, msg)
 }
 
-func (a *sessionAlias) Unlock(sender dbus.Sender) *dbus.Error {
+func (a *sessionAlias) Unlock(sender dbus.Sender, msg dbus.Message) *dbus.Error {
 	so, err := a.resolve(sender)
 	if err != nil {
 		return err
 	}
-	return so.Unlock(sender)
+	return so.Unlock(sender, msg)
 }
 
 func (a *sessionAlias) SetIdleHint(sender dbus.Sender, idle bool) *dbus.Error {
@@ -195,12 +195,12 @@ func (a *sessionAlias) SetLockedHint(sender dbus.Sender, locked bool) *dbus.Erro
 	return so.SetLockedHint(sender, locked)
 }
 
-func (a *sessionAlias) Kill(sender dbus.Sender, who string, sig int32) *dbus.Error {
+func (a *sessionAlias) Kill(sender dbus.Sender, msg dbus.Message, who string, sig int32) *dbus.Error {
 	so, err := a.resolve(sender)
 	if err != nil {
 		return err
 	}
-	return so.Kill(sender, who, sig)
+	return so.Kill(sender, msg, who, sig)
 }
 
 func (a *sessionAlias) TakeControl(sender dbus.Sender, force bool) *dbus.Error {

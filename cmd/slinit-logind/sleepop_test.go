@@ -197,9 +197,9 @@ func TestUnsupportedSleepRefusedAtOnce(t *testing.T) {
 	sleepProbe(t, "mem")
 	log := stubSlinitctl(t, 0)
 	for name, call := range map[string]func() *dbus.Error{
-		"Hibernate":            func() *dbus.Error { return w.m.Hibernate(desk, true) },
+		"Hibernate":            func() *dbus.Error { return w.m.Hibernate(desk, dbus.Message{}, true) },
 		"HybridSleepWithFlags": func() *dbus.Error { return w.m.HybridSleepWithFlags(desk, dbus.Message{}, 0) },
-		"SuspendThenHibernate": func() *dbus.Error { return w.m.SuspendThenHibernate(desk, false) },
+		"SuspendThenHibernate": func() *dbus.Error { return w.m.SuspendThenHibernate(desk, dbus.Message{}, false) },
 	} {
 		if err := call(); err == nil || err.Name != unsupported {
 			t.Errorf("%s on a machine that only suspends: %v, want SleepVerbNotSupported", name, err)
@@ -211,7 +211,7 @@ func TestUnsupportedSleepRefusedAtOnce(t *testing.T) {
 	if len(f.asked) != 0 {
 		t.Errorf("polkitd was asked %v", f.asked)
 	}
-	if err := w.m.Suspend(desk, false); err != nil {
+	if err := w.m.Suspend(desk, dbus.Message{}, false); err != nil {
 		t.Errorf("Suspend, which it can do: %v", err)
 	}
 
@@ -220,7 +220,7 @@ func TestUnsupportedSleepRefusedAtOnce(t *testing.T) {
 	cfg := defaultSleepConfig()
 	cfg.HibernateByUsing = []string{"/sbin/h"}
 	w.m.sleepCfg = &cfg
-	if err := w.m.Hibernate(desk, false); err != nil {
+	if err := w.m.Hibernate(desk, dbus.Message{}, false); err != nil {
 		t.Errorf("Hibernate with HibernateByUsing=: %v", err)
 	}
 }

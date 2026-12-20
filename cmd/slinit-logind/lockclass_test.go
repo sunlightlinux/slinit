@@ -25,11 +25,11 @@ func TestLockOnlySessionsThatCanLock(t *testing.T) {
 	root := w.caller(":1.root", 0, 10, "")
 
 	const unsupported = "org.freedesktop.DBus.Error.NotSupported"
-	for name, call := range map[string]func(dbus.Sender, string) *dbus.Error{
+	for name, call := range map[string]func(dbus.Sender, dbus.Message, string) *dbus.Error{
 		"LockSession": m.LockSession, "UnlockSession": m.UnlockSession,
 	} {
 		for _, id := range []string{"c1", "c4", "c5", "c6"} {
-			if err := call(root, id); err == nil || err.Name != unsupported {
+			if err := call(root, dbus.Message{}, id); err == nil || err.Name != unsupported {
 				t.Errorf("%s(%s): %v, want %s", name, id, err, unsupported)
 			}
 		}
@@ -54,8 +54,8 @@ func TestLockOnlySessionsThatCanLock(t *testing.T) {
 		}
 		return err
 	}
-	step("LockSession of a user's session", func() error { return answer(m.LockSession(root, "c2")) }, 1)
-	step("UnlockSessions", func() error { return answer(m.UnlockSessions(root)) }, 2)
+	step("LockSession of a user's session", func() error { return answer(m.LockSession(root, dbus.Message{}, "c2")) }, 1)
+	step("UnlockSessions", func() error { return answer(m.UnlockSessions(root, dbus.Message{})) }, 2)
 	step("IdleAction=lock", func() error { return answer(m.doAction(actionLock)) }, 2)
 	m.emitter.close()
 

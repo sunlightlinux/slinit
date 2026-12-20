@@ -12,6 +12,7 @@ import (
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
 
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 	"github.com/sunlightlinux/slinit/pkg/polkit"
 )
 
@@ -145,14 +146,9 @@ var actionActiveMay = map[string]bool{
 // authorizeAction decides a call guarded by one polkit action: root
 // always; anyone else as polkitd says; and without polkitd on the bus,
 // the action's default applied here, as authorizePower falls back to
-// mayPower. Any other failure of polkitd's refuses.
-func (m *manager) authorizeAction(sender dbus.Sender, action, what string) *dbus.Error {
-	return m.authorizeActionInteractive(sender, action, what, false)
-}
-
-// authorizeActionInteractive is authorizeAction for a call whose header
-// may allow an agent to prompt (interactive).
-func (m *manager) authorizeActionInteractive(sender dbus.Sender, action, what string, interactive bool) *dbus.Error {
+// mayPower. Any other failure of polkitd's refuses. interactive
+// lets an agent prompt, for a call whose header allows it.
+func (m *manager) authorizeAction(sender dbus.Sender, action, what string, interactive bool) *dbus.Error {
 	uid, err := senderUID(m, sender)
 	if err != nil {
 		return errAccessDenied("%s: cannot identify the caller", what)
@@ -228,12 +224,12 @@ func (m *manager) CanRebootToFirmwareSetup(sender dbus.Sender) (string, *dbus.Er
 	return m.canAction(sender, firmwareSetupAction), nil
 }
 
-func (m *manager) SetRebootToFirmwareSetup(sender dbus.Sender, enable bool) *dbus.Error {
+func (m *manager) SetRebootToFirmwareSetup(sender dbus.Sender, msg dbus.Message, enable bool) *dbus.Error {
 	if !firmwareSetupSupported() {
 		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
 			[]any{"Firmware does not support boot into firmware."})
 	}
-	if err := m.authorizeAction(sender, firmwareSetupAction, "SetRebootToFirmwareSetup"); err != nil {
+	if err := m.authorizeAction(sender, firmwareSetupAction, "SetRebootToFirmwareSetup", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	if err := setRebootToFirmwareSetup(enable); err != nil {
@@ -271,11 +267,11 @@ func (m *manager) CanRebootParameter(sender dbus.Sender) (string, *dbus.Error) {
 
 // SetRebootParameter sets the parameter, or clears it with "". systemd's
 // rule for the value: printable, at most a page.
-func (m *manager) SetRebootParameter(sender dbus.Sender, value string) *dbus.Error {
+func (m *manager) SetRebootParameter(sender dbus.Sender, msg dbus.Message, value string) *dbus.Error {
 	if len(value) > 4095 || strings.IndexFunc(value, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
 		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{"Invalid reboot parameter"})
 	}
-	if err := m.authorizeAction(sender, rebootParameterAction, "SetRebootParameter"); err != nil {
+	if err := m.authorizeAction(sender, rebootParameterAction, "SetRebootParameter", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	var err error

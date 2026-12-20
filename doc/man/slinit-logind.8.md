@@ -1655,6 +1655,19 @@ calls apart: let a helpdesk group terminate sessions but not unlock them,
 for example. The defaults (*auth_admin_keep*) allow no one root and the
 owner could not already.
 
+Whether an authentication agent may ask for a password is the caller's to
+say, with the *ALLOW_INTERACTIVE_AUTHORIZATION* flag in the header of the
+call. Since 4.23.0 it counts for every call polkit is asked about, as in
+systemd: the calls on sessions, users and seats, the VT switches,
+*ScheduleShutdown*, *CancelScheduledShutdown* and the *SetReboot...* calls
+too, and beside the *interactive* argument of those that have one. Without
+it there is no prompt, and a refusal an agent could have turned round
+answers *org.freedesktop.DBus.Error.InteractiveAuthorizationRequired*. What
+the answer was about is looked at again when it comes: a session or user
+that has gone meanwhile is refused as not there, and a scheduled shutdown
+replaced by one of another type is asked about anew. The *Can...* calls
+never prompt.
+
 The session's controller only
 :   *TakeDevice*, *ReleaseDevice*, *PauseDeviceComplete*, *ReleaseControl*:
     the bus name that called *TakeControl*, not root nor the owner's other

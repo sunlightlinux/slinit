@@ -12,6 +12,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
 
 // Reboot into the boot loader's menu, or into one of its entries, once.
@@ -200,12 +202,12 @@ func (m *manager) CanRebootToBootLoaderMenu(sender dbus.Sender) (string, *dbus.E
 // SetRebootToBootLoaderMenu asks for the menu for timeout microseconds
 // at the next boot (second granularity, rounded up, as systemd), or with
 // UINT64_MAX withdraws the request.
-func (m *manager) SetRebootToBootLoaderMenu(sender dbus.Sender, timeout uint64) *dbus.Error {
+func (m *manager) SetRebootToBootLoaderMenu(sender dbus.Sender, msg dbus.Message, timeout uint64) *dbus.Error {
 	if loaderFeatures()&loaderFeatureTimeoutOnce == 0 {
 		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
 			[]any{"Boot loader does not support boot into boot loader menu."})
 	}
-	if err := m.authorizeAction(sender, bootLoaderMenuAction, "SetRebootToBootLoaderMenu"); err != nil {
+	if err := m.authorizeAction(sender, bootLoaderMenuAction, "SetRebootToBootLoaderMenu", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	var data []byte
@@ -228,12 +230,12 @@ func (m *manager) CanRebootToBootLoaderEntry(sender dbus.Sender) (string, *dbus.
 
 // SetRebootToBootLoaderEntry asks for one entry at the next boot, an
 // entry the boot loader listed, or with "" withdraws the request.
-func (m *manager) SetRebootToBootLoaderEntry(sender dbus.Sender, entry string) *dbus.Error {
+func (m *manager) SetRebootToBootLoaderEntry(sender dbus.Sender, msg dbus.Message, entry string) *dbus.Error {
 	if loaderFeatures()&loaderFeatureEntryOnce == 0 {
 		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
 			[]any{"Loader does not support boot into boot loader entry."})
 	}
-	if err := m.authorizeAction(sender, bootLoaderEntryAction, "SetRebootToBootLoaderEntry"); err != nil {
+	if err := m.authorizeAction(sender, bootLoaderEntryAction, "SetRebootToBootLoaderEntry", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	if entry != "" {

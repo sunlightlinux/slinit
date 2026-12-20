@@ -9,6 +9,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/sunlightlinux/slinit/pkg/control"
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
@@ -98,7 +99,7 @@ func pid1Request(cmd uint8, payload []byte) (uint8, []byte, error) {
 // and then does nothing — are refused: PID 1's scheduler has no such
 // mode, and pretending would mean either shutting down or not walling.
 // `slinitctl shutdown -k` is the warning-only command here.
-func (m *manager) ScheduleShutdown(sender dbus.Sender, kind string, usec uint64) *dbus.Error {
+func (m *manager) ScheduleShutdown(sender dbus.Sender, msg dbus.Message, kind string, usec uint64) *dbus.Error {
 	st, ok := scheduleKinds[kind]
 	if !ok {
 		if len(kind) > 4 && kind[:4] == "dry-" {
@@ -111,7 +112,7 @@ func (m *manager) ScheduleShutdown(sender dbus.Sender, kind string, usec uint64)
 	// The type is the verb authorizePower decides by (kexec and
 	// soft-reboot as reboot, as systemd's handle actions have them).
 	verb := kind
-	if err := m.authorizePower(sender, verb, false, false); err != nil {
+	if err := m.authorizePower(sender, verb, dbusservice.MayPrompt(msg, false), false); err != nil {
 		return err
 	}
 
@@ -179,7 +180,7 @@ func (m *manager) ScheduleShutdown(sender dbus.Sender, kind string, usec uint64)
 // whether there was anything. The caller needs the right to make that
 // shutdown, as in systemd: being allowed to cancel a reboot is being
 // allowed to decide whether the machine reboots.
-func (m *manager) CancelScheduledShutdown(sender dbus.Sender) (bool, *dbus.Error) {
+func (m *manager) CancelScheduledShutdown(sender dbus.Sender, msg dbus.Message) (bool, *dbus.Error) {
 	sched, ok := queryScheduledFn()
 	if !ok {
 		// Nothing in PID 1 (cancelled behind this daemon's back): a
@@ -190,8 +191,21 @@ func (m *manager) CancelScheduledShutdown(sender dbus.Sender) (bool, *dbus.Error
 	// No inhibitor at all: a block lock taken after the schedule must not
 	// keep anyone allowed the shutdown from calling it off; systemd's
 	// CancelScheduledShutdown asks polkit the plain action only.
-	if err := m.authorizeCancel(sender, sched.Type); err != nil {
-		return false, err
+	//
+	// The answer may take as long as a prompt, and is about the type that
+	// was scheduled when polkit was asked. Meanwhile that shutdown can have
+	// been replaced by one of another type, which is asked about in turn
+	// (a type granted is not asked twice, so this ends), or called off.
+	granted := map[string]bool{}
+	for !granted[sched.Type] {
+		if err := m.authorizeCancel(sender, sched.Type, dbusservice.MayPrompt(msg, false)); err != nil {
+			return false, err
+		}
+		granted[sched.Type] = true
+		if sched, ok = queryScheduledFn(); !ok {
+			m.cancelScheduledPrepare()
+			return false, nil
+		}
 	}
 	rply, _, err := pid1Request(control.CmdCancelShutdown, nil)
 	if err != nil {
@@ -293,8 +307,7 @@ func (m *manager) SetWallMessage(sender dbus.Sender, msg dbus.Message, message s
 	if same {
 		return nil
 	}
-	interactive := msg.Flags&dbus.FlagAllowInteractiveAuthorization != 0
-	if err := m.authorizeActionInteractive(sender, setWallMessageAction, "SetWallMessage", interactive); err != nil {
+	if err := m.authorizeAction(sender, setWallMessageAction, "SetWallMessage", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	m.mu.Lock()

@@ -40,7 +40,7 @@ func TestVTSwitchNeedsActiveLocalSession(t *testing.T) {
 		{"user of a background session", back, "seat0", false},
 		{"unknown caller", ":1.ghost", "seat0", false},
 	} {
-		err := w.m.mayChvt(c.sender, c.seat, "test")
+		err := w.m.mayChvt(c.sender, c.seat, "test", false)
 		if c.allow && err != nil {
 			t.Errorf("%s: refused: %v", c.name, err)
 		}
@@ -53,18 +53,18 @@ func TestVTSwitchNeedsActiveLocalSession(t *testing.T) {
 	seat := &seatObject{m: w.m, id: "seat0"}
 	for _, caller := range []dbus.Sender{ssh, back} {
 		for name, err := range map[string]*dbus.Error{
-			"ActivateSession":       w.m.ActivateSession(caller, "c5"),
-			"ActivateSessionOnSeat": w.m.ActivateSessionOnSeat(caller, "c5", "seat0"),
-			"Session.Activate":      so.Activate(caller),
-			"Seat.ActivateSession":  seat.ActivateSession(caller, "c5"),
-			"Seat.SwitchTo":         seat.SwitchTo(caller, 5),
+			"ActivateSession":       w.m.ActivateSession(caller, dbus.Message{}, "c5"),
+			"ActivateSessionOnSeat": w.m.ActivateSessionOnSeat(caller, dbus.Message{}, "c5", "seat0"),
+			"Session.Activate":      so.Activate(caller, dbus.Message{}),
+			"Seat.ActivateSession":  seat.ActivateSession(caller, dbus.Message{}, "c5"),
+			"Seat.SwitchTo":         seat.SwitchTo(caller, dbus.Message{}, 5),
 		} {
 			if !denied(err) {
 				t.Errorf("%s from %s: %v, want AccessDenied", name, caller, err)
 			}
 		}
 	}
-	if err := w.m.ActivateSession(desk, "c9"); err != nil {
+	if err := w.m.ActivateSession(desk, dbus.Message{}, "c9"); err != nil {
 		t.Errorf("ActivateSession from the user in front: %v", err)
 	}
 }
@@ -86,15 +86,15 @@ func TestVTSwitchAsksPolkit(t *testing.T) {
 		}
 	}
 	answer(true, nil)
-	if err := w.m.mayChvt(ssh, "seat0", "test"); err != nil || asked != chvtAction {
+	if err := w.m.mayChvt(ssh, "seat0", "test", false); err != nil || asked != chvtAction {
 		t.Errorf("polkit allows: %v (asked %q)", err, asked)
 	}
 	answer(false, nil)
-	if err := w.m.mayChvt(ssh, "seat0", "test"); !denied(err) {
+	if err := w.m.mayChvt(ssh, "seat0", "test", false); !denied(err) {
 		t.Errorf("polkit refuses: %v, want AccessDenied", err)
 	}
 	answer(false, errors.New("org.freedesktop.DBus.Error.ServiceUnknown"))
-	if err := w.m.mayChvt(ssh, "seat0", "test"); !denied(err) {
+	if err := w.m.mayChvt(ssh, "seat0", "test", false); !denied(err) {
 		t.Errorf("no polkitd: %v, want AccessDenied", err)
 	}
 }
@@ -132,10 +132,10 @@ func TestSwitchStepNeedsChvt(t *testing.T) {
 	w.session(SessionRecord{ID: "c7", UserID: 1001, Remote: true})
 	ssh := w.caller(":1.ssh", 1001, 777, "c7")
 	seat := &seatObject{m: w.m, id: "seat0"}
-	if err := seat.SwitchToNext(ssh); !denied(err) {
+	if err := seat.SwitchToNext(ssh, dbus.Message{}); !denied(err) {
 		t.Errorf("SwitchToNext from ssh: %v", err)
 	}
-	if err := seat.SwitchToPrevious(ssh); !denied(err) {
+	if err := seat.SwitchToPrevious(ssh, dbus.Message{}); !denied(err) {
 		t.Errorf("SwitchToPrevious from ssh: %v", err)
 	}
 }
@@ -160,13 +160,13 @@ func TestActivateSessionThroughAnotherSeat(t *testing.T) {
 		err  *dbus.Error
 		want string
 	}{
-		{"seat0's object, its session", seat0.ActivateSession(root, "c9"), ""},
-		{"seat0's object, seat1's session", seat0.ActivateSession(root, "c8"), notOn},
-		{"seat0, its session", w.m.ActivateSessionOnSeat(root, "c9", "seat0"), ""},
-		{"seat0, seat1's session", w.m.ActivateSessionOnSeat(root, "c8", "seat0"), notOn},
-		{"the caller's seat, its session", w.m.ActivateSessionOnSeat(root, "c9", ""), ""},
-		{"the caller's seat, seat1's session", w.m.ActivateSessionOnSeat(root, "c8", ""), notOn},
-		{"no such seat", w.m.ActivateSessionOnSeat(root, "c9", "seat7"), noSeat},
+		{"seat0's object, its session", seat0.ActivateSession(root, dbus.Message{}, "c9"), ""},
+		{"seat0's object, seat1's session", seat0.ActivateSession(root, dbus.Message{}, "c8"), notOn},
+		{"seat0, its session", w.m.ActivateSessionOnSeat(root, dbus.Message{}, "c9", "seat0"), ""},
+		{"seat0, seat1's session", w.m.ActivateSessionOnSeat(root, dbus.Message{}, "c8", "seat0"), notOn},
+		{"the caller's seat, its session", w.m.ActivateSessionOnSeat(root, dbus.Message{}, "c9", ""), ""},
+		{"the caller's seat, seat1's session", w.m.ActivateSessionOnSeat(root, dbus.Message{}, "c8", ""), notOn},
+		{"no such seat", w.m.ActivateSessionOnSeat(root, dbus.Message{}, "c9", "seat7"), noSeat},
 	} {
 		got := ""
 		if c.err != nil {

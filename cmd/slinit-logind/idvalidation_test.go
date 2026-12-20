@@ -3,6 +3,8 @@ package main
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/godbus/dbus/v5"
 )
 
 // A session id becomes part of a filesystem path, and it arrives as a
@@ -75,7 +77,7 @@ func TestSessionLookupsRefuseUnsafeIDs(t *testing.T) {
 	if p, err := m.GetSession(alice, id); err == nil || err.Name != "org.freedesktop.login1.NoSuchSession" {
 		t.Errorf("GetSession(%q) = %s, %v; want NoSuchSession", id, p, err)
 	}
-	if err := m.ActivateSessionOnSeat(root, id, "seat9"); err == nil || err.Name != "org.freedesktop.login1.NoSuchSession" {
+	if err := m.ActivateSessionOnSeat(root, dbus.Message{}, id, "seat9"); err == nil || err.Name != "org.freedesktop.login1.NoSuchSession" {
 		t.Errorf("ActivateSessionOnSeat(%q): %v, want NoSuchSession", id, err)
 	}
 	if _, ok := m.resolveAlias(alice, id); ok {

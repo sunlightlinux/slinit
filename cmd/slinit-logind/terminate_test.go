@@ -64,11 +64,11 @@ func TestTerminateKillsTheSessionsProcesses(t *testing.T) {
 		name string
 		call func(m *manager) *dbus.Error
 	}{
-		{"TerminateSession", func(m *manager) *dbus.Error { return m.TerminateSession(root, "c1") }},
-		{"TerminateUser", func(m *manager) *dbus.Error { return m.TerminateUser(root, 1000) }},
-		{"TerminateSeat", func(m *manager) *dbus.Error { return m.TerminateSeat(root, "seat0") }},
-		{"User.Terminate", func(m *manager) *dbus.Error { return (&userObject{m: m, uid: 1000}).Terminate(root) }},
-		{"Seat.Terminate", func(m *manager) *dbus.Error { return (&seatObject{m: m, id: "seat0"}).Terminate(root) }},
+		{"TerminateSession", func(m *manager) *dbus.Error { return m.TerminateSession(root, dbus.Message{}, "c1") }},
+		{"TerminateUser", func(m *manager) *dbus.Error { return m.TerminateUser(root, dbus.Message{}, 1000) }},
+		{"TerminateSeat", func(m *manager) *dbus.Error { return m.TerminateSeat(root, dbus.Message{}, "seat0") }},
+		{"User.Terminate", func(m *manager) *dbus.Error { return (&userObject{m: m, uid: 1000}).Terminate(root, dbus.Message{}) }},
+		{"Seat.Terminate", func(m *manager) *dbus.Error { return (&seatObject{m: m, id: "seat0"}).Terminate(root, dbus.Message{}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := usersBus(t)
@@ -120,7 +120,7 @@ func TestTerminateSessionKillsSurvivors(t *testing.T) {
 	}
 
 	start := time.Now()
-	if err := m.TerminateSession(root, "c1"); err != nil {
+	if err := m.TerminateSession(root, dbus.Message{}, "c1"); err != nil {
 		t.Fatal(err)
 	}
 	if took := time.Since(start); took > terminateGrace {

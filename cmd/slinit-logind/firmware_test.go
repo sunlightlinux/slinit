@@ -117,7 +117,7 @@ func TestRebootToFirmwareSetupCalls(t *testing.T) {
 	if got, _ := w.m.CanRebootToFirmwareSetup(root); got != "na" {
 		t.Errorf("unsupported firmware: %q, want na", got)
 	}
-	if err := w.m.SetRebootToFirmwareSetup(root, true); err == nil {
+	if err := w.m.SetRebootToFirmwareSetup(root, dbus.Message{}, true); err == nil {
 		t.Error("set on firmware that does not support it")
 	}
 
@@ -127,13 +127,13 @@ func TestRebootToFirmwareSetupCalls(t *testing.T) {
 			t.Errorf("Can for %s (no polkitd): %q, want %q", who, got, want)
 		}
 	}
-	if err := w.m.SetRebootToFirmwareSetup(ssh, true); !denied(err) {
+	if err := w.m.SetRebootToFirmwareSetup(ssh, dbus.Message{}, true); !denied(err) {
 		t.Errorf("ssh user: %v, want AccessDenied", err)
 	}
 	if _, err := os.Stat(efiVarPath("OsIndications")); !errors.Is(err, os.ErrNotExist) {
 		t.Error("a refused call wrote the variable")
 	}
-	if err := w.m.SetRebootToFirmwareSetup(desk, true); err != nil {
+	if err := w.m.SetRebootToFirmwareSetup(desk, dbus.Message{}, true); err != nil {
 		t.Fatalf("active local user: %v", err)
 	}
 	if !rebootToFirmwareSetup() {
@@ -145,7 +145,7 @@ func TestRebootToFirmwareSetupCalls(t *testing.T) {
 	if got, _ := w.m.CanRebootToFirmwareSetup(desk); got != "challenge" {
 		t.Errorf("polkit challenge: %q", got)
 	}
-	if err := w.m.SetRebootToFirmwareSetup(desk, false); err == nil ||
+	if err := w.m.SetRebootToFirmwareSetup(desk, dbus.Message{}, false); err == nil ||
 		err.Name != "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" {
 		t.Errorf("polkit challenge on set: %v", err)
 	}
@@ -163,10 +163,10 @@ func TestRebootParameter(t *testing.T) {
 	rebootParamPath = filepath.Join(t.TempDir(), "systemd", "reboot-param")
 	t.Cleanup(func() { rebootParamPath = prev })
 
-	if err := w.m.SetRebootParameter(root, "bad\nvalue"); err == nil {
+	if err := w.m.SetRebootParameter(root, dbus.Message{}, "bad\nvalue"); err == nil {
 		t.Error("a control character was accepted")
 	}
-	if err := w.m.SetRebootParameter(root, "recovery"); err != nil {
+	if err := w.m.SetRebootParameter(root, dbus.Message{}, "recovery"); err != nil {
 		t.Fatal(err)
 	}
 	if got := rebootParameter(); got != "recovery" {
@@ -176,7 +176,7 @@ func TestRebootParameter(t *testing.T) {
 	if got, _ := w.m.CanRebootParameter(desk); got != "no" {
 		t.Errorf("Can for the desktop user without polkitd: %q, want no", got)
 	}
-	if err := w.m.SetRebootParameter(desk, "x"); !denied(err) {
+	if err := w.m.SetRebootParameter(desk, dbus.Message{}, "x"); !denied(err) {
 		t.Errorf("desktop user without polkitd: %v, want AccessDenied", err)
 	}
 	// polkitd's default is auth_admin_keep even for the active user.
@@ -184,10 +184,10 @@ func TestRebootParameter(t *testing.T) {
 	if got, _ := w.m.CanRebootParameter(desk); got != "challenge" {
 		t.Errorf("Can for the desktop user: %q, want challenge", got)
 	}
-	if err := w.m.SetRebootParameter(desk, "x"); err == nil {
+	if err := w.m.SetRebootParameter(desk, dbus.Message{}, "x"); err == nil {
 		t.Error("the desktop user set it while polkit asked for a password")
 	}
-	if err := w.m.SetRebootParameter(root, ""); err != nil {
+	if err := w.m.SetRebootParameter(root, dbus.Message{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(rebootParamPath); !errors.Is(err, os.ErrNotExist) {

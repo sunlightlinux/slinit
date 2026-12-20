@@ -35,6 +35,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
 
 // Property mirrors the (sv) member of Manager.CreateSession's
@@ -1302,7 +1304,7 @@ func fileExists(path string) bool {
 // This is what GDM calls when a user session ends and it re-uses the
 // running greeter, via ActivateSessionOnSeat. It used to be a no-op.
 // The caller must pass mayChvt.
-func (m *manager) ActivateSession(sender dbus.Sender, id string) *dbus.Error {
+func (m *manager) ActivateSession(sender dbus.Sender, msg dbus.Message, id string) *dbus.Error {
 	id, derr := m.namedSession(sender, id)
 	if derr != nil {
 		return derr
@@ -1315,15 +1317,12 @@ func (m *manager) ActivateSession(sender dbus.Sender, id string) *dbus.Error {
 		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
 			[]interface{}{id})
 	}
-	if err := m.mayChvt(sender, rec.SeatID, "ActivateSession"); err != nil {
-		return err
-	}
-	return activateSession(rec)
+	return m.activateIfAllowed(sender, msg, rec, "ActivateSession")
 }
 
 // ActivateSessionOnSeat is ActivateSession with the seat checked, as in
 // systemd: activating a session through a seat it is not on is refused.
-func (m *manager) ActivateSessionOnSeat(sender dbus.Sender, id, seat string) *dbus.Error {
+func (m *manager) ActivateSessionOnSeat(sender dbus.Sender, msg dbus.Message, id, seat string) *dbus.Error {
 	id, derr := m.namedSession(sender, id)
 	if derr != nil {
 		return derr
@@ -1334,11 +1333,11 @@ func (m *manager) ActivateSessionOnSeat(sender dbus.Sender, id, seat string) *db
 	if seat, derr = m.namedSeat(sender, seat); derr != nil {
 		return derr
 	}
-	return m.activateOnSeat(sender, id, seat, "ActivateSessionOnSeat")
+	return m.activateOnSeat(sender, msg, id, seat, "ActivateSessionOnSeat")
 }
 
 // activateOnSeat activates a session through seat, the one it must be on.
-func (m *manager) activateOnSeat(sender dbus.Sender, id, seat, what string) *dbus.Error {
+func (m *manager) activateOnSeat(sender dbus.Sender, msg dbus.Message, id, seat, what string) *dbus.Error {
 	if !validSessionID(id) {
 		return errBadSessionID(id)
 	}
@@ -1348,13 +1347,31 @@ func (m *manager) activateOnSeat(sender dbus.Sender, id, seat, what string) *dbu
 			[]interface{}{id})
 	}
 	if rec.SeatID != seat {
-		return dbus.NewError("org.freedesktop.login1.SessionNotOnSeat",
-			[]interface{}{fmt.Sprintf("Session %s not on seat %s", id, seat)})
+		return errNotOnSeat(id, seat)
 	}
-	if err := m.mayChvt(sender, seat, what); err != nil {
+	return m.activateIfAllowed(sender, msg, rec, what)
+}
+
+func errNotOnSeat(id, seat string) *dbus.Error {
+	return dbus.NewError("org.freedesktop.login1.SessionNotOnSeat",
+		[]any{fmt.Sprintf("Session %s not on seat %s", id, seat)})
+}
+
+// activateIfAllowed activates rec's session if the caller may switch its
+// seat's VT. The session is read again after that, as polkit may have
+// prompted: only the one asked about, still on that seat, comes to the front.
+func (m *manager) activateIfAllowed(sender dbus.Sender, msg dbus.Message, rec SessionRecord, what string) *dbus.Error {
+	if err := m.mayChvt(sender, rec.SeatID, what, dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
-	return activateSession(rec)
+	now, err := sessionStill(rec)
+	if err != nil {
+		return err
+	}
+	if now.SeatID != rec.SeatID {
+		return errNotOnSeat(rec.ID, rec.SeatID)
+	}
+	return activateSession(now)
 }
 
 // LockSession / UnlockSession emit the Lock / Unlock signal on the
@@ -1369,23 +1386,23 @@ func (m *manager) activateOnSeat(sender dbus.Sender, id, seat, what string) *dbu
 // (`this._loginSession.connectSignal('Unlock', () => this.deactivate(false))`).
 // So the password was accepted, GDM logged "reauthenticated user
 // 1001", and the screen stayed locked forever.
-func (m *manager) LockSession(sender dbus.Sender, id string) *dbus.Error {
+func (m *manager) LockSession(sender dbus.Sender, msg dbus.Message, id string) *dbus.Error {
 	id, derr := m.namedSession(sender, id)
 	if derr != nil {
 		return derr
 	}
-	if err := m.authorizeSessionVerb(sender, id, lockSessionsAction, "lock", "LockSession"); err != nil {
+	if err := m.authorizeSessionVerb(sender, id, lockSessionsAction, "lock", "LockSession", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	return m.lockOneSession(id, true)
 }
 
-func (m *manager) UnlockSession(sender dbus.Sender, id string) *dbus.Error {
+func (m *manager) UnlockSession(sender dbus.Sender, msg dbus.Message, id string) *dbus.Error {
 	id, derr := m.namedSession(sender, id)
 	if derr != nil {
 		return derr
 	}
-	if err := m.authorizeSessionVerb(sender, id, lockSessionsAction, "unlock", "UnlockSession"); err != nil {
+	if err := m.authorizeSessionVerb(sender, id, lockSessionsAction, "unlock", "UnlockSession", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	return m.lockOneSession(id, false)
@@ -1407,14 +1424,14 @@ func (m *manager) lockOneSession(id string, lock bool) *dbus.Error {
 	return nil
 }
 
-func (m *manager) LockSessions(sender dbus.Sender) *dbus.Error {
-	if err := m.authorizeManage(sender, noGoodUser, lockSessionsAction, map[string]string{"verb": "lock"}, "LockSessions", false); err != nil {
+func (m *manager) LockSessions(sender dbus.Sender, msg dbus.Message) *dbus.Error {
+	if err := m.authorizeManage(sender, noGoodUser, lockSessionsAction, map[string]string{"verb": "lock"}, "LockSessions", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	return m.lockAllSessions(true)
 }
-func (m *manager) UnlockSessions(sender dbus.Sender) *dbus.Error {
-	if err := m.authorizeManage(sender, noGoodUser, lockSessionsAction, map[string]string{"verb": "unlock"}, "UnlockSessions", false); err != nil {
+func (m *manager) UnlockSessions(sender dbus.Sender, msg dbus.Message) *dbus.Error {
+	if err := m.authorizeManage(sender, noGoodUser, lockSessionsAction, map[string]string{"verb": "unlock"}, "UnlockSessions", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	return m.lockAllSessions(false)
@@ -1452,12 +1469,12 @@ func lockKey(id string) string { return "lock:" + id }
 // are killed and its records torn down (terminateSession). GDM's greeter
 // and lightdm's session-switch button call TerminateSession; without it
 // the greeter switch-user hangs.
-func (m *manager) TerminateSession(sender dbus.Sender, id string) *dbus.Error {
+func (m *manager) TerminateSession(sender dbus.Sender, msg dbus.Message, id string) *dbus.Error {
 	id, derr := m.namedSession(sender, id)
 	if derr != nil {
 		return derr
 	}
-	if err := m.authorizeSessionVerb(sender, id, manageAction, "terminate", "TerminateSession"); err != nil {
+	if err := m.authorizeSessionVerb(sender, id, manageAction, "terminate", "TerminateSession", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	return m.terminateSession(id)
@@ -1538,12 +1555,12 @@ func killScope(scope string, procs func(string) []int, remove func(string)) {
 
 // TerminateUser ends every session of the user and their service manager
 // (terminateUser). Called by loginctl terminate-user.
-func (m *manager) TerminateUser(sender dbus.Sender, uid uint32) *dbus.Error {
+func (m *manager) TerminateUser(sender dbus.Sender, msg dbus.Message, uid uint32) *dbus.Error {
 	uid, derr := m.namedUser(sender, uid)
 	if derr != nil {
 		return derr
 	}
-	if err := m.authorizeUserVerb(sender, uid, "terminate", "TerminateUser"); err != nil {
+	if err := m.authorizeUserVerb(sender, uid, "terminate", "TerminateUser", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	m.terminateUser(uid)
@@ -1551,12 +1568,12 @@ func (m *manager) TerminateUser(sender dbus.Sender, uid uint32) *dbus.Error {
 }
 
 // TerminateSeat tears down every session on the seat.
-func (m *manager) TerminateSeat(sender dbus.Sender, id string) *dbus.Error {
+func (m *manager) TerminateSeat(sender dbus.Sender, msg dbus.Message, id string) *dbus.Error {
 	id, derr := m.namedSeat(sender, id)
 	if derr != nil {
 		return derr
 	}
-	if err := m.authorizeManage(sender, noGoodUser, manageAction, map[string]string{"seat": id, "verb": "terminate"}, "TerminateSeat", false); err != nil {
+	if err := m.authorizeManage(sender, noGoodUser, manageAction, map[string]string{"seat": id, "verb": "terminate"}, "TerminateSeat", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	files, _ := filepath.Glob(filepath.Join(stateRoot, "sessions", "*.json"))
@@ -1571,12 +1588,12 @@ func (m *manager) TerminateSeat(sender dbus.Sender, id string) *dbus.Error {
 
 // KillUser sends a signal to every process in every session owned by
 // uid. Iterates KillSession over the user's sessions.
-func (m *manager) KillUser(sender dbus.Sender, uid uint32, sig int32) *dbus.Error {
+func (m *manager) KillUser(sender dbus.Sender, msg dbus.Message, uid uint32, sig int32) *dbus.Error {
 	uid, derr := m.namedUser(sender, uid)
 	if derr != nil {
 		return derr
 	}
-	if err := m.authorizeUserVerb(sender, uid, "kill", "KillUser"); err != nil {
+	if err := m.authorizeUserVerb(sender, uid, "kill", "KillUser", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	if err := checkSignal(sig); err != nil {
@@ -1594,7 +1611,7 @@ func (m *manager) KillUser(sender dbus.Sender, uid uint32, sig int32) *dbus.Erro
 
 // KillSession sends the given signal to every process in the session
 // cgroup, or just the leader if `who = "leader"`.
-func (m *manager) KillSession(sender dbus.Sender, id, who string, sig int32) *dbus.Error {
+func (m *manager) KillSession(sender dbus.Sender, msg dbus.Message, id, who string, sig int32) *dbus.Error {
 	if err := checkSignal(sig); err != nil {
 		return err
 	}
@@ -1602,7 +1619,7 @@ func (m *manager) KillSession(sender dbus.Sender, id, who string, sig int32) *db
 	if derr != nil {
 		return derr
 	}
-	if err := m.authorizeSessionVerb(sender, id, manageAction, "kill", "KillSession"); err != nil {
+	if err := m.authorizeSessionVerb(sender, id, manageAction, "kill", "KillSession", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	return m.killSession(id, who, sig)

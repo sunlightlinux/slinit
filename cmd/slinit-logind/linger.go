@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
 
 // Linger: "keep this user's things running when they log out".
@@ -79,7 +81,7 @@ func setLinger(name string, on bool) error {
 // by default, as in systemd), set-user-linger for anyone else's
 // (administrators). Without polkitd it stays root's alone, as systemd
 // without polkit has it (no good user).
-func (m *manager) SetUserLinger(sender dbus.Sender, uid uint32, b bool, interactive bool) *dbus.Error {
+func (m *manager) SetUserLinger(sender dbus.Sender, msg dbus.Message, uid uint32, b bool, interactive bool) *dbus.Error {
 	// UID_INVALID is the caller's user, which systemd's loginctl sends
 	// for enable-linger with no argument: the user of the caller's
 	// session (systemd: its owner uid). The action is still chosen by
@@ -106,7 +108,7 @@ func (m *manager) SetUserLinger(sender dbus.Sender, uid uint32, b bool, interact
 	}
 	if err := m.authorizeManage(sender, noGoodUser, action, map[string]string{
 		"uid": strconv.FormatUint(uint64(uid), 10), "username": name, "verb": verb,
-	}, "SetUserLinger", interactive); err != nil {
+	}, "SetUserLinger", dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return err
 	}
 	// Only now: answering NoSuchUser first told anyone which uids exist.

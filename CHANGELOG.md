@@ -503,6 +503,14 @@ Since 4.22.0:
   made is refused too, as it is over Varlink: its number could have gone to
   another process, which would have led the session.
 
+- slinit-logind: a caller that allows a password prompt in the header of its
+  call (*ALLOW_INTERACTIVE_AUTHORIZATION*) gets one for every call polkit
+  decides, as with systemd: terminating, signalling, locking and activating
+  sessions, switching VTs, scheduling and cancelling a shutdown, the
+  *SetReboot...* calls, *SetUserLinger* and *PowerOff* and the like. They did
+  not look at it, and were refused with *InteractiveAuthorizationRequired*
+  at once. Nothing changes for a call without it.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

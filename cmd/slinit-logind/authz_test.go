@@ -122,25 +122,25 @@ func TestMethodsRefuseOtherUsers(t *testing.T) {
 	mp := &managerProperties{m: m}
 
 	refused := map[string]*dbus.Error{
-		"PowerOff":                     m.PowerOff(alice, false),
+		"PowerOff":                     m.PowerOff(alice, dbus.Message{}, false),
 		"RebootWithFlags":              m.RebootWithFlags(alice, dbus.Message{}, 0),
-		"Suspend":                      m.Suspend(alice, false),
+		"Suspend":                      m.Suspend(alice, dbus.Message{}, false),
 		"Sleep":                        m.Sleep(alice, dbus.Message{}, 0),
-		"LockSessions":                 m.LockSessions(alice),
-		"TerminateSeat":                m.TerminateSeat(alice, "seat0"),
-		"SetUserLinger(self)":          m.SetUserLinger(alice, 1000, true, false),
-		"KillUser(other)":              m.KillUser(bob, 1000, 15),
-		"TerminateUser(other)":         m.TerminateUser(bob, 1000),
-		"KillSession(other)":           m.KillSession(bob, "c1", "all", 15),
-		"TerminateSession(other)":      m.TerminateSession(bob, "c1"),
-		"LockSession(other)":           m.LockSession(bob, "c1"),
+		"LockSessions":                 m.LockSessions(alice, dbus.Message{}),
+		"TerminateSeat":                m.TerminateSeat(alice, dbus.Message{}, "seat0"),
+		"SetUserLinger(self)":          m.SetUserLinger(alice, dbus.Message{}, 1000, true, false),
+		"KillUser(other)":              m.KillUser(bob, dbus.Message{}, 1000, 15),
+		"TerminateUser(other)":         m.TerminateUser(bob, dbus.Message{}, 1000),
+		"KillSession(other)":           m.KillSession(bob, dbus.Message{}, "c1", "all", 15),
+		"TerminateSession(other)":      m.TerminateSession(bob, dbus.Message{}, "c1"),
+		"LockSession(other)":           m.LockSession(bob, dbus.Message{}, "c1"),
 		"ReleaseSession(other)":        m.ReleaseSession(bob, "c1"),
-		"Session.Kill(other)":          so.Kill(bob, "all", 15),
+		"Session.Kill(other)":          so.Kill(bob, dbus.Message{}, "all", 15),
 		"Session.SetLockedHint(other)": so.SetLockedHint(bob, true),
 		"Session.TakeControl(other)":   so.TakeControl(bob, false),
 		"Session.TakeControl(force)":   so.TakeControl(alice, true),
-		"User.Kill(other)":             uo.Kill(bob, 15),
-		"Seat.Terminate":               seat.Terminate(alice),
+		"User.Kill(other)":             uo.Kill(bob, dbus.Message{}, 15),
+		"Seat.Terminate":               seat.Terminate(alice, dbus.Message{}),
 		"Set WallMessage":              mp.Set(alice, "", "WallMessage", dbus.MakeVariant("x")),
 	}
 	_, _, _, _, _, _, _, _, cerr := m.CreateSession(alice, 1000, 0, "", "", "", "", "", 0, "", "", false, "", "", nil)
@@ -159,7 +159,7 @@ func TestOwnerMayManageOwnSession(t *testing.T) {
 	if err := so.SetLockedHint(alice, true); err != nil {
 		t.Errorf("owner SetLockedHint: %v", err)
 	}
-	if err := m.LockSession(alice, "c1"); err != nil {
+	if err := m.LockSession(alice, dbus.Message{}, "c1"); err != nil {
 		t.Errorf("owner LockSession: %v", err)
 	}
 	if err := so.TakeControl(alice, false); err != nil {
@@ -219,13 +219,13 @@ func TestCanAnswersMatchTheAction(t *testing.T) {
 		can    func(dbus.Sender) (string, *dbus.Error)
 		action func(dbus.Sender) *dbus.Error
 	}{
-		{"PowerOff", m.CanPowerOff, func(s dbus.Sender) *dbus.Error { return m.PowerOff(s, false) }},
-		{"Reboot", m.CanReboot, func(s dbus.Sender) *dbus.Error { return m.Reboot(s, false) }},
-		{"Halt", m.CanHalt, func(s dbus.Sender) *dbus.Error { return m.Halt(s, false) }},
-		{"Suspend", m.CanSuspend, func(s dbus.Sender) *dbus.Error { return m.Suspend(s, false) }},
-		{"Hibernate", m.CanHibernate, func(s dbus.Sender) *dbus.Error { return m.Hibernate(s, false) }},
-		{"HybridSleep", m.CanHybridSleep, func(s dbus.Sender) *dbus.Error { return m.HybridSleep(s, false) }},
-		{"SuspendThenHibernate", m.CanSuspendThenHibernate, func(s dbus.Sender) *dbus.Error { return m.SuspendThenHibernate(s, false) }},
+		{"PowerOff", m.CanPowerOff, func(s dbus.Sender) *dbus.Error { return m.PowerOff(s, dbus.Message{}, false) }},
+		{"Reboot", m.CanReboot, func(s dbus.Sender) *dbus.Error { return m.Reboot(s, dbus.Message{}, false) }},
+		{"Halt", m.CanHalt, func(s dbus.Sender) *dbus.Error { return m.Halt(s, dbus.Message{}, false) }},
+		{"Suspend", m.CanSuspend, func(s dbus.Sender) *dbus.Error { return m.Suspend(s, dbus.Message{}, false) }},
+		{"Hibernate", m.CanHibernate, func(s dbus.Sender) *dbus.Error { return m.Hibernate(s, dbus.Message{}, false) }},
+		{"HybridSleep", m.CanHybridSleep, func(s dbus.Sender) *dbus.Error { return m.HybridSleep(s, dbus.Message{}, false) }},
+		{"SuspendThenHibernate", m.CanSuspendThenHibernate, func(s dbus.Sender) *dbus.Error { return m.SuspendThenHibernate(s, dbus.Message{}, false) }},
 		{"Sleep", m.CanSleep, func(s dbus.Sender) *dbus.Error { return m.Sleep(s, dbus.Message{}, 0) }},
 	}
 	for _, p := range pairs {
@@ -314,7 +314,7 @@ func TestManageAsksPolkitWithDetails(t *testing.T) {
 	alice := w.caller(":1.alice", 1000, 51, "c2")
 
 	// No polkitd: the helpdesk user may not terminate alice's session.
-	if err := w.m.TerminateSession(help, "c2"); !denied(err) {
+	if err := w.m.TerminateSession(help, dbus.Message{}, "c2"); !denied(err) {
 		t.Fatalf("without polkitd: %v, want AccessDenied", err)
 	}
 
@@ -327,10 +327,10 @@ func TestManageAsksPolkitWithDetails(t *testing.T) {
 			return action == manageAction && details["verb"] == "terminate", false, nil
 		},
 	}
-	if err := w.m.KillSession(help, "c2", "all", 15); !denied(err) || gotDetails["verb"] != "kill" {
+	if err := w.m.KillSession(help, dbus.Message{}, "c2", "all", 15); !denied(err) || gotDetails["verb"] != "kill" {
 		t.Errorf("polkit refuses kill: %v (asked %v)", err, gotDetails)
 	}
-	if err := w.m.UnlockSession(help, "c2"); !denied(err) {
+	if err := w.m.UnlockSession(help, dbus.Message{}, "c2"); !denied(err) {
 		t.Errorf("polkit refuses unlock: %v", err)
 	}
 	if gotAction != lockSessionsAction || gotDetails["verb"] != "unlock" {
@@ -338,10 +338,10 @@ func TestManageAsksPolkitWithDetails(t *testing.T) {
 	}
 	// The owner is not asked at all.
 	gotAction = ""
-	if err := w.m.LockSession(alice, "c2"); err != nil || gotAction != "" {
+	if err := w.m.LockSession(alice, dbus.Message{}, "c2"); err != nil || gotAction != "" {
 		t.Errorf("owner's lock: %v, polkit asked %q", err, gotAction)
 	}
-	if err := w.m.TerminateSession(help, "c2"); err != nil {
+	if err := w.m.TerminateSession(help, dbus.Message{}, "c2"); err != nil {
 		t.Errorf("polkit allows terminate: %v", err)
 	}
 	if gotAction != manageAction || gotDetails["session"] != "c2" || gotDetails["uid"] != "1000" ||
@@ -370,7 +370,7 @@ func TestSelfLingerViaPolkit(t *testing.T) {
 	t.Cleanup(func() { w.m.userMgrs.inflight.Wait() })
 	alice := w.caller(":1.alice", 1000, 51, "")
 
-	if err := w.m.SetUserLinger(alice, 1000, true, false); !denied(err) {
+	if err := w.m.SetUserLinger(alice, dbus.Message{}, 1000, true, false); !denied(err) {
 		t.Fatalf("without polkitd: %v, want AccessDenied", err)
 	}
 	asked := ""
@@ -381,10 +381,10 @@ func TestSelfLingerViaPolkit(t *testing.T) {
 			return action == setSelfLingerAction, false, nil
 		},
 	}
-	if err := w.m.SetUserLinger(alice, 1000, true, false); err != nil || asked != setSelfLingerAction {
+	if err := w.m.SetUserLinger(alice, dbus.Message{}, 1000, true, false); err != nil || asked != setSelfLingerAction {
 		t.Errorf("self linger: %v (asked %s)", err, asked)
 	}
-	if err := w.m.SetUserLinger(alice, 1001, true, false); !denied(err) || asked != setUserLingerAction {
+	if err := w.m.SetUserLinger(alice, dbus.Message{}, 1001, true, false); !denied(err) || asked != setUserLingerAction {
 		t.Errorf("bob's linger by alice: %v (asked %s)", err, asked)
 	}
 }

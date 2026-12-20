@@ -20,10 +20,10 @@ func TestUnknownUserAndSeatRefused(t *testing.T) {
 		err  *dbus.Error
 		want string
 	}{
-		"TerminateUser":       {m.TerminateUser(root, 4711), "org.freedesktop.login1.NoSuchUser"},
-		"KillUser":            {m.KillUser(root, 4711, 15), "org.freedesktop.login1.NoSuchUser"},
-		"TerminateSeat":       {m.TerminateSeat(root, "seat7"), "org.freedesktop.login1.NoSuchSeat"},
-		"TerminateSeat(name)": {m.TerminateSeat(root, "../seat0"), "org.freedesktop.login1.NoSuchSeat"},
+		"TerminateUser":       {m.TerminateUser(root, dbus.Message{}, 4711), "org.freedesktop.login1.NoSuchUser"},
+		"KillUser":            {m.KillUser(root, dbus.Message{}, 4711, 15), "org.freedesktop.login1.NoSuchUser"},
+		"TerminateSeat":       {m.TerminateSeat(root, dbus.Message{}, "seat7"), "org.freedesktop.login1.NoSuchSeat"},
+		"TerminateSeat(name)": {m.TerminateSeat(root, dbus.Message{}, "../seat0"), "org.freedesktop.login1.NoSuchSeat"},
 	} {
 		if c.err == nil || c.err.Name != c.want {
 			t.Errorf("%s of what does not exist: %v, want %s", name, c.err, c.want)
@@ -37,7 +37,7 @@ func TestUnknownUserAndSeatRefused(t *testing.T) {
 	if err := writeJSONAtomic(userFile(4712), UserRecord{UID: 4712}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.KillUser(root, 4712, 15); err != nil {
+	if err := m.KillUser(root, dbus.Message{}, 4712, 15); err != nil {
 		t.Errorf("KillUser of a lingering user: %v", err)
 	}
 }
@@ -61,9 +61,9 @@ func TestOwnSessionNames(t *testing.T) {
 	}
 	calls := map[string]func(s dbus.Sender, id string) *dbus.Error{
 		"GetSession":    func(s dbus.Sender, id string) *dbus.Error { _, err := m.GetSession(s, id); return err },
-		"LockSession":   m.LockSession,
-		"UnlockSession": m.UnlockSession,
-		"KillSession":   func(s dbus.Sender, id string) *dbus.Error { return m.KillSession(s, id, "leader", 15) },
+		"LockSession":   func(s dbus.Sender, id string) *dbus.Error { return m.LockSession(s, dbus.Message{}, id) },
+		"UnlockSession": func(s dbus.Sender, id string) *dbus.Error { return m.UnlockSession(s, dbus.Message{}, id) },
+		"KillSession":   func(s dbus.Sender, id string) *dbus.Error { return m.KillSession(s, dbus.Message{}, id, "leader", 15) },
 	}
 	for name, call := range calls {
 		for id, resolves := range map[string]string{"": "self", "self": "self", "auto": "auto"} {
@@ -84,7 +84,7 @@ func TestOwnSessionNames(t *testing.T) {
 			}
 		}
 	}
-	if err := m.TerminateSession(alice, ""); err != nil {
+	if err := m.TerminateSession(alice, dbus.Message{}, ""); err != nil {
 		t.Errorf("TerminateSession(\"\"): %v", err)
 	}
 	if sessionExistsLocked("c1") || !sessionExistsLocked("c2") {
@@ -115,10 +115,10 @@ func TestOwnUserAndSeatNames(t *testing.T) {
 		var err *dbus.Error
 		left := []string{"c1"}
 		if name == "user" {
-			err = m.TerminateUser(root, ^uint32(0))
+			err = m.TerminateUser(root, dbus.Message{}, ^uint32(0))
 			left = []string{"c1", "c2"}
 		} else {
-			err = m.TerminateSeat(root, name)
+			err = m.TerminateSeat(root, dbus.Message{}, name)
 		}
 		if err != nil {
 			t.Errorf("%q: %v", name, err)

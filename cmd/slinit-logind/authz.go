@@ -100,7 +100,7 @@ func (m *manager) authorizeManage(sender dbus.Sender, goodUser int64, action str
 
 // authorizeSessionVerb decides a call on session id by its owner, root,
 // or polkit's action with the session's details.
-func (m *manager) authorizeSessionVerb(sender dbus.Sender, id, action, verb, what string) *dbus.Error {
+func (m *manager) authorizeSessionVerb(sender dbus.Sender, id, action, verb, what string, interactive bool) *dbus.Error {
 	if !validSessionID(id) {
 		return errBadSessionID(id)
 	}
@@ -108,17 +108,36 @@ func (m *manager) authorizeSessionVerb(sender dbus.Sender, id, action, verb, wha
 	if !readJSON(sessionFile(id), &rec) {
 		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{id})
 	}
-	return m.authorizeManage(sender, int64(rec.UserID), action, map[string]string{
+	if err := m.authorizeManage(sender, int64(rec.UserID), action, map[string]string{
 		"session": id, "uid": strconv.FormatUint(uint64(rec.UserID), 10),
 		"username": rec.UserName, "verb": verb,
-	}, what, false)
+	}, what, interactive); err != nil {
+		return err
+	}
+	_, err := sessionStill(rec)
+	return err
+}
+
+// sessionStill reads rec's session again after polkit has answered, which
+// can take as long as its prompt: the answer was about that session, and is
+// no good for another user's under the same id, nor for none.
+func sessionStill(rec SessionRecord) (SessionRecord, *dbus.Error) {
+	var now SessionRecord
+	if !readJSON(sessionFile(rec.ID), &now) || now.UserID != rec.UserID || now.CreatedAt != rec.CreatedAt {
+		return SessionRecord{}, dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{rec.ID})
+	}
+	return now, nil
 }
 
 // authorizeUserVerb is the same for a user.
-func (m *manager) authorizeUserVerb(sender dbus.Sender, uid uint32, verb, what string) *dbus.Error {
-	return m.authorizeManage(sender, int64(uid), manageAction, map[string]string{
+func (m *manager) authorizeUserVerb(sender dbus.Sender, uid uint32, verb, what string, interactive bool) *dbus.Error {
+	err := m.authorizeManage(sender, int64(uid), manageAction, map[string]string{
 		"uid": strconv.FormatUint(uint64(uid), 10), "username": lookupUsername(uid), "verb": verb,
-	}, what, false)
+	}, what, interactive)
+	if err == nil && interactive {
+		_, err = m.namedUser(sender, uid) // may have gone while polkit prompted
+	}
+	return err
 }
 
 // mayPower is the one rule for the power and sleep calls, used both by
@@ -147,14 +166,14 @@ func (m *manager) mayPower(sender dbus.Sender, what string) *dbus.Error {
 // polkit action, no -multiple-sessions or -ignore-inhibit form and no
 // inhibitor check in the built-in rule either, as systemd's
 // method_cancel_scheduled_shutdown.
-func (m *manager) authorizeCancel(sender dbus.Sender, what string) *dbus.Error {
+func (m *manager) authorizeCancel(sender dbus.Sender, what string, interactive bool) *dbus.Error {
 	if what == "kexec" || what == "soft-reboot" {
 		what = "reboot"
 	}
 	uid, err := senderUID(m, sender)
 	rule, ok := powerRules[what]
 	if err == nil && uid != 0 && m.polkit != nil && ok {
-		granted, challenge, perr := m.polkit.Check(sender, rule.action, nil, false)
+		granted, challenge, perr := m.polkit.Check(sender, rule.action, nil, interactive)
 		if perr != nil && !polkit.Absent(perr) {
 			m.dbgf("%s: refused, polkitd failed (%v)", what, perr)
 			return errAccessDenied("%s: access denied, polkitd did not answer", what)
@@ -163,7 +182,7 @@ func (m *manager) authorizeCancel(sender dbus.Sender, what string) *dbus.Error {
 			if granted {
 				return nil
 			}
-			if challenge {
+			if challenge && !interactive {
 				return polkit.ErrInteractiveAuthRequired(rule.action)
 			}
 			return errAccessDenied("%s: access denied", what)
@@ -214,9 +233,9 @@ const chvtAction = "org.freedesktop.login1.chvt"
 // Root may. So may the user of the session in the foreground of seat,
 // judged as mayPower judges it, which is who switches VTs on a desktop:
 // GDM's daemon runs as root, and the compositor and the greeter run in
-// the active session. Anyone else is polkit's to decide, without
-// interaction; without polkitd the answer is no.
-func (m *manager) mayChvt(sender dbus.Sender, seat, what string) *dbus.Error {
+// the active session. Anyone else is polkit's to decide, with a prompt
+// if interactive; without polkitd the answer is no.
+func (m *manager) mayChvt(sender dbus.Sender, seat, what string, interactive bool) *dbus.Error {
 	uid, err := senderUID(m, sender)
 	if err != nil {
 		m.dbgf("%s: refused %s, uid unknown: %v", what, sender, err)
@@ -237,7 +256,7 @@ func (m *manager) mayChvt(sender dbus.Sender, seat, what string) *dbus.Error {
 		m.dbgf("%s: refused uid %d: %s", what, uid, why)
 		return errAccessDenied("%s: access denied", what)
 	}
-	if err := m.polkit.Authorize(sender, chvtAction, map[string]string{"seat": seat}, false); err != nil {
+	if err := m.polkit.Authorize(sender, chvtAction, map[string]string{"seat": seat}, interactive); err != nil {
 		m.dbgf("%s: refused uid %d: %s, and polkit: %s", what, uid, why, err.Name)
 		return err
 	}

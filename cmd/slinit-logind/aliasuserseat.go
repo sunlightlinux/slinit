@@ -72,20 +72,20 @@ func (a *userAlias) resolve(sender dbus.Sender) (*userObject, *dbus.Error) {
 	return &userObject{m: a.m, uid: uid}, nil
 }
 
-func (a *userAlias) Terminate(sender dbus.Sender) *dbus.Error {
+func (a *userAlias) Terminate(sender dbus.Sender, msg dbus.Message) *dbus.Error {
 	uo, err := a.resolve(sender)
 	if err != nil {
 		return err
 	}
-	return uo.Terminate(sender)
+	return uo.Terminate(sender, msg)
 }
 
-func (a *userAlias) Kill(sender dbus.Sender, sig int32) *dbus.Error {
+func (a *userAlias) Kill(sender dbus.Sender, msg dbus.Message, sig int32) *dbus.Error {
 	uo, err := a.resolve(sender)
 	if err != nil {
 		return err
 	}
-	return uo.Kill(sender, sig)
+	return uo.Kill(sender, msg, sig)
 }
 
 // seatAlias serves /org/freedesktop/login1/seat/self and seat/auto.
@@ -102,44 +102,44 @@ func (a *seatAlias) resolve(sender dbus.Sender) (*seatObject, *dbus.Error) {
 	return &seatObject{m: a.m, id: id}, nil
 }
 
-func (a *seatAlias) ActivateSession(sender dbus.Sender, sessionID string) *dbus.Error {
+func (a *seatAlias) ActivateSession(sender dbus.Sender, msg dbus.Message, sessionID string) *dbus.Error {
 	so, err := a.resolve(sender)
 	if err != nil {
 		return err
 	}
-	return so.ActivateSession(sender, sessionID)
+	return so.ActivateSession(sender, msg, sessionID)
 }
 
-func (a *seatAlias) Terminate(sender dbus.Sender) *dbus.Error {
+func (a *seatAlias) Terminate(sender dbus.Sender, msg dbus.Message) *dbus.Error {
 	so, err := a.resolve(sender)
 	if err != nil {
 		return err
 	}
-	return so.Terminate(sender)
+	return so.Terminate(sender, msg)
 }
 
-func (a *seatAlias) SwitchTo(sender dbus.Sender, vtnr uint32) *dbus.Error {
+func (a *seatAlias) SwitchTo(sender dbus.Sender, msg dbus.Message, vtnr uint32) *dbus.Error {
 	so, err := a.resolve(sender)
 	if err != nil {
 		return err
 	}
-	return so.SwitchTo(sender, vtnr)
+	return so.SwitchTo(sender, msg, vtnr)
 }
 
-func (a *seatAlias) SwitchToNext(sender dbus.Sender) *dbus.Error {
+func (a *seatAlias) SwitchToNext(sender dbus.Sender, msg dbus.Message) *dbus.Error {
 	so, err := a.resolve(sender)
 	if err != nil {
 		return err
 	}
-	return so.SwitchToNext(sender)
+	return so.SwitchToNext(sender, msg)
 }
 
-func (a *seatAlias) SwitchToPrevious(sender dbus.Sender) *dbus.Error {
+func (a *seatAlias) SwitchToPrevious(sender dbus.Sender, msg dbus.Message) *dbus.Error {
 	so, err := a.resolve(sender)
 	if err != nil {
 		return err
 	}
-	return so.SwitchToPrevious(sender)
+	return so.SwitchToPrevious(sender, msg)
 }
 
 // objAliasProps serves org.freedesktop.DBus.Properties on user/self and

@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"os"
 	"testing"
+
+	"github.com/godbus/dbus/v5"
 )
 
 // fakeLoader puts systemd-boot's variables in a test efivarfs: the
@@ -49,20 +51,20 @@ func TestBootLoaderEntry(t *testing.T) {
 		t.Errorf("active user: %q", got)
 	}
 	for entry, why := range map[string]string{"nope.conf": "unknown", "../x": "invalid", "a b": "invalid"} {
-		if err := w.m.SetRebootToBootLoaderEntry(desk, entry); err == nil {
+		if err := w.m.SetRebootToBootLoaderEntry(desk, dbus.Message{}, entry); err == nil {
 			t.Errorf("%s entry %q accepted", why, entry)
 		}
 	}
-	if err := w.m.SetRebootToBootLoaderEntry(ssh, "auto-windows"); !denied(err) {
+	if err := w.m.SetRebootToBootLoaderEntry(ssh, dbus.Message{}, "auto-windows"); !denied(err) {
 		t.Errorf("ssh user: %v", err)
 	}
-	if err := w.m.SetRebootToBootLoaderEntry(desk, "auto-windows"); err != nil {
+	if err := w.m.SetRebootToBootLoaderEntry(desk, dbus.Message{}, "auto-windows"); err != nil {
 		t.Fatal(err)
 	}
 	if got := rebootToBootLoaderEntry(); got != "auto-windows" {
 		t.Errorf("RebootToBootLoaderEntry = %q", got)
 	}
-	if err := w.m.SetRebootToBootLoaderEntry(desk, ""); err != nil {
+	if err := w.m.SetRebootToBootLoaderEntry(desk, dbus.Message{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := rebootToBootLoaderEntry(); got != "" {
@@ -80,7 +82,7 @@ func TestBootLoaderMenu(t *testing.T) {
 		t.Error("a menu requested before anything asked")
 	}
 	// 1.5 s rounds up to 2, as systemd.
-	if err := w.m.SetRebootToBootLoaderMenu(desk, 1_500_000); err != nil {
+	if err := w.m.SetRebootToBootLoaderMenu(desk, dbus.Message{}, 1_500_000); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := readLoaderVar(loaderTimeoutOneShotVar)
@@ -90,7 +92,7 @@ func TestBootLoaderMenu(t *testing.T) {
 	if got := rebootToBootLoaderMenu(); got != 2_000_000 {
 		t.Errorf("RebootToBootLoaderMenu = %d", got)
 	}
-	if err := w.m.SetRebootToBootLoaderMenu(desk, infinity); err != nil {
+	if err := w.m.SetRebootToBootLoaderMenu(desk, dbus.Message{}, infinity); err != nil {
 		t.Fatal(err)
 	}
 	if rebootToBootLoaderMenu() != infinity {

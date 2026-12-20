@@ -79,7 +79,7 @@ func TestScheduleShutdownGoesToInit(t *testing.T) {
 	root := asRoot(t)
 	m := &manager{inhibitors: newInhibitRegistry()}
 
-	if err := m.ScheduleShutdown(root, "reboot", usecIn(10*time.Minute)); err != nil {
+	if err := m.ScheduleShutdown(root, dbus.Message{}, "reboot", usecIn(10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	st, remaining, ok := srv.ScheduledShutdownInfo()
@@ -127,13 +127,13 @@ func TestCancelScheduledShutdown(t *testing.T) {
 	root := asRoot(t)
 	m := &manager{inhibitors: newInhibitRegistry()}
 
-	if c, err := m.CancelScheduledShutdown(root); err != nil || c {
+	if c, err := m.CancelScheduledShutdown(root, dbus.Message{}); err != nil || c {
 		t.Errorf("cancel with nothing scheduled = %v, %v; want false, nil", c, err)
 	}
-	if err := m.ScheduleShutdown(root, "poweroff", usecIn(time.Hour)); err != nil {
+	if err := m.ScheduleShutdown(root, dbus.Message{}, "poweroff", usecIn(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if c, err := m.CancelScheduledShutdown(root); err != nil || !c {
+	if c, err := m.CancelScheduledShutdown(root, dbus.Message{}); err != nil || !c {
 		t.Errorf("cancel = %v, %v; want true, nil", c, err)
 	}
 	if _, _, ok := srv.ScheduledShutdownInfo(); ok {
@@ -150,7 +150,7 @@ func TestScheduleShutdownAuthorization(t *testing.T) {
 	m := &manager{inhibitors: newInhibitRegistry()}
 
 	for _, kind := range []string{"reboot", "kexec", "soft-reboot", "halt"} {
-		if err := m.ScheduleShutdown(":1.user", kind, usecIn(time.Hour)); err == nil {
+		if err := m.ScheduleShutdown(":1.user", dbus.Message{}, kind, usecIn(time.Hour)); err == nil {
 			t.Errorf("uid 1000 with no session scheduled a %s", kind)
 		}
 	}
@@ -158,7 +158,7 @@ func TestScheduleShutdownAuthorization(t *testing.T) {
 		t.Fatal("a refused call reached PID 1")
 	}
 	srv.ScheduleShutdown(service.ShutdownReboot, time.Hour, "")
-	if _, err := m.CancelScheduledShutdown(":1.user"); err == nil {
+	if _, err := m.CancelScheduledShutdown(":1.user", dbus.Message{}); err == nil {
 		t.Error("uid 1000 with no session cancelled root's reboot")
 	}
 	if _, _, ok := srv.ScheduledShutdownInfo(); !ok {
@@ -175,7 +175,7 @@ func TestScheduleShutdownInThePastIsNow(t *testing.T) {
 	root := asRoot(t)
 	m := &manager{inhibitors: newInhibitRegistry()}
 
-	if err := m.ScheduleShutdown(root, "poweroff", 1); err != nil {
+	if err := m.ScheduleShutdown(root, dbus.Message{}, "poweroff", 1); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, 5*time.Second, "slinit-shutdown -p", func() bool { return readArgs(log) != "" })
@@ -196,20 +196,20 @@ func TestScheduleShutdownRejectsTypes(t *testing.T) {
 		"suspend":    "org.freedesktop.DBus.Error.InvalidArgs",
 		"":           "org.freedesktop.DBus.Error.InvalidArgs",
 	} {
-		err := m.ScheduleShutdown(root, kind, usecIn(time.Hour))
+		err := m.ScheduleShutdown(root, dbus.Message{}, kind, usecIn(time.Hour))
 		if err == nil || err.Name != want {
 			t.Errorf("type %q: %v, want %s", kind, err, want)
 		}
 	}
 	// Past what PID 1's 32-bit seconds field can carry: refused, not
 	// wrapped into a near shutdown.
-	err := m.ScheduleShutdown(root, "reboot", uint64(1)<<62)
+	err := m.ScheduleShutdown(root, dbus.Message{}, "reboot", uint64(1)<<62)
 	if err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
 		t.Errorf("far future: %v", err)
 	}
 	// UINT64_MAX is systemd's "next maintenance window", a minute here:
 	// accepted, not refused as far future.
-	if err := m.ScheduleShutdown(root, "reboot", ^uint64(0)); err != nil && err.Name == "org.freedesktop.DBus.Error.InvalidArgs" {
+	if err := m.ScheduleShutdown(root, dbus.Message{}, "reboot", ^uint64(0)); err != nil && err.Name == "org.freedesktop.DBus.Error.InvalidArgs" {
 		t.Errorf("UINT64_MAX refused: %v", err)
 	}
 }
@@ -241,14 +241,14 @@ func TestScheduleShutdownPassesWallMessage(t *testing.T) {
 	root := asRoot(t)
 	m := &manager{inhibitors: newInhibitRegistry()}
 	m.wallMessage = "disk swap"
-	if err := m.ScheduleShutdown(root, "reboot", usecIn(time.Hour)); err != nil {
+	if err := m.ScheduleShutdown(root, dbus.Message{}, "reboot", usecIn(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if got := wallSent(); got != "" {
 		t.Errorf("disabled wall messages, PID 1 got %q", got)
 	}
 	m.enableWallMessages = true
-	if err := m.ScheduleShutdown(root, "reboot", usecIn(time.Hour)); err != nil {
+	if err := m.ScheduleShutdown(root, dbus.Message{}, "reboot", usecIn(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if got := wallSent(); got != "disk swap" {
@@ -264,7 +264,7 @@ func TestScheduledShutdownIsTheTimeAskedFor(t *testing.T) {
 	m := &manager{inhibitors: newInhibitRegistry()}
 	t.Cleanup(m.cancelScheduledPrepare)
 	want := usecIn(time.Hour + 300*time.Millisecond)
-	if err := m.ScheduleShutdown(root, "reboot", want); err != nil {
+	if err := m.ScheduleShutdown(root, dbus.Message{}, "reboot", want); err != nil {
 		t.Fatal(err)
 	}
 	if got := m.scheduledShutdown(); got != (ScheduledShutdown{"reboot", want}) {

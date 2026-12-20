@@ -762,30 +762,30 @@ func (m *manager) sleepFlags(sender dbus.Sender, v sleepVerb, flags uint64) *dbu
 	return m.sleep(v)
 }
 
-func (m *manager) PowerOff(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.shutdownAs(sender, "poweroff", interactive)
+func (m *manager) PowerOff(sender dbus.Sender, msg dbus.Message, interactive bool) *dbus.Error {
+	return m.shutdownAs(sender, "poweroff", dbusservice.MayPrompt(msg, interactive))
 }
-func (m *manager) Reboot(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.shutdownAs(sender, "reboot", interactive)
+func (m *manager) Reboot(sender dbus.Sender, msg dbus.Message, interactive bool) *dbus.Error {
+	return m.shutdownAs(sender, "reboot", dbusservice.MayPrompt(msg, interactive))
 }
-func (m *manager) Halt(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.shutdownAs(sender, "halt", interactive)
+func (m *manager) Halt(sender dbus.Sender, msg dbus.Message, interactive bool) *dbus.Error {
+	return m.shutdownAs(sender, "halt", dbusservice.MayPrompt(msg, interactive))
 }
-func (m *manager) Suspend(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, m.suspendVerb("Suspend"), interactive)
+func (m *manager) Suspend(sender dbus.Sender, msg dbus.Message, interactive bool) *dbus.Error {
+	return m.sleepAs(sender, m.suspendVerb("Suspend"), dbusservice.MayPrompt(msg, interactive))
 }
-func (m *manager) Hibernate(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{method: "Hibernate", state: "disk"}, interactive)
+func (m *manager) Hibernate(sender dbus.Sender, msg dbus.Message, interactive bool) *dbus.Error {
+	return m.sleepAs(sender, sleepVerb{method: "Hibernate", state: "disk"}, dbusservice.MayPrompt(msg, interactive))
 }
 
 // HybridSleep and SuspendThenHibernate do what their names say
 // (sleepconf.go): PID 1's "hybrid" state, and a suspend that hibernates
 // when the RTC alarm wakes it.
-func (m *manager) HybridSleep(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{method: "HybridSleep", state: "hybrid"}, interactive)
+func (m *manager) HybridSleep(sender dbus.Sender, msg dbus.Message, interactive bool) *dbus.Error {
+	return m.sleepAs(sender, sleepVerb{method: "HybridSleep", state: "hybrid"}, dbusservice.MayPrompt(msg, interactive))
 }
-func (m *manager) SuspendThenHibernate(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{method: "SuspendThenHibernate", state: sthState}, interactive)
+func (m *manager) SuspendThenHibernate(sender dbus.Sender, msg dbus.Message, interactive bool) *dbus.Error {
+	return m.sleepAs(sender, sleepVerb{method: "SuspendThenHibernate", state: sthState}, dbusservice.MayPrompt(msg, interactive))
 }
 
 // *WithFlags variants — systemd 246+ / elogind 246+ shape. GDM and

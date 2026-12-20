@@ -4,6 +4,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/godbus/dbus/v5"
 )
 
 // A shutdown scheduled through logind is announced (PrepareForShutdown,
@@ -132,7 +134,7 @@ func TestCancelWithdrawsAWarningPID1Forgot(t *testing.T) {
 	m.armScheduledPrepare("reboot", at)
 	waitUntil(t, 2*time.Second, "the warning", func() bool { p, _ := m.preparingForShutdownNow(); return p })
 	scheduled.Store(false)
-	if ok, err := m.CancelScheduledShutdown(":1.x"); ok || err != nil {
+	if ok, err := m.CancelScheduledShutdown(":1.x", dbus.Message{}); ok || err != nil {
 		t.Errorf("cancel with nothing in PID 1 = %v, %v", ok, err)
 	}
 	if p, _ := m.preparingForShutdownNow(); p {

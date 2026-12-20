@@ -24,6 +24,8 @@ import (
 	"github.com/godbus/dbus/v5/introspect"
 	"github.com/godbus/dbus/v5/prop"
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
 
 const (
@@ -758,20 +760,20 @@ func (m *manager) seatSessions(seatID string) []SessionRef {
 // session or root, except Activate, which is a VT switch (mayChvt), and the
 // device calls, which belong to the session's controller.
 
-func (s *sessionObject) Terminate(sender dbus.Sender) *dbus.Error {
-	return s.m.TerminateSession(sender, s.id)
+func (s *sessionObject) Terminate(sender dbus.Sender, msg dbus.Message) *dbus.Error {
+	return s.m.TerminateSession(sender, msg, s.id)
 }
-func (s *sessionObject) Activate(sender dbus.Sender) *dbus.Error {
-	return s.m.ActivateSession(sender, s.id)
+func (s *sessionObject) Activate(sender dbus.Sender, msg dbus.Message) *dbus.Error {
+	return s.m.ActivateSession(sender, msg, s.id)
 }
-func (s *sessionObject) Lock(sender dbus.Sender) *dbus.Error {
-	return s.m.LockSession(sender, s.id)
+func (s *sessionObject) Lock(sender dbus.Sender, msg dbus.Message) *dbus.Error {
+	return s.m.LockSession(sender, msg, s.id)
 }
-func (s *sessionObject) Unlock(sender dbus.Sender) *dbus.Error {
-	return s.m.UnlockSession(sender, s.id)
+func (s *sessionObject) Unlock(sender dbus.Sender, msg dbus.Message) *dbus.Error {
+	return s.m.UnlockSession(sender, msg, s.id)
 }
-func (s *sessionObject) Kill(sender dbus.Sender, who string, sig int32) *dbus.Error {
-	return s.m.KillSession(sender, s.id, who, sig)
+func (s *sessionObject) Kill(sender dbus.Sender, msg dbus.Message, who string, sig int32) *dbus.Error {
+	return s.m.KillSession(sender, msg, s.id, who, sig)
 }
 
 // SetLockedHint records that the session's own screen lock is engaged.
@@ -938,15 +940,15 @@ func (s *sessionObject) PauseDeviceComplete(sender dbus.Sender, major, minor uin
 
 // --- per-User methods ---
 
-func (u *userObject) Terminate(sender dbus.Sender) *dbus.Error {
-	if err := u.m.authorizeUserVerb(sender, u.uid, "terminate", "Terminate"); err != nil {
+func (u *userObject) Terminate(sender dbus.Sender, msg dbus.Message) *dbus.Error {
+	if err := u.m.authorizeUserVerb(sender, u.uid, "terminate", "Terminate", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	u.m.terminateUser(u.uid)
 	return nil
 }
-func (u *userObject) Kill(sender dbus.Sender, sig int32) *dbus.Error {
-	if err := u.m.authorizeUserVerb(sender, u.uid, "kill", "Kill"); err != nil {
+func (u *userObject) Kill(sender dbus.Sender, msg dbus.Message, sig int32) *dbus.Error {
+	if err := u.m.authorizeUserVerb(sender, u.uid, "kill", "Kill", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	if err := checkSignal(sig); err != nil {
@@ -960,11 +962,11 @@ func (u *userObject) Kill(sender dbus.Sender, sig int32) *dbus.Error {
 
 // --- per-Seat methods ---
 
-func (s *seatObject) ActivateSession(sender dbus.Sender, sessionID string) *dbus.Error {
-	return s.m.activateOnSeat(sender, sessionID, s.id, "ActivateSession")
+func (s *seatObject) ActivateSession(sender dbus.Sender, msg dbus.Message, sessionID string) *dbus.Error {
+	return s.m.activateOnSeat(sender, msg, sessionID, s.id, "ActivateSession")
 }
-func (s *seatObject) Terminate(sender dbus.Sender) *dbus.Error {
-	if err := s.m.authorizeManage(sender, noGoodUser, manageAction, map[string]string{"seat": s.id, "verb": "terminate"}, "Terminate", false); err != nil {
+func (s *seatObject) Terminate(sender dbus.Sender, msg dbus.Message) *dbus.Error {
+	if err := s.m.authorizeManage(sender, noGoodUser, manageAction, map[string]string{"seat": s.id, "verb": "terminate"}, "Terminate", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	for _, ref := range s.m.seatSessions(s.id) {
@@ -972,7 +974,7 @@ func (s *seatObject) Terminate(sender dbus.Sender) *dbus.Error {
 	}
 	return nil
 }
-func (s *seatObject) SwitchTo(sender dbus.Sender, vtnr uint32) *dbus.Error {
+func (s *seatObject) SwitchTo(sender dbus.Sender, msg dbus.Message, vtnr uint32) *dbus.Error {
 	// systemd's method_switch_to refuses VT 0 before asking about the
 	// caller, and seat_switch_to one past the kernel's 63 with EINVAL,
 	// which is InvalidArgs on the bus.
@@ -980,7 +982,7 @@ func (s *seatObject) SwitchTo(sender dbus.Sender, vtnr uint32) *dbus.Error {
 	if vtnr == 0 {
 		return invalid
 	}
-	if err := s.m.mayChvt(sender, s.id, "SwitchTo"); err != nil {
+	if err := s.m.mayChvt(sender, s.id, "SwitchTo", dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	if vtnr >= 64 {
@@ -997,15 +999,15 @@ func (s *seatObject) SwitchTo(sender dbus.Sender, vtnr uint32) *dbus.Error {
 // session, by VT number, to the front, wrapping round, as systemd's
 // seat_switch_to_next does. They answered success and did nothing, so a
 // desktop's "switch user" cycling sat still.
-func (s *seatObject) SwitchToNext(sender dbus.Sender) *dbus.Error {
-	return s.switchStep(sender, true, "SwitchToNext")
+func (s *seatObject) SwitchToNext(sender dbus.Sender, msg dbus.Message) *dbus.Error {
+	return s.switchStep(sender, msg, true, "SwitchToNext")
 }
-func (s *seatObject) SwitchToPrevious(sender dbus.Sender) *dbus.Error {
-	return s.switchStep(sender, false, "SwitchToPrevious")
+func (s *seatObject) SwitchToPrevious(sender dbus.Sender, msg dbus.Message) *dbus.Error {
+	return s.switchStep(sender, msg, false, "SwitchToPrevious")
 }
 
-func (s *seatObject) switchStep(sender dbus.Sender, forward bool, what string) *dbus.Error {
-	if err := s.m.mayChvt(sender, s.id, what); err != nil {
+func (s *seatObject) switchStep(sender dbus.Sender, msg dbus.Message, forward bool, what string) *dbus.Error {
+	if err := s.m.mayChvt(sender, s.id, what, dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	rec, ok := stepSession(loadSessionRecords(), s.id, currentVT.Load(), forward)

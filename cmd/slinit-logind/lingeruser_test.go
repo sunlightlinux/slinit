@@ -155,7 +155,7 @@ func TestLingeringUserExistsWithoutSession(t *testing.T) {
 
 	// disable-linger with no session and UserStopDelaySec=0: gone now.
 	fakeBus(t, map[dbus.Sender]uint32{":1.root": 0})
-	if err := m.SetUserLinger(":1.root", 1000, false, false); err != nil {
+	if err := m.SetUserLinger(":1.root", dbus.Message{}, 1000, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := listUIDs(t, m); len(got) != 0 {
@@ -177,7 +177,7 @@ func TestLingeringUserExistsWithoutSession(t *testing.T) {
 func TestEnableLingerAddsTheUser(t *testing.T) {
 	m, h, sig := lingerUserWorld(t, 0)
 	fakeBus(t, map[dbus.Sender]uint32{":1.root": 0})
-	if err := m.SetUserLinger(":1.root", 1000, true, false); err != nil {
+	if err := m.SetUserLinger(":1.root", dbus.Message{}, 1000, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := listUIDs(t, m); !slices.Equal(got, []uint32{1000}) {

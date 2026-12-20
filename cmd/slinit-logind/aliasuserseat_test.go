@@ -89,10 +89,10 @@ func TestUserSelfResolvesTheCallersUser(t *testing.T) {
 	}
 	// The alias acts for the caller's user and with the caller's rights.
 	ua := &userAlias{m: m}
-	if err := ua.Kill(alice, 0); err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
+	if err := ua.Kill(alice, dbus.Message{}, 0); err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
 		t.Errorf("user/self Kill(0): %v, want InvalidArgs from the user's Kill", err)
 	}
-	if err := ua.Terminate(bob); err == nil || err.Name != "org.freedesktop.login1.NoUserForPID" {
+	if err := ua.Terminate(bob, dbus.Message{}); err == nil || err.Name != "org.freedesktop.login1.NoUserForPID" {
 		t.Errorf("user/self Terminate for bob: %v, want NoUserForPID", err)
 	}
 }
@@ -113,13 +113,13 @@ func TestSeatSelfResolvesTheCallersSeat(t *testing.T) {
 	// A method on the alias is the seat's, with its checks: bob may not
 	// switch VTs from outside any session, and is told so by the alias.
 	sa := &seatAlias{m: m, name: "self"}
-	if err := sa.SwitchTo(bob, 2); err == nil || err.Name != "org.freedesktop.login1.NoSessionForPID" {
+	if err := sa.SwitchTo(bob, dbus.Message{}, 2); err == nil || err.Name != "org.freedesktop.login1.NoSessionForPID" {
 		t.Errorf("seat/self SwitchTo from a caller in no session: %v, want NoSessionForPID", err)
 	}
 	// alice resolves to seat0, but hers is not the seat's active local
 	// session (nothing here says it is in front) and there is no polkit:
 	// the seat's own check refuses her, so the alias did not skip it.
-	if err := sa.SwitchTo(alice, 2); err == nil || err.Name != "org.freedesktop.DBus.Error.AccessDenied" {
+	if err := sa.SwitchTo(alice, dbus.Message{}, 2); err == nil || err.Name != "org.freedesktop.DBus.Error.AccessDenied" {
 		t.Errorf("seat/self SwitchTo from a user not in front: %v, want AccessDenied from the seat's check", err)
 	}
 	// "auto" says so in systemd's words.
@@ -208,19 +208,19 @@ func TestSelfLingerByUIDInvalid(t *testing.T) {
 	}
 	// bob, from inside alice's session, lingers alice: that is someone
 	// else's linger, and polkit is asked set-user-linger, which it denies.
-	if err := w.m.SetUserLinger(bob, ^uint32(0), true, true); !denied(err) || asked != setUserLingerAction {
+	if err := w.m.SetUserLinger(bob, dbus.Message{}, ^uint32(0), true, true); !denied(err) || asked != setUserLingerAction {
 		t.Errorf("bob in alice's session: %v (asked %q), want AccessDenied on set-user-linger", err, asked)
 	}
 	if userLingers("alice") {
 		t.Fatal("bob lingered alice")
 	}
-	if err := w.m.SetUserLinger(alice, ^uint32(0), true, true); err != nil || asked != setSelfLingerAction {
+	if err := w.m.SetUserLinger(alice, dbus.Message{}, ^uint32(0), true, true); err != nil || asked != setSelfLingerAction {
 		t.Fatalf("enable-linger with no user: %v (asked %q)", err, asked)
 	}
 	if !userLingers("alice") {
 		t.Error("alice does not linger")
 	}
-	if err := w.m.SetUserLinger(":1.nobody", ^uint32(0), true, true); err == nil {
+	if err := w.m.SetUserLinger(":1.nobody", dbus.Message{}, ^uint32(0), true, true); err == nil {
 		t.Error("a caller in no session lingered someone")
 	}
 }
