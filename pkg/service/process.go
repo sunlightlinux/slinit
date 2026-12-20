@@ -677,6 +677,12 @@ func (s *ProcessService) pickStopSignal() syscall.Signal {
 		s.pendingStopSignal = 0
 		return sig
 	}
+	return s.restartOrTermSignal()
+}
+
+// restartOrTermSignal is pickStopSignal for a stop that no watchdog asked
+// for, and what a stop-command leaves gets. Caller holds queueMu.
+func (s *ProcessService) restartOrTermSignal() syscall.Signal {
 	// A restart the operator asked for (slinitctl restart) counts too;
 	// it is the case restart-kill-signal exists for. InAutoRestart alone
 	// is set only after the process has exited by itself, when there is
@@ -3042,10 +3048,7 @@ func (s *ProcessService) execStopCommand() bool {
 	s.stopCmdKilled = false
 	s.services.logger.Info("Service '%s': stop-command started (pid %d)", s.serviceName, pid)
 
-	timeout, sig := s.stopTimeout, s.termSignal // a reload may change them meanwhile
-	if sig == 0 {
-		sig = syscall.SIGTERM
-	}
+	timeout, sig := s.stopTimeout, s.restartOrTermSignal() // a reload may change them meanwhile
 	// Monitor stop-command in a goroutine.
 	//
 	// It takes queueMu for the same reason every other writer of this

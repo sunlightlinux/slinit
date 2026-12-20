@@ -867,6 +867,10 @@ Since 4.22.0:
   The shell for `$SHELL` in a service file was looked up so too, and of two
   names with one UID it was the last one's.
 
+- A `type = process` service with a `stop-command` got its `term-signal` in a
+  restart too, where it has a `restart-kill-signal`. It gets that one now, if
+  the `stop-command` leaves it running, as under systemd.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
