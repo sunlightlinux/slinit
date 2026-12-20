@@ -258,8 +258,9 @@ var promptMsg = dbus.Message{Flags: dbus.FlagAllowInteractiveAuthorization}
 func TestSessionGoneWhilePrompting(t *testing.T) {
 	const noSession = "org.freedesktop.login1.NoSuchSession"
 	first := SessionRecord{ID: "c2", UserID: 1000, UserName: "alice", SeatID: "seat0", Class: "user", CreatedAt: "t1"}
-	other, moved := first, first
-	other.UserID, other.UserName, other.CreatedAt = 1002, "carol", "t2"
+	other, moved, later := first, first, first
+	other.UserID, other.UserName = 1002, "carol"
+	later.CreatedAt = "t2"
 	moved.SeatID = "seat1"
 	for _, c := range []struct {
 		what                  string
@@ -268,6 +269,7 @@ func TestSessionGoneWhilePrompting(t *testing.T) {
 	}{
 		{"ended", nil, noSession, noSession},
 		{"another user's", &other, noSession, noSession},
+		{"a later one of the same user", &later, noSession, noSession},
 		{"on another seat", &moved, "", "org.freedesktop.login1.SessionNotOnSeat"},
 		{"unchanged", &first, "", ""},
 	} {
@@ -309,8 +311,8 @@ func TestSessionGoneWhilePrompting(t *testing.T) {
 			if got != want {
 				t.Errorf("%s, %s: %q, want %q", c.what, verb, got, want)
 			}
-			if c.now == &other && !fileExists(sessionFile("c2")) {
-				t.Errorf("%s, %s: ended carol's session", c.what, verb)
+			if (c.now == &other || c.now == &later) && !fileExists(sessionFile("c2")) {
+				t.Errorf("%s, %s: ended the session that has the id now", c.what, verb)
 			}
 		}
 	}
