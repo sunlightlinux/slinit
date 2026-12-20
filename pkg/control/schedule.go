@@ -57,7 +57,9 @@ func ParseShutdownTime(s string, now time.Time) (time.Duration, error) {
 		if err1 == nil && err2 == nil && h >= 0 && h <= 23 && m >= 0 && m <= 59 {
 			target := time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, now.Location())
 			if target.Before(now) {
-				target = target.Add(24 * time.Hour)
+				// Not 24 hours on: the day a clock change is in has
+				// 23 or 25 of them.
+				target = time.Date(now.Year(), now.Month(), now.Day()+1, h, m, 0, 0, now.Location())
 			}
 			return target.Sub(now), nil
 		}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	_ "time/tzdata" // the machine may have none
 
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -34,6 +35,28 @@ func TestParseShutdownTimeHHMM(t *testing.T) {
 	}
 	if d, _ := ParseShutdownTime("06:00", now); d != 7*time.Hour+45*time.Minute {
 		t.Errorf("tomorrow: %v", d)
+	}
+}
+
+// "Tomorrow at 08:00" is 08:00 by the clock also when the clock changes
+// in between; 24 hours after today's was an hour early or late.
+func TestParseShutdownTimeOverAClockChange(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Bucharest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, now := range []time.Time{
+		time.Date(2026, 3, 28, 20, 0, 0, 0, loc),  // a day of 23 hours follows
+		time.Date(2026, 10, 24, 20, 0, 0, 0, loc), // one of 25
+		time.Date(2026, 12, 31, 20, 0, 0, 0, loc),
+	} {
+		d, err := ParseShutdownTime("08:00", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at := now.Add(d).Format("15:04"); at != "08:00" {
+			t.Errorf("asked on %s: goes off at %s, want 08:00", now.Format(time.DateOnly), at)
+		}
 	}
 }
 

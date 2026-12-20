@@ -832,6 +832,9 @@ Since 4.22.0:
   machine to sleep halfway; it finished going down on the next wake-up. It
   is refused now.
 
+- `shutdown HH:MM` with a time that has passed today went off an hour early
+  or late when the clocks changed in the night.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
