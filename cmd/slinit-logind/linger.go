@@ -139,19 +139,23 @@ func (m *manager) SetUserLinger(sender dbus.Sender, msg dbus.Message, uid uint32
 		}
 		uid = own
 	}
-	// polkit is told the name when it is known without asking libc: that
-	// is for after the answer.
-	known, _ := knownUser(uid)
+	// polkit is told the name. For another user's uid that is the one known
+	// without asking libc, which is for after the answer; a caller's own is
+	// looked up, one for each caller, and so is any for root.
+	user, _ := knownUser(uid)
 	action := setUserLingerAction
-	if caller, err := senderUID(m, sender); err == nil && caller == uid {
-		action = setSelfLingerAction
+	if caller, err := senderUID(m, sender); err == nil && (caller == uid || caller == 0) {
+		user, _ = lookupUser(uid)
+		if caller == uid {
+			action = setSelfLingerAction
+		}
 	}
 	verb := "disable"
 	if b {
 		verb = "enable"
 	}
 	if err := m.authorizeManage(sender, noGoodUser, action, map[string]string{
-		"uid": strconv.FormatUint(uint64(uid), 10), "username": known.name, "verb": verb,
+		"uid": strconv.FormatUint(uint64(uid), 10), "username": user.name, "verb": verb,
 	}, "SetUserLinger", dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return err
 	}

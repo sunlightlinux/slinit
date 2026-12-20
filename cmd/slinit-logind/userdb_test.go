@@ -15,6 +15,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/sunlightlinux/slinit/internal/nss"
+	"github.com/sunlightlinux/slinit/pkg/polkit"
 )
 
 // stubNSS makes libc know ldapuser (70001, group 70100) as long as up is
@@ -373,5 +374,31 @@ func TestDisableLingerOfALongName(t *testing.T) {
 	}
 	if err := setLinger(name, false); err != nil || userLingers(name) {
 		t.Errorf("disabled: %v; lingers still: %v", err, userLingers(name))
+	}
+}
+
+// polkit is told the name of a caller who lingers themselves, also when only
+// libc knows it; for another user's uid libc is not asked before the answer.
+func TestSelfLingerTellsPolkitTheName(t *testing.T) {
+	_, asked := stubNSS(t)
+	fakeBus(t, map[dbus.Sender]uint32{":1.ldap": 70001})
+	var got map[string]string
+	m := &manager{inhibitors: newInhibitRegistry(), polkit: &polkit.Checker{
+		UID: func(dbus.Sender) (uint32, error) { return 70001, nil },
+		Check: func(_ dbus.Sender, _ string, details map[string]string, _ bool) (bool, bool, error) {
+			got = details
+			return false, false, nil
+		},
+	}}
+	if err := m.SetUserLinger(":1.ldap", dbus.Message{}, 70002, true, false); err == nil || asked.Load() != 0 {
+		t.Errorf("another user's: %v, %d look-ups", err, asked.Load())
+	}
+	for range 3 {
+		if err := m.SetUserLinger(":1.ldap", dbus.Message{}, 70001, true, false); err == nil {
+			t.Error("polkit refused, but linger was set")
+		}
+	}
+	if got["username"] != "ldapuser" || asked.Load() != 1 {
+		t.Errorf("polkit was told %v after %d look-ups", got, asked.Load())
 	}
 }

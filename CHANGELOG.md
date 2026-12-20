@@ -839,6 +839,10 @@ Since 4.22.0:
 - A slinit that is not PID 1 did not exit while an `extra-command` was still
   running. The command is ended now.
 
+- slinit-logind tells polkit the name of a user who is not in `/etc/passwd`
+  when they change their own linger, so that a rule about the name applies to
+  them. It was empty.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
