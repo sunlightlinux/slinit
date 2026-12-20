@@ -490,6 +490,12 @@ Since 4.22.0:
   user that ended while the list was made, as loginctl does; it had a row
   with nothing in it.
 
+- slinit-logind: a daemon killed while a session ended could leave
+  `/run/systemd/sessions/ID` behind until the next boot, and polkit and
+  sd-login went on seeing the session. The next daemon now takes the removal
+  up again once the session's leader has gone, at its start if it has; until
+  then the session is listed again. The same for a user's record.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
