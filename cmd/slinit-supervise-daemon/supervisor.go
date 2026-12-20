@@ -94,7 +94,7 @@ func runSupervisor(opts Options) int {
 					return exitInsufficientPri
 				}
 				respawn = nextRespawn(respawn, time.Since(started), opts.RespawnPeriod)
-				delay := max(backoffDelay(opts, respawn), minDelay)
+				delay := max(respawnDelay(opts, respawn), minDelay)
 				if delay > 0 {
 					timer := time.NewTimer(delay)
 				backoff:

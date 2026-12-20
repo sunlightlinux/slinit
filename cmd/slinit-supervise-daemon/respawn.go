@@ -40,6 +40,9 @@ func (r *respawnLimiter) allowRespawn(now time.Time) bool {
 	return len(kept) <= r.max
 }
 
+// respawnDelay is backoffDelay. A test watches it.
+var respawnDelay = backoffDelay
+
 // backoffDelay returns the sleep before the next respawn. Combines the
 // fixed --respawn-delay with the stepped --respawn-delay-step, capped
 // at --respawn-delay-cap.

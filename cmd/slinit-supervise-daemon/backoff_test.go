@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,35 +32,34 @@ func TestBackoffResetsAfterStablePeriod(t *testing.T) {
 		RespawnDelayCap:  10 * time.Second,
 	}
 
+	// The steps asked for, not the time they took: a loaded machine adds
+	// any amount to that.
+	steps := make(chan int, 100)
+	orig := respawnDelay
+	respawnDelay = func(opts Options, respawn int) time.Duration {
+		steps <- respawn
+		return orig(opts, respawn)
+	}
 	done := make(chan int, 1)
 	go func() { done <- runSupervisor(opts) }()
 	t.Cleanup(func() {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 		select {
 		case <-done:
+			respawnDelay = orig
 		case <-time.After(10 * time.Second):
 		}
 	})
 
-	// Time each start as the run file grows.
-	var starts []time.Time
-	deadline := time.Now().Add(10 * time.Second)
-	for len(starts) < 5 && time.Now().Before(deadline) {
-		b, _ := os.ReadFile(runs)
-		if n := bytes.Count(b, []byte("\n")); n > len(starts) {
-			starts = append(starts, time.Now())
+	for i := 1; i <= 4; i++ {
+		select {
+		case n := <-steps:
+			if n != 1 {
+				t.Errorf("restart %d waits %d steps although each run outlived the period", i, n)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatalf("no restart %d in 30 s", i)
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if len(starts) < 5 {
-		t.Fatalf("only %d starts in 10s", len(starts))
-	}
-	first := starts[1].Sub(starts[0])
-	last := starts[4].Sub(starts[3])
-	// Without the reset the 4th gap is three steps (900ms) longer. One
-	// step's worth of delay a loaded machine adds by itself.
-	if last-first > 2*opts.RespawnDelayStep {
-		t.Errorf("restart gap grew from %s to %s although each run outlived the period", first, last)
 	}
 }
 
