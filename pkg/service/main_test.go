@@ -5,6 +5,7 @@ package service
 import (
 	"net"
 	"os"
+	"os/signal"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -27,10 +28,27 @@ import (
 // wants a core from.
 func TestMain(m *testing.M) {
 	_ = unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{Cur: 0, Max: 0})
+	slinitSignals()
 	if os.Getenv(acceptOneEnv) != "" {
 		os.Exit(acceptOneHelper())
 	}
 	os.Exit(m.Run())
+}
+
+// slinitSignals gives what the tests start the signal dispositions slinit
+// gives its services, whatever this process was started with. A shell script
+// runs `go test ... &` with SIGINT and SIGQUIT ignored, and nohup adds SIGHUP.
+// Ignored signals stay ignored across fork and exec, and a shell cannot even
+// trap them, so that a SIGINT, which ends an interruptible start or one that
+// timed out, did nothing: 15 tests failed, each time, waiting for the stop.
+// One that is caught is back at its default in a child. slinit claims all of
+// these at its start (pkg/eventloop), and so has no such difference.
+func slinitSignals() {
+	for _, sig := range []os.Signal{unix.SIGHUP, unix.SIGINT, unix.SIGQUIT, unix.SIGTERM} {
+		if signal.Ignored(sig) {
+			signal.Notify(make(chan os.Signal, 1), sig) // discards it, as before
+		}
+	}
 }
 
 // acceptOneEnv turns the test binary into a socket-activated server for
