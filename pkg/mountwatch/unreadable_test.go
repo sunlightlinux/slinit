@@ -28,7 +28,7 @@ func TestAddWhileTheTableIsUnreadable(t *testing.T) {
 	w := &Watcher{
 		logger: testLogger{}, f: f, wake: make(chan struct{}),
 		regs: map[string]map[string]func(){}, unchecked: map[string]map[string]bool{},
-		known: map[string]bool{"/data": true},
+		known: mountTable{"/data": {"36 0:31 /"}},
 	}
 	if err := os.Rename(table, table+".away"); err != nil {
 		t.Fatal(err)

@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -99,7 +100,35 @@ type Watcher struct {
 	mu        sync.Mutex
 	regs      map[string]map[string]func()
 	unchecked map[string]map[string]bool
-	known     map[string]bool // mountpoints present at the last read
+	known     mountTable // what the last read found
+}
+
+// mountTable maps each mount point to the mounts on it, one unless they
+// are stacked, each told by its mount id, device and root. A mount id
+// alone does not do: the kernel gives the id of a mount that is gone to
+// the next one made. The same file system mounted again at once, with
+// nothing else mounted in between, so mostly looks as it did before.
+type mountTable map[string][]string
+
+// changes compares t with the table of the read before. appeared holds
+// the paths that have become mount points: not one before, or one where
+// nothing of what was mounted is left, so that it was unmounted in
+// between and mounted again. anyNew reports a mount that was not there,
+// one stacked on another included.
+func (t mountTable) changes(before mountTable) (appeared []string, anyNew bool) {
+	for mp, now := range t {
+		kept := 0
+		for _, m := range now {
+			if slices.Contains(before[mp], m) {
+				kept++
+			}
+		}
+		anyNew = anyNew || kept < len(now)
+		if kept == 0 {
+			appeared = append(appeared, mp)
+		}
+	}
+	return appeared, anyNew
 }
 
 // New opens the mount table. The caller must Run it and Close it.
@@ -178,7 +207,7 @@ func (w *Watcher) Add(path, id string, fn func()) error {
 		if err != nil {
 			w.logger.Warn("mountwatch: is %s mounted: %v; looking again", path, err)
 		}
-		if current[path] {
+		if current[path] != nil {
 			w.mu.Lock()
 			already = w.unchecked[path][id] // else the loop has fired it
 			delete(w.unchecked[path], id)
@@ -301,17 +330,12 @@ func (w *Watcher) dispatch() {
 
 	w.mu.Lock()
 	var fire []func()
-	var appeared []string
-	for mp := range current {
-		if !w.known[mp] {
-			appeared = append(appeared, mp)
-		}
-	}
+	appeared, anyNew := current.changes(w.known)
 	// Registered without a look at the table: mounted since before then
 	// counts as Add's "already mounted" does. One that has just appeared
 	// fires below, with the others of its path.
 	for path, ids := range w.unchecked {
-		if current[path] && w.known[path] {
+		if current[path] != nil && !slices.Contains(appeared, path) {
 			for id := range ids {
 				fire = append(fire, w.regs[path][id])
 			}
@@ -319,12 +343,12 @@ func (w *Watcher) dispatch() {
 	}
 	clear(w.unchecked)
 	w.known = current
-	if len(appeared) > 0 {
-		for _, mp := range appeared {
-			for _, fn := range w.regs[mp] {
-				fire = append(fire, fn)
-			}
+	for _, mp := range appeared {
+		for _, fn := range w.regs[mp] {
+			fire = append(fire, fn)
 		}
+	}
+	if anyNew {
 		for _, fn := range w.regs[AnyMount] {
 			fire = append(fire, fn)
 		}
@@ -338,7 +362,8 @@ func (w *Watcher) dispatch() {
 	}
 }
 
-// readMountpoints returns the set of mount points in the table.
+// readMountpoints returns the mount points in the table, with what is
+// mounted on each.
 //
 // It OPENS THE FILE FRESH every time rather than rewinding the fd used
 // for poll. That is not a style choice. /proc/self/mountinfo is a
@@ -352,7 +377,7 @@ func (w *Watcher) dispatch() {
 // Field 5 is the mount point and it is octal-escaped by the kernel for
 // space, tab, newline and backslash, so a path with a space in it would
 // otherwise never match a registration.
-func (w *Watcher) readMountpoints() (map[string]bool, error) {
+func (w *Watcher) readMountpoints() (mountTable, error) {
 	if w.onRead != nil {
 		w.onRead()
 	}
@@ -362,15 +387,16 @@ func (w *Watcher) readMountpoints() (map[string]bool, error) {
 	}
 	defer f.Close()
 
-	out := make(map[string]bool)
+	out := make(mountTable)
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
+		fields := strings.Split(sc.Text(), " ") // other white space can be in a name
 		if len(fields) < 5 {
 			continue
 		}
-		out[unescapeMountPath(fields[4])] = true
+		mp := unescapeMountPath(fields[4])
+		out[mp] = append(out[mp], fields[0]+" "+fields[2]+" "+fields[3])
 	}
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("reading the mount table: %w", err)

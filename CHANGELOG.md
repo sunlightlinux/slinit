@@ -639,6 +639,12 @@ Since 4.22.0:
   other service started or stopped and no `slinitctl` command was answered
   until the server came back.
 
+- `start-on-mount`: a file system unmounted and another mounted in its place
+  within the same second starts the service; the path looked as it had
+  before. With `yes`, so does a mount made over another one. A path written
+  with a trailing or a doubled slash is found in the mount table; it never
+  matched.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

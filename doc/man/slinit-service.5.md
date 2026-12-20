@@ -4875,10 +4875,13 @@ a second service naming a path another one watched got no watch).
 
     With an absolute *path*, the service starts when that path becomes a
     mount point and nothing else fires it. A relative path is a load
-    error rather than a trigger that could never match.
+    error rather than a trigger that could never match. Trailing and
+    doubled slashes do not count (since 4.23.0); a symbolic link on the
+    path is not followed.
 
     It is a **transition**, not a one-shot: an unmount followed by a
-    remount fires it again. If the path is already mounted when the
+    remount fires it again, unless the same file system is back within
+    a fraction of a second, which can go unseen. If the path is already mounted when the
     service loads, it fires then — "start when /mnt/data is mounted" is
     a statement about the state the service needs, and waiting for an
     unmount-remount cycle that may never come would be useless.

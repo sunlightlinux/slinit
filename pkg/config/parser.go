@@ -3886,7 +3886,8 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 				return fmt.Errorf("start-on-mount: expected yes|no or an "+
 					"absolute path, got %q", value)
 			}
-			desc.StartOnMount = path
+			// As the mount table names it, to be found there.
+			desc.StartOnMount = filepath.Clean(path)
 		}
 	case "socket-accept":
 		b, err := parseBool(value)

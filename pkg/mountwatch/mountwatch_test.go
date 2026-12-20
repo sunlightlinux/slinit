@@ -52,12 +52,12 @@ func TestNewSeedsTheKnownSet(t *testing.T) {
 	if len(w.known) == 0 {
 		t.Fatal("the known set is empty; / is always mounted")
 	}
-	if !w.known["/"] {
+	if w.known["/"] == nil {
 		t.Errorf("the known set does not contain /: %v", keys(w.known))
 	}
 }
 
-func keys(m map[string]bool) []string {
+func keys(m mountTable) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)
