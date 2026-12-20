@@ -717,6 +717,11 @@ Since 4.22.0:
   Compat: a daemon with `survive-final-kill-signal` that does not end keeps
   its service STOPPING, as for `type = process`.
 
+- The cgroup of a stopped service is removed also when a process the stop
+  killed was still exiting as the service stopped. It was tried once, then
+  left: after a reload that had given the service another `cgroup`, or for a
+  `slinitctl run` unit, for good. The stop does not wait for it.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

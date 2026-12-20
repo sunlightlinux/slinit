@@ -590,6 +590,9 @@ type ServiceRecord struct {
 	// remove, so what is in it is the service's own (removeDeadCgroup); ""
 	// for none. Under queueMu.
 	cgroupLeft string
+	// cgroupLook waits for that cgroup to be empty (lookAgainLocked); nil
+	// for no wait. Under queueMu.
+	cgroupLook *cgroupLook
 	// cronHeld: Stopped waits for a cron run. Under queueMu.
 	cronHeld bool
 	// cgroupHeld: cgroupTreeHold's goroutine is at work. Under queueMu.
@@ -4204,7 +4207,9 @@ func (sr *ServiceRecord) removeOwnCgroup() {
 		// holding processes survives untouched.
 		remove = removeCgroupTreeFunc
 	}
-	sr.noteCgroupRemoval(path, remove(path))
+	err := remove(path)
+	sr.noteCgroupRemoval(path, err)
+	sr.lookAgainLocked(path, remove, err)
 }
 
 // noteCgroupRemoval notes what became of the removal of path at a stop. One
@@ -4349,6 +4354,7 @@ func (sr *ServiceRecord) cgroupTreeHold() bool {
 func (sr *ServiceRecord) cgroupTreeRemoved(path string, err error) {
 	sr.cgroupTreeDone = true
 	sr.noteCgroupRemoval(path, err)
+	sr.lookAgainLocked(path, removeCgroupTreeFunc, err)
 }
 
 func (sr *ServiceRecord) EffectiveCgroupPath() string {

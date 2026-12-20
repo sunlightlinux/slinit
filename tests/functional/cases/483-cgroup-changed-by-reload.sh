@@ -26,6 +26,10 @@ n=0
 while kill -0 "$stray" 2>/dev/null && [ $n -lt 25 ]; do sleep 0.2; n=$((n + 1)); done
 kill -0 "$stray" 2>/dev/null && x=alive || x=gone
 assert_eq "$x" gone "the stop ended the process in the old cgroup"
+# The stop does not wait for the stray to be gone: the cgroup is then removed
+# a moment after it.
+n=0
+while [ -d $OLD ] && [ $n -lt 25 ]; do sleep 0.2; n=$((n + 1)); done
 [ -d $OLD ] && x=left || x=removed
 assert_eq "$x" removed "the old cgroup is removed"
 
