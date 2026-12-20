@@ -5057,9 +5057,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 			if wait <= 0 {
 				wait = s.stopTimeout
 			}
-			if wait > 0 { // a reload may have turned both off
-				s.armTimer(wait, timerAbortTimeout)
-			}
+			s.armTimer(wait, timerAbortTimeout)
 			return
 		}
 		// Stop timeout expired. If timeout-abort-sec is configured,
