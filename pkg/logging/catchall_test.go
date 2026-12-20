@@ -328,6 +328,13 @@ func TestCatchAllFlushGivesUpOnAStoppedConsole(t *testing.T) {
 			}
 		}
 	}()
+	// More than the console's pipe takes, so it is stuck and stays so.
+	reached := func() int64 { return int64(c.consoleLines.Load())*1001 + c.consoleQueued.Load() }
+	for end := time.Now().Add(30 * time.Second); reached() < 100_000; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d bytes have reached the console's queue after 30 s", reached())
+		}
+	}
 	start := time.Now()
 	if c.Flush(200 * time.Millisecond) {
 		t.Error("Flush says all is written")
