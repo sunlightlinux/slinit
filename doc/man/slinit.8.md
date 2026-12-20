@@ -948,7 +948,13 @@ what they depend on. A service with **options = stops-last**
 depends on, until every other service has stopped (since 3.22.0). If
 the services have not all stopped within **\--emergency-timeout**, the
 rest are killed. slinit then syncs the file systems, for as long as the
-sync makes progress (since 4.22.0), and sends every remaining process SIGTERM and,
+sync makes progress (since 4.22.0), and sends every remaining process SIGTERM
+and SIGCONT, for one that is stopped. Those that have a terminal get a
+SIGHUP too, which an interactive shell leaves on: once no process that
+handles SIGTERM is left on a terminal, so that a program started from the
+shell can save its work, or after half of **\--shutdown-grace**. One that
+handles SIGTERM and not SIGHUP gets none (both since 4.23.0; systemd sends
+the SIGHUP to all, at once). Then,
 after **\--shutdown-grace**, SIGKILL, except a process of root's whose
 *argv[0]* starts with **@**, the mark of a daemon the root file system
 depends on (since 4.22.0; see https://systemd.io/ROOT_STORAGE_DAEMONS);

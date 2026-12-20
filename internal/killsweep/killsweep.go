@@ -118,6 +118,116 @@ func (s Sweep) Signal(sig syscall.Signal, logger *logging.Logger) {
 	}
 }
 
+// Wake sends SIGCONT to all that Signal does, right after a SIGTERM: a
+// stopped process (Ctrl-Z) acts on a signal only once it runs again.
+func (s Sweep) Wake(logger *logging.Logger) {
+	pids, daemons, ok := s.Processes()
+	if !ok {
+		return
+	}
+	if len(daemons) == 0 {
+		pids = []int{-1}
+	}
+	for _, pid := range pids {
+		s.send(pid, syscall.SIGCONT, logger)
+	}
+}
+
+// Saving reports whether a process on a terminal is left that has the
+// SIGTERM to act on. It is not yet time for HangUp then: a shell that
+// leaves hangs up what was started from it, and the kernel hangs up the
+// foreground processes of a session whose leader has gone, so a program
+// that was saving its work ended there.
+func (s Sweep) Saving() bool {
+	pids, _, _ := s.Processes()
+	for _, pid := range pids {
+		if s.hasTerminal(pid) && s.signals(pid).handlesTerm() {
+			return true
+		}
+	}
+	return false
+}
+
+// HangUp sends SIGHUP to each process that has a terminal, as systemd's
+// shutdown does: an interactive shell ignores SIGTERM and leaves, its
+// history written, when the terminal goes. Other than systemd's, it
+// spares one that has the SIGTERM to act on and would die of the SIGHUP.
+func (s Sweep) HangUp(logger *logging.Logger) {
+	pids, _, _ := s.Processes()
+	for _, pid := range pids {
+		if m := s.signals(pid); s.hasTerminal(pid) && !(m.handlesTerm() && m.diesOfHangup()) {
+			s.send(pid, syscall.SIGHUP, logger)
+		}
+	}
+}
+
+// send is Kill with a failure logged; a process that is gone is none.
+func (s Sweep) send(pid int, sig syscall.Signal, logger *logging.Logger) {
+	if err := s.Kill(pid, sig); err != nil && err != syscall.ESRCH {
+		logger.Debug("kill(%d, %v): %v", pid, sig, err)
+	}
+}
+
+// hasTerminal reports whether the process has a controlling terminal.
+func (s Sweep) hasTerminal(pid int) bool {
+	stat, err := os.ReadFile(filepath.Join(s.Proc, strconv.Itoa(pid), "stat"))
+	return err == nil && statHasTerminal(string(stat))
+}
+
+// statHasTerminal reads the controlling terminal, the fifth field after the
+// name, from a /proc/PID/stat line.
+func statHasTerminal(stat string) bool {
+	i := strings.LastIndexByte(stat, ')')
+	if i < 0 {
+		return false
+	}
+	f := strings.Fields(stat[i+1:])
+	return len(f) >= 5 && f[4] != "0"
+}
+
+// signalMasks are the signal sets of a process, from /proc/PID/status.
+type signalMasks struct{ pending, blocked, ignored, caught uint64 }
+
+// signals reads them. What cannot be read is empty.
+func (s Sweep) signals(pid int) (m signalMasks) {
+	status, _ := os.ReadFile(filepath.Join(s.Proc, strconv.Itoa(pid), "status"))
+	for _, line := range strings.Split(string(status), "\n") {
+		name, value, _ := strings.Cut(line, ":")
+		var mask *uint64
+		switch name {
+		case "SigPnd", "ShdPnd":
+			mask = &m.pending
+		case "SigBlk":
+			mask = &m.blocked
+		case "SigIgn":
+			mask = &m.ignored
+		case "SigCgt":
+			mask = &m.caught
+		default:
+			continue
+		}
+		if bits, err := strconv.ParseUint(strings.TrimSpace(value), 16, 64); err == nil {
+			*mask |= bits
+		}
+	}
+	return m
+}
+
+func inMask(mask uint64, sig syscall.Signal) bool { return mask&(1<<(uint(sig)-1)) != 0 }
+
+// handlesTerm reports a process that was sent a SIGTERM and has a handler
+// for it, or has it blocked to wait for it (sigwait, signalfd). The kernel
+// shows the signal as not blocked during a sigwait, but as pending until
+// the process has it, and as blocked again from then on.
+func (m signalMasks) handlesTerm() bool {
+	return inMask(m.caught|m.blocked|m.pending, syscall.SIGTERM)
+}
+
+// diesOfHangup reports a process that has SIGHUP at its default.
+func (m signalMasks) diesOfHangup() bool {
+	return !inMask(m.caught|m.blocked|m.ignored, syscall.SIGHUP)
+}
+
 // pfKthread is the kernel's PF_KTHREAD, in the flags field of /proc/PID/stat.
 const pfKthread = 0x00200000
 

@@ -60,6 +60,9 @@ func isolateFromHost() {
 		panic(err)
 	}
 
+	// The processes of this machine: none to be seen.
+	procRoot = filepath.Join(tmp, "proc")
+
 	// Signals, sync, reboot, exec.
 	killFunc = func(int, syscall.Signal) error { return syscall.EPERM }
 	syncFunc = func() {}

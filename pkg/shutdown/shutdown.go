@@ -768,8 +768,18 @@ func KillAllProcesses(logger *logging.Logger) {
 
 	logger.Info("Sending SIGTERM to all processes (grace %v)...", grace)
 	sweep().Signal(syscall.SIGTERM, logger)
+	sweep().Wake(logger)
 
-	waitForExit(grace)
+	// The hangup that ends an interactive shell ends the programs started
+	// from it as well, so those that save on SIGTERM go first; but half of
+	// the grace is the shell's, to write its history.
+	hungUp := false
+	waitForExit(grace, func(left time.Duration) {
+		if !hungUp && (left <= grace/2 || !sweep().Saving()) {
+			hungUp = true
+			sweep().HangUp(logger)
+		}
+	})
 
 	logger.Info("Sending SIGKILL to remaining processes...")
 	sweep().Signal(syscall.SIGKILL, logger)
@@ -781,7 +791,7 @@ func KillAllProcesses(logger *logging.Logger) {
 	// bomb, a pids cgroup) the hook's own fork then failed with EAGAIN and
 	// the hook never ran. dinit's PID 1 goes on reaping while its shutdown
 	// runs; systemd's shutdown waits for and reaps the killed processes.
-	waitForExit(grace)
+	waitForExit(grace, nil)
 }
 
 // killPollInterval is how often waitForExit looks for survivors.
@@ -793,10 +803,19 @@ var survivorsFunc = userProcessesLeft
 // waitForExit waits up to grace for every process to be gone. The grace is the
 // most a process gets to finish, not a delay: a fixed sleep made every reboot,
 // poweroff and soft reboot take three seconds with nothing left to wait for.
-func waitForExit(grace time.Duration) {
+// each, if set, is called at every look, at least once, with what is left
+// of the grace.
+func waitForExit(grace time.Duration, each func(left time.Duration)) {
 	defer reapFunc()
 	deadline := time.Now().Add(grace)
-	for time.Now().Before(deadline) {
+	for {
+		left := time.Until(deadline)
+		if each != nil {
+			each(left)
+		}
+		if left <= 0 {
+			return
+		}
 		reapFunc()
 		if !survivorsFunc() {
 			return

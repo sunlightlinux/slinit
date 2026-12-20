@@ -844,6 +844,14 @@ Since 4.22.0:
   when they change their own linger, so that a rule about the name applies to
   them. It was empty.
 
+- At a shutdown an interactive shell, which ignores SIGTERM, and a stopped
+  process (Ctrl-Z), which does not see it, sat out the grace period and were
+  killed with their work unsaved. Everything gets a SIGCONT now, and what has
+  a terminal a SIGHUP, as from systemd. Unlike there, the SIGHUP waits, for
+  at most half of the grace period, until the programs on a terminal that
+  handle SIGTERM have ended, as a shell that leaves hangs up those started
+  from it, and one that handles SIGTERM but not SIGHUP does not get it.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
