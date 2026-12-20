@@ -126,6 +126,9 @@ func TestDefaultEnvHonoursUnsetEnvironment(t *testing.T) {
 func TestFindPasswdEntry(t *testing.T) {
 	const passwd = "root:x:0:0:root:/root:/bin/bash\n" +
 		"broken:line\n" +
+		"#old:x:4242:4242:Old:/home/old:/bin/sh\n" +
+		"+nis:x:4242:4242::/home/nis:/bin/sh\n" +
+		"-nis:x:4242:4242::/home/nis:/bin/sh\n" +
 		"znc:x:4242:4242:ZNC:/var/lib/znc:/sbin/nologin\n"
 	pw, err := findPasswdEntry(bufio.NewScanner(strings.NewReader(passwd)), 4242, "")
 	if err != nil || pw != (passwdEntry{name: "znc", home: "/var/lib/znc", shell: "/sbin/nologin"}) {

@@ -862,6 +862,9 @@ Since 4.22.0:
   service that relied on the home of the first name sets it itself, with
   `environment = HOME=/its/home`.
 
+- A line of `/etc/passwd` that is commented out gave a service with that UID
+  its name and home: `USER=#old`.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

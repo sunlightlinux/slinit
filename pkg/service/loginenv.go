@@ -72,6 +72,9 @@ func passwdFileEntry(uid uint32, name string) (passwdEntry, error) {
 func findPasswdEntry(sc *bufio.Scanner, uid uint32, name string) (passwdEntry, error) {
 	want := strconv.FormatUint(uint64(uid), 10)
 	for sc.Scan() {
+		if strings.IndexAny(sc.Text(), "#+-") == 0 {
+			continue // a comment, or an entry of the old NIS compat syntax
+		}
 		fields := strings.Split(sc.Text(), ":")
 		if len(fields) < 7 || fields[2] != want || name != "" && fields[0] != name {
 			continue
