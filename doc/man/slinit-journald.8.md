@@ -33,7 +33,10 @@ history into the binary format.
 
 The daemon opens */run/slinit.socket* on startup and replays any
 events slinit's ring buffer already holds, so events emitted
-before the daemon bound to its events socket are not lost. With the
+before the daemon bound to its events socket are not lost. It binds
+the socket first and keeps what arrives there until the replay is
+stored, so events emitted during its start are not lost either, and one
+that came both ways is written once (since 4.23.0). With the
 binary format, the backlog events of this boot that are already in the
 journal (written by an earlier run of the daemon) are skipped, so a
 restart does not write them twice; any other backlog event is written,

@@ -55,9 +55,8 @@ assert_eq "$_rc" "0" "the directory still reads"
 kill "$(cat "$D/pid")" 2>/dev/null; sleep 1
 
 # Nothing may be skipped that is not on disk. Here the daemon listens on
-# PID 1's own events socket, so events also arrive live, and some are
-# lost on the way (emitted after the backlog was read but before the
-# socket was bound, or while PID 1 backs off after a refused connect).
+# PID 1's own events socket, so events also arrive live, and some can be
+# lost on the way (what the killed daemon had not written yet).
 # A replay filtered by a high-water mark would drop those for good once
 # later events pushed the mark past them; filtered by what is on disk,
 # the next start puts them back.

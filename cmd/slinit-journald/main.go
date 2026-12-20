@@ -620,15 +620,33 @@ Flags:
 	// socket and persist through our sink so operator-facing tools see
 	// the full boot history.
 	//
-	// Race window: between backlog-query completion and recv.Run
-	// binding events.sock, a live event could be lost. In practice
-	// this is <10ms and the ring buffer keeps another copy queryable
-	// via slinit-journalctl (no --file). Accepting the tradeoff over
-	// the more elaborate seq-based dedup design.
+	// The socket is bound first and read while the backlog comes in: PID 1
+	// looks for it when it is asked for the backlog, so every event is in
+	// the backlog or arrives here. The gate keeps the order and drops what
+	// came both ways. Bound after the query, as it was, the socket missed
+	// what was emitted in between, and what PID 1 emitted until it next
+	// looked for a listener.
+	gate := newBacklogGate(sink)
+	recv, err := journald.NewReceiver(*sockPath, gate)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-journald: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Fprintf(os.Stderr, "slinit-journald: listening on %s\n", recv.Path())
+	recv.Run(ctx)
+
+	var backlog []*journal.Event
 	if *controlSock != "" && !*dryRun {
-		var dedup func([]*journal.Event) []*journal.Event
+		var onDisk func([]*journal.Event) []*journal.Event
 		if guarded != nil && guarded.format == "binary" {
-			dedup = dedupAgainstDisk(guarded.currentDir, journal.BootID())
+			onDisk = dedupAgainstDisk(guarded.currentDir, journal.BootID())
+		}
+		dedup := func(evts []*journal.Event) []*journal.Event {
+			backlog = evts
+			if onDisk != nil {
+				return onDisk(evts)
+			}
+			return evts
 		}
 		if n, err := replayBacklog(ctx, *controlSock, sink, dedup); err != nil {
 			fmt.Fprintf(os.Stderr,
@@ -638,13 +656,9 @@ Flags:
 			fmt.Fprintf(os.Stderr, "slinit-journald: replayed %d pre-daemon events from %s\n", n, *controlSock)
 		}
 	}
-
-	recv, err := journald.NewReceiver(*sockPath, sink)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "slinit-journald: %v\n", err)
-		os.Exit(1)
+	if n, err := gate.open(backlog); n > 0 {
+		fmt.Fprintf(os.Stderr, "slinit-journald: WARN %d events that came during the replay were not stored: %v\n", n, err)
 	}
-	fmt.Fprintf(os.Stderr, "slinit-journald: listening on %s\n", recv.Path())
 
 	// PID file: written best-effort so `slinit-journalctl --sync` /
 	// `--rotate` can locate us. Removal on shutdown is deferred so a
@@ -666,10 +680,7 @@ Flags:
 		defer os.Remove(*adminSock)
 	}
 
-	recv.Run(ctx)
-
-	// Block until ctx is cancelled — Run itself returns immediately
-	// because it launches the read loop in a goroutine.
+	// Block until ctx is cancelled — the read loop runs in a goroutine.
 	<-ctx.Done()
 	if err := recv.Stop(); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-journald: stop: %v\n", err)
@@ -896,8 +907,7 @@ func byteSize(n int64) string {
 // is restarted added up to 4096 duplicates each time.
 //
 // What is skipped is decided by what is on disk, not by a high-water
-// mark: an event that never reached the journal (emitted between the
-// backlog query and the socket bind, dropped while the listener was down
+// mark: an event that never reached the journal (dropped while the listener was down
 // or stalled, refused by the sink) must still be replayed, and only the
 // journal itself knows which those are. The files are walked from their
 // end while their entries belong to this boot and are not older than the

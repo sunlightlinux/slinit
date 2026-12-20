@@ -202,6 +202,9 @@ func (c *Connection) handleJournalQuery(payload []byte) error {
 	if err := filter.CompileUnits(); err != nil {
 		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad unit: %v", err)))
 	}
+	// Before the ring is read: this may be slinit-journald, which has just
+	// bound its socket.
+	journal.GlobalExpectListener()
 	events, _ := buf.Query(filter, req.EffectiveLimit())
 	for _, evt := range events {
 		data, ok := journalEntryPayload(evt)

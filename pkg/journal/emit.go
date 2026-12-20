@@ -306,6 +306,36 @@ func (e *Emitter) publishToSocket(evt *Event, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	if err = e.send(conn, evt); !listenerGone(err) {
+		return err
+	}
+	// The listener's socket is gone. When slinit-journald restarts it binds
+	// a new one at the same path, which this connection will never reach:
+	// every later event failed until PID 1 restarted. The new one may be
+	// there already, so this event is sent again, once.
+	e.resetConn(conn)
+	if conn, err = e.connectAt(now); err != nil {
+		// Nobody yet. The next emit dials again, backoff or not: a
+		// restart is short.
+		e.ExpectListener()
+		return err
+	}
+	if err = e.send(conn, evt); listenerGone(err) {
+		e.resetConn(conn)
+	}
+	return err
+}
+
+// listenerGone reports whether a send failed because nobody has the
+// connection's other end any more, or because another emit found that out
+// first and closed it (resetConn).
+func listenerGone(err error) bool {
+	return errors.Is(err, net.ErrClosed) || errors.Is(err, unix.ECONNREFUSED) || errors.Is(err, unix.ENOTCONN) ||
+		errors.Is(err, unix.ENOENT) || errors.Is(err, unix.EPIPE)
+}
+
+// send writes evt to conn as one datagram.
+func (e *Emitter) send(conn *net.UnixConn, evt *Event) (err error) {
 	// Marshal only once there is somewhere to send it, into a pooled
 	// buffer: the write copies it into the socket.
 	bp := sendBufPool.Get().(*[]byte)
@@ -323,7 +353,7 @@ func (e *Emitter) publishToSocket(evt *Event, now time.Time) error {
 	// One datagram per event. UDP-like semantics: the receiver either
 	// gets the whole packet or nothing, no partial writes to worry
 	// about.
-	now = time.Now()
+	now := time.Now()
 	deadline := now.Add(emitSendTimeout)
 	if since := e.stalledSince.Load(); since != 0 {
 		if end := time.Unix(0, since).Add(emitStallWindow); end.Before(deadline) {
@@ -342,19 +372,18 @@ func (e *Emitter) publishToSocket(evt *Event, now time.Time) error {
 			e.stalledSince.CompareAndSwap(0, now.UnixNano())
 		}
 	}
-	switch {
-	case err == nil:
+	if err == nil {
 		e.stalledSince.Store(0)
-	case errors.Is(err, unix.ECONNREFUSED), errors.Is(err, unix.ENOTCONN),
-		errors.Is(err, unix.ENOENT), errors.Is(err, unix.EPIPE):
-		// The listener's socket is gone. When slinit-journald restarts
-		// it binds a new one at the same path, which this connection
-		// will never reach: every later event failed until PID 1
-		// restarted. Dial again on the next emit, which costs what an
-		// emit costs today while no listener is bound.
-		e.resetConn(conn)
 	}
 	return err
+}
+
+// ExpectListener ends the wait after a dial that found no listener: the
+// next emit dials at once.
+func (e *Emitter) ExpectListener() {
+	e.connMu.Lock()
+	e.dialErr = nil
+	e.connMu.Unlock()
 }
 
 // sendNoWait makes one non-blocking attempt to send data on conn. A
@@ -537,6 +566,19 @@ func GlobalBuffer() *EventBuffer {
 		return nil
 	}
 	return global.buffer
+}
+
+// GlobalExpectListener is ExpectListener on the process-wide emitter.
+// slinit-journald binds its socket and then asks for the ring: called
+// before the ring is read, it makes every event that is not in the answer
+// go to that socket.
+func GlobalExpectListener() {
+	globalMu.RLock()
+	e := global
+	globalMu.RUnlock()
+	if e != nil {
+		e.ExpectListener()
+	}
 }
 
 // GlobalSubscribe registers a follower against the process-wide

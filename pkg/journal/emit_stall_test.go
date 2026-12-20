@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -278,5 +279,115 @@ func TestEmitProbesForSocketAtMostOncePerInterval(t *testing.T) {
 	}
 	if !strings.Contains(string(buf[:n]), "after the interval") {
 		t.Errorf("listener got %q", buf[:n])
+	}
+}
+
+// slinit-journald restarted while nothing was emitted: the first event finds
+// the old socket closed and goes to the new one. It used to be dropped.
+func TestEmitSendsAgainAfterRefused(t *testing.T) {
+	initIDsForStallTest(t)
+	p := filepath.Join(t.TempDir(), "events.sock")
+	ln := listenUnixgram(t, p)
+	e := NewEmitter(nil, p)
+	defer e.Close()
+	if err := e.Emit(&Event{Msg: "before"}); err != nil {
+		t.Fatal(err)
+	}
+	ln.Close()
+	os.Remove(p)
+	ln = listenUnixgram(t, p)
+	if err := e.Emit(&Event{Msg: "first after"}); err != nil {
+		t.Errorf("emit: %v", err)
+	}
+	wantNext(t, ln, "first after")
+}
+
+// Once a listener is expected, the next emit dials, whichever way the last
+// dial failed.
+func TestExpectListenerEndsBackoff(t *testing.T) {
+	initIDsForStallTest(t)
+	for _, stale := range []bool{false, true} {
+		p := filepath.Join(t.TempDir(), "events.sock")
+		if stale { // a socket file nobody answers on
+			ln := listenUnixgram(t, p)
+			ln.Close() // leaves the file
+		}
+		e := NewEmitter(nil, p)
+		defer e.Close()
+		if err := e.Emit(&Event{Msg: "nobody"}); err == nil {
+			t.Fatal("emit with no listener reported success")
+		}
+		os.Remove(p)
+		ln := listenUnixgram(t, p)
+		e.ExpectListener()
+		if err := e.Emit(&Event{Msg: "expected"}); err != nil {
+			t.Errorf("stale file %v: %v", stale, err)
+		}
+		wantNext(t, ln, "expected")
+	}
+}
+
+func wantNext(t *testing.T, ln *net.UnixConn, msg string) {
+	t.Helper()
+	buf := make([]byte, 64*1024)
+	ln.SetReadDeadline(time.Now().Add(time.Second))
+	n, err := ln.Read(buf)
+	if err != nil || !strings.Contains(string(buf[:n]), msg) {
+		t.Errorf("listener got %q, %v; want %q", buf[:n], err, msg)
+	}
+}
+
+// Two emits hold the old connection when the daemon has restarted: the one
+// refused first closes it, and the other must be sent again all the same.
+func TestEmitSendsAgainAfterConnClosedByAnother(t *testing.T) {
+	initIDsForStallTest(t)
+	p := filepath.Join(t.TempDir(), "events.sock")
+	ln := listenUnixgram(t, p)
+	e := NewEmitter(nil, p)
+	defer e.Close()
+	for _, stalled := range []bool{false, true} { // both ways of sending
+		if err := e.Emit(&Event{Msg: "before"}); err != nil {
+			t.Fatal(err)
+		}
+		wantNext(t, ln, "before")
+		e.conn.Close()
+		if stalled {
+			e.stalledSince.Store(1)
+		}
+		if err := e.Emit(&Event{Msg: "again"}); err != nil {
+			t.Errorf("stalled %v: %v", stalled, err)
+			return
+		}
+		wantNext(t, ln, "again")
+	}
+}
+
+// Many emitters over many restarts, with none of the events in between.
+func TestEmitConcurrentAcrossRestarts(t *testing.T) {
+	initIDsForStallTest(t)
+	p := filepath.Join(t.TempDir(), "events.sock")
+	e := NewEmitter(nil, p)
+	defer e.Close()
+	ln := listenUnixgram(t, p)
+	const emitters = 4
+	for round := range 200 {
+		var wg sync.WaitGroup
+		for range emitters {
+			wg.Go(func() {
+				if err := e.Emit(&Event{Msg: "m"}); err != nil {
+					t.Errorf("round %d: %v", round, err)
+				}
+			})
+		}
+		wg.Wait()
+		for range emitters {
+			wantNext(t, ln, "m")
+		}
+		if t.Failed() {
+			return
+		}
+		ln.Close()
+		os.Remove(p)
+		ln = listenUnixgram(t, p)
 	}
 }

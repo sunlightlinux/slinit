@@ -282,6 +282,14 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   vacuum also no longer removes the new file of a daemon that rotates
   while it runs.
 
+- Events logged while `slinit-journald` started could be missing from its
+  journal until its next start: it asked PID 1 for the backlog before it
+  bound its socket, and PID 1 looked for a new socket only now and then,
+  up to a second later. The daemon now binds first, PID 1 looks again when
+  it is asked for the backlog, and an event refused by the socket of a
+  daemon that has ended is sent to the new one. Both programs need this
+  version for it.
+
 - `slinit-mount` did not look at the oldest protocol version the server
   still accepts, so a server too new for it was only noticed at a later
   command. It is refused at once now, as `slinitctl` does.

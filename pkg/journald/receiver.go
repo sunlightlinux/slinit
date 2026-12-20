@@ -31,6 +31,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -91,32 +92,34 @@ func NewReceiver(path string, sink Sink) (*Receiver, error) {
 	}
 	_ = os.Remove(path)
 
-	addr := &net.UnixAddr{Name: path, Net: "unixgram"}
-	conn, err := net.ListenUnixgram("unixgram", addr)
+	// Enable SO_PASSCRED so each recvmsg returns SCM_CREDENTIALS in
+	// ancillary data. Without this we'd have no way to trust the
+	// external client's claimed PID/UID/GID. Before the bind: a datagram
+	// carries them only if the socket asked when it was sent, and one that
+	// slipped in between was stored as an unknown sender's.
+	lc := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
+		var setErr error
+		if err := raw.Control(func(fd uintptr) {
+			setErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_PASSCRED, 1)
+			journal.PassSenderPidfd(int(fd))
+		}); err != nil {
+			return err
+		}
+		if setErr != nil {
+			return fmt.Errorf("SO_PASSCRED: %w", setErr)
+		}
+		return nil
+	}}
+	pc, err := lc.ListenPacket(context.Background(), "unixgram", path)
 	if err != nil {
 		return nil, fmt.Errorf("journald: bind %s: %w", path, err)
 	}
+	conn := pc.(*net.UnixConn)
 	unixsock.RefuseFDs(conn)
 	if err := os.Chmod(path, 0666); err != nil {
 		conn.Close()
 		os.Remove(path)
 		return nil, fmt.Errorf("journald: chmod: %w", err)
-	}
-
-	// Enable SO_PASSCRED so each recvmsg returns SCM_CREDENTIALS in
-	// ancillary data. Without this we'd have no way to trust the
-	// external client's claimed PID/UID/GID.
-	if raw, err := conn.SyscallConn(); err == nil {
-		var setErr error
-		_ = raw.Control(func(fd uintptr) {
-			setErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_PASSCRED, 1)
-			journal.PassSenderPidfd(int(fd))
-		})
-		if setErr != nil {
-			conn.Close()
-			os.Remove(path)
-			return nil, fmt.Errorf("journald: SO_PASSCRED: %w", setErr)
-		}
 	}
 
 	return &Receiver{
