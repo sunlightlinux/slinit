@@ -169,6 +169,12 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   start fails, name it directly. Install
   `slinit` and `slinit-runner` from the same version.
 
+- **`slinit-nspawn` exits with 0 when its container powered off or halted**,
+  as systemd-nspawn does. The kernel ends a container whose init calls
+  reboot(2) as if SIGINT had killed the init, and the status was 130, a
+  failure to whatever supervises it. A container that asks for a reboot still
+  gives 129. Compat: a script that looks for 130 has to look for 0.
+
 ### Added
 
 - `slinit-journald --vacuum-keep-free BYTES` prunes the oldest rotated
@@ -656,6 +662,11 @@ Since 4.22.0:
   it had waited for an `after` service. Of two files for the same mount point
   the later is used, with a warning; both were mounted, and a reload could
   take down the wrong one.
+
+- `slinit-nspawn` starts the container's init with umask 022, and as user and
+  group 0 with no supplementary groups, as systemd-nspawn does, and not with
+  what it was itself started with. From a shell with umask 077 the files the
+  container's services made could be read only by root in it.
 
 ## [4.22.0] — 2026-12-19
 

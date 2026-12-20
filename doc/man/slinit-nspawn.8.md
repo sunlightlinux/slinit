@@ -133,6 +133,11 @@ The init starts with default signal dispositions and an empty signal mask
 (since 4.22.0), whatever **slinit-nspawn** was started with: under
 **nohup**(1) it ignored SIGHUP, and so did all it started.
 
+It also starts with umask 022, and as user and group 0 with no
+supplementary groups (since 4.23.0), as under **systemd-nspawn**(1), and
+not with what **slinit-nspawn** was started with. In a user namespace that
+does not allow **setgroups**(2) the groups stay.
+
 */proc* and */sys* are created before **pivot_root**(2), so that they
 also mount when **slinit-nspawn** itself runs inside a user namespace.
 
@@ -231,6 +236,12 @@ directives (see **slinit-service**(5)).
 has started, the exit status is the container's own: its init's exit
 code, or 128 plus the signal number when the init was killed by a
 signal (since 4.0.3; it was 255).
+
+An init that ends with **reboot**(2) does not exit: the kernel ends the
+container as if a signal had killed its init. A container that powered
+off or halted gives **0** (since 4.23.0; it was 130), as under
+**systemd-nspawn**(1), and one that asked for a reboot gives **129**:
+**slinit-nspawn** does not start it again, but a supervisor can.
 
 **1**
 :   Setup error before or during the launch: bad or missing flags

@@ -33,11 +33,17 @@ func buildNspawn(t *testing.T) string {
 // are not available.
 func runInUserns(t *testing.T, dir, script string) (string, int) {
 	t.Helper()
+	return runInUsernsWith(t, "-Urm", dir, script)
+}
+
+// runInUsernsWith is runInUserns with other unshare options.
+func runInUsernsWith(t *testing.T, options, dir, script string) (string, int) {
+	t.Helper()
 	unshare, err := exec.LookPath("unshare")
 	if err != nil {
 		t.Skip("unshare not available")
 	}
-	if exec.Command(unshare, "-Urm", "true").Run() != nil {
+	if exec.Command(unshare, append(strings.Fields(options), "true")...).Run() != nil {
 		t.Skip("cannot create a user + mount namespace here")
 	}
 	bin := buildNspawn(t)
@@ -49,7 +55,7 @@ for d in usr bin lib lib64 sbin; do
 	fi
 done
 `
-	cmd := exec.Command(unshare, "-Urm", "sh", "-c", prelude+script)
+	cmd := exec.Command(unshare, append(strings.Fields(options), "sh", "-c", prelude+script)...)
 	cmd.Env = append(os.Environ(), "NSPAWN="+bin, "ROOTFS="+filepath.Join(dir, "rootfs"), "DIR="+dir)
 	out, err := cmd.CombinedOutput()
 	code := 0

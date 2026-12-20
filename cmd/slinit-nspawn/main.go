@@ -125,9 +125,15 @@ type exitStatus int
 func (e exitStatus) Error() string { return fmt.Sprintf("container exited %d", int(e)) }
 
 // exitCode is the status a shell would report for ee: the exit code,
-// or 128+signal for a container init killed by a signal.
+// or 128+signal for a container init killed by a signal. SIGINT is not a
+// failure: it is how the kernel ends a PID namespace whose init powered
+// off or halted with reboot(2), and the only way an init without a
+// handler for it dies of it. systemd-nspawn reports success too.
 func exitCode(ee *exec.ExitError) int {
 	if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		if ws.Signal() == syscall.SIGINT {
+			return 0
+		}
 		return 128 + int(ws.Signal())
 	}
 	return ee.ExitCode()
@@ -249,6 +255,10 @@ func runParent(p childPayload) error {
 	if p.PrivateNet {
 		flagsUnshare |= unix.CLONE_NEWNET
 	}
+	// The container starts from the usual umask, not the launcher's: one
+	// of 077 left what the container's services create unreadable to
+	// every user but root in it.
+	unix.Umask(0o022)
 	// Pdeathsig: a launcher that dies, killed or by a signal it does
 	// not catch, takes the container with it, as systemd-nspawn's
 	// PR_SET_PDEATHSIG does, rather than leaving it running with no
@@ -258,6 +268,7 @@ func runParent(p childPayload) error {
 		Setpgid:      true,
 		Unshareflags: unix.CLONE_NEWNS,
 		Pdeathsig:    syscall.SIGKILL,
+		Credential:   rootCredential("/proc/self/setgroups"),
 	}
 	// The container gets a process group of its own. When the launcher
 	// holds the terminal on stdin, that group is made the terminal's
@@ -353,11 +364,25 @@ func runParent(p childPayload) error {
 	signal.Stop(sigCh)
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
-			return exitStatus(exitCode(ee))
+			if code := exitCode(ee); code != 0 {
+				return exitStatus(code)
+			}
+			return nil
 		}
 		return fmt.Errorf("wait: %w", err)
 	}
 	return nil
+}
+
+// rootCredential makes the container's init plain root, as
+// systemd-nspawn's reset_uid_gid does: the launcher's real ids and
+// supplementary groups (disk, say) name nothing in the container, and
+// everything the init starts inherited them. Set before the parent death
+// signal, which a change of ids clears. In a user namespace that does not
+// allow setgroups(2), as setgroupsPath says, the groups have to stay.
+func rootCredential(setgroupsPath string) *syscall.Credential {
+	b, _ := os.ReadFile(setgroupsPath)
+	return &syscall.Credential{NoSetGroups: strings.TrimSpace(string(b)) == "deny"}
 }
 
 // unregisterOwn removes the registry entry of this launcher's container.
