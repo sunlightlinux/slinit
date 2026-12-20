@@ -24,6 +24,12 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.23.1] — 2026-12-20
+
+One fix on top of 4.23.0: the kernel's messages were added to the system
+journal again each time root's user instance started, as it does at a login
+of root. A test that failed now and then is corrected too.
+
 ### Fixed
 
 - The kernel's messages are in the journal once. `slinit --user` run by
