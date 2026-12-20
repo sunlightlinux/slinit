@@ -129,6 +129,9 @@ func RunIfup(up bool, logger *logging.Logger) error {
 	ctx, cancel := context.WithTimeout(context.Background(), ifupTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, tool, args...)
+	// Not in PID 1's process group: an if-up.d script that signals its
+	// group (`kill 0`) would signal PID 1, for which a SIGTERM is a reboot.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Our own pipe, not StdoutPipe: Wait closes a StdoutPipe's read
 	// end as soon as ifup exits, and a DHCP client ifup left in the
 	// background with this stdout (busybox udhcpc) then dies of
