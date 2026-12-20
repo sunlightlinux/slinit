@@ -77,7 +77,8 @@ func TestRunIfup_InvokesFakeIfup(t *testing.T) {
 	// Fake ifup script that records its argv
 	stampFile := filepath.Join(dir, "stamp")
 	stub := filepath.Join(dir, "ifup")
-	script := "#!/bin/sh\necho \"invoked $*\" > " + stampFile + "\nexit 0\n"
+	// And its process group, which is not to be PID 1's.
+	script := "#!/bin/sh\nread -r a b c d pgrp rest </proc/$$/stat\necho \"$pgrp invoked $*\" > " + stampFile + "\nexit 0\n"
 	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,11 @@ func TestRunIfup_InvokesFakeIfup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stamp read: %v", err)
 	}
-	if got := strings.TrimSpace(string(data)); got != "invoked -a" {
+	pgrp, got, _ := strings.Cut(strings.TrimSpace(string(data)), " ")
+	if pgrp == strconv.Itoa(syscall.Getpgrp()) {
+		t.Errorf("ifup runs in slinit's own process group (%s)", pgrp)
+	}
+	if got != "invoked -a" {
 		t.Errorf("stub invocation = %q, want %q", got, "invoked -a")
 	}
 }

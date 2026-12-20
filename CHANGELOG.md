@@ -820,6 +820,10 @@ Since 4.22.0:
   every login. It is refused now, and a schedule that another shutdown
   overtakes takes its file along.
 
+- `ifup` and `ifdown`, and the scripts they run, get a process group of their
+  own. One that signalled its group signalled PID 1, which takes a SIGTERM
+  as a request to reboot.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
