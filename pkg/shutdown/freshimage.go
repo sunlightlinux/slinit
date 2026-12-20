@@ -252,6 +252,13 @@ func continueInFreshImage(shutdownType service.ShutdownType, logger *logging.Log
 	if crashLatch.Load() {
 		return
 	}
+	// Nor with a write left behind (writeLate, settleUtmpWrites), whose
+	// thread the exec would wait for.
+	settleUtmpWrites(logger)
+	if lateWriteStuck.Load() {
+		logger.Warn("Not continuing the shutdown in a fresh image: a write is still under way (a filesystem holding the replaced file cannot be remounted read-only)")
+		return
+	}
 	st := finalState{
 		Type:           shutdownType,
 		Sync:           syncEnabled,

@@ -786,6 +786,12 @@ Since 4.22.0:
   outside ASCII, was not seen, nor theirs by systemd. A file with the plain
   name, written before, still counts, and `disable-linger` removes both.
 
+- A shutdown waited for ever for a `/var` that no longer answers, such as a
+  network file system whose server is gone, while it wrote the journal's
+  last entries or the clock timestamp. The writes have a limit, 30 and 5
+  seconds, and the shutdown goes on without them. A soft reboot becomes a
+  full one then.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

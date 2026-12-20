@@ -121,7 +121,30 @@ var flushUtmp func(timeout time.Duration) bool
 
 // utmpFlushTimeout bounds flushUtmp: a utmp write waits up to 10 s for a
 // lock any local reader can hold, and the shutdown must not wait on that.
-const utmpFlushTimeout = 5 * time.Second
+//
+// It is also what utmp writes left behind get once more after the sweep,
+// which ends such a reader (settleUtmpWrites). A var for tests.
+var utmpFlushTimeout = 5 * time.Second
+
+// utmpLeft waits for the utmp and wtmp writes that were left behind, each
+// for at most the given time, and reports whether it ended.
+var utmpLeft []func(time.Duration) bool
+
+// settleUtmpWrites looks again, after the sweep and before an exec, at the
+// utmp and wtmp writes that were left behind. One that only waited for a reader's lock ends now;
+// another is stuck in the file system, where nothing may execute beside it
+// (lateWriteStuck).
+func settleUtmpWrites(logger *logging.Logger) {
+	left := utmpLeft
+	utmpLeft = nil
+	for _, ended := range left {
+		if !ended(utmpFlushTimeout) {
+			lateWriteStuck.Store(true)
+			logger.Error("A utmp or wtmp write does not end, going on beside it")
+			return
+		}
+	}
+}
 
 // SetUtmpFlusher installs flushUtmp.
 func SetUtmpFlusher(fn func(timeout time.Duration) bool) { flushUtmp = fn }
@@ -132,6 +155,7 @@ func SetUtmpFlusher(fn func(timeout time.Duration) bool) { flushUtmp = fn }
 func flushQueuedUtmp(logger *logging.Logger) {
 	if flushUtmp != nil && !flushUtmp(utmpFlushTimeout) {
 		logger.Warn("utmp writes still queued after %v; going on without them", utmpFlushTimeout)
+		utmpLeft = append(utmpLeft, flushUtmp)
 	}
 }
 
@@ -143,20 +167,29 @@ func flushQueuedUtmp(logger *logging.Logger) {
 // the kill-all that would have ended the reader. The records are worth
 // less than the shutdown; the write is left behind.
 func writeShutdownRecords(logger *logging.Logger) {
-	done := make(chan int, 1)
+	done := make(chan struct{})
+	n := 0
 	logout, logShutdown := logoutAllUsersFunc, logShutdownFunc
 	crashguard.Go("shutdown.writeShutdownRecords", func() {
-		n := logout()
+		n = logout()
 		logShutdown()
-		done <- n
+		close(done)
 	})
 	select {
-	case n := <-done:
+	case <-done:
 		if n > 0 {
 			logger.Info("Logged out %d active session(s)", n)
 		}
 	case <-time.After(utmpFlushTimeout):
 		logger.Warn("utmp/wtmp shutdown records not written after %v; going on without them", utmpFlushTimeout)
+		utmpLeft = append(utmpLeft, func(limit time.Duration) bool {
+			select {
+			case <-done:
+				return true
+			case <-time.After(limit):
+				return false
+			}
+		})
 	}
 }
 
@@ -440,18 +473,12 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 	// Everything logged since the journal daemon stopped — the last
 	// services going down, the sweep above — exists only in our ring
 	// buffer. Write it out while the filesystems are still read-write.
-	if persistJournalTail != nil {
-		persistJournalTail(logger)
-	}
+	writeJournalTail(logger)
 
 	// Persist current time for next boot's clock guard, while the
 	// filesystems are still writable: unmountAll ends by remounting /
 	// read-only.
-	if err := WriteClockTimestamp(); err != nil {
-		logger.Debug("Failed to save clock timestamp: %v", err)
-	} else {
-		logger.Debug("Clock timestamp saved for next boot")
-	}
+	saveClock(logger)
 
 	// Settle pause (s6-linux-init-maker -q): give journals and other
 	// flash-backed writers a beat to finish before umountall unwinds
@@ -658,9 +685,7 @@ func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
 	// Persist the clock timestamp — the file is small and the write is
 	// cheap; skipping it would cost the next boot a false-positive on
 	// the clock regression guard.
-	if err := WriteClockTimestamp(); err != nil {
-		logger.Debug("Failed to save clock timestamp: %v", err)
-	}
+	saveClock(logger)
 
 	// Sync unless -n / --no-sync. systemd's `reboot -ff` (double force)
 	// skips sync — same effect here via `reboot -f -n`.

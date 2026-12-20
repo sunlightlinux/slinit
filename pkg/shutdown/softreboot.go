@@ -1,6 +1,7 @@
 package shutdown
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"syscall"
@@ -114,14 +115,25 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 		writeShutdownRecords(logger)
 	}
 	KillAllProcesses(logger)
+	settleUtmpWrites(logger)
+
+	// What is dirty goes out first, for as long as that makes progress:
+	// the journal's tail below is synced within a fixed time, and that of
+	// a slow disk with gigabytes to write would pass with the data of
+	// others. See SyncInChild for why in a child.
+	SyncInChild(logger)
 
 	// What was logged since the journal daemon stopped is only in this
 	// image's ring buffer, which goes with it at the exec.
-	if persistJournalTail != nil {
-		persistJournalTail(logger)
+	writeJournalTail(logger)
+	if lateWriteStuck.Load() {
+		// The exec would wait for that thread, for good if the file
+		// system does not come back. A reboot waits for nothing.
+		return errors.New("a write to a file system that does not answer would hold up the exec")
 	}
 
-	// Sync filesystems to flush any pending writes before re-exec. In a
+	// Sync filesystems to flush any pending writes before re-exec, the
+	// journal's tail and what the sweep left among them. In a
 	// child process: a sync that hangs on a thread of this one would
 	// hang the exec below with it (see SyncInChild).
 	SyncInChild(logger)
