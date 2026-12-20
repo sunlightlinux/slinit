@@ -178,8 +178,8 @@ func (l Level) syslogPriority() syslog.Priority {
 
 // Logger provides structured logging for slinit.
 type Logger struct {
-	level     atomicLevel // console minimum; changed at run time by slinitctl log-level
-	output    io.Writer
+	level     atomicLevel               // console minimum; changed at run time by slinitctl log-level
+	output    atomic.Pointer[io.Writer] // see SetOutput and GuardConsole
 	syslogW   *syslog.Writer
 	syslogQ   *syslogQueue
 	mainLevel atomicLevel // minimum level for main log (syslog/file); defaults to same as level
@@ -238,7 +238,8 @@ const (
 
 // New creates a new Logger with the specified minimum level.
 func New(level Level) *Logger {
-	l := &Logger{output: os.Stderr, consoleIsTTY: true}
+	l := &Logger{consoleIsTTY: true}
+	l.SetOutput(os.Stderr)
 	l.level.Store(level)
 	l.mainLevel.Store(level)
 	return l
@@ -270,9 +271,33 @@ func (l *Logger) SetJournal(f func(level Level, msg string)) {
 	l.journalFn.Store(&f)
 }
 
-// SetOutput redirects log output to the given writer.
+// SetOutput redirects log output to the given writer. Safe to call while
+// others log.
 func (l *Logger) SetOutput(w io.Writer) {
-	l.output = w
+	l.output.Store(&w)
+}
+
+// out is where the log goes (SetOutput).
+func (l *Logger) out() io.Writer { return *l.output.Load() }
+
+// GuardConsole is for a logger that writes to fd 2 once no catch-all logger
+// is behind that descriptor: it is the console itself then, and a write to
+// one that has stopped (Ctrl-S, Scroll Lock, XOFF on a serial line) does
+// not return. The log goes on through a descriptor of its own for the
+// device at path, the console fd 2 is, where such a console costs a second
+// (see Console). A logger with another output, and a path that is no
+// device, are left alone. Safe to call while others log.
+func (l *Logger) GuardConsole(path string) {
+	f, ok := l.out().(*os.File)
+	if !ok || f.Fd() != 2 {
+		return
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return
+	}
+	if c, err := OpenConsole(path); err == nil {
+		l.SetOutput(c)
+	}
 }
 
 // SetConsoleDup sets a secondary writer that receives a copy of every
@@ -335,7 +360,7 @@ func (l *Logger) SetBootConsole(enabled, color bool) {
 func (l *Logger) SetShutdownConsole(enabled bool) {
 	if enabled && !l.shuttingDown && l.bootConsole && l.consoleIsTTY {
 		const clearLine = "\r\x1b[2K\r\n"
-		fmt.Fprint(l.output, clearLine)
+		fmt.Fprint(l.out(), clearLine)
 		if l.consoleDup != nil {
 			fmt.Fprint(l.consoleDup, clearLine)
 		}
@@ -360,7 +385,7 @@ func (l *Logger) FinishBootConsole() {
 		return
 	}
 	const nl = "\r\n"
-	fmt.Fprint(l.output, nl)
+	fmt.Fprint(l.out(), nl)
 	if l.consoleDup != nil {
 		fmt.Fprint(l.consoleDup, nl)
 	}
@@ -397,9 +422,9 @@ func (l *Logger) bootStatus(marker, name string) {
 func (l *Logger) writeConsole(line string) {
 	ttyLine := strings.TrimSuffix(line, "\n") + "\r\n"
 	if l.consoleIsTTY {
-		fmt.Fprint(l.output, ttyLine)
+		fmt.Fprint(l.out(), ttyLine)
 	} else {
-		fmt.Fprint(l.output, line)
+		fmt.Fprint(l.out(), line)
 	}
 	if l.consoleDup != nil {
 		fmt.Fprint(l.consoleDup, ttyLine)

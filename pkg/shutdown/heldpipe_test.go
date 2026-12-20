@@ -10,12 +10,9 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/logging"
 )
 
-// What a soft reboot says on its way to the exec goes through the
-// catch-all logger, which a stopped console does not hold up: after its
-// stop, a line goes straight to the console. And the stop waits for the
-// end of a pipe that any process with slinit's stdout holds open, so it
-// comes after the sweep and with a limit.
-func TestSoftRebootDoesNotWaitForAHeldPipe(t *testing.T) {
+// keepStdio puts fd 1 and 2 back when the test ends.
+func keepStdio(t *testing.T) {
+	t.Helper()
 	savedOut, err := syscall.Dup(1)
 	if err != nil {
 		t.Fatal(err)
@@ -30,6 +27,15 @@ func TestSoftRebootDoesNotWaitForAHeldPipe(t *testing.T) {
 		syscall.Close(savedOut)
 		syscall.Close(savedErr)
 	})
+}
+
+// What a soft reboot says on its way to the exec goes through the
+// catch-all logger, which a stopped console does not hold up: after its
+// stop, a line goes straight to the console. And the stop waits for the
+// end of a pipe that any process with slinit's stdout holds open, so it
+// comes after the sweep and with a limit.
+func TestSoftRebootDoesNotWaitForAHeldPipe(t *testing.T) {
+	keepStdio(t)
 	origPid, origKill, origGrace, origExec, origStop := getpidFunc, killFunc, killGracePeriod, execFunc, catchAllStopTimeout
 	t.Cleanup(func() {
 		getpidFunc, killFunc, killGracePeriod, execFunc, catchAllStopTimeout = origPid, origKill, origGrace, origExec, origStop

@@ -797,6 +797,11 @@ Since 4.22.0:
   that still has slinit's stdout open. It is the last step before the new
   image now, and takes seven seconds at most.
 
+- A shutdown that continues in a fresh image, after an upgrade of slinit or
+  its libraries, stood still with nothing unmounted when the console was
+  stopped (Ctrl-S, Scroll Lock, XOFF on a serial line). Such a console
+  costs it a second now.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

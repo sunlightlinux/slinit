@@ -175,6 +175,19 @@ func execFreshImage(st finalState, logger *logging.Logger) error {
 // take a console level from; nil for the logger's default. For tests.
 var resumeErrOutput io.Writer
 
+// stderrPath is the console behind fd 2, once the catch-all logger has
+// given that back or in the fresh image, which never had one.
+const stderrPath = "/proc/self/fd/2"
+
+// resumeLogger is the fresh image's logger. There is no catch-all logger
+// behind fd 2 here to take the lines: PID 1 stood still at the first one
+// to a console that had stopped, with nothing unmounted.
+func resumeLogger(level logging.Level) *logging.Logger {
+	logger := logging.New(level)
+	logger.GuardConsole(stderrPath)
+	return logger
+}
+
 // errNotPID1 keeps a stray --resume-shutdown from rebooting a machine.
 var errNotPID1 = errors.New("only PID 1 resumes a shutdown")
 
@@ -199,7 +212,7 @@ func Resume(state string) error {
 		// reboot, with the package's defaults.
 		holdShutdownSignals()
 		NoteShutdown(service.ShutdownReboot)
-		logger := logging.New(logging.LevelInfo)
+		logger := resumeLogger(logging.LevelInfo)
 		if resumeErrOutput != nil {
 			logger.SetOutput(resumeErrOutput)
 		}
@@ -223,7 +236,7 @@ func Resume(state string) error {
 	}
 	rebootArgument.Store(st.RebootArg)
 
-	logger := logging.New(st.ConsoleLevel)
+	logger := resumeLogger(st.ConsoleLevel)
 	logger.Info("Shutdown continues in a fresh image: the running slinit or a library had been replaced on disk")
 	finishShutdown(st.Type, logger)
 	return nil // not reached: finishShutdown holds
