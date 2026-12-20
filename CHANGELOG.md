@@ -792,6 +792,11 @@ Since 4.22.0:
   seconds, and the shutdown goes on without them. A soft reboot becomes a
   full one then.
 
+- A soft reboot could wait for ever: it stopped slinit's output log before
+  it ended the remaining processes, and that stop waits for every process
+  that still has slinit's stdout open. It is the last step before the new
+  image now, and takes seven seconds at most.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

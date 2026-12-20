@@ -555,6 +555,30 @@ func (c *CatchAllLogger) Stop() {
 	})
 }
 
+// StopWithin is Stop that waits at most limit for the rest of the output.
+// It reports whether all of it was written. Stop waits for the pipe's end,
+// and a process that inherited stdout keeps the pipe open for as long as
+// it lives. fd 1 and 2 are back on the console when it returns, whatever
+// it reports; a nil logger has nothing to stop.
+func (c *CatchAllLogger) StopWithin(limit time.Duration) bool {
+	if c == nil {
+		return true
+	}
+	done := make(chan struct{})
+	crashguard.Go("logging.StopWithin", func() {
+		c.Stop()
+		close(done)
+	})
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
 // retiredStdio holds every *os.File that os.Stdout or os.Stderr was
 // before renewStdio replaced it. They are never closed: each names fd 1
 // or 2, which stay in use, and an *os.File that becomes garbage closes

@@ -3861,18 +3861,7 @@ func stopCatchAllForExec(cal *logging.CatchAllLogger) {
 // back on what they were and drains what was written to its pipe, and
 // waits two seconds for the draining at most.
 func stopCatchAllBounded(cal *logging.CatchAllLogger) {
-	if cal == nil {
-		return
-	}
-	done := make(chan struct{})
-	crashguard.Go("slinit.stopCatchAllBounded", func() {
-		cal.Stop()
-		close(done)
-	})
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-	}
+	cal.StopWithin(2 * time.Second)
 }
 
 // containerBootOutcome reports what the boot services did: the exit code
