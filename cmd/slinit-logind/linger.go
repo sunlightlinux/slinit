@@ -135,8 +135,9 @@ func (m *manager) SetUserLinger(sender dbus.Sender, msg dbus.Message, uid uint32
 		}
 		uid = own
 	}
-	name := m.lingerName(uid)
-	known := name != ""
+	// polkit is told the name when it is known without asking libc: that
+	// is for after the answer.
+	known, _ := knownUser(uid)
 	action := setUserLingerAction
 	if caller, err := senderUID(m, sender); err == nil && caller == uid {
 		action = setSelfLingerAction
@@ -146,12 +147,13 @@ func (m *manager) SetUserLinger(sender dbus.Sender, msg dbus.Message, uid uint32
 		verb = "enable"
 	}
 	if err := m.authorizeManage(sender, noGoodUser, action, map[string]string{
-		"uid": strconv.FormatUint(uint64(uid), 10), "username": name, "verb": verb,
+		"uid": strconv.FormatUint(uint64(uid), 10), "username": known.name, "verb": verb,
 	}, "SetUserLinger", dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return err
 	}
 	// Only now: answering NoSuchUser first told anyone which uids exist.
-	if !known {
+	name := m.lingerName(uid)
+	if name == "" {
 		return dbus.NewError("org.freedesktop.login1.NoSuchUser",
 			[]any{fmt.Sprintf("No user with uid %d", uid)})
 	}

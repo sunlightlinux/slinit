@@ -7,9 +7,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/godbus/dbus/v5"
+
+	"github.com/sunlightlinux/slinit/internal/nss"
 )
 
 // stubNSS makes libc know ldapuser (70001, group 70100) as long as up is
@@ -41,7 +46,7 @@ func stubNSS(t *testing.T) (up *atomic.Bool, asked *atomic.Int32) {
 func (c *nssCache) forget() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.m = nil
+	c.m, c.pending = nil, nil
 }
 
 // expire makes every answer old.
@@ -209,5 +214,150 @@ func TestLingerFileStaysInItsDirectory(t *testing.T) {
 		if got := lingerNames(file); !slices.Equal(got, []string{file}) {
 			t.Errorf("%s is read as %q", file, got)
 		}
+	}
+}
+
+// hangNSS makes libc give no answer about the users it says, until the end of
+// the test, and counts the questions under way.
+func hangNSS(t *testing.T, hangs func(user string) bool) *atomic.Int32 {
+	t.Helper()
+	var under atomic.Int32
+	end := make(chan struct{})
+	origUser, origID := nss.LookupUser, nss.LookupUserID
+	ask := func(s string) (*user.User, error) {
+		if hangs(s) {
+			under.Add(1)
+			defer under.Add(-1)
+			<-end
+		}
+		return nil, user.UnknownUserError(s)
+	}
+	nss.LookupUser, nss.LookupUserID = ask, ask
+	t.Cleanup(func() {
+		close(end)
+		waitFor(t, "the end of the look-ups", func() bool { return under.Load() == 0 && len(nssSlots) == 0 })
+		nss.LookupUser, nss.LookupUserID = origUser, origID
+	})
+	return &under
+}
+
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("no %s", what)
+		}
+	}
+}
+
+// Names libc has no answer for keep nobody else's manager from starting: a
+// local user does not need libc.
+func TestLingerNameWithoutAnAnswer(t *testing.T) {
+	m, _, _ := lingerUserWorld(t, 0)
+	calls := recordCtl(t)
+	hangNSS(t, func(string) bool { return true })
+	linger(t, "aaldap")
+	linger(t, "alice")
+	m.startLingeringUserManagers()
+	m.userMgrs.inflight.Wait()
+	if got := calls.get(); len(got) != 1 || !strings.HasSuffix(got[0], "start user-manager@1000") {
+		t.Errorf("calls %q, want the start of alice's", got)
+	}
+}
+
+// The time of one such name is not all there is.
+func TestLingerNameTimeIsItsOwn(t *testing.T) {
+	lingerUserWorld(t, 0)
+	hangNSS(t, func(string) bool { return true })
+	ctx, cancel := context.WithTimeout(context.Background(), lingerLookupWait)
+	defer cancel()
+	if _, ok := lookupLingerUID(ctx, "aaldap"); ok || ctx.Err() != nil {
+		t.Errorf("found %v; the time of all names: %v", ok, ctx.Err())
+	}
+}
+
+// close ends a look-up of the retries, which went on to its own limit.
+func TestCloseEndsALingerLookup(t *testing.T) {
+	m, _, _ := lingerUserWorld(t, 0)
+	origLookup, origRetries := lookupLingerUID, lingerRetries
+	t.Cleanup(func() { lookupLingerUID, lingerRetries = origLookup, origRetries })
+	lingerRetries = []time.Duration{time.Millisecond}
+	asked, first := make(chan struct{}), true
+	ended := make(chan error, 1)
+	lookupLingerUID = func(ctx context.Context, _ string) (uint32, bool) {
+		if first {
+			first = false
+			return 0, false
+		}
+		close(asked)
+		<-ctx.Done()
+		ended <- ctx.Err()
+		return 0, false
+	}
+	linger(t, "x")
+	m.startLingeringUserManagers()
+	<-asked
+	m.userMgrs.close()
+	m.userMgrs.retries.Wait()
+	if err := <-ended; err != context.Canceled {
+		t.Errorf("the look-up ended by %v, want %v", err, context.Canceled)
+	}
+}
+
+// A caller who is refused makes no look-up, and leaves nothing behind.
+func TestRefusedLingerAsksNothing(t *testing.T) {
+	_, asked := stubNSS(t)
+	fakeBus(t, map[dbus.Sender]uint32{":1.alice": 1000})
+	m := &manager{inhibitors: newInhibitRegistry()}
+	for uid := uint32(70001); uid < 70011; uid++ {
+		if err := m.SetUserLinger(":1.alice", dbus.Message{}, uid, true, false); err == nil {
+			t.Errorf("linger of %d was set", uid)
+		}
+	}
+	if n := asked.Load(); n != 0 || len(nssUsers.m) != 0 {
+		t.Errorf("%d look-ups, %d answers kept", n, len(nssUsers.m))
+	}
+}
+
+// What is kept has a limit, and an answer that there is no such user goes
+// when it has expired.
+func TestNSSCacheIsBounded(t *testing.T) {
+	stubNSS(t)
+	var c nssCache
+	keep := func(uid uint32, err error) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.keepLocked(uid, &user.User{Username: "u", Gid: "1"}, err)
+	}
+	for uid := range uint32(nssKept + 50) {
+		keep(uid, nil)
+	}
+	if n := len(c.m); n != nssKept {
+		t.Errorf("%d answers kept, want %d", n, nssKept)
+	}
+	c.forget()
+	keep(1, nil)
+	for uid := range uint32(10) {
+		keep(100+uid, user.UnknownUserIdError(1))
+	}
+	c.expire()
+	keep(2, nil)
+	if len(c.m) != 2 || !c.m[1].ok {
+		t.Errorf("kept %v, want users 1 and 2", c.m)
+	}
+}
+
+// However many uids are asked about, few questions wait in libc.
+func TestNSSLookupsAtATime(t *testing.T) {
+	stubNSS(t)
+	nssUserID = nss.UserID
+	under := hangNSS(t, func(string) bool { return true })
+	var wg sync.WaitGroup
+	for uid := range uint32(50) {
+		wg.Go(func() { lookupUsername(80000 + uid) })
+	}
+	wg.Wait()
+	if n := under.Load(); n != int32(cap(nssSlots)) {
+		t.Errorf("%d questions under way, want %d", n, cap(nssSlots))
 	}
 }

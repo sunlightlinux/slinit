@@ -150,6 +150,20 @@ func (um *userManagers) close() {
 	um.quitOnce.Do(func() { close(quit) })
 }
 
+// untilClosed is a context that close ends.
+func (um *userManagers) untilClosed() (context.Context, context.CancelFunc) {
+	_, quit := um.queue()
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		select {
+		case <-quit:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
 // userLock is the lock a user's calls to PID 1 are made under.
 func (um *userManagers) userLock(uid uint32) *sync.Mutex {
 	um.mu.Lock()
@@ -427,8 +441,14 @@ func (m *manager) terminateUser(uid uint32) {
 var userRuntimeRoot = "/run/user"
 
 // lookupLingerUID is a lingering user's uid by name; a variable for the
-// tests.
+// tests. A local user is found whatever libc does, and one name it has no
+// answer for leaves time for the others.
 var lookupLingerUID = func(ctx context.Context, name string) (uint32, bool) {
+	if uid, ok := passwdFileUID(name); ok {
+		return uid, true
+	}
+	ctx, cancel := context.WithTimeout(ctx, lingerNameWait)
+	defer cancel()
 	u, err := nss.User(ctx, name)
 	if err != nil {
 		return 0, false
@@ -460,7 +480,9 @@ func (m *manager) startLingeringUserManagers() {
 	}
 	var users []lingerer
 	var unknown []string
-	ctx, cancel := context.WithTimeout(context.Background(), lingerLookupWait)
+	alive, stop := m.userMgrs.untilClosed()
+	defer stop()
+	ctx, cancel := context.WithTimeout(alive, lingerLookupWait)
 	defer cancel()
 	seen, known := map[string]bool{}, map[uint32]bool{}
 	for _, d := range lingerDirs {
@@ -501,14 +523,16 @@ func (m *manager) startLingeringUserManagers() {
 		m.startLingerManager(u.uid, u.name)
 	}
 	if len(unknown) > 0 {
-		_, quit := m.userMgrs.queue()
-		m.userMgrs.retries.Go(func() { m.retryLingering(unknown, quit) })
+		m.userMgrs.retries.Go(func() { m.retryLingering(unknown) })
 	}
 }
 
 // lingerLookupWait bounds the look-ups of the lingering users at start-up,
 // all of them: the bus name is taken after them.
 const lingerLookupWait = 5 * time.Second
+
+// lingerNameWait bounds one of them.
+const lingerNameWait = time.Second
 
 // lingerRetries is when lingering users nobody knew at start-up are looked
 // up again: who comes from LDAP or sssd is not known before the network, or
@@ -518,17 +542,19 @@ var lingerRetries = []time.Duration{5 * time.Second, 10 * time.Second, 15 * time
 	time.Minute, 2 * time.Minute, 5 * time.Minute}
 
 // retryLingering starts the managers of lingering users who were not known
-// yet, once they are, until lingerRetries ends or quit is closed.
-func (m *manager) retryLingering(files []string, quit <-chan struct{}) {
+// yet, once they are, until lingerRetries ends or close is called.
+func (m *manager) retryLingering(files []string) {
+	alive, stop := m.userMgrs.untilClosed()
+	defer stop()
 	for _, d := range lingerRetries {
 		t := time.NewTimer(d)
 		select {
 		case <-t.C:
-		case <-quit:
+		case <-alive.Done():
 			t.Stop()
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), d+lingerLookupWait)
+		ctx, cancel := context.WithTimeout(alive, d+lingerLookupWait)
 		files = slices.DeleteFunc(files, func(file string) bool {
 			if uid, name, ok := lookupLingerFile(ctx, file); ok {
 				m.startLingerUserManager(uid, name)
@@ -537,7 +563,7 @@ func (m *manager) retryLingering(files []string, quit <-chan struct{}) {
 			return !lingerFileExists(file)
 		})
 		cancel()
-		if len(files) == 0 {
+		if len(files) == 0 || alive.Err() != nil {
 			return
 		}
 	}

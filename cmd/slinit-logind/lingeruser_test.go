@@ -65,7 +65,11 @@ func lingerUserWorld(t *testing.T, delay time.Duration) (*manager, objectLookup,
 		return nil
 	}, 64, func(string, ...any) {})
 	m.emitOnce.Do(func() { m.emitter = e })
-	t.Cleanup(func() { m.userMgrs.inflight.Wait() })
+	t.Cleanup(func() {
+		m.userMgrs.close()
+		m.userMgrs.retries.Wait()
+		m.userMgrs.inflight.Wait()
+	})
 	return m, h, sig
 }
 

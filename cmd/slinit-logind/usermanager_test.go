@@ -180,7 +180,11 @@ func userMgrWorld(t *testing.T, delay time.Duration) *manager {
 	m := &manager{inhibitors: newInhibitRegistry(), buttons: cfg}
 	// Before the globals go back (cleanups run last first): nothing of
 	// this manager may still be reading them.
-	t.Cleanup(func() { m.userMgrs.inflight.Wait() })
+	t.Cleanup(func() {
+		m.userMgrs.close()
+		m.userMgrs.retries.Wait()
+		m.userMgrs.inflight.Wait()
+	})
 	return m
 }
 
