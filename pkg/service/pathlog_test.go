@@ -141,15 +141,13 @@ func testQuietRunErrors(t *testing.T, smooth bool, restarts int) {
 		}
 	})
 	set.StartOnPath(s, "/p", func() {})
-	const end = "1 more starts were not logged"
-	for limit := time.Now().Add(20 * time.Second); log.count(end) == 0; time.Sleep(2 * time.Millisecond) {
-		if time.Now().After(limit) {
-			t.Fatalf("nothing reported at the end of the interval: %q", log.infos)
-		}
-	}
-	for _, why := range []string{"killed by", "too quickly", "exhausted"} {
-		if log.count(why) == 0 {
-			t.Errorf("%q is not told: %q", why, log.infos)
+	// On a slow machine the run outlives the interval: its last errors are
+	// then logged themselves, after the report.
+	for _, what := range []string{"1 more starts were not logged", "killed by", "too quickly", "exhausted"} {
+		for limit := time.Now().Add(20 * time.Second); log.count(what) == 0; time.Sleep(2 * time.Millisecond) {
+			if time.Now().After(limit) {
+				t.Fatalf("%q is not told: %q", what, log.infos)
+			}
 		}
 	}
 }
