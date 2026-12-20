@@ -459,6 +459,10 @@ Since 4.22.0:
   ran its `stop-command` as slinit's own user. The user is looked up at the
   start now, which fails without it, as for any other service.
 
+- Loading a service whose `run-as` user is on such a server no longer takes
+  until the server is given up: after 2 seconds (0.05 for the services loaded
+  right after it) the look-up is left to the start.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

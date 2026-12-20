@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -138,6 +139,8 @@ type DirLoader struct {
 	overlayDirs []string      // conf.d overlay directories (default: /etc/slinit.conf.d)
 	set         *service.ServiceSet
 	loading     map[string]bool // tracks loading state for circular dependency detection
+	// lookupGaveUp is when a load last gave a look-up up (lookUpRunAs).
+	lookupGaveUp time.Time
 	// systemdLoaded names the services whose description came from a
 	// systemd unit (ordercycle.go prefers dropping their ordering edges).
 	systemdLoaded map[string]bool
@@ -3602,16 +3605,31 @@ func applyLoadOptions(svc service.Service, desc *ServiceDescription) {
 	rec.SetLoadEnv(vars)
 }
 
-// resolveRunAs decodes a `run-as = <user>[:<group>]` value into the
-// numeric UID/GID pair slinit hands to SysProcAttr.Credential. Each
-// component accepts a name or a numeric id (matching most other init
-// systems). Returns (0, 0, false) when the user can't be resolved —
-// the caller logs and skips, rather than refusing to load the
-// service, because dropping the description for a typoed user would
-// surprise admins more than logging would.
-func resolveRunAs(spec string) (uid uint32, gid uint32, ok bool) {
-	uid, gid, err := process.ResolveRunAs(spec)
-	return uid, gid, err == nil
+// loadLookupTimeout bounds the look-up of a run-as user while a service is
+// loaded. A test changes it.
+var loadLookupTimeout = 2 * time.Second
+
+// lookUpRunAs resolves a run-as value. A load holds the scheduling lock, and
+// with users on a server that is gone a look-up takes libc minutes: that of a
+// service with nothing running is given up early, as the start makes it again
+// without the lock. Having given up once, the loads of the next half minute
+// wait for no longer than a local database takes. Another service goes on
+// using its user (its stop-command, say), so it has to have the answer now.
+func (dl *DirLoader) lookUpRunAs(svc service.Service, spec string) (uid, gid uint32, err error) {
+	if svc.State() != service.StateStopped {
+		return process.ResolveRunAs(spec)
+	}
+	limit := loadLookupTimeout
+	if !dl.lookupGaveUp.IsZero() && time.Since(dl.lookupGaveUp) < 30*time.Second {
+		limit = min(limit, 50*time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	uid, gid, err = process.ResolveRunAsContext(ctx, spec)
+	if errors.Is(err, context.DeadlineExceeded) && limit == loadLookupTimeout {
+		dl.lookupGaveUp = time.Now()
+	}
+	return uid, gid, err
 }
 
 // applyRunAs resolves desc.RunAs and calls the type-specific
@@ -3623,14 +3641,19 @@ func resolveRunAs(spec string) (uid uint32, gid uint32, ok bool) {
 func (dl *DirLoader) applyRunAs(svc service.Service, desc *ServiceDescription) {
 	// No run-as: back to slinit's own credentials. Returning early here
 	// left the previous user in place when a reload removed run-as.
-	uid, gid, ok := uint32(0), uint32(0), true
+	var uid, gid uint32
+	var err error
 	if desc.RunAs != "" {
-		uid, gid, ok = resolveRunAs(desc.RunAs)
+		uid, gid, err = dl.lookUpRunAs(svc, desc.RunAs)
 	}
-	if !ok {
-		fmt.Fprintf(os.Stderr, "slinit: service %q: run-as=%q does not resolve yet; "+
-			"it is looked up again at start, which fails if it still does not\n",
-			svc.Name(), desc.RunAs)
+	if err != nil {
+		why := "does not resolve yet"
+		if errors.Is(err, context.DeadlineExceeded) {
+			why = "got no answer in time"
+		}
+		fmt.Fprintf(os.Stderr, "slinit: service %q: run-as=%q %s; "+
+			"it is looked up again at start, which fails if it still does not resolve\n",
+			svc.Name(), desc.RunAs, why)
 		svc.Record().SetRunAsSpec(desc.RunAs)
 		return
 	}
@@ -3654,7 +3677,7 @@ var (
 // resolveSupplementaryGroups decodes each entry in `supplementary-groups`
 // (a name or numeric GID) into a GID list. A group that does not exist is
 // logged and skipped rather than failing the whole service, matching
-// resolveRunAs's forgiving behavior. When the group database could not be
+// applyRunAs's forgiving behavior. When the group database could not be
 // read there is no telling, and that is an error: the service ran without
 // the groups until it was loaded again. Empty input returns nil so callers
 // can distinguish "unset" from "explicitly cleared" (only the former is

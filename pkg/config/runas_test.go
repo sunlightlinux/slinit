@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/nss"
+	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
@@ -216,5 +219,56 @@ func TestLoadedServiceWithUnknownRunAsDoesNotRun(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("command ran although its run-as user does not exist")
+	}
+}
+
+func resolveRunAs(spec string) (uid, gid uint32, ok bool) {
+	uid, gid, err := process.ResolveRunAs(spec)
+	return uid, gid, err == nil
+}
+
+// With a user database that does not answer, loading a service with run-as
+// takes a moment, not minutes, and the next ones less. The service is left
+// for the start to look the user up, and is not given slinit's own.
+func TestLoadGivesUpTheUserLookup(t *testing.T) {
+	over := make(chan struct{})
+	old, oldLimit := nss.LookupUser, loadLookupTimeout
+	t.Cleanup(func() { close(over); nss.LookupUser, loadLookupTimeout = old, oldLimit })
+	nss.LookupUser = func(string) (*user.User, error) { <-over; return nil, errors.New("no answer") }
+	loadLookupTimeout = 10 * time.Millisecond
+
+	dir := t.TempDir()
+	ss := service.NewServiceSet(&testReloadLogger{})
+	loader := NewDirLoader(ss, []string{dir})
+	ss.SetLoader(loader)
+	for _, n := range []string{"a", "b"} {
+		writeServiceFile(t, dir, n, "type = process\nrun-as = slinit-test-load\ncommand = /bin/true\n")
+		loaded := make(chan error, 1)
+		go func() { _, err := loader.LoadService(n); loaded <- err }()
+		select {
+		case err := <-loaded:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("the load waits for the user database")
+		}
+		if n == "a" {
+			if loader.lookupGaveUp.IsZero() {
+				t.Error("not noted that the database does not answer")
+			}
+			loadLookupTimeout = time.Hour // not waited for again
+		}
+	}
+	svc := ss.FindService("a", false)
+	ss.StartService(svc)
+	if st := svc.State(); st != service.StateStarting {
+		t.Errorf("%v, want STARTING: the start looks the user up", st)
+	}
+	ss.StopService(svc)
+	for end := time.Now().Add(10 * time.Second); svc.State() != service.StateStopped; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%v: the stop waits for the look-up", svc.State())
+		}
 	}
 }
