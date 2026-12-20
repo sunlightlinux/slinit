@@ -772,7 +772,11 @@ func (s *ProcessService) stopTimeoutSignal() (syscall.Signal, string) {
 // startTimeoutSignal returns the signal + human label for the
 // configured timeout-start-failure-mode.
 func (s *ProcessService) startTimeoutSignal() (syscall.Signal, string) {
-	switch s.timeoutStartFailureMode {
+	return s.timeoutStartFailureMode.startSignal()
+}
+
+func (m TimeoutFailureMode) startSignal() (syscall.Signal, string) {
+	switch m {
 	case TimeoutFailureAbort:
 		return syscall.SIGABRT, "SIGABRT (start-failure-mode=abort)"
 	case TimeoutFailureKill:

@@ -51,3 +51,100 @@ func TestBgStopCommandHangsStopTimeoutKillsAll(t *testing.T) {
 		t.Errorf("stop-command %d survived the stop-timeout", stopPID)
 	}
 }
+
+// At its stop-timeout a bgprocess daemon gets what the service says, as a
+// process does: survive-final-kill-signal, final-kill-signal and the abort
+// settings were accepted and ignored, and it was SIGKILLed.
+func TestBGProcessStopTimeoutSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name, sig string
+		set       func(*BGProcessService)
+	}{
+		{"final-kill-signal", "HUP", func(s *BGProcessService) { s.Record().SetFinalKillSignal(syscall.SIGHUP) }},
+		{"timeout-abort-sec", "ABRT", func(s *BGProcessService) { s.SetTimeoutAbortSec(30 * time.Second) }},
+		{"abort mode", "ABRT", func(s *BGProcessService) {
+			s.SetStopTimeout(3 * time.Second)
+			s.Record().SetTimeoutStopFailureMode(TimeoutFailureAbort)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			set, _ := newTestSet()
+			dir := t.TempDir()
+			svc := NewBGProcessService(set, "d")
+			svc.SetCommand(trappingDaemon(t, dir, "TERM:", "INT:", tc.sig+":sleep 0.2; touch "+dir+"/done; exit 0"))
+			svc.SetStopTimeout(300 * time.Millisecond)
+			tc.set(svc)
+			startBgStopTest(t, set, svc, dir)
+			stopWithin(t, set, svc, 20*time.Second)
+			if !pathExists(dir + "/done") {
+				t.Errorf("the daemon was killed without SIG%s, or before it was done with it", tc.sig)
+			}
+		})
+	}
+}
+
+// One that the SIGABRT does not end is killed after timeout-abort-sec.
+func TestBGProcessAbortStillKills(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	svc := NewBGProcessService(set, "d")
+	svc.SetCommand(trappingDaemon(t, dir, "TERM:", "INT:", "ABRT:touch "+dir+"/aborted"))
+	svc.SetStopTimeout(300 * time.Millisecond)
+	svc.SetTimeoutAbortSec(300 * time.Millisecond)
+	daemon := startBgStopTest(t, set, svc, dir)
+	stopWithin(t, set, svc, 20*time.Second)
+	if !pathExists(dir+"/aborted") || processAlive(daemon) {
+		t.Errorf("SIGABRT seen: %v, daemon alive: %v", pathExists(dir+"/aborted"), processAlive(daemon))
+	}
+}
+
+// survive-final-kill-signal (SendSIGKILL=no): the daemon is left to end in
+// its own time, and the service is STOPPING meanwhile.
+func TestBGProcessSurvivesStopTimeout(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	svc := NewBGProcessService(set, "d")
+	svc.SetCommand(trappingDaemon(t, dir, "TERM:", "INT:", "USR1:touch "+dir+"/ended; exit 0"))
+	svc.SetStopTimeout(100 * time.Millisecond)
+	svc.Record().SetSurviveFinalKillSignal(true)
+	daemon := startBgStopTest(t, set, svc, dir)
+	set.StopService(svc)
+	timedOut := func() bool {
+		set.queueMu.RLock()
+		defer set.queueMu.RUnlock()
+		return svc.stopIssued && svc.timerPurpose == bgTimerNone
+	}
+	for end := time.Now().Add(20 * time.Second); !timedOut() && svc.State() != StateStopped; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the stop-timeout never ran out")
+		}
+	}
+	if st := svc.State(); st != StateStopping {
+		t.Errorf("state %v after the stop-timeout, want STOPPING", st)
+	}
+	if err := syscall.Kill(daemon, syscall.SIGUSR1); err != nil {
+		t.Errorf("the daemon was killed: %v", err)
+	}
+	mustReachState(t, svc, StateStopped)
+	if !pathExists(dir + "/ended") {
+		t.Error("the daemon did not end by itself")
+	}
+}
+
+// timeout-start-failure-mode picks the signal for a launcher that overran
+// its start-timeout; it was always SIGINT.
+func TestBGProcessStartFailureMode(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	svc := NewBGProcessService(set, "d")
+	svc.SetCommand(trappingMain(t, dir, "TERM:", "INT:exit 1", "ABRT:touch "+dir+"/aborted; exit 1"))
+	svc.SetPIDFile(dir + "/none.pid")
+	svc.SetStartTimeout(time.Second)
+	svc.SetTimeoutStartFailureMode(TimeoutFailureAbort)
+	set.AddService(svc)
+	set.StartService(svc)
+	mustReachState(t, svc, StateStopped)
+	if !pathExists(dir + "/aborted") {
+		t.Error("the launcher got no SIGABRT")
+	}
+}

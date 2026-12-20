@@ -92,10 +92,8 @@ type BGProcessService struct {
 	startTimeout time.Duration
 	stopTimeout  time.Duration
 	restartDelay time.Duration
-	// systemd TimeoutAbortSec= / TimeoutStartFailureMode=. Stored for
-	// parity with ProcessService; BGProcessService's timeout escalation
-	// path is more limited but the fields let the config layer wire
-	// without special-casing.
+	// systemd TimeoutAbortSec= (see abortWait) and
+	// TimeoutStartFailureMode=.
 	timeoutAbortSec         time.Duration
 	timeoutStartFailureMode TimeoutFailureMode
 	// systemd ExitType= — accepted for config-parity with process
@@ -177,6 +175,9 @@ const (
 	bgTimerNone bgTimerPurpose = iota
 	bgTimerStartTimeout
 	bgTimerStopTimeout
+	// bgTimerAbortTimeout bounds the SIGABRT step between the stop-timeout
+	// and the final kill.
+	bgTimerAbortTimeout
 )
 
 // signalProcessOnly decides whether a stop signals just the process or its
@@ -1930,9 +1931,10 @@ func (s *BGProcessService) handleTimerExpired(timer *time.Timer) {
 				s.handleUnexpectedTerminationLocked()
 				return
 			}
-			s.services.logger.Error("Service '%s': start timeout exceeded, sending SIGINT",
-				s.serviceName)
-			process.SignalProcess(pid, syscall.SIGINT, false)
+			sig, label := s.timeoutStartFailureMode.startSignal()
+			s.services.logger.Error("Service '%s': start timeout exceeded, sending %s",
+				s.serviceName, label)
+			process.SignalProcess(pid, sig, false)
 			s.stopReason = ReasonTimedOut
 			s.markFailedBySlinitAs("timeout")
 			s.stopInterruptedStart()
@@ -1944,34 +1946,85 @@ func (s *BGProcessService) handleTimerExpired(timer *time.Timer) {
 		// A stop that overran its timeout failed (systemd's
 		// SERVICE_FAILURE_TIMEOUT), whatever the daemon does on SIGKILL.
 		s.markFailedBySlinitAs("timeout")
-		pid := s.daemonPID
-		if pid <= 0 {
-			// Still the launcher: an interrupted start it ignored.
-			pid = s.launcherPID
-		}
-		if pid > 0 {
-			s.services.logger.Error("Service '%s': stop timeout exceeded, sending SIGKILL",
+		if wait := s.abortWait(); wait > 0 && s.escalatePID() > 0 {
+			s.services.logger.Error("Service '%s': stop timeout exceeded, sending SIGABRT",
 				s.serviceName)
-			// kill(-pid) reaches the daemon only when it leads its own
-			// group. One that never called setsid() (backgrounded by a
-			// shell launcher, say) is still in the launcher's group, no
-			// group carries its pid, and the SIGKILL went nowhere: the
-			// service stayed STOPPING for good. Look the group up then,
-			// as the stop signal does and as dinit's kill_pg does.
-			if err := process.SignalProcess(pid, syscall.SIGKILL, false); errors.Is(err, syscall.ESRCH) {
-				process.SignalDaemonGroup(pid, syscall.SIGKILL, s.signalProcessOnly(pid))
-			}
+			s.escalateLocked(syscall.SIGABRT)
+			s.armTimer(wait, bgTimerAbortTimeout)
+			return
 		}
-		// Kill entire cgroup tree on SIGKILL escalation
-		if s.Flags.KillAllOnStop {
-			s.killCgroupTree(syscall.SIGKILL)
+		s.finalKillLocked("stop timeout")
+
+	case bgTimerAbortTimeout:
+		s.finalKillLocked("abort timeout")
+	}
+}
+
+// abortWait is how long a process has after the SIGABRT that comes at the
+// stop-timeout before the final kill, as for type = process; 0 for no
+// SIGABRT.
+func (s *BGProcessService) abortWait() time.Duration {
+	switch s.Record().TimeoutStopFailureMode() {
+	case TimeoutFailureKill:
+		return 0
+	case TimeoutFailureAbort:
+		if s.timeoutAbortSec <= 0 {
+			return s.stopTimeout
 		}
-		if s.stopPID > 0 {
-			s.services.logger.Error("Service '%s': killing stop-command (pid %d)",
-				s.serviceName, s.stopPID)
-			s.stopCmdKilled = true
-			process.SignalProcess(s.stopPID, syscall.SIGKILL, false)
-		}
+	}
+	return s.timeoutAbortSec
+}
+
+// escalatePID is the process a stop that overran is about: the daemon, or
+// still the launcher, for an interrupted start it ignored.
+func (s *BGProcessService) escalatePID() int {
+	if s.daemonPID > 0 {
+		return s.daemonPID
+	}
+	return s.launcherPID
+}
+
+// escalateLocked sends sig to that process and its group.
+func (s *BGProcessService) escalateLocked(sig syscall.Signal) {
+	pid := s.escalatePID()
+	if pid <= 0 {
+		return
+	}
+	// kill(-pid) reaches the daemon only when it leads its own
+	// group. One that never called setsid() (backgrounded by a
+	// shell launcher, say) is still in the launcher's group, no
+	// group carries its pid, and the SIGKILL went nowhere: the
+	// service stayed STOPPING for good. Look the group up then,
+	// as the stop signal does and as dinit's kill_pg does.
+	if err := process.SignalProcess(pid, sig, false); errors.Is(err, syscall.ESRCH) {
+		process.SignalDaemonGroup(pid, sig, s.signalProcessOnly(pid))
+	}
+}
+
+// finalKillLocked sends final-kill-signal to the daemon, and SIGKILL to a
+// stop-command still running, unless survive-final-kill-signal is set. what
+// is the time that ran out. Caller holds queueMu.
+func (s *BGProcessService) finalKillLocked(what string) {
+	if s.Record().SurviveFinalKillSignal() {
+		s.services.logger.Info("Service '%s': %s — survive-final-kill-signal set, not escalating",
+			s.serviceName, what)
+		return
+	}
+	sig := s.Record().FinalKillSignal()
+	if s.escalatePID() > 0 {
+		s.services.logger.Error("Service '%s': %s exceeded, sending %s",
+			s.serviceName, what, signalName(sig))
+		s.escalateLocked(sig)
+	}
+	// Kill entire cgroup tree on the final escalation
+	if s.Flags.KillAllOnStop {
+		s.killCgroupTree(sig)
+	}
+	if s.stopPID > 0 {
+		s.services.logger.Error("Service '%s': killing stop-command (pid %d)",
+			s.serviceName, s.stopPID)
+		s.stopCmdKilled = true
+		process.SignalProcess(s.stopPID, syscall.SIGKILL, false)
 	}
 }
 

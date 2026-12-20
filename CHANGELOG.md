@@ -707,6 +707,16 @@ Since 4.22.0:
   it, as under systemd. Compat: the stop of such a service can take twice its
   `stop-timeout`; `timeout-abort-sec` sets another wait.
 
+- `final-kill-signal`, `survive-final-kill-signal`, `timeout-abort-sec`,
+  `timeout-start-failure-mode` and `timeout-stop-failure-mode` work for
+  `type = bgprocess`, and so do `FinalKillSignal=`, `SendSIGKILL=no`,
+  `TimeoutStartFailureMode=` and `TimeoutStopFailureMode=` of a systemd unit
+  with `Type=forking`. They were accepted and ignored: the launcher got
+  SIGINT at its `start-timeout`, and the daemon SIGKILL at its
+  `stop-timeout`, also with `SendSIGKILL=no`.
+  Compat: a daemon with `survive-final-kill-signal` that does not end keeps
+  its service STOPPING, as for `type = process`.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

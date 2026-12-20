@@ -1908,6 +1908,11 @@ error. Repeat the line for several targets.
 
 **final-kill-signal**=*SIGNAL*
 :   Signal used at the final escalation stage (default *SIGKILL*).
+    For **type** = *process* and, since 4.23.0, *bgprocess*, as are
+    **survive-final-kill-signal**, **timeout-abort-sec**,
+    **timeout-start-failure-mode** and **timeout-stop-failure-mode**;
+    before, a *bgprocess* got *SIGINT* at the start-timeout and *SIGKILL*
+    at the stop-timeout whatever they said.
 
 **survive-final-kill-signal**=*yes*|*no*
 :   Opts out of the final SIGKILL escalation entirely. Rare;
