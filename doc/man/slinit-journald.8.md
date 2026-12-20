@@ -39,7 +39,8 @@ stored, so events emitted during its start are not lost either, and one
 that came both ways is written once (since 4.23.0). If the daemon does
 not read them fast enough, slinit does not wait for it: the events stay in
 its ring, which keeps the last 4096, and a warning in the journal says how
-many were not read in time. With the
+many did not get through in time. The same holds for a very long message
+that the kernel has no memory for at that moment. With the
 binary format, the backlog events of this boot that are already in the
 journal (written by an earlier run of the daemon) are skipped, so a
 restart does not write them twice; any other backlog event is written,

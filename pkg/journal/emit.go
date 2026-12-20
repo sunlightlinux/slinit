@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -82,8 +83,8 @@ type Emitter struct {
 	// through. The ring buffer keeps the events either way.
 	stalledSince atomic.Int64
 
-	// missed counts the events a listener that is there did not take in
-	// time, until it is told (noteMissed), be it the next daemon: the ring
+	// missed counts the events that did not get through to a listener that
+	// is there, until it is told (noteMissed), be it the next daemon: the ring
 	// may not have kept them all for that one. notedAt is when (UnixNano)
 	// the last note was.
 	missed  atomic.Uint64
@@ -174,6 +175,7 @@ func (e *Emitter) Emit(evt *Event) error {
 	// size was kept in a buffer slot, then refused by MarshalJSONL after
 	// a full marshal.
 	evt.Msg = truncateMsg(evt.Msg, MaxMessageLen)
+	fitEvent(evt)
 
 	if err := evt.Validate(); err != nil {
 		e.dropped.Add(1)
@@ -301,6 +303,33 @@ const (
 	emitStallWindow = 100 * time.Millisecond
 )
 
+// fitEvent cuts the message of an event whose encoding is larger than
+// MaxEventSize: JSON writes some characters as six, and neither the socket
+// nor a query of the ring takes such an event, so it was nowhere to be seen.
+func fitEvent(evt *Event) {
+	if len(evt.Msg) < MaxEventSize/12 {
+		return // at most half of it, and the rest is small
+	}
+	// slinit-journald adds a little of its own before it stores the event.
+	const limit = MaxEventSize - 16*1024
+	for evt.Msg != "" {
+		over := len(evt.appendJSON(nil)) - limit
+		if over <= 0 {
+			return
+		}
+		// Back from the end, by what each character takes: encoding it all
+		// again after each guess cost 30 ms for one line of a service.
+		var buf [16]byte
+		cut := len(evt.Msg)
+		for over > 0 && cut > 0 {
+			_, size := utf8.DecodeLastRuneInString(evt.Msg[:cut])
+			over -= len(appendJSONString(buf[:0], evt.Msg[cut-size:cut])) - 2
+			cut -= size
+		}
+		evt.Msg = evt.Msg[:cut]
+	}
+}
+
 // publishToSocket attempts to send the event as a JSONL datagram.
 // Returns nil on success, an error on marshal failure or socket-write
 // failure. A "no such file or directory" or "connection refused"
@@ -315,7 +344,11 @@ func (e *Emitter) publishToSocket(evt *Event, now time.Time) error {
 		if e.missed.Load() != 0 {
 			e.noteMissed(now)
 		}
-	case errors.Is(err, os.ErrDeadlineExceeded), errors.Is(err, unix.EAGAIN), errors.Is(err, unix.ENOBUFS):
+	case errors.Is(err, os.ErrDeadlineExceeded), errors.Is(err, unix.EAGAIN),
+		errors.Is(err, unix.ENOBUFS), errors.Is(err, unix.EMSGSIZE):
+		// The last two are for long messages: the kernel wants most of a
+		// datagram in one piece of memory and may have none that large, or
+		// the send buffer could not be grown.
 		e.missed.Add(1)
 	}
 	return err
@@ -324,14 +357,16 @@ func (e *Emitter) publishToSocket(evt *Event, now time.Time) error {
 // missedNoteInterval is how often at most noteMissed writes a note.
 const missedNoteInterval = time.Second
 
-// noteMissed logs how many events slinit-journald did not take, once it
-// takes them again: nothing in the journal said so. They may be there all the
+// noteMissed logs how many events did not get through to slinit-journald,
+// once one does again: nothing in the journal said so. They may be there all the
 // same, if it has read the ring since. One attempt that does not wait;
 // failing that, after a later event.
 func (e *Emitter) noteMissed(now time.Time) {
 	last := e.notedAt.Load()
-	since := now.UnixNano() - last // negative once the clock was set back
-	if since >= 0 && since < int64(missedNoteInterval) || !e.notedAt.CompareAndSwap(last, now.UnixNano()) {
+	since := now.UnixNano() - last // far below zero once the clock was set back
+	// now is from when the emit began, so a little less than last is an
+	// emit that overlapped the one that wrote the note.
+	if max(since, -since) < int64(missedNoteInterval) || !e.notedAt.CompareAndSwap(last, now.UnixNano()) {
 		return
 	}
 	e.connMu.Lock()
@@ -343,7 +378,7 @@ func (e *Emitter) noteMissed(now time.Time) {
 	}
 	note := &Event{
 		Prio: PriorityWarning,
-		Msg:  fmt.Sprintf("slinit-journald did not read %d events in time; it stores those still in slinit's memory when it starts", n),
+		Msg:  fmt.Sprintf("%d events did not get through to slinit-journald in time; it stores those still in slinit's memory when it starts", n),
 	}
 	e.stampTrusted(note)
 	note.Now()
@@ -516,12 +551,26 @@ func (e *Emitter) connectAt(now time.Time) (*net.UnixConn, error) {
 		}
 		return nil, err
 	}
-	// A datagram has to fit the send buffer, and by default (208 KB) one
-	// with a message near MaxMessageLen does not.
-	_ = conn.SetWriteBuffer(MaxEventSize)
+	growSendBuffer(conn)
 	e.dialErr = nil
 	e.conn = conn
 	return conn, nil
+}
+
+// growSendBuffer makes room for the largest event: a datagram has to fit the
+// send buffer, which by default holds 208 KB. Root may go past
+// net.core.wmem_max, unless it is that of a user namespace; anyone else gets
+// what that allows.
+func growSendBuffer(conn *net.UnixConn) {
+	forced := false
+	if rc, err := conn.SyscallConn(); err == nil {
+		_ = rc.Control(func(fd uintptr) {
+			forced = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_SNDBUFFORCE, MaxEventSize) == nil
+		})
+	}
+	if !forced {
+		_ = conn.SetWriteBuffer(MaxEventSize)
+	}
 }
 
 // resetConn drops the cached socket, forcing the next Emit to dial

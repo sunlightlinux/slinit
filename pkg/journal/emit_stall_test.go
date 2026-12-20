@@ -1,15 +1,19 @@
 package journal
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func initIDsForStallTest(t *testing.T) {
@@ -419,7 +423,7 @@ func TestEmitNotesMissedEvents(t *testing.T) {
 		}
 	}
 	wantNext(t, ln, "room")
-	wantNext(t, ln, "did not read 3 events")
+	wantNext(t, ln, "3 events did not get through")
 	wantNext(t, ln, "room")
 	wantNext(t, ln, "room")
 	e.missed.Store(2) // again within the second: told later
@@ -430,7 +434,7 @@ func TestEmitNotesMissedEvents(t *testing.T) {
 	notes := 0
 	evs, _ := ring.Snapshot()
 	for _, ev := range evs {
-		if strings.Contains(ev.Msg, "did not read") {
+		if strings.Contains(ev.Msg, "did not get through") {
 			notes++
 		}
 	}
@@ -447,7 +451,7 @@ func TestEmitNotesMissedEvents(t *testing.T) {
 	ln = listenUnixgram(t, p)
 	e.Emit(&Event{Msg: "new daemon"})
 	wantNext(t, ln, "new daemon")
-	wantNext(t, ln, "did not read 5 events")
+	wantNext(t, ln, "5 events did not get through")
 }
 
 // The longest message the ring takes goes over the socket too.
@@ -457,12 +461,114 @@ func TestEmitLongestMessage(t *testing.T) {
 	ln := listenUnixgram(t, p)
 	e := NewEmitter(nil, p)
 	defer e.Close()
-	if err := e.Emit(&Event{Msg: strings.Repeat("x", MaxMessageLen)}); err != nil {
+	if err := e.Emit(&Event{Msg: strings.Repeat("x", MaxMessageLen)}); errors.Is(err, unix.ENOBUFS) {
+		if e.missed.Load() != 1 {
+			t.Error("an event the kernel had no memory for is not counted")
+		}
+		t.Skip("the kernel has no piece of memory this large now")
+	} else if err != nil {
 		t.Fatal(err)
 	}
 	buf := make([]byte, MaxEventSize)
 	ln.SetReadDeadline(time.Now().Add(time.Second))
 	if n, err := ln.Read(buf); err != nil || n < MaxMessageLen {
 		t.Errorf("read %d bytes, %v", n, err)
+	}
+}
+
+// An emit that began just before the one that wrote a note is not the clock
+// set back: no second note.
+func TestEmitNotesOnceForOverlappingEmits(t *testing.T) {
+	initIDsForStallTest(t)
+	p := filepath.Join(t.TempDir(), "events.sock")
+	ln := listenUnixgram(t, p)
+	e := NewEmitter(nil, p)
+	defer e.Close()
+	if err := e.Emit(&Event{Msg: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	wantNext(t, ln, "first")
+	now := time.Now()
+	e.missed.Store(1)
+	e.noteMissed(now)
+	wantNext(t, ln, "1 events did not get through")
+	e.missed.Store(1)
+	e.noteMissed(now.Add(-time.Millisecond))
+	if n := e.missed.Load(); n != 1 {
+		t.Errorf("%d missed left, want 1: a second note was written", n)
+	}
+}
+
+// A message that grows past MaxEventSize when encoded is cut to fit, and no
+// further than that; one that fits is whole.
+func TestFitEvent(t *testing.T) {
+	initIDsForStallTest(t)
+	for _, c := range []struct {
+		name, msg string
+		whole     bool
+	}{
+		{"plain", strings.Repeat("x", MaxMessageLen), true},
+		{"few quotes", strings.Repeat("\"", 200*1024), true},
+		{"quotes", strings.Repeat("\"", MaxMessageLen), false},
+		{"control", strings.Repeat("\x01", MaxMessageLen), false},
+		{"mixed", strings.Repeat("x", MaxMessageLen/2) + strings.Repeat("\x01", MaxMessageLen/2), false},
+		{"control first", strings.Repeat("\x01", 81*1024) + strings.Repeat("x", MaxMessageLen-81*1024), false},
+		{"not UTF-8", strings.Repeat("\xff", MaxMessageLen), false},
+	} {
+		ring := NewEventBuffer(32)
+		e := NewEmitter(ring, filepath.Join(t.TempDir(), "none"))
+		e.Emit(&Event{Msg: c.msg})
+		evs, _ := ring.Snapshot()
+		data, err := evs[0].MarshalJSONL()
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if got := evs[0].Msg; !strings.HasPrefix(c.msg, got) || (got == c.msg) != c.whole {
+			t.Errorf("%s: %d of %d bytes kept, want whole %v", c.name, len(got), len(c.msg), c.whole)
+		}
+		if !c.whole && len(data) < MaxEventSize-17*1024 {
+			t.Errorf("%s: cut to %d encoded bytes, more than needed", c.name, len(data))
+		}
+	}
+}
+
+// An event the socket cannot carry is counted, like one it had no room for.
+func TestEmitCountsTooLargeForSocket(t *testing.T) {
+	initIDsForStallTest(t)
+	p := filepath.Join(t.TempDir(), "events.sock")
+	ln := listenUnixgram(t, p)
+	e := NewEmitter(nil, p)
+	defer e.Close()
+	if err := e.Emit(&Event{Msg: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	wantNext(t, ln, "first")
+	e.conn.SetWriteBuffer(4096)
+	if err := e.Emit(&Event{Msg: strings.Repeat("x", 100*1024)}); !errors.Is(err, unix.EMSGSIZE) {
+		t.Fatalf("emit: %v, want EMSGSIZE", err)
+	}
+	if err := e.Emit(&Event{Msg: "after"}); err != nil {
+		t.Fatal(err)
+	}
+	wantNext(t, ln, "after")
+	wantNext(t, ln, "1 events did not get through")
+}
+
+// Cutting a message encodes the event a few times, not once for each small
+// step: a service could keep PID 1 busy with such lines.
+func TestFitEventCost(t *testing.T) {
+	msg := strings.Repeat("\x01", 81*1024) + strings.Repeat("x", MaxMessageLen-81*1024)
+	evt := &Event{Msg: msg, Prio: PriorityInfo, Ts: 1}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	fitEvent(evt)
+	runtime.ReadMemStats(&after)
+	if len(evt.Msg) == len(msg) {
+		t.Fatal("not cut")
+	}
+	// One encoding allocates a few times its size while it grows.
+	if n := after.TotalAlloc - before.TotalAlloc; n > 64*MaxEventSize {
+		t.Errorf("%d MB allocated for one message", n>>20)
 	}
 }
