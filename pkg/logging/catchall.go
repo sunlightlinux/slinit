@@ -103,6 +103,9 @@ type CatchAllLogger struct {
 	consoleWrote   chan struct{}
 	consoleDone    chan struct{}
 	flushBy        atomic.Int64
+
+	// Flush's markers sent through the pipe, and those the drain has met.
+	flushSent, flushSeen atomic.Uint64
 }
 
 // StartCatchAll sets up the catch-all logger. It:
@@ -240,6 +243,13 @@ func (c *CatchAllLogger) drain() {
 // handleLine tees one line to the console and the log file. written is
 // the drain's running count of bytes in the log file.
 func (c *CatchAllLogger) handleLine(line []byte, written *int64) {
+	if rest, ok := bytes.CutSuffix(line, []byte(flushMarker)); ok {
+		if len(rest) > 0 {
+			c.handleLine(rest, written)
+		}
+		c.flushSeen.Add(1)
+		return
+	}
 	// The marker can land behind a child's unterminated output: what
 	// precedes it is still a line, and the mute applies after it.
 	mute := bytes.HasSuffix(line, []byte(muteMarker))
@@ -432,6 +442,39 @@ func (c *CatchAllLogger) Console() *os.File {
 // muteMarker, passing through the pipe, mutes the console tee. No real line
 // looks like it: a log line cannot start with a NUL.
 const muteMarker = "\x00slinit-catch-all-mute"
+
+// flushMarker, passing through the pipe, tells Flush that the drain has read
+// what was written before it.
+const flushMarker = "\x00slinit-catch-all-flush"
+
+// Flush waits until what was written to stdout and stderr is on the console
+// and in the log file, for limit at most: a stopped console takes nothing.
+// It reports whether all of it got there.
+func (c *CatchAllLogger) Flush(limit time.Duration) bool {
+	if c == nil {
+		return true
+	}
+	by := time.Now().Add(limit)
+	want := c.flushSent.Add(1)
+	failed := make(chan struct{})
+	// Not from here: the pipe is full behind a stopped console.
+	crashguard.Go("logging.Flush", func() {
+		if _, err := fmt.Fprintln(c.pipeW, flushMarker); err != nil {
+			close(failed)
+		}
+	})
+	for c.flushSeen.Load() < want || c.consoleQueued.Load() > 0 {
+		if !time.Now().Before(by) {
+			return false
+		}
+		select {
+		case <-failed: // stopped: Stop has written everything out
+			return true
+		case <-time.After(time.Millisecond):
+		}
+	}
+	return true
+}
 
 // SetConsoleMuted toggles the console-side of the tee. When true,
 // captured stdout+stderr lines are still written to the persistent

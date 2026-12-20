@@ -63,6 +63,15 @@ var beforeFreshImage func()
 // a copy of itself to finish a shutdown.
 func SetBeforeFreshImage(fn func()) { beforeFreshImage = fn }
 
+// beforeReboot runs right before the reboot call of a shutdown that no fresh
+// image finishes. cmd/slinit has the catch-all logger write out in it what
+// still is in its pipe: the kernel does not wait for that, and the last lines
+// (a hook that failed, a file system that stayed busy) were lost.
+var beforeReboot = func() {}
+
+// SetBeforeReboot installs the function run before the reboot call.
+func SetBeforeReboot(fn func()) { beforeReboot = fn }
+
 var (
 	selfExePath  = "/proc/self/exe"
 	selfMapsPath = "/proc/self/maps"

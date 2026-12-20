@@ -283,6 +283,93 @@ func TestCatchAllMuteKeepsWhatWasWrittenBefore(t *testing.T) {
 	}
 }
 
+// Flush returns once a slow console has every line written before it, a
+// child's unterminated one included.
+func TestCatchAllFlushWaitsForASlowConsole(t *testing.T) {
+	c, consR, _ := flushRig(t)
+	got := make(chan string)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		b := make([]byte, 256*1024)
+		n := 0
+		for !strings.Contains(string(b[max(n-64, 0):n]), "partial\n") {
+			m, err := consR.Read(b[n:])
+			if err != nil {
+				break
+			}
+			n += m
+		}
+		got <- string(b[:n])
+	}()
+	// More than the console's pipe takes while nobody reads it.
+	line := strings.Repeat("x", 1000)
+	for range 100 {
+		fmt.Fprintln(c.pipeW, line)
+	}
+	fmt.Fprint(c.pipeW, "partial")
+	if !c.Flush(20 * time.Second) {
+		t.Fatal("Flush gave up")
+	}
+	if n := c.consoleLines.Load(); n != 101 {
+		t.Errorf("%d lines on the console when Flush returned, want 101", n)
+	}
+	if out := <-got; strings.Count(out, line) != 100 || strings.Contains(out, "\x00") {
+		t.Errorf("the console got %d lines, %q at the end", strings.Count(out, line), out[max(len(out)-80, 0):])
+	}
+}
+
+// A console that takes nothing does not hold Flush past its limit.
+func TestCatchAllFlushGivesUpOnAStoppedConsole(t *testing.T) {
+	c, _, _ := flushRig(t)
+	go func() {
+		for range 400 { // the console's pipe, the queue and our own pipe
+			if _, err := fmt.Fprintln(c.pipeW, strings.Repeat("x", 1000)); err != nil {
+				return
+			}
+		}
+	}()
+	start := time.Now()
+	if c.Flush(200 * time.Millisecond) {
+		t.Error("Flush says all is written")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("Flush took %v", d)
+	}
+}
+
+// After Stop there is nothing left to wait for.
+func TestCatchAllFlushAfterStop(t *testing.T) {
+	c, _, pw := flushRig(t)
+	pw.Close()
+	c.wg.Wait()
+	start := time.Now()
+	if !c.Flush(20*time.Second) || time.Since(start) > 10*time.Second {
+		t.Errorf("Flush waited %v for a logger that is stopped", time.Since(start))
+	}
+}
+
+func flushRig(t *testing.T) (c *CatchAllLogger, consR, pipeW *os.File) {
+	t.Helper()
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	consR, consW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = &CatchAllLogger{pipeR: pr, pipeW: pw, console: consW, consoleEOL: "\n"}
+	c.wg.Add(1)
+	go c.drain()
+	t.Cleanup(func() {
+		consR.Close() // first: the tee may be blocked on it
+		pw.Close()
+		c.wg.Wait()
+		consW.Close()
+	})
+	return c, consR, pw
+}
+
 // A mute behind a child's unterminated output keeps that output and mutes.
 func TestCatchAllMuteAfterPartialLine(t *testing.T) {
 	got := drainThrough(t, "\n", func(c *CatchAllLogger) {

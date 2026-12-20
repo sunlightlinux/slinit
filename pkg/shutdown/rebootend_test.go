@@ -2,8 +2,10 @@ package shutdown
 
 import (
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -110,5 +112,44 @@ func TestRefusedRebootEndsTheContainer(t *testing.T) {
 	got := rebootEnd(t, refuse(syscall.EINVAL), func() { finishShutdown(service.ShutdownPoweroff, testLogger()) })
 	if slices.Contains(got, "exit 0") {
 		t.Errorf("EINVAL: calls %v, want no exit", got)
+	}
+}
+
+// What the shutdown logged last is written out before each call that may be
+// the end of the process.
+func TestTheLogIsWrittenOutBeforeTheEnd(t *testing.T) {
+	origCont, origFlush, origSync := inContainerFunc, beforeReboot, syncFunc
+	origWtmp, origClock := wtmpEnabled, clockTimestampPath
+	t.Cleanup(func() {
+		inContainerFunc, beforeReboot, syncFunc = origCont, origFlush, origSync
+		wtmpEnabled, clockTimestampPath = origWtmp, origClock
+	})
+	syncFunc = func() {}
+	wtmpEnabled, clockTimestampPath = false, filepath.Join(t.TempDir(), "clock")
+	inContainerFunc = func() bool { return true }
+	var written atomic.Bool
+	beforeReboot = func() { written.Store(true) }
+	for name, end := range map[string]func(){
+		"graceful": func() { finishShutdown(service.ShutdownPoweroff, testLogger()) },
+		"forced":   func() { ExecuteForce(service.ShutdownPoweroff, testLogger()) },
+	} {
+		for _, errno := range []syscall.Errno{0, syscall.EPERM} {
+			written.Store(false)
+			got := rebootEnd(t, func(cmd int) error {
+				if cmd == syscall.LINUX_REBOOT_CMD_CAD_ON {
+					return syscall.EINVAL // not the end rebootEnd waits for
+				}
+				if !written.Swap(false) {
+					t.Errorf("%s: reboot call with the log not written out", name)
+				}
+				if errno != 0 {
+					return errno
+				}
+				return nil
+			}, end)
+			if errno == syscall.EPERM && (!slices.Contains(got, "exit 0") || !written.Load()) {
+				t.Errorf("%s, refused: calls %v, log written out before the exit: %v", name, got, written.Load())
+			}
+		}
 	}
 }

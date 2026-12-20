@@ -434,6 +434,12 @@ Since 4.22.0:
   through, twice and more. What is loaded is the same. 370 units of a real
   system take half the memory traffic they did, 4000 a twentieth or less.
 
+- The last lines of a shutdown could be lost: they go to the console and the
+  catch-all log through a pipe that nothing emptied before the reboot call. A
+  hook that failed, or a file system that stayed busy, was then not told. It
+  concerned a container, a forced reboot, and a shutdown that could not go on
+  from a fresh copy of slinit.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

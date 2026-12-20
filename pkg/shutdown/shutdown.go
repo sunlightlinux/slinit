@@ -542,6 +542,7 @@ func finishShutdown(shutdownType service.ShutdownType, logger *logging.Logger) {
 		// timeout window, or open/ioctl failed). reboot(2) is the
 		// safety net so a dead WDT doesn't wedge shutdown forever.
 	}
+	beforeReboot()
 	rebootOrFallBack(shutdownType, logger)
 
 	// If we get here, the reboot syscall failed.
@@ -576,6 +577,7 @@ func rebootOrFallBack(st service.ShutdownType, logger *logging.Logger) {
 	}
 	if errors.Is(err, syscall.EPERM) && getpidFunc() == 1 && inContainerFunc() {
 		logger.Notice("No permission to reboot in this container; exiting, which stops it")
+		beforeReboot()
 		exitFunc(0)
 	}
 	if err != nil {
@@ -674,6 +676,7 @@ func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
 	// does the same in halt_now(). Errors are non-fatal.
 	_ = rebootFunc(syscall.LINUX_REBOOT_CMD_CAD_ON)
 
+	beforeReboot()
 	rebootOrFallBack(shutdownType, logger)
 	logger.Error("Forced shutdown syscall returned unexpectedly")
 	// PID 1 must not exit. `reboot -f` and `slinit-shutdown -f` run this

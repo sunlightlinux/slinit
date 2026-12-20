@@ -675,6 +675,7 @@ func main() {
 	// A shutdown finished from a fresh image takes fd 1 and 2 with it:
 	// put them back on the console first, as a soft reboot does.
 	shutdown.SetBeforeFreshImage(func() { stopCatchAllForExec(cal) })
+	shutdown.SetBeforeReboot(func() { cal.Flush(2 * time.Second) })
 	journalEmitter := journal.NewEmitter(journalBuf, journal.SocketPath)
 	journal.SetGlobal(journalEmitter)
 	defer journalEmitter.Close()
