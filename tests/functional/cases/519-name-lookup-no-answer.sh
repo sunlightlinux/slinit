@@ -34,9 +34,15 @@ for s in test-519runas test-519cond; do
 	assert_service_state $s "STOPPED" "a stop ends the wait of $s"
 done
 
-umount /etc/passwd
-# Both ends, so that this does not wait itself: the readers get their EOF.
-: <> /run/t519.fifo
+# A reader that waits keeps the mount busy. Both ends are opened, so that this
+# does not wait itself: the readers get their EOF.
+i=0
+until umount /etc/passwd 2>/dev/null || [ $i -ge 50 ]; do
+	: <> /run/t519.fifo
+	sleep 0.1
+	i=$((i + 1))
+done
+assert_eq "$([ -p /etc/passwd ] && echo fifo)" "" "the database is back"
 slinitctl --system stop test-519other >/dev/null 2>&1
 rm -f /etc/slinit.d/test-519* /run/t519.*
 
