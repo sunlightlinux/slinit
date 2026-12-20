@@ -81,7 +81,8 @@ func Suspend(state string, logger *logging.Logger) error {
 var suspendBusy = func() error { return nil }
 
 // SetSuspendBusy sets what Suspend and SuspendUsing ask, before they do
-// anything and again before the machine goes to sleep, whether it may: f
+// anything and again before each step that may be the sleep, whether the
+// machine may: f
 // returns why not, or nil. To be called before the first of them.
 func SetSuspendBusy(f func() error) { suspendBusy = f }
 
@@ -140,6 +141,10 @@ func SuspendUsing(state string, using []string, logger *logging.Logger) error {
 	slept, err := false, suspendBusy()
 	if err == nil {
 		slept, err = runSleepTools(using, state, logger)
+	}
+	if !slept && err == nil {
+		// Or while the programs did, for minutes each.
+		err = suspendBusy()
 	}
 	if !slept && err == nil {
 		if err = os.WriteFile(powerStatePath, []byte(kernelState), 0); err != nil {

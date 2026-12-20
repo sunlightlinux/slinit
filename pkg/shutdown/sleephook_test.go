@@ -329,11 +329,14 @@ func TestHookFileTrusted(t *testing.T) {
 func TestNoSleepDuringAShutdown(t *testing.T) {
 	for _, c := range []struct {
 		name  string
+		using []string
 		asked int // the question that is answered with a refusal
 		hooks string
 	}{
-		{"begun before", 1, ""},
-		{"begun during the hooks", 2, "pre\npost\n"},
+		{"begun before", nil, 1, ""},
+		{"begun during the hooks", nil, 2, "pre\npost\n"},
+		// The program itself is not trusted, or not there: none sleeps.
+		{"begun during the programs", []string{"/nonexistent/sleep-tool"}, 3, "pre\npost\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			state := withFakePowerState(t, "freeze mem disk")
@@ -347,7 +350,7 @@ func TestNoSleepDuringAShutdown(t *testing.T) {
 				}
 				return nil
 			})
-			if err := Suspend("mem", nil); !errors.Is(err, busy) {
+			if err := SuspendUsing("mem", c.using, testLogger()); !errors.Is(err, busy) {
 				t.Errorf("got %v, want the refusal", err)
 			}
 			if b, _ := os.ReadFile(state); string(b) != "freeze mem disk\n" {
