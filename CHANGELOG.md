@@ -824,6 +824,10 @@ Since 4.22.0:
   own. One that signalled its group signalled PID 1, which takes a SIGTERM
   as a request to reboot.
 
+- A soft reboot, or a shutdown that continues in a fresh image, whose exec
+  failed stood still when the console had stopped (Ctrl-S, Scroll Lock, XOFF
+  on a serial line).
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

@@ -156,6 +156,8 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// to the console, where a write to one that has stopped (Ctrl-S, XOFF
 	// on a serial line) does not return.
 	cal.StopWithin(catchAllStopTimeout)
+	// Should the exec fail, the caller logs that and reboots.
+	logger.GuardConsole(stderrPath)
 
 	// Re-exec slinit with the same arguments and environment.
 	// syscall.Exec replaces the current process image entirely.

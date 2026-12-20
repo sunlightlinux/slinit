@@ -167,6 +167,8 @@ func execFreshImage(st finalState, logger *logging.Logger) error {
 	if beforeFreshImage != nil {
 		beforeFreshImage()
 	}
+	// Should the exec fail, this image goes on with the shutdown.
+	logger.GuardConsole(stderrPath)
 	path := "/proc/self/fd/" + strconv.Itoa(fd)
 	return execFunc(path, []string{"slinit", ResumeArg, string(arg)}, os.Environ())
 }
