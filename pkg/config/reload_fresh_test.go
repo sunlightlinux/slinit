@@ -34,7 +34,8 @@ var typeLine = regexp.MustCompile(`^\s*type\s*=\s*(\S+)`)
 // runtimeFields are state, not configuration: a reload has no business
 // making them equal, and a fresh record has its own.
 var runtimeFields = map[string]bool{
-	"serviceDir": true, // where the file was found; same dir here, kept for safety
+	"serviceDir":      true, // where the file was found; same dir here, kept for safety
+	"credentialsLeft": true, // the running process has credentials the new file does not
 }
 
 func minimalConfig(t service.ServiceType, src string) string {

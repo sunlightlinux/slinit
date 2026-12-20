@@ -879,6 +879,8 @@ type ServiceRecord struct {
 	// through $CREDENTIALS_DIRECTORY. Set up in StartProcess (parent
 	// side) and torn down in Stopped().
 	credentials []process.CredentialSource
+	// credentialsLeft: a reload took them out; the stop still cleans up.
+	credentialsLeft bool
 
 	// dynamic-user (systemd #13): allocate a transient UID/GID from
 	// the set's UIDPool at BringUp, release it in Stopped(). The UID
@@ -1199,6 +1201,9 @@ func (sr *ServiceRecord) SetCredentials(c []process.CredentialSource) {
 	if len(c) > 0 {
 		sr.credentials = append(sr.credentials[:0], c...)
 	} else {
+		// The process of a running service still has the old ones; its
+		// stop removes them.
+		sr.credentialsLeft = sr.credentialsLeft || len(sr.credentials) > 0
 		sr.credentials = nil
 	}
 }
@@ -5986,7 +5991,8 @@ func (sr *ServiceRecord) Stopped() {
 	// when no credentials were configured). Cleanup errors are logged
 	// but don't block the rest of Stopped — the daemon will hold a
 	// pointer to the umount target until next boot at worst.
-	if len(sr.credentials) > 0 {
+	if len(sr.credentials) > 0 || sr.credentialsLeft {
+		sr.credentialsLeft = false
 		if err := process.CleanupCredentials(sr.serviceName); err != nil {
 			sr.services.logger.Error(
 				"Service '%s': credentials cleanup: %v", sr.serviceName, err)

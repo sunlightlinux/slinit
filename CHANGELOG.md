@@ -590,6 +590,10 @@ Since 4.22.0:
   for a polkitd that is not there decided then, and let the user of the
   active session do it.
 
+- A service whose credentials were taken out of its description by a reload
+  while it ran left `/run/credentials/NAME`, with the files in it, behind
+  when it stopped.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
