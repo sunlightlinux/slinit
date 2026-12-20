@@ -32,8 +32,14 @@ for fmt in jsonl binary; do
     assert_eq "$?" "0" "$fmt: --rotate --vacuum-size=1 succeeds ($out)"
     assert_eq "$(has old-397)" "0" "$fmt: the old entries are gone"
 
-    slinitctl --system restart new-397 > /dev/null 2>&1 || slinitctl --system start new-397 > /dev/null 2>&1
-    wait_has new-397
+    # More than once: what PID 1 logs just after a daemon has bound its
+    # socket can miss it, as PID 1 looks for a new socket only now and then.
+    # That is not what this case is about.
+    k=0
+    while [ "$(has new-397)" = 0 ] && [ "$k" -lt 20 ]; do
+        slinitctl --system restart new-397 > /dev/null 2>&1 || slinitctl --system start new-397 > /dev/null 2>&1
+        sleep 0.5; k=$((k + 1))
+    done
     [ "$(has new-397)" != 0 ] && w=yes || w=no
     assert_eq "$w" "yes" "$fmt: the daemon goes on recording"
 
