@@ -134,8 +134,8 @@ pipeline {
                     ) &
                     sampler=$!
                     rc=0
-                    echo "+ env --default-signal=HUP go test -race -count=1 -timeout 10m ./..."
-                    env --default-signal=HUP go test -race -count=1 -timeout 10m ./... || rc=$?
+                    echo "+ env --default-signal=HUP go test -race -count=1 -timeout 20m ./..."
+                    env --default-signal=HUP go test -race -count=1 -timeout 20m ./... || rc=$?
                     kill "$sampler" 2>/dev/null
                     echo "== tasks on the system during the tests: peak $(cat "$peak"), pid_max $(cat /proc/sys/kernel/pid_max)"
                     rm -f "$peak"

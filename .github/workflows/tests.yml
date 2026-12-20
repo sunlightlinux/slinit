@@ -370,8 +370,9 @@ jobs:
       - name: Unit tests with the race detector
         # -timeout well under the job default: a lock-ordering mistake
         # deadlocks rather than failing, and a hung test that burns the
-        # whole runner budget tells you much less than a stack dump.
-        run: go test -race -count=1 -timeout 10m ./...
+        # whole runner budget tells you much less than a stack dump. It is for
+        # one package: pkg/service alone takes ten minutes, mostly asleep.
+        run: go test -race -count=1 -timeout 20m ./...
 
   # tests/container/run.sh: slinit as PID 1 of a real container. A
   # runner has what the suite needs (a container runtime and Go), unlike

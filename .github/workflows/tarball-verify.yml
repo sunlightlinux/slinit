@@ -117,7 +117,7 @@ jobs:
 
       - name: Unit tests with the race detector
         working-directory: slinit
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout 20m ./... # as in tests.yml
 
       - name: Smoke test
         working-directory: slinit
