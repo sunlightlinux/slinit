@@ -35,6 +35,17 @@ verified with `git tag -v`.
   held one descriptor for every directory on the way, with no limit. A path
   more than 128 directories deep is refused there now.
 
+- **A `namespace-user` service is the user its ID map gives it.** With a
+  `namespace-uid-map` that leaves slinit's user out, such as
+  `0:100000:65536`, and no `run-as`, the service kept slinit's user on the
+  host and had no ID in its own namespace; it is the namespace's root now,
+  100000 on the host. A `run-as` service in such a namespace no longer
+  keeps slinit's supplementary groups. With `run-as`, its credentials, its
+  service directories, its pressure files and its delegated cgroup were
+  given to the host's user of that number, and `remove-ipc` removed that
+  user's objects; they follow the map now. The sandbox settings work with
+  such a map, where the start failed. Compat: see Changed.
+
 ### Changed
 
 - `loginctl terminate-user` (*TerminateUser*, and *Terminate* on the user
@@ -119,6 +130,20 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   needs an entry, for its primary group. Compat: a user or group whose name
   is all digits, which `useradd` refuses, has to be given by its number. The
   same goes for a group in `supplementary-groups`.
+
+- `namespace-user` with a map that leaves root out: files the service wrote
+  as root, and the contents of its state, cache and logs directories, have
+  to be given to its user on the host once (for `0:100000:65536` and no
+  `run-as`, `chown -R 100000:100000`; with `run-as = 1000`, `101000`). The
+  directories themselves are re-owned at the start. The same holds for what
+  it only reads or enters and root alone may: a `working-dir` of mode 0700,
+  configuration files and keys of mode 0600, a pid file or a socket it makes
+  in a directory of root's. In its own namespace the service has uid 0 and
+  every capability now, where it had neither; on the host they are worth
+  nothing. A map that has neither
+  slinit's user nor ID 0 needs a `run-as` it does have: the start fails
+  otherwise and says so. Maps that hold root (`0:0:65536`) and
+  `private-users` are not affected.
 
 ### Added
 

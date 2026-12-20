@@ -109,11 +109,13 @@ func pressureEnv(p ExecParams, own []string) []string {
 		return nil
 	}
 	uid, gid := -1, -1
-	if p.RunAsUID != 0 {
-		uid = int(p.RunAsUID)
+	// Their IDs on the host; a map without them has failed the start.
+	ids, _ := p.userNSIDs()
+	if ids.uid != 0 {
+		uid = int(ids.uid)
 	}
-	if p.RunAsGID != 0 {
-		gid = int(p.RunAsGID)
+	if ids.gid != 0 {
+		gid = int(ids.gid)
 	}
 	var env []string
 	add := func(name, value string) {

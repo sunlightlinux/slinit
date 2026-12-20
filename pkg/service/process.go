@@ -4551,8 +4551,13 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	// on the queueMu goroutine, before a restart can make new ones.
 	if s.Record().RemoveIPCEnabled() {
 		if uid := s.effectiveRunAsUID(); uid != 0 {
-			for _, err := range removeIPC(uid, removeIPCMax) {
-				logWarn(s.services.logger, "Service '%s': remove-ipc: %v", s.serviceName, err)
+			// Who it was on the host: in a namespace-user the UID is
+			// the namespace's, and on the host somebody else's.
+			host, ok := process.HostUID(s.Record().cloneflags, s.Record().uidMappings, uid)
+			if ok && host != 0 {
+				for _, err := range removeIPC(host, removeIPCMax) {
+					logWarn(s.services.logger, "Service '%s': remove-ipc: %v", s.serviceName, err)
+				}
 			}
 		}
 	}

@@ -3280,7 +3280,7 @@ kernel stacks filters and takes the most restrictive result.
     the service makes reaches the host, the host's later mounts still
     reach the service, and the service's own reach the namespaces it
     creates. The sandbox and **protect-\*** settings then make it
-    private. With a **namespace-user** whose map leaves out host root,
+    private. With a **namespace-user** whose map has no ID 0,
     the runner cannot remount: the kernel has already made every mount
     a slave, which the runner checks in */proc/self/mountinfo* (the start
     fails if one is still shared), and the namespace stays slave. Since 4.15.0; before, the namespace kept the host's
@@ -3381,6 +3381,23 @@ kernel stacks filters and takes the most restrictive result.
     when **namespace-user=yes**; *count* must be positive. Several
     mappings may be given with `+=`; a plain `=` replaces the list. To
     map the service's IDs to themselves use **private-users**.
+
+    **run-as** names IDs of the namespace: with *0:100000:65536* and
+    **run-as** = *1000* the service is UID 101000 on the host. Without
+    **run-as** it is slinit's own user where the map has that one
+    (*0:0:65536*), and else the namespace's root, UID 100000 on the host
+    in the first example. With only one of the two maps given, the other
+    ID stays slinit's own: a service with a **namespace-uid-map** alone is
+    in root's group on the host. Its credentials, its
+    **runtime-directory** and the like, and a delegated cgroup belong to
+    that host user, and
+    **remove-ipc** removes that user's objects; with **dynamic-user** the
+    directories stay the pool UID's. A map without the ID the service is
+    to run as fails the start. A hook, which runs outside the namespace,
+    is the host's user of the **run-as** number. (Since 4.23.0; before, a
+    service without **run-as** whose map left slinit's user out kept
+    running as it on the host, and the files went to the host's user of
+    the **run-as** number.)
 
 ## CGROUPS (cgroup v2)
 
