@@ -264,7 +264,7 @@ func TestActions(t *testing.T) {
 			acts = append(acts, c)
 		}
 	}
-	want := []string{"LockSession c2", "KillSession c10 leader 1", "TerminateUser 1000", "KillUser 0 9", "SetUserLinger 1000 true false"}
+	want := []string{"LockSession c2", "KillSession c10 leader 1", "TerminateUser 1000", "KillUser 0 9", "SetUserLinger 1000 true true"}
 	if !reflect.DeepEqual(acts, want) {
 		t.Errorf("calls %q, want %q", acts, want)
 	}

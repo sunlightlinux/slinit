@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -94,6 +95,21 @@ func legend(w io.Writer, o options, n int, what string) {
 	fmt.Fprintf(w, "\n%d %ss listed.\n", n, what)
 }
 
+// hasEnded says why a session or user is left out of a list, unless it
+// ended since the list was made: that is no news.
+func hasEnded(kind, name string, err error) {
+	var e dbus.Error
+	if errors.As(err, &e) {
+		switch e.Name {
+		case "org.freedesktop.DBus.Error.UnknownObject", // systemd-logind
+			"org.freedesktop.DBus.Error.UnknownInterface", // slinit-logind
+			"org.freedesktop.DBus.Error.NoSuchObject":
+			return
+		}
+	}
+	fmt.Fprintf(os.Stderr, "loginctl: failed to get the properties of %s %s, left out: %v\n", kind, name, err)
+}
+
 func listSessions(w io.Writer, b login1, o options) error {
 	body, err := b.Call(login1Path, managerIface, "ListSessions")
 	if err != nil {
@@ -110,8 +126,14 @@ func listSessions(w io.Writer, b login1, o options) error {
 		t.add("SESSION", "UID", "USER", "SEAT", "LEADER", "CLASS", "TTY", "IDLE", "SINCE")
 	}
 	var js []map[string]any
+	listed := 0
 	for _, r := range rows {
-		props, _ := b.GetAll(r.Path, sessionIface)
+		props, err := b.GetAll(r.Path, sessionIface)
+		if err != nil {
+			hasEnded("session", r.ID, err)
+			continue
+		}
+		listed++
 		leaderPID, _ := props["Leader"].Value().(uint32)
 		leader := "-"
 		if leaderPID != 0 {
@@ -138,7 +160,7 @@ func listSessions(w io.Writer, b login1, o options) error {
 		return writeJSON(w, o.json, js)
 	}
 	t.print(w)
-	legend(w, o, len(rows), "session")
+	legend(w, o, listed, "session")
 	return nil
 }
 
@@ -157,8 +179,14 @@ func listUsers(w io.Writer, b login1, o options) error {
 		t.add("UID", "USER", "LINGER", "STATE")
 	}
 	var js []map[string]any
+	listed := 0
 	for _, r := range rows {
-		props, _ := b.GetAll(r.Path, userIface)
+		props, err := b.GetAll(r.Path, userIface)
+		if err != nil {
+			hasEnded("user", r.Name, err)
+			continue
+		}
+		listed++
 		linger, _ := props["Linger"].Value().(bool)
 		t.add(strconv.FormatUint(uint64(r.UID), 10), r.Name, yesNo(linger), dash(str(props, "State")))
 		js = append(js, map[string]any{"uid": r.UID, "user": r.Name, "linger": linger, "state": orNull(str(props, "State"))})
@@ -167,7 +195,7 @@ func listUsers(w io.Writer, b login1, o options) error {
 		return writeJSON(w, o.json, js)
 	}
 	t.print(w)
-	legend(w, o, len(rows), "user")
+	legend(w, o, listed, "user")
 	return nil
 }
 

@@ -482,6 +482,14 @@ Since 4.22.0:
   *InvalidArgs*, so a screen locker had no delay lock and the machine slept
   before the screen was locked.
 
+- `slinit-loginctl enable-linger` and `disable-linger` let polkit ask for a
+  password, as every other command does without **--no-ask-password**:
+  another user's linger was refused at once.
+
+- `slinit-loginctl list-sessions` and `list-users` leave out a session or
+  user that ended while the list was made, as loginctl does; it had a row
+  with nothing in it.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

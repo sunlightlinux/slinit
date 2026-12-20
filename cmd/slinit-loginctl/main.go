@@ -505,7 +505,7 @@ func dispatch(w io.Writer, b login1, o options) error {
 			if err != nil {
 				return err
 			}
-			if _, err := b.Call(login1Path, managerIface, "SetUserLinger", uid, o.cmd == "enable-linger", false); err != nil {
+			if _, err := b.Call(login1Path, managerIface, "SetUserLinger", uid, o.cmd == "enable-linger", !o.noAskPassword); err != nil {
 				return err
 			}
 		}
