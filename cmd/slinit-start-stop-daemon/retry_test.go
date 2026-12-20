@@ -199,14 +199,22 @@ func TestParseRetryDebianForms(t *testing.T) {
 func startHUPIgnorer(t *testing.T) (*exec.Cmd, string) {
 	t.Helper()
 	counter := filepath.Join(t.TempDir(), "hups")
-	cmd := exec.Command("sh", "-c", `trap 'echo h >> "$1"' HUP; while :; do sleep 0.05; done`, "sh", counter)
+	cmd := exec.Command("sh", "-c", `trap 'echo h >> "$1"' HUP; : > "$1.ready"; while :; do sleep 0.05; done`, "sh", counter)
 	if err := cmd.Start(); err != nil {
 		t.Skip(err)
 	}
 	reaped := make(chan struct{})
 	go func() { cmd.Wait(); close(reaped) }()
 	t.Cleanup(func() { cmd.Process.Kill(); <-reaped })
-	time.Sleep(150 * time.Millisecond) // let the trap be set
+	// Before the trap is set a SIGHUP would kill it.
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(counter + ".ready"); err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the process did not set its trap")
+		}
+	}
 	return cmd, counter
 }
 
