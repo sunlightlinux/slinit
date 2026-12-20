@@ -55,6 +55,10 @@ verified with `git tag -v`.
   or a range that ends above it, is refused at load. The kernel cut such an
   ID to 32 bits and used what was left.
 
+- `remove-ipc` removes the objects of the user the service was started as.
+  It took the user from the description at the end, so after a reload that
+  changed `run-as` or the ID map it removed another user's.
+
 ### Changed
 
 - `loginctl terminate-user` (*TerminateUser*, and *Terminate* on the user

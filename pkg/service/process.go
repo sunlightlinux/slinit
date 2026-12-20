@@ -133,6 +133,9 @@ type ProcessService struct {
 	runAsUID          uint32
 	runAsGID          uint32
 	supplementaryGIDs []uint32
+	// startedHostUID is who the running process is on the host, for
+	// remove-ipc: a reload can change run-as and the ID map meanwhile.
+	startedHostUID uint32
 
 	// Process state
 	pid     int
@@ -3875,6 +3878,7 @@ func (s *ProcessService) startProcess() error {
 		undoPipes()
 		return err
 	}
+	s.startedHostUID = hostUIDOf(params.RunAsUID, params.Cloneflags, params.UidMappings)
 
 	// Close parent's copy of output fd after fork.
 	// For LogToPipe, the parent keeps both pipe ends open across restarts.
@@ -4550,14 +4554,9 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	// Skipped for root (UID 0) to avoid nuking shared system state. Runs
 	// on the queueMu goroutine, before a restart can make new ones.
 	if s.Record().RemoveIPCEnabled() {
-		if uid := s.effectiveRunAsUID(); uid != 0 {
-			// Who it was on the host: in a namespace-user the UID is
-			// the namespace's, and on the host somebody else's.
-			host, ok := process.HostUID(s.Record().cloneflags, s.Record().uidMappings, uid)
-			if ok && host != 0 {
-				for _, err := range removeIPC(host, removeIPCMax) {
-					logWarn(s.services.logger, "Service '%s': remove-ipc: %v", s.serviceName, err)
-				}
+		if uid := s.startedHostUID; uid != 0 {
+			for _, err := range removeIPC(uid, removeIPCMax) {
+				logWarn(s.services.logger, "Service '%s': remove-ipc: %v", s.serviceName, err)
 			}
 		}
 	}
