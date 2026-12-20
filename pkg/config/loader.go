@@ -39,6 +39,27 @@ var ErrServiceMasked = fmt.Errorf("%w: the service is masked", ErrServiceNotFoun
 // Default init.d directories to search as fallback.
 var DefaultInitDDirs = []string{"/etc/init.d", "/etc/rc.d"}
 
+// outsideChroot lists the commands of a service with a chroot that get its
+// sandbox and not the jail. One with the + prefix asks to run outside, and
+// the hooks get no confinement at all.
+func outsideChroot(desc *ServiceDescription) []string {
+	var cmds []string
+	for _, c := range []struct {
+		name string
+		cmd  []string
+		plus bool
+	}{
+		{"stop-command", desc.StopCommand, desc.Privileged.Stop},
+		{"reload-command", desc.ReloadCommand, desc.Privileged.Reload},
+		{"reload-post-command", desc.ReloadPostCommand, desc.Privileged.ReloadPost},
+	} {
+		if len(c.cmd) > 0 && !c.plus {
+			cmds = append(cmds, c.name)
+		}
+	}
+	return cmds
+}
+
 // chrootMountConflicts lists the options set in desc that slinit-runner
 // applies as mounts on host paths before it enters a chroot.
 func chrootMountConflicts(desc *ServiceDescription) []string {
@@ -1882,6 +1903,10 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 				Message: fmt.Sprintf("chroot cannot be combined with %s: they would "+
 					"apply to the host, not the jail", strings.Join(opts, ", ")),
 			}
+		}
+		if cmds := outsideChroot(desc); len(cmds) > 0 && OnServiceWarning != nil {
+			OnServiceWarning(name, fmt.Sprintf("chroot is for the main command only: outside the jail run %s",
+				strings.Join(cmds, ", ")))
 		}
 	}
 

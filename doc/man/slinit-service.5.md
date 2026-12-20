@@ -895,6 +895,12 @@ what tells you the oldest slinit your configuration will run on. See
     **protect-control-groups** and **protect-hostname**: those apply to the host's paths, not the
     jail's, and the service refuses to load. With a sandbox option set,
     the jail is entered by slinit-runner, after its own setup.
+    Only **command** runs in the jail: **stop-command**,
+    **reload-command** and **reload-post-command** run with the service's
+    other confinement on the host's file system, where systemd runs them
+    in the **RootDirectory=** too. Since 4.23.0 a warning at load names
+    them; the **+** prefix, which lifts the confinement as well, silences
+    it.
 
 **mount-api-vfs**=*yes*|*no* (since 4.10.0)
 :   With **chroot**, mount the API file systems in the jail before the

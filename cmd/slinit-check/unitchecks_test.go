@@ -48,11 +48,13 @@ func TestUnitsGetTheSecondaryChecks(t *testing.T) {
 		{"noref", "[Unit]\nOnFailure=nosuch.service\n[Service]\nExecStart=/bin/sh\n", `on-failure "nosuch"`},
 		{"unfound", "[Service]\nExecStart=no-such-command\n", `command "no-such-command": not found in`},
 		{"unknown", "[Unit]\nFoo=bar\n[Service]\nExecStart=/bin/sh\n", "1 warning(s) issued"},
+		// its path is right, and it runs there and not in the jail
+		{"jailedhost", "[Service]\nExecStart=/opt/daemon\nExecStop=/bin/sh\nRootDirectory=" + jail + "\n", "1 warning(s) issued"},
 		// and what is right draws nothing
 		{"good", "[Service]\nExecStart=/bin/sh\n", ""},
 		{"bare", "[Service]\nExecStart=sh\n", ""},
 		{"jailed", "[Service]\nExecStart=/opt/daemon\nRootDirectory=" + jail + "\n", ""},
-		{"jailedhost", "[Service]\nExecStart=/opt/daemon\nExecStop=/bin/sh\nRootDirectory=" + jail + "\n", ""},
+		{"jailedplus", "[Service]\nExecStart=/opt/daemon\nExecStop=+/bin/sh\nRootDirectory=" + jail + "\n", ""},
 		{"hooks", "[Service]\nExecStart=/bin/sh\nExecStartPre=/bin/sh\nExecReload=/bin/sh\nExecStopPost=/bin/sh\n", ""},
 		{"made", "[Service]\nExecStart=/bin/sh\nRuntimeDirectory=made\nWorkingDirectory=%t/made\n", ""},
 	} {

@@ -594,6 +594,10 @@ Since 4.22.0:
   while it ran left `/run/credentials/NAME`, with the files in it, behind
   when it stopped.
 
+- A service with `chroot` and a `stop-command`, `reload-command` or
+  `reload-post-command` is told at load that those run outside the jail, as
+  they always did; the manual said nothing of it.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
