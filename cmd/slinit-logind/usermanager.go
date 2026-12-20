@@ -374,6 +374,9 @@ func (m *manager) stopUserManager(uid uint32, name string, terminate bool) {
 		return
 	}
 	if err := runSlinitctl("stop", userManagerService(uid)); err != nil {
+		if noSuchService(err, userManagerService(uid)) {
+			return
+		}
 		um.mu.Lock()
 		quiet := um.failed[uid]
 		um.mu.Unlock()
@@ -381,6 +384,15 @@ func (m *manager) stopUserManager(uid uint32, name string, terminate bool) {
 			fmt.Fprintf(os.Stderr, "slinit-logind: stopping %s: %v\n", userManagerService(uid), err)
 		}
 	}
+}
+
+// noSuchService reports whether err, of runSlinitctl, says that there is no
+// such service. For the stop of a manager that is a system without the
+// template, which is no error: um.failed covers a user whose start was tried,
+// but none was for one who had only light sessions (wantsUserManager), or
+// when slinit-logind has been restarted since.
+func noSuchService(err error, name string) bool {
+	return strings.Contains(err.Error(), "service '"+name+"' not found")
 }
 
 // terminateUser is systemd's user_stop(force): every session of the user

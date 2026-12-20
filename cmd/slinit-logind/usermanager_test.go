@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -484,5 +485,35 @@ func TestTerminateUserSparesANewLogin(t *testing.T) {
 	m.userMgrs.inflight.Wait()
 	if got := c.get(); len(got) != 0 {
 		t.Errorf("calls %q, want none", got)
+	}
+}
+
+// Without a user-manager template the stop after a user's last session is no
+// error, also when no start was tried before: a light session starts none, and
+// a restarted slinit-logind does not remember one. Any other failure is said.
+func TestStopWithoutATemplateIsNoError(t *testing.T) {
+	for _, tc := range []struct {
+		err  string
+		says bool
+	}{
+		{"exit status 1: slinitctl: Error: service 'user-manager@1000' not found", false},
+		{"exit status 1: slinitctl: Error: service 'user-manager@1000' could not be loaded: 'x', which it depends on, was not found", true},
+		{"exit status 1: slinitctl: Error: cannot connect", true},
+	} {
+		m, _, _ := lingerUserWorld(t, 0)
+		orig, origErr := runSlinitctl, os.Stderr
+		f, err := os.Create(filepath.Join(t.TempDir(), "log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		runSlinitctl = func(...string) error { return errors.New(tc.err) }
+		os.Stderr = f
+		m.stopUserManager(1000, "alice", false)
+		runSlinitctl, os.Stderr = orig, origErr
+		f.Close()
+		b, _ := os.ReadFile(f.Name())
+		if said := strings.Contains(string(b), "stopping user-manager@1000"); said != tc.says {
+			t.Errorf("slinitctl: %s\nlogged: %q", tc.err, b)
+		}
 	}
 }

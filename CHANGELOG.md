@@ -775,6 +775,11 @@ Since 4.22.0:
   service with both was killed at its `stop-timeout`. Compat: such a service
   now stays STOPPING until its process ends.
 
+- slinit-logind on a system without a `user-manager` template logged
+  *stopping user-manager@UID: ... not found* when the last session of a user
+  ended whose manager it had not tried to start: after light or background
+  sessions only, or after a restart of slinit-logind. It says nothing then.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
