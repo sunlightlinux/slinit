@@ -511,6 +511,10 @@ Since 4.22.0:
   not look at it, and were refused with *InteractiveAuthorizationRequired*
   at once. Nothing changes for a call without it.
 
+- `slinit-loginctl` and `slinit-inhibit` do tell the login manager that polkit
+  may ask for a password. They meant to, but the D-Bus library drops that
+  flag, so what needs one was refused at once, agent or not.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

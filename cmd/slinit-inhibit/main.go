@@ -33,6 +33,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/util"
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
 
 var version = "dev"
@@ -122,7 +123,8 @@ func (b systemBus) Inhibit(what, who, why, mode string) (int, error) {
 		err := ask(b.obj, "the login manager", managerIface+".Inhibit", 0, &fd, what, who, why, mode)
 		return int(fd), err
 	}
-	err := b.obj.Call(managerIface+".Inhibit", dbus.FlagAllowInteractiveAuthorization, what, who, why, mode).Store(&fd)
+	err := dbusservice.CallMayPrompt(context.Background(), b.conn, login1Dest, login1Path, managerIface, "Inhibit",
+		what, who, why, mode).Store(&fd)
 	return int(fd), err
 }
 

@@ -6,6 +6,7 @@
 package dbusservice
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/syslog"
@@ -145,6 +146,27 @@ func (s *Service) Emit(names ...string) {
 // is enough, as in systemd's bus_verify_polkit_async_full.
 func MayPrompt(msg dbus.Message, interactive bool) bool {
 	return interactive || msg.Flags&dbus.FlagAllowInteractiveAuthorization != 0
+}
+
+// CallMayPrompt is a method call that allows a password prompt (MayPrompt,
+// on the other side). godbus's Object.Call takes the flag for it and drops
+// it without a word, so the message is made here.
+func CallMayPrompt(ctx context.Context, conn *dbus.Conn, dest string, path dbus.ObjectPath, iface, member string, args ...any) *dbus.Call {
+	msg := &dbus.Message{
+		Type:  dbus.TypeMethodCall,
+		Flags: dbus.FlagAllowInteractiveAuthorization,
+		Headers: map[dbus.HeaderField]dbus.Variant{
+			dbus.FieldDestination: dbus.MakeVariant(dest),
+			dbus.FieldPath:        dbus.MakeVariant(path),
+			dbus.FieldInterface:   dbus.MakeVariant(iface),
+			dbus.FieldMember:      dbus.MakeVariant(member),
+		},
+		Body: args,
+	}
+	if len(args) > 0 {
+		msg.Headers[dbus.FieldSignature] = dbus.MakeVariant(dbus.SignatureOf(args...))
+	}
+	return <-conn.SendWithContext(ctx, msg, make(chan *dbus.Call, 1)).Done
 }
 
 // InvalidArgs is org.freedesktop.DBus.Error.InvalidArgs.

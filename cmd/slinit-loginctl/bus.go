@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
 
 const (
@@ -78,13 +80,14 @@ func queryError(err error) error {
 }
 
 func (b *systemBus) Call(path dbus.ObjectPath, iface, method string, args ...any) ([]any, error) {
-	var flags dbus.Flags
-	if b.interactive {
-		flags = dbus.FlagAllowInteractiveAuthorization
-	}
 	ctx, cancel := queryCtx(method)
 	defer cancel()
-	call := b.conn.Object(login1Dest, path).CallWithContext(ctx, iface+"."+method, flags, args...)
+	var call *dbus.Call
+	if b.interactive {
+		call = dbusservice.CallMayPrompt(ctx, b.conn, login1Dest, path, iface, method, args...)
+	} else {
+		call = b.conn.Object(login1Dest, path).CallWithContext(ctx, iface+"."+method, 0, args...)
+	}
 	return call.Body, queryError(call.Err)
 }
 
