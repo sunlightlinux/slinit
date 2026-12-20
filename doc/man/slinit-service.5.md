@@ -417,6 +417,9 @@ what tells you the oldest slinit your configuration will run on. See
     **slinit-sysusers**(8) creates earlier in the same boot works. If it
     still does not resolve then, the start fails; the service never
     falls back to slinit's own credentials (root, under PID 1).
+    A number is taken as it is and need not have an entry, but for a
+    numeric *user* without a *group*, whose primary group is looked up
+    (since 4.23.0; before, every part had to have one).
 
     With a non-root *user*, the service's environment gets *HOME*,
     *USER*, *LOGNAME* and *SHELL* from that user's `/etc/passwd` entry

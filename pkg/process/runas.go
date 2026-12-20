@@ -1,10 +1,14 @@
 package process
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"os/user"
 	"strconv"
 	"strings"
+
+	"github.com/sunlightlinux/slinit/internal/nss"
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 // ResolveRunAs turns a `run-as` value — user[:group], each a name or a
@@ -12,37 +16,82 @@ import (
 // GID is used. Any part that does not resolve is an error: the caller
 // must not fall back to running as itself, which for slinit is root.
 func ResolveRunAs(spec string) (uid, gid uint32, err error) {
-	userPart, groupPart, _ := strings.Cut(spec, ":")
-	userPart = strings.TrimSpace(userPart)
-	groupPart = strings.TrimSpace(groupPart)
+	return ResolveRunAsContext(context.Background(), spec)
+}
+
+// ResolveRunAsContext is ResolveRunAs whose look-ups are given up when ctx
+// ends. A number is taken as it is, and takes no look-up, but for the
+// primary group of a numeric user.
+func ResolveRunAsContext(ctx context.Context, spec string) (uid, gid uint32, err error) {
+	userPart, groupPart := splitRunAs(spec)
 	if userPart == "" {
 		return 0, 0, fmt.Errorf("run-as %q: no user", spec)
 	}
 
-	u, err := user.Lookup(userPart)
+	uidNum, uidNumeric, err := util.ParseID(userPart)
 	if err != nil {
-		if u, err = user.LookupId(userPart); err != nil {
-			return 0, 0, fmt.Errorf("run-as: user %q not found", userPart)
-		}
+		return 0, 0, fmt.Errorf("run-as: user %w", err)
 	}
-	uid64, err := strconv.ParseUint(u.Uid, 10, 32)
+	gidNum, gidNumeric, err := util.ParseID(groupPart)
 	if err != nil {
-		return 0, 0, fmt.Errorf("run-as: user %q: bad uid %q", userPart, u.Uid)
+		return 0, 0, fmt.Errorf("run-as: group %w", err)
 	}
-	gidStr := u.Gid
 
-	if groupPart != "" {
-		g, err := user.LookupGroup(groupPart)
-		if err != nil {
-			if g, err = user.LookupGroupId(groupPart); err != nil {
-				return 0, 0, fmt.Errorf("run-as: group %q not found", groupPart)
-			}
+	if !uidNumeric || groupPart == "" {
+		lookup := nss.User
+		if uidNumeric {
+			lookup = nss.UserID
 		}
-		gidStr = g.Gid
+		u, err := lookup(ctx, userPart)
+		if err != nil {
+			return 0, 0, runAsLookupError("user", userPart, err)
+		}
+		n, err := strconv.ParseUint(u.Uid, 10, 32)
+		if err != nil {
+			return 0, 0, fmt.Errorf("run-as: user %q: bad uid %q", userPart, u.Uid)
+		}
+		uidNum = int(n)
+		if groupPart == "" {
+			if n, err = strconv.ParseUint(u.Gid, 10, 32); err != nil {
+				return 0, 0, fmt.Errorf("run-as %q: bad gid %q", spec, u.Gid)
+			}
+			gidNum = int(n)
+		}
 	}
-	gid64, err := strconv.ParseUint(gidStr, 10, 32)
-	if err != nil {
-		return 0, 0, fmt.Errorf("run-as %q: bad gid %q", spec, gidStr)
+	if groupPart != "" && !gidNumeric {
+		g, err := nss.Group(ctx, groupPart)
+		if err != nil {
+			return 0, 0, runAsLookupError("group", groupPart, err)
+		}
+		n, err := strconv.ParseUint(g.Gid, 10, 32)
+		if err != nil {
+			return 0, 0, fmt.Errorf("run-as %q: bad gid %q", spec, g.Gid)
+		}
+		gidNum = int(n)
 	}
-	return uint32(uid64), uint32(gid64), nil
+	return uint32(uidNum), uint32(gidNum), nil
+}
+
+func splitRunAs(spec string) (userPart, groupPart string) {
+	userPart, groupPart, _ = strings.Cut(spec, ":")
+	return strings.TrimSpace(userPart), strings.TrimSpace(groupPart)
+}
+
+func runAsLookupError(what, name string, err error) error {
+	switch {
+	case nss.NotFound(err):
+		return fmt.Errorf("run-as: %s %q not found", what, name)
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("run-as: the look-up of %s %q got no answer in time: %w", what, name, err)
+	}
+	return fmt.Errorf("run-as: looking up %s %q: %w", what, name, err)
+}
+
+// RunAsHasNames reports whether resolving spec takes a look-up: a name in
+// it, or a numeric user whose primary group is wanted.
+func RunAsHasNames(spec string) bool {
+	userPart, groupPart := splitRunAs(spec)
+	_, uidNumeric, _ := util.ParseID(userPart)
+	_, gidNumeric, _ := util.ParseID(groupPart)
+	return userPart != "" && (!uidNumeric || !gidNumeric)
 }

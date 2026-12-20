@@ -113,6 +113,12 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   now started by a bare `chmod` or `chown` of what it watches. What changes
   while it runs does not count, as before.
 
+- A number in `run-as` is the id itself, with or without an entry in the
+  user database: `run-as = 1000:1000` starts on a machine without a user
+  1000, where the start was refused. A numeric user without a group still
+  needs an entry, for its primary group. Compat: a user or group whose name
+  is all digits, which `useradd` refuses, has to be given by its number.
+
 ### Added
 
 - `slinit-journald --vacuum-keep-free BYTES` prunes the oldest rotated
