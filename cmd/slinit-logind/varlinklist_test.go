@@ -681,12 +681,14 @@ func TestVarlinkStreamBudget(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("the budget is for peers that are not root")
 	}
-	orig := varlinkStreamBudget
+	orig, origWrite := varlinkStreamBudget, varlinkWriteTimeout
 	// A slot's share is 3 MiB: one list of some 2.8 MB fits, and four
-	// held leave too little for a fifth.
-	varlinkStreamBudget = 12 << 20
-	t.Cleanup(func() { varlinkStreamBudget = orig })
-	_, path := vlListFixture(t)
+	// held leave too little for a fifth. None is given up meanwhile,
+	// however long the next one takes to build.
+	varlinkStreamBudget, varlinkWriteTimeout = 12<<20, time.Hour
+	t.Cleanup(func() { varlinkStreamBudget, varlinkWriteTimeout = orig, origWrite })
+	m, _ := vlListFixture(t)
+	srv, path := vlServer(t, m)
 	bigSessions(t, 400)
 
 	var held []net.Conn
@@ -700,19 +702,17 @@ func TestVarlinkStreamBudget(t *testing.T) {
 		if _, err := stalled.Write([]byte(`{"method":"io.systemd.Login.ListSessions","more":true}` + "\x00")); err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { stalled.Close() }) // before the server waits for them
 		held = append(held, stalled)
 	}
-	// Once the four lists are built and held (slow under the race
-	// detector), a fifth is refused.
-	v := vlDial(t, path)
-	var rs []map[string]any
-	for deadline := time.Now().Add(10 * time.Second); ; {
-		time.Sleep(100 * time.Millisecond)
-		rs = v.stream("io.systemd.Login.ListSessions", nil, true)
-		if len(rs) == 1 || time.Now().After(deadline) {
-			break
+	// Once the four lists are built and held, a fifth is refused.
+	for deadline := time.Now().Add(2 * time.Minute); srv.streamBudgetLeft() >= 2<<20; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("four lists not held after 2 minutes: %d bytes left", srv.streamBudgetLeft())
 		}
 	}
+	v := vlDial(t, path)
+	rs := v.stream("io.systemd.Login.ListSessions", nil, true)
 	if len(rs) != 1 || rs[0]["error"] != vlErrSystem {
 		t.Fatalf("over the budget: %d replies, first %v", len(rs), rs[0]["error"])
 	}
@@ -723,7 +723,7 @@ func TestVarlinkStreamBudget(t *testing.T) {
 	for _, c := range held {
 		c.Close()
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	for {
 		if rs := v.stream("io.systemd.Login.ListSessions", nil, true); len(rs) == 403 {
 			break

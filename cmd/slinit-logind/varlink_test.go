@@ -23,6 +23,13 @@ import (
 // directory and returns its path.
 func vlServe(t *testing.T, m *manager) string {
 	t.Helper()
+	_, path := vlServer(t, m)
+	return path
+}
+
+// vlServer is vlServe for a test that looks into the server.
+func vlServer(t *testing.T, m *manager) (*varlinkServer, string) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "io.systemd.Login")
 	s := newVarlinkServer(m)
 	if err := s.listen(path); err != nil {
@@ -34,7 +41,7 @@ func vlServe(t *testing.T, m *manager) string {
 		s.serve()
 	}()
 	t.Cleanup(func() { s.close(); s.wg.Wait() })
-	return path
+	return s, path
 }
 
 // vlClient is one connection to a server.
