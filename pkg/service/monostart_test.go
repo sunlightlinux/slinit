@@ -19,6 +19,21 @@ func monoJob(t *testing.T, set *ServiceSet, name string) (*ScriptedService, func
 	}
 }
 
+// endMono closes the timer, stops the services and waits until they have: a
+// job that still ran wrote into the test's directory while it was removed.
+func endMono(t *testing.T, set *ServiceSet, m *MonoStarter, services ...Service) {
+	t.Helper()
+	m.Close()
+	for _, s := range services {
+		set.StopService(s)
+	}
+	for _, s := range services {
+		if got := waitState(t, s, StateStopped, 10*time.Second); got != StateStopped {
+			t.Errorf("%s did not stop: %v", s.Name(), got)
+		}
+	}
+}
+
 func waitRuns(t *testing.T, n func() int, want int, within time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(within)
@@ -37,8 +52,7 @@ func TestMonoBootSecOnce(t *testing.T) {
 	s.Record().SetStartOnMonotonic(time.Second, 0)
 	m := NewMonoStarter(set, logger)
 	m.bootTime = time.Now().Add(-time.Hour)
-	defer m.Close()
-	defer set.StopService(s)
+	defer endMono(t, set, m, s)
 	m.Add(s)
 	waitRuns(t, runs, 1, 2*time.Second)
 	time.Sleep(1500 * time.Millisecond)
@@ -64,8 +78,7 @@ func TestMonoUnitActiveSecRepeats(t *testing.T) {
 	s, runs := monoJob(t, set, "active")
 	s.Record().SetStartOnMonotonic(0, time.Second)
 	m := NewMonoStarter(set, logger)
-	defer m.Close()
-	defer set.StopService(s)
+	defer endMono(t, set, m, s)
 	m.Add(s)
 	time.Sleep(1300 * time.Millisecond)
 	if runs() != 0 {
@@ -88,8 +101,7 @@ func TestMonoSlowJobNoLoop(t *testing.T) {
 	set.AddService(s)
 	s.Record().SetStartOnMonotonic(0, 500*time.Millisecond)
 	m := NewMonoStarter(set, logger)
-	defer m.Close()
-	defer set.StopService(s)
+	defer endMono(t, set, m, s)
 	set.StartService(s)
 	waitState(t, s, StateStarted, 3*time.Second)
 	m.Add(s)
@@ -109,8 +121,7 @@ func TestMonoBootSecNotAgainOnReload(t *testing.T) {
 	s.Record().SetStartOnMonotonic(time.Second, 0)
 	m := NewMonoStarter(set, logger)
 	m.bootTime = time.Now().Add(-time.Hour)
-	defer m.Close()
-	defer set.StopService(s)
+	defer endMono(t, set, m, s)
 	m.Add(s)
 	waitRuns(t, runs, 1, 2*time.Second)
 	set.StopService(s)
@@ -132,7 +143,6 @@ func TestMonoReplaceMovesListener(t *testing.T) {
 	old.Record().SetStartOnMonotonic(0, 500*time.Millisecond)
 	set.AddService(old)
 	m := NewMonoStarter(set, logger)
-	defer m.Close()
 	m.Add(old)
 	runs := t.TempDir() + "/runs"
 	nu := NewScriptedService(set, "swap")
@@ -140,7 +150,7 @@ func TestMonoReplaceMovesListener(t *testing.T) {
 	nu.Record().SetStartOnMonotonic(0, 500*time.Millisecond)
 	set.ReplaceService(old, nu)
 	m.Replace(old, nu)
-	defer set.StopService(nu)
+	defer endMono(t, set, m, nu)
 	set.StartService(nu)
 	waitRuns(t, func() int {
 		b, _ := os.ReadFile(runs)
@@ -160,8 +170,7 @@ func TestMonoUnitActiveWaitsForStop(t *testing.T) {
 	s := sleeper(set, "daemon")
 	s.Record().SetStartOnMonotonic(0, 50*time.Millisecond)
 	m := NewMonoStarter(set, logger)
-	defer m.Close()
-	defer set.StopService(s)
+	defer endMono(t, set, m, s)
 	set.StartService(s)
 	waitState(t, s, StateStarted, 3*time.Second)
 	m.Add(s)
@@ -204,8 +213,7 @@ func TestMonoFixedRandomDelay(t *testing.T) {
 	s.Record().SetStartOnCalendarFixedRandomDelay(true)
 	m := NewMonoStarter(set, logger)
 	m.bootTime = time.Now().Add(-time.Hour)
-	defer m.Close()
-	defer set.StopService(s)
+	defer endMono(t, set, m, s)
 	m.Add(s)
 	waitRuns(t, runs, 1, 2*time.Second)
 	select {
