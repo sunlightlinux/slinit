@@ -21,7 +21,7 @@ else
 fi
 
 # gaps in ms, then min, max
-set -- $(awk 'NR > 1 { printf "%d\n", ($1 - p) * 1000 } { p = $1 }' /tmp/157-times | sort -n | awk 'NR == 1 { mn = $1 } { mx = $1 } END { print mn, mx }')
+set -- $(awk 'NR > 1 { printf "%.0f\n", ($1 - p) * 1000 } { p = $1 }' /tmp/157-times | sort -n | awk 'NR == 1 { mn = $1 } { mx = $1 } END { print mn, mx }')
 min=$1 max=$2
 echo "INFO: gaps between $min and $max ms"
 

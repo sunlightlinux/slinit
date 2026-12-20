@@ -20,7 +20,7 @@ else
 fi
 
 # gap N in milliseconds (gap 1 = attempt 2 - attempt 1).
-gap() { awk -v n="$1" 'NR == n { a = $1 } NR == n + 1 { printf "%d", ($1 - a) * 1000 }' /tmp/backoff-times; }
+gap() { awk -v n="$1" 'NR == n { a = $1 } NR == n + 1 { printf "%.0f", ($1 - a) * 1000 }' /tmp/backoff-times; }
 g1=$(gap 1); g2=$(gap 2); g3=$(gap 3); g4=$(gap 4); g5=$(gap 5)
 echo "INFO: gaps (ms): $g1 $g2 $g3 $g4 $g5 — expected about 300 900 1500 1500 1500"
 
