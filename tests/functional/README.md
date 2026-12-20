@@ -568,6 +568,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 521 | exec-condition-off-lock | the `exec-condition` of a scripted and of a bgprocess service while its command runs (4.23.0): another service starts, `slinitctl` is answered, and a stop ends the command |
 | 532 | groups-no-answer | `supplementary-groups` and a group database that does not answer, a FIFO (4.23.0): the start waits, another service starts meanwhile, a stop ends the wait, and with the database back the process has its groups |
 | 533 | recovery-run-as | smooth recovery after a reload to a `run-as` that does not resolve launches no process (4.23.0); a start with a user that resolves runs as it |
+| 534 | userns-map-credentials | `namespace-user` with a map that leaves root out (4.23.0): the service is the map's user on the host, may not read root's file, has its own credential, and works with `run-as` and `protect-system`; a map with no user for it fails the start. A service with a mount namespace sees its own directory in `/run/credentials` and no other service's, one without sees all, as does one that binds another's directory through `/var/run`; nothing is left there after the stops |
 
 ## How It Works
 
