@@ -628,6 +628,11 @@ Since 4.22.0:
   recorded as made, and never caught up. The record stays as it was now, and
   the next start of the service makes up for it, once.
 
+- A service whose user did not exist when it was loaded, but did when it
+  started (one `slinit-sysusers` makes during boot), ran as that user without
+  the variables of `load-options = export-passwd-vars`: `USER` and `HOME`
+  were slinit's own. They are looked up again at the start, as `run-as` is.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

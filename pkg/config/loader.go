@@ -3610,8 +3610,12 @@ func (dl *DirLoader) applyLoadOptions(svc service.Service, desc *ServiceDescript
 			found, err = lookup(ctx)
 			return err
 		})
-		if err != nil && !nss.NotFound(err) {
+		// A user that is not there yet can be at the start
+		// (slinit-sysusers), as for run-as.
+		if err != nil || rec.IDsPending() {
 			rec.SetLoadEnvLookup(passwdVars, lookup)
+		}
+		if err != nil && !nss.NotFound(err) {
 			if desc.runAsUnchanged && svc.State() != service.StateStopped {
 				found = rec.LoadEnv(passwdVars...) // running: it keeps those it has
 			}

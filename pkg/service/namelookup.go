@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/nss"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -260,7 +261,13 @@ func (sr *ServiceRecord) idsResolved(ids *startIDs, err error) bool {
 		}
 		sr.SetGroupSpecs(nil, false)
 	}
-	if ids.envLookup != nil {
+	if ids.envLookup != nil && ids.envErr != nil && !nss.NotFound(ids.envErr) {
+		// No answer. Those the load found, if any, are of this run-as: a
+		// reload to another takes them away.
+		if len(sr.LoadEnv(sr.loadEnvNames...)) == 0 {
+			logWarn(sr.services.logger, "Service '%s': started without the variables of export-passwd-vars: %v", sr.serviceName, ids.envErr)
+		}
+	} else if ids.envLookup != nil {
 		// Not those of the run before, should there be none now.
 		vars := sr.LoadEnv()
 		for _, n := range sr.loadEnvNames {
@@ -268,11 +275,7 @@ func (sr *ServiceRecord) idsResolved(ids *startIDs, err error) bool {
 		}
 		maps.Copy(vars, ids.env)
 		sr.SetLoadEnv(vars)
-		if ids.envErr != nil {
-			// As for a user that is not there at load: the service goes
-			// without.
-			logWarn(sr.services.logger, "Service '%s': started without the variables of export-passwd-vars: %v", sr.serviceName, ids.envErr)
-		} else {
+		if ids.envErr == nil { // else no such user, as a number may have
 			sr.SetLoadEnvLookup(nil, nil)
 		}
 	}

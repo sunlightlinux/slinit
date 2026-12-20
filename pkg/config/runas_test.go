@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -636,5 +637,91 @@ func TestReloadsWithoutAnAnswer(t *testing.T) {
 			}
 		}
 		ss.StopService(svc)
+		ss.WithGraphLock(func() { loadLookupTimeout = oldLimit })
+	}
+}
+
+// Found at load, the variables stay when the start, which looks up the groups
+// and them again, has an answer for the groups alone.
+func TestPasswdVarsOfTheLoadStay(t *testing.T) {
+	ou, og, oldLimit := nss.LookupUser, nss.LookupGroup, loadLookupTimeout
+	dir, ss, loader := newReloadTestLoader(t)
+	t.Cleanup(func() {
+		ss.WithGraphLock(func() { nss.LookupUser, nss.LookupGroup, loadLookupTimeout = ou, og, oldLimit })
+	})
+	loadLookupTimeout = 2 * time.Second // the groups' look-up uses it up
+	over := make(chan struct{})
+	var down atomic.Bool
+	nss.LookupUser = func(n string) (*user.User, error) {
+		if down.Load() {
+			return nil, errors.New("down")
+		}
+		return &user.User{Username: n, Uid: "0", Gid: "0"}, nil
+	}
+	nss.LookupGroup = func(string) (*user.Group, error) {
+		if !down.Load() {
+			<-over
+			return nil, errors.New("late")
+		}
+		return &user.Group{Gid: "0"}, nil
+	}
+	writeServiceFile(t, dir, "s", "type = scripted\ncommand = /bin/true\nrun-as = slinit-test-a\n"+
+		"supplementary-groups = slinit-test-g\nload-options = export-passwd-vars\n")
+	svc, err := loader.LoadService("s")
+	close(over)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := svc.Record().GetAllEnv()["USER"]; u != "slinit-test-a" || !svc.Record().IDsPending() {
+		t.Fatalf("after the load: USER=%q, pending %v", u, svc.Record().IDsPending())
+	}
+	down.Store(true)
+	ss.StartService(svc)
+	for end := time.Now().Add(20 * time.Second); svc.State() != service.StateStarted; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("not started: %v", svc.State())
+		}
+	}
+	if u := svc.Record().GetAllEnv()["USER"]; u != "slinit-test-a" {
+		t.Errorf("after the start: USER=%q", u)
+	}
+	ss.StopService(svc)
+}
+
+// A user that does not exist at load but does at the start, created during
+// boot, has its variables too, by name and by number.
+func TestPasswdVarsOfALateUser(t *testing.T) {
+	ou, oi := nss.LookupUser, nss.LookupUserID
+	t.Cleanup(func() { nss.LookupUser, nss.LookupUserID = ou, oi })
+	for _, runAs := range []string{"slinit-test-late", "slinit-test-late:0", "0:0"} {
+		dir, ss, loader := newReloadTestLoader(t)
+		nss.LookupUser = func(n string) (*user.User, error) { return nil, user.UnknownUserError(n) }
+		nss.LookupUserID = func(string) (*user.User, error) { return nil, user.UnknownUserIdError(0) }
+		out := filepath.Join(t.TempDir(), "out")
+		writeServiceFile(t, dir, "late", "type = scripted\ncommand = /bin/sh -c 'echo $$USER $$HOME > "+out+
+			"'\nload-options = export-passwd-vars\nrun-as = "+runAs+"\n")
+		svc, err := loader.LoadService("late")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wait := func(st service.ServiceState) {
+			t.Helper()
+			for end := time.Now().Add(20 * time.Second); svc.State() != st; time.Sleep(time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("%s: %v, want %v", runAs, svc.State(), st)
+				}
+			}
+		}
+		late := func(string) (*user.User, error) {
+			return &user.User{Username: "late", HomeDir: "/home/late", Uid: "0", Gid: "0"}, nil
+		}
+		ss.WithGraphLock(func() { nss.LookupUser, nss.LookupUserID = late, late })
+		ss.StartService(svc)
+		wait(service.StateStarted)
+		if b, _ := os.ReadFile(out); string(b) != "late /home/late\n" {
+			t.Errorf("%s: environment %q", runAs, b)
+		}
+		ss.StopService(svc)
+		wait(service.StateStopped)
 	}
 }
