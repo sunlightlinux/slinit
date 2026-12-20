@@ -75,21 +75,24 @@ func TestWantsMountsForWarnsAfterExecCondition(t *testing.T) {
 	old := wantsMountsCheck
 	defer func() { wantsMountsCheck = old }()
 	wantsMountsCheck = func(p string) (bool, string) { return false, "/srv is in /etc/fstab and not mounted" }
-	_, tl := newTestSet()
-	logger := &warnLogger{testLogger: tl}
-	set := NewServiceSet(logger)
-	s := sleeper(set, "e")
-	s.Record().SetWantsMountsFor([]string{"/srv/data"})
-	s.Record().SetPredicates([]Predicate{{Kind: PredExecCondition, Param: "/bin/true"}})
-	defer set.StopService(s)
-	set.StartService(s)
-	if got := waitState(t, s, StateStarted, 3*time.Second); got != StateStarted {
-		t.Fatalf("%v", got)
-	}
-	logger.mu.Lock()
-	warns := strings.Join(logger.warns, "\n")
-	logger.mu.Unlock()
-	if !strings.Contains(warns, "Service 'e': wants-mounts-for: /srv is in /etc/fstab") {
-		t.Errorf("no warning after the exec-condition: %q", warns)
+	for _, typ := range []string{"process", "scripted", "bgprocess", "internal", "triggered"} {
+		_, tl := newTestSet()
+		logger := &warnLogger{testLogger: tl}
+		set := NewServiceSet(logger)
+		s := nameServices(t, set, "/dev/null")[typ]
+		s.Record().SetWantsMountsFor([]string{"/srv/data"})
+		s.Record().SetPredicates([]Predicate{{Kind: PredExecCondition, Param: "/bin/true"}})
+		set.StartService(s)
+		if got := waitState(t, s, StateStarted, 10*time.Second); got != StateStarted {
+			t.Errorf("%s: %v", typ, got)
+		}
+		logger.mu.Lock()
+		warns := strings.Join(logger.warns, "\n")
+		logger.mu.Unlock()
+		if !strings.Contains(warns, "Service '"+typ+"': wants-mounts-for: /srv is in /etc/fstab") {
+			t.Errorf("%s: no warning after the exec-condition: %q", typ, warns)
+		}
+		set.StopService(s)
+		waitState(t, s, StateStopped, 20*time.Second)
 	}
 }

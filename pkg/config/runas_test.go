@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -580,5 +581,60 @@ func TestPasswdVarsUser(t *testing.T) {
 		if vars, err := passwdVarsLookup(runAs)(t.Context()); err != nil || vars["USER"] != want {
 			t.Errorf("%q: %v, %v; want %s", runAs, vars, err, want)
 		}
+	}
+}
+
+// Without an answer only what is in force still is kept. From A to B it is not
+// any more, nor when B is loaded again, nor back at A: a start has to tell.
+func TestReloadsWithoutAnAnswer(t *testing.T) {
+	for _, what := range []string{"run-as", "supplementary-groups"} {
+		ou, og, oldLimit := nss.LookupUser, nss.LookupGroup, loadLookupTimeout
+		over := make(chan struct{})
+		nss.LookupUser = func(n string) (*user.User, error) { return &user.User{Username: n, Uid: "0", Gid: "0"}, nil }
+		nss.LookupGroup = func(string) (*user.Group, error) { return &user.Group{Gid: "39"}, nil }
+		dir, ss, loader := newReloadTestLoader(t)
+		t.Cleanup(func() {
+			close(over)
+			ss.WithGraphLock(func() { nss.LookupUser, nss.LookupGroup, loadLookupTimeout = ou, og, oldLimit })
+		})
+		body := "type = scripted\ncommand = /bin/true\n"
+		if what == "run-as" {
+			body += "load-options = export-passwd-vars\n"
+		}
+		body += what + " = slinit-test-"
+		writeServiceFile(t, dir, "s", body+"a\n")
+		svc, err := loader.LoadService("s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ss.StartService(svc)
+		for end := time.Now().Add(20 * time.Second); svc.State() != service.StateStarted; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: %v", what, svc.State())
+			}
+		}
+		ss.WithGraphLock(func() {
+			loadLookupTimeout = 10 * time.Millisecond
+			nss.LookupUser = func(string) (*user.User, error) { <-over; return nil, errors.New("late") }
+			nss.LookupGroup = func(string) (*user.Group, error) { <-over; return nil, errors.New("late") }
+		})
+		for i, step := range []struct {
+			name string
+			kept bool
+		}{{"a", true}, {"b", false}, {"b", false}, {"a", false}} {
+			writeServiceFile(t, dir, "s", fmt.Sprintf("%s%s\ndescription = %d\n", body, step.name, i))
+			ss.WithGraphLock(func() { _, err = loader.ReloadService(svc) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := svc.Record()
+			if kept := rec.RunAsInForce() && rec.GroupsInForce(); kept != step.kept || !rec.IDsPending() {
+				t.Errorf("%s, reload %d (%s): in force %v, pending %v", what, i, step.name, kept, rec.IDsPending())
+			}
+			if u, has := rec.GetAllEnv()["USER"]; what == "run-as" && has != step.kept {
+				t.Errorf("reload %d (%s): USER=%q", i, step.name, u)
+			}
+		}
+		ss.StopService(svc)
 	}
 }

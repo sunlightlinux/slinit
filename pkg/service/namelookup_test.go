@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -244,6 +245,74 @@ func TestExecConditionVerdict(t *testing.T) {
 				set.StopService(s)
 				waitState(t, s, StateStopped, 20*time.Second)
 			})
+		}
+	}
+}
+
+// The final kill of a shutdown ends the command of an exec-condition, and the
+// start with it: the service is STOPPED, not skipped, and nothing of it ran.
+func TestExecConditionFinalKill(t *testing.T) {
+	for _, typ := range []string{"scripted", "bgprocess", "internal", "triggered"} {
+		for _, assert := range []bool{false, true} {
+			dir := t.TempDir()
+			ran, begun := filepath.Join(dir, "ran"), filepath.Join(dir, "begun")
+			set, _ := newTestSet()
+			s := nameServices(t, set, ran)[typ]
+			addPredicate(s, Predicate{Kind: PredExecCondition, IsAssert: assert, Param: "echo > " + begun + "; exec sleep 600"})
+			set.StartService(s)
+			waitUntil(t, "the command", func() bool { _, err := os.Stat(begun); return err == nil })
+			set.KillActiveServices()
+			waitUntil(t, "the end of the condition", func() bool {
+				done := false
+				set.WithGraphLock(func() { done = !stateHookBusy(s) && s.State() != StateStarting })
+				return done
+			})
+			if st := waitState(t, s, StateStopped, 10*time.Second); st != StateStopped || s.Record().WasStartSkipped() {
+				t.Errorf("%s, assert %v: %v, skipped %v", typ, assert, st, s.Record().WasStartSkipped())
+			}
+			if b, err := os.ReadFile(ran); err == nil {
+				t.Errorf("%s, assert %v: a command ran, as %q", typ, assert, b)
+			}
+		}
+	}
+}
+
+// With an exec-condition the other predicates count as without: one that asks
+// about a service, and one that took a look-up, which is not made again.
+func TestExecConditionWithOthers(t *testing.T) {
+	var asked atomic.Int32
+	swapVar(t, &nss.LookupUser, func(string) (*user.User, error) {
+		asked.Add(1)
+		return &user.User{Uid: strconv.Itoa(os.Geteuid())}, nil
+	})
+	for _, typ := range []string{"process", "scripted", "bgprocess", "internal", "triggered"} {
+		for _, c := range []struct {
+			p       Predicate
+			skipped bool
+			asks    int32
+		}{
+			{Predicate{Kind: PredServiceStarted, Param: "up"}, false, 0},
+			{Predicate{Kind: PredServiceStarted, Param: "down"}, true, 0},
+			{Predicate{Kind: PredUser, Param: "slinit-test-once"}, false, 1},
+		} {
+			set, _ := newTestSet()
+			up := NewInternalService(set, "up")
+			set.AddService(up)
+			set.AddService(NewInternalService(set, "down"))
+			set.StartService(up)
+			s := nameServices(t, set, "/dev/null")[typ]
+			addPredicate(s, Predicate{Kind: PredExecCondition, Param: "true"})
+			addPredicate(s, c.p)
+			asked.Store(0)
+			set.StartService(s)
+			if st := waitState(t, s, StateStarted, 10*time.Second); st != StateStarted || s.Record().WasStartSkipped() != c.skipped {
+				t.Errorf("%s, %v: %v, skipped %v", typ, c.p, st, s.Record().WasStartSkipped())
+			}
+			if n := asked.Load(); n != c.asks {
+				t.Errorf("%s, %v: asked %d times, want %d", typ, c.p, n, c.asks)
+			}
+			set.StopService(s)
+			waitState(t, s, StateStopped, 20*time.Second)
 		}
 	}
 }
