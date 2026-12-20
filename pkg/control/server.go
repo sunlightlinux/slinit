@@ -460,19 +460,23 @@ const NologinLead = 5 * time.Minute
 // to the wall broadcasts (empty is fine).
 func (s *Server) ScheduleShutdown(st service.ShutdownType, delay time.Duration, message string) {
 	s.scheduledMu.Lock()
-	defer s.scheduledMu.Unlock()
 
 	// Cancel existing timer(s) if any.
 	s.clearScheduledLocked()
 
 	if delay <= 0 {
-		// Immediate shutdown.
+		// Immediate shutdown. Not under the lock: it returns once the
+		// services were asked to stop, after the system-down hooks, and
+		// every query or cancel would have waited for those.
 		s.scheduledDeadline = time.Time{}
+		s.scheduledMessage = ""
+		s.scheduledMu.Unlock()
 		if s.ShutdownFunc != nil {
 			s.ShutdownFunc(st, 0)
 		}
 		return
 	}
+	defer s.scheduledMu.Unlock()
 
 	s.scheduledType = st
 	s.scheduledDeadline = time.Now().Add(delay)

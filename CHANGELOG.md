@@ -685,6 +685,9 @@ Since 4.22.0:
   down. Any other request that comes during a shutdown is still ignored, and
   the log says so now.
 
+- While an immediate shutdown ran its `system-down` hooks, a query or cancel
+  of the scheduled shutdown from another client waited for them.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
