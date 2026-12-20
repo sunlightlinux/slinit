@@ -133,15 +133,26 @@ func (s Sweep) Wake(logger *logging.Logger) {
 	}
 }
 
+// Started returns a test for a process that is not there now. Called before
+// the SIGTERM, it tells what a process started to act on that.
+func (s Sweep) Started() func(pid int) bool {
+	pids, _, ok := s.Processes()
+	before := make(map[int]bool, len(pids))
+	for _, pid := range pids {
+		before[pid] = true
+	}
+	return func(pid int) bool { return ok && !before[pid] }
+}
+
 // Saving reports whether a process on a terminal is left that has the
-// SIGTERM to act on. It is not yet time for HangUp then: a shell that
+// SIGTERM to act on, or was started by one that had. It is not yet time for HangUp then: a shell that
 // leaves hangs up what was started from it, and the kernel hangs up the
 // foreground processes of a session whose leader has gone, so a program
 // that was saving its work ended there.
-func (s Sweep) Saving() bool {
+func (s Sweep) Saving(started func(pid int) bool) bool {
 	pids, _, _ := s.Processes()
 	for _, pid := range pids {
-		if s.hasTerminal(pid) && s.signals(pid).handlesTerm() {
+		if s.hasTerminal(pid) && (started(pid) || s.signals(pid).handlesTerm()) {
 			return true
 		}
 	}
@@ -151,11 +162,11 @@ func (s Sweep) Saving() bool {
 // HangUp sends SIGHUP to each process that has a terminal, as systemd's
 // shutdown does: an interactive shell ignores SIGTERM and leaves, its
 // history written, when the terminal goes. Other than systemd's, it
-// spares one that has the SIGTERM to act on and would die of the SIGHUP.
-func (s Sweep) HangUp(logger *logging.Logger) {
+// spares what Saving waits for, if it would die of the SIGHUP.
+func (s Sweep) HangUp(started func(pid int) bool, logger *logging.Logger) {
 	pids, _, _ := s.Processes()
 	for _, pid := range pids {
-		if m := s.signals(pid); s.hasTerminal(pid) && !(m.handlesTerm() && m.diesOfHangup()) {
+		if m := s.signals(pid); s.hasTerminal(pid) && !((started(pid) || m.handlesTerm()) && m.diesOfHangup()) {
 			s.send(pid, syscall.SIGHUP, logger)
 		}
 	}

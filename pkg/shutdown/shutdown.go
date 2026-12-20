@@ -767,6 +767,7 @@ func KillAllProcesses(logger *logging.Logger) {
 	grace := killGracePeriod
 
 	logger.Info("Sending SIGTERM to all processes (grace %v)...", grace)
+	started := sweep().Started()
 	sweep().Signal(syscall.SIGTERM, logger)
 	sweep().Wake(logger)
 
@@ -775,9 +776,9 @@ func KillAllProcesses(logger *logging.Logger) {
 	// the grace is the shell's, to write its history.
 	hungUp := false
 	waitForExit(grace, func(left time.Duration) {
-		if !hungUp && (left <= grace/2 || !sweep().Saving()) {
+		if !hungUp && (left <= grace/2 || !sweep().Saving(started)) {
 			hungUp = true
-			sweep().HangUp(logger)
+			sweep().HangUp(started, logger)
 		}
 	})
 

@@ -145,6 +145,25 @@ func TestKillAllHangsUpTerminalsAndWakesTheStopped(t *testing.T) {
 	}
 }
 
+// What appears on a terminal after the SIGTERM has none to act on, and is not
+// hung up at the end of the shell's wait.
+func TestKillAllSparesWhatStartedAfterTheSIGTERM(t *testing.T) {
+	const hup, term = 1 << 0, 1 << 14
+	p := newFakeProcs(t)
+	p.onTerminal(50, 0, 0, term, hup) // the shell
+	killFunc = func(pid int, sig syscall.Signal) error {
+		if sig == syscall.SIGTERM {
+			p.onTerminal(60, 0, 0, 0, 0)
+		}
+		return p.kill(pid, sig)
+	}
+	killGracePeriod = 0
+	KillAllProcesses(testLogger())
+	if want := []string{"-1:15", "-1:18", "50:1", "-1:9"}; !reflect.DeepEqual(p.calls, want) {
+		t.Errorf("signals %v, want %v", p.calls, want)
+	}
+}
+
 // onTerminal gives a fake process a terminal and signal masks.
 func (p *fakeProcs) onTerminal(pid int, pending, blocked, ignored, caught uint64) {
 	p.t.Helper()

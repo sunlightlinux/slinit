@@ -71,7 +71,10 @@ func startShellSession(t *testing.T) *shellSession {
 	newFakeProcs(t) // puts the seams back, and has PID 1 in its /proc
 	killPollInterval = 5 * time.Millisecond
 	killFunc = s.kill
+	origReap := reapFunc
+	reapFunc = func() { origReap(); s.show() } // at every look, as /proc is
 	t.Cleanup(func() {
+		reapFunc = origReap
 		_ = s.kill(-1, syscall.SIGKILL)
 		<-s.gone
 		master.Close()
@@ -128,6 +131,7 @@ func (s *shellSession) run(line, ready string) {
 			s.t.Fatalf("%q did not start", line)
 		}
 	}
+	s.show()
 }
 
 func (s *shellSession) read(name string) string {
@@ -156,6 +160,27 @@ while :; do sleep 0.05; done
 		}
 	}
 	if !strings.Contains(s.read("history"), "save.sh fore") {
+		t.Error("the shell did not write its history")
+	}
+}
+
+// One that hands the saving to a program it starts, and leaves.
+func TestWhatAProgramStartsToSaveHasItsTime(t *testing.T) {
+	s := startShellSession(t)
+	if err := os.WriteFile(filepath.Join(s.dir, "hand.sh"), []byte(
+		`trap 'sh -c "sleep 0.3; echo saved > saved" & exit 0' TERM
+echo $$ > ready
+while :; do sleep 0.05; done
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.run("sh hand.sh", "ready")
+	killGracePeriod = 60 * time.Second
+	KillAllProcesses(testLogger())
+	if s.read("saved") != "saved" {
+		t.Error("what the program started to save its work was ended")
+	}
+	if !strings.Contains(s.read("history"), "hand.sh") {
 		t.Error("the shell did not write its history")
 	}
 }
