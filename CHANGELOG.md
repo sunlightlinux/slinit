@@ -745,6 +745,18 @@ Since 4.22.0:
   seconds a condition, negated or not, skips the start and an assertion or any
   other path fails it. Starts that look at no such path are as they were.
 
+- slinit-logind knows users who are not in `/etc/passwd` (LDAP, sssd,
+  winbind). They were listed as *uid=70001*, their runtime directory got the
+  group with the number of their uid, `KillOnlyUsers=` and
+  `KillExcludeUsers=` did not match them, and `loginctl enable-linger` was
+  refused *NoSuchUser*.
+
+- slinit-logind: a lingering user nobody knows yet when the daemon starts,
+  since the network or sssd is not up, is looked up again for some minutes,
+  and their service manager then starts. They were left out without a word
+  until the next start of slinit-logind. At its start the look-ups of all
+  lingering users together take at most 5 seconds.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

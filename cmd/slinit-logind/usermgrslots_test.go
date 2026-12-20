@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -71,7 +72,7 @@ func lingerers(t *testing.T, n int) {
 		uids[name] = uint32(2000 + i)
 		linger(t, name)
 	}
-	lookupLingerUID = func(name string) (uint32, bool) { u, ok := uids[name]; return u, ok }
+	lookupLingerUID = func(_ context.Context, name string) (uint32, bool) { u, ok := uids[name]; return u, ok }
 }
 
 // With many lingering users, start-up started every user's manager at

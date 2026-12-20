@@ -75,6 +75,15 @@ func setLinger(name string, on bool) error {
 	return nil
 }
 
+// lingerName is the name linger is kept under for uid, "" for a uid that no
+// user has.
+func (m *manager) lingerName(uid uint32) string {
+	if u, ok := lookupUser(uid); ok && validUserName(u.name) {
+		return u.name
+	}
+	return ""
+}
+
 // SetUserLinger enables or disables linger for uid.
 //
 // Root's, or polkit's: set-self-linger for the caller's own uid (allowed
@@ -93,11 +102,8 @@ func (m *manager) SetUserLinger(sender dbus.Sender, msg dbus.Message, uid uint32
 		}
 		uid = own
 	}
-	name := lookupUsername(uid)
-	known := !strings.HasPrefix(name, "uid=") && validUserName(name)
-	if !known {
-		name = ""
-	}
+	name := m.lingerName(uid)
+	known := name != ""
 	action := setUserLingerAction
 	if caller, err := senderUID(m, sender); err == nil && caller == uid {
 		action = setSelfLingerAction

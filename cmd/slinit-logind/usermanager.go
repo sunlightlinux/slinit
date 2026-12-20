@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/nss"
 )
 
 // The per-user service manager: systemd-logind starts user@UID.service
@@ -102,6 +104,9 @@ type userManagers struct {
 	// inflight counts the starts under way and the stops scheduled, so
 	// they can be waited for (the tests do).
 	inflight sync.WaitGroup
+	// retries is the look-up of lingering users not known at start-up
+	// (retryLingering).
+	retries sync.WaitGroup
 	// slots bounds the lingering users' starts in flight
 	// (lingerStartSlots); quit, closed by close, lets those still
 	// waiting for one go without starting anything.
@@ -411,8 +416,8 @@ var userRuntimeRoot = "/run/user"
 
 // lookupLingerUID is a lingering user's uid by name; a variable for the
 // tests.
-var lookupLingerUID = func(name string) (uint32, bool) {
-	u, err := user.Lookup(name)
+var lookupLingerUID = func(ctx context.Context, name string) (uint32, bool) {
+	u, err := nss.User(ctx, name)
 	if err != nil {
 		return 0, false
 	}
@@ -432,6 +437,9 @@ func (m *manager) startLingeringUserManagers() {
 		name string
 	}
 	var users []lingerer
+	var unknown []string
+	ctx, cancel := context.WithTimeout(context.Background(), lingerLookupWait)
+	defer cancel()
 	seen := map[string]bool{}
 	for _, d := range lingerDirs {
 		ents, _ := os.ReadDir(d)
@@ -441,8 +449,9 @@ func (m *manager) startLingeringUserManagers() {
 				continue
 			}
 			seen[name] = true
-			uid, ok := lookupLingerUID(name)
+			uid, ok := lookupLingerUID(ctx, name)
 			if !ok {
+				unknown = append(unknown, name)
 				continue
 			}
 			users = append(users, lingerer{uid, name})
@@ -465,6 +474,48 @@ func (m *manager) startLingeringUserManagers() {
 	for _, u := range users {
 		m.startLingerManager(u.uid, u.name)
 	}
+	if len(unknown) > 0 {
+		_, quit := m.userMgrs.queue()
+		m.userMgrs.retries.Go(func() { m.retryLingering(unknown, quit) })
+	}
+}
+
+// lingerLookupWait bounds the look-ups of the lingering users at start-up,
+// all of them: the bus name is taken after them.
+const lingerLookupWait = 5 * time.Second
+
+// lingerRetries is when lingering users nobody knew at start-up are looked
+// up again: who comes from LDAP or sssd is not known before the network, or
+// sssd, is up. systemd-logind is ordered after nss-user-lookup.target. A
+// variable for the tests.
+var lingerRetries = []time.Duration{5 * time.Second, 10 * time.Second, 15 * time.Second, 30 * time.Second,
+	time.Minute, 2 * time.Minute, 5 * time.Minute}
+
+// retryLingering starts the managers of lingering users who were not known
+// yet, once they are, until lingerRetries ends or quit is closed.
+func (m *manager) retryLingering(names []string, quit <-chan struct{}) {
+	for _, d := range lingerRetries {
+		t := time.NewTimer(d)
+		select {
+		case <-t.C:
+		case <-quit:
+			t.Stop()
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), d+lingerLookupWait)
+		names = slices.DeleteFunc(names, func(name string) bool {
+			if uid, ok := lookupLingerUID(ctx, name); ok {
+				m.startLingerUserManager(uid, name)
+				return true
+			}
+			return !userLingers(name)
+		})
+		cancel()
+		if len(names) == 0 {
+			return
+		}
+	}
+	fmt.Fprintf(os.Stderr, "slinit-logind: no such user, though set to linger: %s\n", strings.Join(names, ", "))
 }
 
 // startLingerUserManager starts the manager of a user who lingers, with
@@ -473,6 +524,10 @@ func (m *manager) startLingeringUserManagers() {
 // user, on enable-linger.
 func (m *manager) startLingerUserManager(uid uint32, name string) {
 	sessionMu.Lock()
+	if !userLingers(name) { // not any more
+		sessionMu.Unlock()
+		return
+	}
 	m.addLingerUserLocked(uid, name)
 	m.refreshActiveLocked()
 	sessionMu.Unlock()

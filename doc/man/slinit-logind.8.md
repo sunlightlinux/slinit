@@ -652,6 +652,10 @@ systemd since v258: a session no longer ends when it is closed. Before
 3.16 it was the read end of a FIFO under */run/slinit-logind/sessions*,
 which nothing watched.
 
+A lingering user who is not known when slinit-logind starts, because they
+come from LDAP or sssd and that is not up yet, is looked up again several
+times in the first ten minutes (since 4.23.0).
+
 ## User service manager
 
 systemd-logind has PID 1 start *user@UID.service*, the user's own
@@ -671,8 +675,7 @@ go to PID 1 through **slinitctl**, which is not waited for:
 *CreateSession* answers at once. Those of one user are made one at a
 time, each checking when it runs that it is still wanted, so a start
 and a stop cannot overtake each other. A stop still waiting when
-slinit-logind restarts is lost: the manager then stays until the user's
-next logout.
+slinit-logind restarts is made after another full **UserStopDelaySec**.
 
 *TerminateUser* and the user object's *Terminate* stop the manager too, at
 once and whether or not the user lingers, as systemd-logind's do (since

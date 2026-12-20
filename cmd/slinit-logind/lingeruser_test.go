@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -336,7 +337,7 @@ func TestLingeringStartupIsLinear(t *testing.T) {
 			uids[name] = uint32(2000 + i)
 			linger(t, name)
 		}
-		lookupLingerUID = func(name string) (uint32, bool) { u, ok := uids[name]; return u, ok }
+		lookupLingerUID = func(_ context.Context, name string) (uint32, bool) { u, ok := uids[name]; return u, ok }
 		got := compatUserWrites(t, m.startLingeringUserManagers)
 		if us := listUIDs(t, m); len(us) != n {
 			t.Fatalf("%d lingering users, %d listed", n, len(us))
