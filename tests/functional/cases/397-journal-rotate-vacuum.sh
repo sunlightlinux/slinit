@@ -6,6 +6,7 @@
 
 printf '%s\n' 'type = internal' > /etc/slinit.d/old-397
 printf '%s\n' 'type = internal' > /etc/slinit.d/new-397
+printf '%s\n' 'type = internal' > /etc/slinit.d/mark-397
 
 has() { slinit-journalctl -D "$D" --no-pager 2>/dev/null | grep -c "$1"; }
 wait_has() {
@@ -20,7 +21,10 @@ for fmt in jsonl binary; do
     slinit-journald --format=$fmt --dir="$D" --pid-file=/tmp/397.pid \
         --admin-socket=/tmp/397.ctl > /dev/null 2> /tmp/397.log &
     jd=$!
-    wait_has old-397
+    # A start is more than one entry, and the rotation must not come between
+    # them: they are written in order, so all are there once a later one is.
+    slinitctl --system restart mark-397 > /dev/null 2>&1 || slinitctl --system start mark-397 > /dev/null 2>&1
+    wait_has mark-397
     [ "$(has old-397)" != 0 ] && w=yes || w=no
     assert_eq "$w" "yes" "$fmt: the journal has the old entries"
 
@@ -47,5 +51,5 @@ for fmt in jsonl binary; do
     kill "$jd"; wait "$jd" 2>/dev/null
     cat /tmp/397.log
 done
-rm -f /etc/slinit.d/old-397 /etc/slinit.d/new-397
+rm -f /etc/slinit.d/old-397 /etc/slinit.d/new-397 /etc/slinit.d/mark-397
 test_summary
