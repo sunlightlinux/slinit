@@ -24,6 +24,10 @@ func writeFile(t *testing.T, path, content string, mode os.FileMode) {
 func TestPidfileOnlyRefusesAPlantedSymlink(t *testing.T) {
 	pid := startSleep(t).Process.Pid
 	mine, open := t.TempDir(), t.TempDir()
+	// Under umask 002 the group could write it, and the link be refused.
+	if err := os.Chmod(mine, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	other := filepath.Join(mine, "other.pid")
 	writeFile(t, other, strconv.Itoa(pid)+"\n", 0o644)
 
