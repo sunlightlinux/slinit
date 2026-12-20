@@ -177,7 +177,8 @@ long options may be written with one or two leading dashes.
     Without this option */etc/slinit/environment* (or
     */etc/dinit/environment*) is read if it exists. A *file* that
     cannot be read is fatal in user mode; a system instance logs the
-    error and continues.
+    error and continues. What it sets wins over a user instance's
+    *environment.d* (see **FILES**).
 
 **-F** *fd*, **\--ready-fd** *fd*
 :   Once the boot service has started, write the control-socket path,
@@ -1277,6 +1278,22 @@ on the console:
 :   Environment file read at start-up when **\--env-file** is not
     given, in any mode; the first that exists is used, and a missing
     file is not an error.
+
+*~/.config/environment.d/\*.conf*, */etc/environment.d/\*.conf*, */run/environment.d/\*.conf*, */usr/local/lib/environment.d/\*.conf*, */usr/lib/environment.d/\*.conf*
+:   Variables for every service of a user instance (since 4.23.0), as
+    **systemd \--user** reads them (environment.d(5)); a system instance
+    does not. *$XDG_CONFIG_HOME* takes the place of *~/.config* when it
+    is an absolute path. The files are read in the order of their names,
+    whatever their directory; a file hides those of its name in the
+    directories after its own, also when it is empty or a link to
+    */dev/null*. The syntax is that of systemd's *EnvironmentFile=*, and
+    a value may refer to variables set before it, or in slinit's own
+    environment: `$NAME`, `${NAME}`, `${NAME:-default}` (*NAME* is unset
+    or empty) and `${NAME:+other}` (it is neither); `$$` is a dollar
+    sign. *NAME=* with nothing after it changes nothing. A file of more
+    than 64 KiB is left out, and so is a value that expands to more than
+    128 KiB, with a warning. They are read once, at the start of the
+    instance.
 
 */etc/slinit/shutdown-hook*, */lib/slinit/shutdown-hook*, */etc/dinit/shutdown-hook*, */lib/dinit/shutdown-hook*
 :   Run during shutdown, first executable path wins, with one argument:

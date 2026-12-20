@@ -187,6 +187,12 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   goes to the pty as well, so `2>file` does not catch the container's;
   with standard input or output redirected everything is as before.
 
+- The services of a user instance have the variables that `environment.d`
+  files set (see Added), which they did not see before. Compat: `--env-file`
+  or `/etc/slinit/environment` still wins over them, as do a service's own
+  settings; an empty file of the same name in `~/.config/environment.d`
+  takes a system's file away.
+
 ### Added
 
 - `slinit-journald --vacuum-keep-free BYTES` prunes the oldest rotated
@@ -258,6 +264,13 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   DIR's, `useradd`, `groupadd`, `usermod` and `gpasswd` get their own
   `--root`, the host's NSS is not asked, and a link inside DIR never
   leads out of it. Since 4.23.0. Without it nothing changes.
+
+- `slinit --user` reads `environment.d`, as `systemd --user` does: the
+  `*.conf` files of `~/.config/environment.d`, `/etc/environment.d`,
+  `/run/environment.d`, `/usr/local/lib/environment.d` and
+  `/usr/lib/environment.d` set variables for every service of the instance,
+  with `$NAME`, `${NAME}`, `${NAME:-default}` and `${NAME:+other}` in their
+  values. Since 4.23.0.
 
 ### Fixed
 

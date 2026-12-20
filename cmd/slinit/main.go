@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -1200,6 +1201,16 @@ func main() {
 	// so no complaint. `/etc/dinit/environment` accepted as a
 	// second-choice fallback so a dual-install migration keeps
 	// working.
+	//
+	// A user instance has the variables of environment.d first, which an
+	// env-file can then set otherwise.
+	globalEnv := map[string]string{}
+	if !systemMode {
+		globalEnv = readEnvironmentD(environmentDirs(), os.Getenv, logger.Warn)
+		if len(globalEnv) > 0 {
+			logger.Info("Loaded %d variables from environment.d", len(globalEnv))
+		}
+	}
 	effectiveEnvFile := envFile
 	envFileImplicit := false
 	if effectiveEnvFile == "" {
@@ -1226,13 +1237,16 @@ func main() {
 				exitFlushed(cal, 1)
 			}
 		} else {
-			env := make([]string, 0, len(fileEnv))
-			for k, v := range fileEnv {
-				env = append(env, k+"="+v)
-			}
-			serviceSet.SetGlobalEnv(env)
+			maps.Copy(globalEnv, fileEnv)
 			logger.Info("Loaded %d variables from env-file '%s'", len(fileEnv), effectiveEnvFile)
 		}
+	}
+	if len(globalEnv) > 0 {
+		env := make([]string, 0, len(globalEnv))
+		for k, v := range globalEnv {
+			env = append(env, k+"="+v)
+		}
+		serviceSet.SetGlobalEnv(env)
 	}
 
 	// Set default cgroup base path (--cgroup-path/-b)

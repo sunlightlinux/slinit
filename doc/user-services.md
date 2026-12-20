@@ -100,6 +100,21 @@ the socket, so the services started after it find the bus. Before
 4.14.0 a session had to set it by hand
 (`slinitctl --user set-environment DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus`).
 
+## Variables for every service
+
+`*.conf` files in `~/.config/environment.d`, `/etc/environment.d`,
+`/run/environment.d`, `/usr/local/lib/environment.d` and
+`/usr/lib/environment.d` set variables for all services of the instance, as
+for `systemd --user` (since 4.23.0; slinit(8), FILES):
+
+```ini
+# ~/.config/environment.d/60-paths.conf
+PATH=$HOME/.local/bin:$PATH
+XDG_DATA_DIRS=/opt/foo/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
+```
+
+They are read when the instance starts.
+
 ## The session's environment
 
 Graphical sessions hand their variables to the user instance before they
