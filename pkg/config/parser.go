@@ -44,6 +44,9 @@ type IDMapping struct {
 	Size        int
 }
 
+// maxID is the highest user or group ID; 4294967295 is no ID (-1).
+const maxID = 1<<32 - 2
+
 // ParseIDMapping parses a "container:host:size" string into an IDMapping.
 func ParseIDMapping(s string) (IDMapping, error) {
 	parts := strings.SplitN(s, ":", 3)
@@ -64,6 +67,13 @@ func ParseIDMapping(s string) (IDMapping, error) {
 	}
 	if cid < 0 || hid < 0 || size <= 0 {
 		return IDMapping{}, fmt.Errorf("invalid id mapping %q: ids must be >= 0, size must be > 0", s)
+	}
+	// The kernel cuts an ID to 32 bits and takes what is left: 2^32 was
+	// the host's root.
+	for _, start := range []int{cid, hid} {
+		if int64(start) > maxID || int64(size) > maxID+1-int64(start) {
+			return IDMapping{}, fmt.Errorf("invalid id mapping %q: no id can be above %d", s, int64(maxID))
+		}
 	}
 	return IDMapping{ContainerID: cid, HostID: hid, Size: size}, nil
 }

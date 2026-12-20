@@ -51,6 +51,10 @@ verified with `git tag -v`.
   under systemd; a sandboxed service of the same user, or of root, could
   read the others'. Compat: see Changed.
 
+- A `namespace-uid-map` or `namespace-gid-map` with an ID above 4294967294,
+  or a range that ends above it, is refused at load. The kernel cut such an
+  ID to 32 bits and used what was left.
+
 ### Changed
 
 - `loginctl terminate-user` (*TerminateUser*, and *Terminate* on the user

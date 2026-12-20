@@ -3416,7 +3416,8 @@ kernel stacks filters and takes the most restrictive result.
     **runtime-directory** and the like, and a delegated cgroup belong to
     that host user, and
     **remove-ipc** removes that user's objects; with **dynamic-user** the
-    directories stay the pool UID's. A map without the ID the service is
+    directories stay the pool UID's. No ID may be above 4294967294.
+    A map without the ID the service is
     to run as fails the start. A hook, which runs outside the namespace,
     is the host's user of the **run-as** number. (Since 4.23.0; before, a
     service without **run-as** whose map left slinit's user out kept
