@@ -486,6 +486,11 @@ func TestStoredNameIsNotTrusted(t *testing.T) {
 	}
 	defer unix.Close(p[1])
 	dup := open("/dev/null")
+	// Told by a flag of its own: the number may be in use again by the time
+	// it is looked at.
+	if _, err := unix.FcntlInt(uintptr(dup), unix.F_SETFL, unix.O_APPEND); err != nil {
+		t.Fatal(err)
+	}
 	die(t)
 	receiveDevices([]int{p[0], open("/dev/full"), open("/dev/null"), dup, open("/dev/full")},
 		[]string{good, good, good, good, "stored"})
@@ -503,7 +508,7 @@ func TestStoredNameIsNotTrusted(t *testing.T) {
 		}
 	}
 	devicesMu.Unlock()
-	if unix.Fstat(dup, new(unix.Stat_t)) == nil {
+	if fl, err := unix.FcntlInt(uintptr(dup), unix.F_GETFL, 0); err == nil && fl&unix.O_APPEND != 0 {
 		t.Error("the second descriptor of one name was not closed")
 	}
 	if got := s.kept(t); !reflect.DeepEqual(got, []string{good}) {
