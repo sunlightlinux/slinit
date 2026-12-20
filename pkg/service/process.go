@@ -3042,7 +3042,10 @@ func (s *ProcessService) execStopCommand() bool {
 	s.stopCmdKilled = false
 	s.services.logger.Info("Service '%s': stop-command started (pid %d)", s.serviceName, pid)
 
-	timeout := s.stopTimeout // a reload may change it meanwhile
+	timeout, sig := s.stopTimeout, s.termSignal // a reload may change them meanwhile
+	if sig == 0 {
+		sig = syscall.SIGTERM
+	}
 	// Monitor stop-command in a goroutine.
 	//
 	// It takes queueMu for the same reason every other writer of this
@@ -3130,10 +3133,6 @@ func (s *ProcessService) execStopCommand() bool {
 		// to be gone, the common case became exactly the one where no
 		// signal follows.
 		if !mainGone && mainPID > 0 {
-			sig := s.termSignal
-			if sig == 0 {
-				sig = syscall.SIGTERM
-			}
 			s.services.logger.Info("Service '%s': sending %s to the main process (pid %d)",
 				s.serviceName, signalName(sig), mainPID)
 			_ = mainTarget.signal(sig, mainOnly)

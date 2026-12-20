@@ -761,7 +761,10 @@ func (s *BGProcessService) execStopCommand() bool {
 		s.stopTarget = s.launcherPID
 	}
 
-	timeout := s.stopTimeout // a reload may change it meanwhile
+	timeout, sig := s.stopTimeout, s.termSignal // a reload may change them meanwhile
+	if sig == 0 {
+		sig = syscall.SIGTERM
+	}
 	// Monitor the stop-command. It takes queueMu for the state it shares
 	// with the state machine (stopPID was written here with no lock), and
 	// signals outside it, as ProcessService.execStopCommand does.
@@ -823,6 +826,7 @@ func (s *BGProcessService) execStopCommand() bool {
 		}
 		signal := !daemonGone && target > 0 && current == target &&
 			s.state.Load() == StateStopping
+		only := signal && s.signalProcessOnly(target)
 		s.services.queueMu.Unlock()
 
 		// success-exit-status covers the stop-command (ExecStop=); one
@@ -858,25 +862,17 @@ func (s *BGProcessService) execStopCommand() bool {
 				// stop-timeout (10s by default) escalates to SIGKILL
 				// and sweeps the cgroup tree. That ladder is the right
 				// place for force, not this line.
-				sig := s.termSignal
-				if sig == 0 {
-					sig = syscall.SIGTERM
-				}
 				s.services.logger.Info("Service '%s': sending %s to the daemon group (pid %d)",
 					s.serviceName, signalName(sig), target)
-				process.SignalDaemonGroup(target, sig, s.signalProcessOnly(target))
+				process.SignalDaemonGroup(target, sig, only)
 			}
 		} else {
 			s.services.logger.Error("Service '%s': stop-command failed (%s)",
 				s.serviceName, exitDetail(exit))
 			if signal {
-				sig := s.termSignal
-				if sig == 0 {
-					sig = syscall.SIGTERM
-				}
 				s.services.logger.Info("Service '%s': sending %s to the daemon group (pid %d)",
 					s.serviceName, signalName(sig), target)
-				process.SignalDaemonGroup(target, sig, s.signalProcessOnly(target))
+				process.SignalDaemonGroup(target, sig, only)
 			}
 		}
 	})
