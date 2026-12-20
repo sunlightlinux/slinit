@@ -2,6 +2,7 @@ package main
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -60,6 +61,19 @@ func (g *shutdownGate) Request(st service.ShutdownType, flags uint8) {
 		return
 	}
 	defer g.mu.Unlock()
+	g.holdLocked(st, flags)
+}
+
+// Hold keeps a request for the next event loop, or for whoever Takes it,
+// though one is taking requests now.
+func (g *shutdownGate) Hold(st service.ShutdownType, flags uint8) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.holdLocked(st, flags)
+}
+
+// holdLocked holds a request. Caller holds g.mu.
+func (g *shutdownGate) holdLocked(st service.ShutdownType, flags uint8) {
 	// A held remain gives way to a real shutdown: at a boot-failure
 	// menu it is dropped (see Take's callers), and a poweroff behind
 	// it would be dropped with it.
@@ -81,6 +95,27 @@ func (g *shutdownGate) Request(st service.ShutdownType, flags uint8) {
 	select {
 	case g.wake <- struct{}{}:
 	default:
+	}
+}
+
+// shutdownRequester is the event loop, for passToLoop.
+type shutdownRequester interface {
+	RequestShutdown(st service.ShutdownType, kill bool) service.ShutdownType
+}
+
+// passToLoop asks loop for the shutdown st. A remain ends in another event
+// loop and not in the end of the machine, so a real shutdown asked for
+// while one is stopping the services is held for that loop: the loop it
+// came to ignored it, and the machine stayed up with nothing running
+// though the client had been told yes. Called from the gate's handler,
+// which Reclaim waits for: the request is held before the next HandOver.
+//
+// Not for the remain of a switch-root (switching), as before: the next
+// loop would take the machine down beside the switch (see switchRootBusy).
+func (g *shutdownGate) passToLoop(loop shutdownRequester, st service.ShutdownType, flags uint8, kill bool, switching *atomic.Bool) {
+	under := loop.RequestShutdown(st, kill)
+	if under == service.ShutdownRemain && st != service.ShutdownRemain && !switching.Load() {
+		g.Hold(st, flags)
 	}
 }
 

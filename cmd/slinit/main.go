@@ -2542,9 +2542,9 @@ func main() {
 				watchdogForShutdown(wd, st, containerMode, logger)
 				shutdown.ExecuteForce(st, logger)
 			case routeKill:
-				loop.InitiateShutdownKill(st)
+				shutdownGate.passToLoop(loop, st, flags, true, &switchRootActive)
 			default:
-				loop.InitiateShutdown(st)
+				shutdownGate.passToLoop(loop, st, flags, false, &switchRootActive)
 			}
 		})
 		serviceSet.SetOnSystemAction(onSystemAction)

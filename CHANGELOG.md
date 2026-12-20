@@ -678,6 +678,13 @@ Since 4.22.0:
   signalled PID 1 as well, which takes a SIGTERM as a request to reboot.
   Actions run in a process group of their own.
 
+- A power-off or reboot that came while a shutdown of type *remain* (stop
+  the services, keep the machine up; a control protocol client can ask for
+  one, `slinitctl` cannot) was stopping the services was accepted and lost,
+  and the machine stayed up with nothing running. It runs once they are
+  down. Any other request that comes during a shutdown is still ignored, and
+  the log says so now.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

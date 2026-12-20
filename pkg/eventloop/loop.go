@@ -718,6 +718,18 @@ func (el *EventLoop) InitiateShutdown(shutdownType service.ShutdownType) {
 	el.initiateShutdown(shutdownType)
 }
 
+// RequestShutdown is InitiateShutdown, or with kill InitiateShutdownKill,
+// that returns the type of the shutdown under way afterwards: another one
+// than shutdownType when that came first and goes ahead.
+func (el *EventLoop) RequestShutdown(shutdownType service.ShutdownType, kill bool) service.ShutdownType {
+	if kill {
+		el.InitiateShutdownKill(shutdownType)
+	} else {
+		el.InitiateShutdown(shutdownType)
+	}
+	return el.GetShutdownType()
+}
+
 // InitiateShutdownKill shuts down without waiting services out: the
 // teardown is started so every service transitions and gets its
 // stop-command, and then each one is SIGKILLed instead of being given
@@ -759,7 +771,13 @@ func (el *EventLoop) initiateShutdownWith(shutdownType service.ShutdownType, onS
 func (el *EventLoop) startShutdown(shutdownType service.ShutdownType, onStart func(), sigCh <-chan os.Signal) {
 	el.mu.Lock()
 	if el.shutdownInitiated {
+		pending := el.shutdownType
 		el.mu.Unlock()
+		// Whoever asked has an answer already that says it was taken.
+		if pending != shutdownType {
+			el.logger.Warn("Shutdown (%s) requested while a %s is under way; the %s goes ahead",
+				shutdownType, pending, pending)
+		}
 		return
 	}
 	el.shutdownInitiated = true
