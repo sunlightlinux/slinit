@@ -379,7 +379,8 @@ type ServiceDescription struct {
 	WatchdogTimeout      time.Duration // 0 = disabled; piggybacks on ready-notification pipe
 
 	// Credentials
-	RunAs string
+	RunAs          string
+	runAsUnchanged bool // the service the description is applied to had it
 
 	// SupplementaryGroups lists group names (or numeric GIDs) to load
 	// as the child's supplementary group set. Applied when run-as is

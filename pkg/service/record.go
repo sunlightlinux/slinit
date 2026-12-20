@@ -2,11 +2,14 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -466,6 +469,9 @@ type ServiceRecord struct {
 	// so a reload can drop what it no longer sets without touching a
 	// value `slinitctl setenv` has changed since.
 	loadEnv map[string]string
+	// See SetLoadEnvLookup.
+	loadEnvNames  []string
+	loadEnvLookup func(ctx context.Context) (map[string]string, error)
 
 	// Process attributes (applied post-fork)
 	nice           *int
@@ -3115,6 +3121,30 @@ func (sr *ServiceRecord) SetEnvVar(key, value string) {
 		sr.extraEnv = make(map[string]string)
 	}
 	sr.extraEnv[key] = value
+}
+
+// SetLoadEnvLookup has the next start look up names, variables of load-options
+// that the loader got no answer about, with f, which needs no lock; nil for
+// none.
+func (sr *ServiceRecord) SetLoadEnvLookup(names []string, f func(ctx context.Context) (map[string]string, error)) {
+	sr.loadEnvNames, sr.loadEnvLookup = names, f
+}
+
+// LoadEnv returns the variables SetLoadEnv set, those of names alone if any
+// are given.
+func (sr *ServiceRecord) LoadEnv(names ...string) map[string]string {
+	sr.envMu.Lock()
+	defer sr.envMu.Unlock()
+	if len(names) == 0 {
+		names = slices.Collect(maps.Keys(sr.loadEnv))
+	}
+	vars := make(map[string]string)
+	for _, n := range names {
+		if v, ok := sr.loadEnv[n]; ok {
+			vars[n] = v
+		}
+	}
+	return vars
 }
 
 // SetLoadEnv replaces the variables derived from load-options (USER,

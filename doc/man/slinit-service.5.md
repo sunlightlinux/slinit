@@ -4112,6 +4112,11 @@ mlockall       = current+future
 :   Loader-time flags:
 
     * **export-passwd-vars** — export *USER*, *HOME*, *SHELL*, *LOGNAME* derived from **run-as**.
+      When the user database does not answer at load they are looked up
+      again at the next start (since 4.23.0), which goes on without them,
+      with a warning in the log, if there is still no answer. Until that
+      start a service that is running, and what smooth recovery launches,
+      has those it had, or none.
     * **export-service-name** — export *SERVICE* (legacy alias for *SLINIT_SERVICENAME*).
     * **sub-vars** — variable substitution in command args (always on; accepted for parity).
 

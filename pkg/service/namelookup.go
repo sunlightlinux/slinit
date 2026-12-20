@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -80,7 +81,7 @@ func (s *hookSlot) slot() *hookSlot { return s }
 func (sr *ServiceRecord) bringUpNamesLocked(rest func() bool) bool {
 	preds := sr.predicates
 	ids := sr.idsWanted()
-	names := process.RunAsHasNames(ids.runAs) || ids.groupSpecs != nil
+	names := process.RunAsHasNames(ids.runAs) || ids.groupSpecs != nil || ids.envLookup != nil
 	for _, p := range preds {
 		names = names || p.looksUpName()
 	}
@@ -165,10 +166,14 @@ func (sr *ServiceRecord) bringUpFailedLocked(st ServiceState) {
 type startIDs struct {
 	runAs      string   // "" for nothing to look up
 	groupSpecs []string // nil likewise
+	// For load-options = export-passwd-vars; nil likewise.
+	envLookup func(ctx context.Context) (map[string]string, error)
 
 	uid, gid      uint32
 	groups        []uint32
 	unknownGroups []string
+	env           map[string]string
+	envErr        error
 }
 
 // IDsPending reports whether the loader left run-as or supplementary-groups
@@ -194,8 +199,9 @@ func (sr *ServiceRecord) runAsUnresolved() error {
 // again within its run keeps the ids it has if they are in force still, as a
 // process does. Caller holds queueMu.
 func (sr *ServiceRecord) idsWanted() *startIDs {
-	ids := &startIDs{runAs: sr.runAsSpec, groupSpecs: sr.groupSpecs}
+	ids := &startIDs{runAs: sr.runAsSpec, groupSpecs: sr.groupSpecs, envLookup: sr.loadEnvLookup}
 	if sr.state.Load() == StateStarted {
+		ids.envLookup = nil
 		if sr.runAsKept {
 			ids.runAs = ""
 		}
@@ -218,6 +224,9 @@ func (ids *startIDs) resolve(ctx context.Context) (err error) {
 		if ids.groups, ids.unknownGroups, err = process.ResolveGroups(ctx, ids.groupSpecs); err != nil {
 			return fmt.Errorf("%w; refusing to start without them", err)
 		}
+	}
+	if ids.envLookup != nil {
+		ids.env, ids.envErr = ids.envLookup(ctx)
 	}
 	return nil
 }
@@ -244,6 +253,22 @@ func (sr *ServiceRecord) idsResolved(ids *startIDs, err error) bool {
 			s.SetSupplementaryGroups(ids.groups)
 		}
 		sr.SetGroupSpecs(nil, false)
+	}
+	if ids.envLookup != nil {
+		// Not those of the run before, should there be none now.
+		vars := sr.LoadEnv()
+		for _, n := range sr.loadEnvNames {
+			delete(vars, n)
+		}
+		maps.Copy(vars, ids.env)
+		sr.SetLoadEnv(vars)
+		if ids.envErr != nil {
+			// As for a user that is not there at load: the service goes
+			// without.
+			logWarn(sr.services.logger, "Service '%s': started without the variables of export-passwd-vars: %v", sr.serviceName, ids.envErr)
+		} else {
+			sr.SetLoadEnvLookup(nil, nil)
+		}
 	}
 	return true
 }

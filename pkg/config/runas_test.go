@@ -350,8 +350,8 @@ func TestLoadGivesUpTheGroupLookup(t *testing.T) {
 	wait("the stop", func() bool { return svc.State() == service.StateStopped })
 }
 
-// What a reload of a running service makes of run-as and the groups it leaves
-// as they were, when the database cannot tell (the run keeps them) and when it
+// What a reload of a running service makes of run-as, the groups and the
+// variables it leaves as they were, when the database cannot tell (the run keeps them) and when it
 // says that the user, or a group, is gone. The next start asks again.
 func TestReloadWithoutTheUser(t *testing.T) {
 	for _, c := range []struct {
@@ -378,7 +378,7 @@ func TestReloadWithoutTheUser(t *testing.T) {
 			}
 			nss.LookupGroup = func(string) (*user.Group, error) { return &user.Group{Gid: "39"}, nil }
 			ran := filepath.Join(t.TempDir(), "ran")
-			const tail = "run-as = slinit-test-keep\n"
+			const tail = "run-as = slinit-test-keep\nload-options = export-passwd-vars\n"
 			user1 := "type = process\ncommand = /bin/sh -c 'echo >> " + ran +
 				"; exec sleep 600'\nsmooth-recovery = yes\nrestart = no\nrestart-delay = 0\n" + tail
 			writeServiceFile(t, dir, "a", user1)
@@ -427,6 +427,9 @@ func TestReloadWithoutTheUser(t *testing.T) {
 			ss.WithGraphLock(func() { _, err = loader.ReloadService(svc) })
 			if err != nil || pid() != first {
 				t.Fatalf("the reload: %v, pid %d, was %d", err, pid(), first)
+			}
+			if got := svc.Record().GetAllEnv()["USER"]; (got == "keep") == c.gone {
+				t.Errorf("USER=%q after the reload", got)
 			}
 			if c.gone {
 				// A later reload that gets no answer does not bring it back.
@@ -499,5 +502,83 @@ func TestReloadWithoutTheUser(t *testing.T) {
 			}
 			ss.StopService(g)
 		})
+	}
+}
+
+// export-passwd-vars takes its look-up along: given up at load, made by the
+// start, and the variables there before the process is.
+func TestLoadGivesUpThePasswdVars(t *testing.T) {
+	old, oldLimit := nss.LookupUserID, loadLookupTimeout
+	t.Cleanup(func() { nss.LookupUserID, loadLookupTimeout = old, oldLimit })
+	answer := make(chan struct{})
+	found := &user.User{Username: "slinit-test-vars", HomeDir: "/home/t", Uid: "77", Gid: "78"}
+	nss.LookupUserID = func(string) (*user.User, error) { <-answer; return found, nil }
+	loadLookupTimeout = 10 * time.Millisecond
+
+	dir, ss, loader := newReloadTestLoader(t)
+	out := filepath.Join(t.TempDir(), "out")
+	body := "type = process\ncommand = /bin/sh -c 'echo $$USER $$HOME $$GID $$DINIT_SERVICE > " + out + ".new; mv " + out + ".new " + out +
+		"; exec sleep 600'\nload-options = export-passwd-vars export-service-name\n"
+	writeServiceFile(t, dir, "vars", body)
+	svc, err := loader.LoadService("vars")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait := func(what string, done func() bool) {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); !done(); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: %v", what, svc.State())
+			}
+		}
+	}
+	ss.StartService(svc)
+	if st := svc.State(); st != service.StateStarting {
+		t.Errorf("%v, want STARTING: the start looks the user up", st)
+	}
+	close(answer)
+	wait("the process", func() bool { _, err := os.Stat(out); return err == nil })
+	if b, _ := os.ReadFile(out); string(b) != "slinit-test-vars /home/t 78 vars\n" {
+		t.Errorf("environment %q", b)
+	}
+
+	// Running, a reload without an answer takes nothing away.
+	over := make(chan struct{})
+	ss.WithGraphLock(func() {
+		nss.LookupUserID = func(string) (*user.User, error) { <-over; return nil, errors.New("no answer") }
+	})
+	writeServiceFile(t, dir, "vars", body+"description = new\n")
+	ss.WithGraphLock(func() { _, err = loader.ReloadService(svc) })
+	if env := svc.Record().GetAllEnv(); err != nil || env["USER"] != "slinit-test-vars" || env["GID"] != "78" {
+		t.Errorf("after the reload: %v, %v", env, err)
+	}
+	ss.StopService(svc)
+	wait("the stop", func() bool { return svc.State() == service.StateStopped })
+
+	// Nor does a start keep those of a user that is gone by then.
+	os.Remove(out)
+	close(over) // the reload's look-up, which this one would join
+	ss.WithGraphLock(func() {
+		nss.LookupUserID = func(string) (*user.User, error) { return nil, user.UnknownUserError("x") }
+	})
+	ss.StartService(svc)
+	wait("the process", func() bool { _, err := os.Stat(out); return err == nil })
+	if env := svc.Record().GetAllEnv(); env["USER"] != "" || env["DINIT_SERVICE"] != "vars" {
+		t.Errorf("started without the user: %v", env)
+	}
+	ss.StopService(svc)
+	wait("the stop", func() bool { return svc.State() == service.StateStopped })
+}
+
+// The user of run-as = user:group, and a number, have them too.
+func TestPasswdVarsUser(t *testing.T) {
+	ou, oi := nss.LookupUser, nss.LookupUserID
+	t.Cleanup(func() { nss.LookupUser, nss.LookupUserID = ou, oi })
+	nss.LookupUser = func(n string) (*user.User, error) { return &user.User{Username: n, Uid: "1"}, nil }
+	nss.LookupUserID = func(n string) (*user.User, error) { return &user.User{Username: "id" + n, Uid: n}, nil }
+	for runAs, want := range map[string]string{"ann": "ann", "ann:staff": "ann", "31000:5": "id31000", "": "id" + strconv.Itoa(os.Getuid())} {
+		if vars, err := passwdVarsLookup(runAs)(t.Context()); err != nil || vars["USER"] != want {
+			t.Errorf("%q: %v, %v; want %s", runAs, vars, err, want)
+		}
 	}
 }

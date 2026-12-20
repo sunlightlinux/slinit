@@ -469,6 +469,9 @@ Since 4.22.0:
   ones it has until it is stopped, if the reload does not change them. A user
   that no longer exists is not such a case: the service runs on, and no new
   process is launched as that user.
+  `load-options = export-passwd-vars` is looked up in the same way; without
+  an answer at the start the service goes without the variables, and the log
+  says so. With `run-as = user:group` it had none of them.
 
 - slinit-logind: a session is refused, with *UnixProcessIdUnknown*, when its
   leader has exited by the time of *CreateSession*. It was made all the

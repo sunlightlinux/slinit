@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
-	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/nss"
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/platform"
 	"github.com/sunlightlinux/slinit/pkg/posixglob"
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -610,7 +611,7 @@ func (dl *DirLoader) reloadStopped(svc service.Service, desc *ServiceDescription
 
 		// Apply common settings
 		applyToService(newSvc, desc, dl.scope)
-		applyLoadOptions(newSvc, desc)
+		dl.applyLoadOptions(newSvc, desc)
 		newSvc.Record().SetProfiles(desc.Profiles)
 		newSvc.Record().SetBundleMembers(desc.BundleMembers)
 
@@ -786,7 +787,7 @@ func (dl *DirLoader) updateInPlace(svc service.Service, desc *ServiceDescription
 		}
 	}
 
-	applyLoadOptions(svc, desc)
+	dl.applyLoadOptions(svc, desc)
 
 	// A service that IS a shared-logger sink records its lossy /
 	// queue-size on its own record; the loader reads them back when a
@@ -1578,7 +1579,7 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 	}
 
 	// Apply load-options
-	applyLoadOptions(svc, desc)
+	dl.applyLoadOptions(svc, desc)
 
 	// Set up consumer-of relationship
 	if desc.ConsumerOf != "" {
@@ -3559,7 +3560,7 @@ func (dl *DirLoader) setupSharedLogger(producer service.Service, desc *ServiceDe
 // applyLoadOptions processes load-options flags (export-passwd-vars,
 // export-service-name). The variables replace the ones an earlier call
 // set, which is what keeps a reload from leaving stale ones behind.
-func applyLoadOptions(svc service.Service, desc *ServiceDescription) {
+func (dl *DirLoader) applyLoadOptions(svc service.Service, desc *ServiceDescription) {
 	rec := svc.Record()
 	vars := make(map[string]string)
 
@@ -3576,32 +3577,53 @@ func applyLoadOptions(svc service.Service, desc *ServiceDescription) {
 		}
 	}
 
+	rec.SetLoadEnvLookup(nil, nil)
 	if desc.ExportPasswdVars {
-		var u *user.User
-		var err error
-		if desc.RunAs != "" {
-			// Try as username first, then as UID
-			u, err = user.Lookup(desc.RunAs)
-			if err != nil {
-				u, err = user.LookupId(desc.RunAs)
-			}
-		} else {
-			u, err = user.LookupId(fmt.Sprintf("%d", os.Getuid()))
-		}
-		if err == nil {
-			vars["USER"] = u.Username
-			vars["LOGNAME"] = u.Username
-			vars["HOME"] = u.HomeDir
-			vars["UID"] = u.Uid
-			vars["GID"] = u.Gid
-			// Shell: os/user doesn't expose shell, read from /etc/passwd
-			if shell := lookupShell(u.Uid); shell != "" {
-				vars["SHELL"] = shell
+		var found map[string]string
+		lookup := passwdVarsLookup(desc.RunAs)
+		err := dl.lookUp(func(ctx context.Context) (err error) {
+			found, err = lookup(ctx)
+			return err
+		})
+		if err != nil && !nss.NotFound(err) {
+			rec.SetLoadEnvLookup(passwdVars, lookup)
+			if desc.runAsUnchanged && svc.State() != service.StateStopped {
+				found = rec.LoadEnv(passwdVars...) // running: it keeps those it has
 			}
 		}
+		maps.Copy(vars, found)
 	}
 
 	rec.SetLoadEnv(vars)
+}
+
+// passwdVars are the variables of load-options = export-passwd-vars.
+var passwdVars = []string{"USER", "LOGNAME", "HOME", "UID", "GID", "SHELL"}
+
+// passwdVarsLookup returns the function that looks them up for the user of
+// runAs, slinit's own without one.
+func passwdVarsLookup(runAs string) func(ctx context.Context) (map[string]string, error) {
+	name, _, _ := strings.Cut(runAs, ":")
+	name = strings.TrimSpace(name)
+	lookup := nss.User
+	if name == "" {
+		name = strconv.Itoa(os.Getuid())
+	}
+	if _, numeric, _ := util.ParseID(name); numeric {
+		lookup = nss.UserID
+	}
+	return func(ctx context.Context) (map[string]string, error) {
+		u, err := lookup(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		vars := map[string]string{"USER": u.Username, "LOGNAME": u.Username, "HOME": u.HomeDir, "UID": u.Uid, "GID": u.Gid}
+		// Shell: os/user doesn't expose shell, read from /etc/passwd
+		if shell := lookupShell(u.Uid); shell != "" {
+			vars["SHELL"] = shell
+		}
+		return vars, nil
+	}
 }
 
 // loadLookupTimeout bounds the look-ups of users and groups while a service
@@ -3649,7 +3671,8 @@ func (dl *DirLoader) applyRunAs(svc service.Service, desc *ServiceDescription) {
 		})
 	}
 	rec := svc.Record()
-	keep := rec.RunAsText() == desc.RunAs && svc.State() != service.StateStopped &&
+	desc.runAsUnchanged = rec.RunAsText() == desc.RunAs
+	keep := desc.runAsUnchanged && svc.State() != service.StateStopped &&
 		rec.RunAsInForce() && !nss.NotFound(err)
 	rec.SetRunAsText(desc.RunAs)
 	if err != nil {
