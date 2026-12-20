@@ -33,7 +33,8 @@ var sessionFD = sync.OnceValue(func() dbus.UnixFD {
 
 // pidFromPidfd reads the pid a pidfd refers to from /proc/self/fdinfo.
 // The kernel reports -1 once the process has exited and 0 when it lives
-// in a pid namespace we cannot see; neither can lead a session.
+// in a pid namespace we cannot see; neither can lead a session, and both
+// are ESRCH. What is no pidfd is ENOTTY. (systemd's pidfd_get_pid.)
 func pidFromPidfd(fd int) (uint32, error) {
 	b, err := os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", fd))
 	if err != nil {
@@ -49,11 +50,11 @@ func pidFromPidfd(fd int) (uint32, error) {
 			return 0, err
 		}
 		if n <= 0 {
-			return 0, fmt.Errorf("pidfd refers to no visible process (Pid: %d)", n)
+			return 0, fmt.Errorf("pidfd refers to no visible process (Pid: %d): %w", n, unix.ESRCH)
 		}
 		return uint32(n), nil
 	}
-	return 0, fmt.Errorf("fd %d is not a pidfd", fd)
+	return 0, fmt.Errorf("fd %d is not a pidfd: %w", fd, unix.ENOTTY)
 }
 
 // killPID sends the given signal to the process. Broken out so

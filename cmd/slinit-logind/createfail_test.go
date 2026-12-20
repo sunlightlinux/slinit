@@ -6,6 +6,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
 )
 
 // createFor is CreateSession for uid 0, with leader, on no seat.
@@ -46,6 +50,52 @@ func TestCreateSessionRefusesADeadLeader(t *testing.T) {
 	}
 	if recs := loadSessionRecords(); len(recs) != 0 {
 		t.Errorf("sessions left: %v", recs)
+	}
+}
+
+// The same for one that exits while its session is being made: what has
+// been written of the session goes again.
+func TestCreateSessionLeaderDiesOnTheWay(t *testing.T) {
+	if !inMountNS(t) {
+		return
+	}
+	m := nsLogind(t)
+	leader := exec.Command("sleep", "60")
+	if err := leader.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Here a scope has a file in it, which no cgroup's rmdir minds.
+	m.scopes = newScopeReaper(nil)
+	m.scopes.rmdir = os.RemoveAll
+	// The move waits at a FIFO for a reader, which comes once the leader
+	// is dead.
+	scope := sessionScopePath("c1")
+	if err := os.MkdirAll(scope, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(scope+"/cgroup.procs", 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		for !fileExists(sessionFile("c1")) {
+			time.Sleep(time.Millisecond)
+		}
+		_ = leader.Process.Kill()
+		_ = leader.Wait()
+		_, _ = os.ReadFile(scope + "/cgroup.procs")
+	}()
+	id, err := createFor(m, uint32(leader.Process.Pid))
+	<-read
+	if err == nil {
+		t.Errorf("made session %s for a leader that died on the way", id)
+	}
+	if recs := loadSessionRecords(); len(recs) != 0 || fileExists(compatSessionFile("c1")) {
+		t.Errorf("left of the refused session: %v", recs)
+	}
+	if fileExists(scope) {
+		t.Error("the scope of the refused session is left")
 	}
 }
 
@@ -114,5 +164,42 @@ func TestWriteJSONAtomicLeavesNoTemporary(t *testing.T) {
 	}
 	if fileExists(path + ".tmp") {
 		t.Error("the temporary file is left")
+	}
+}
+
+// A pidfd whose process has been reaped is the same refusal, as in systemd
+// (pidref_set_pidfd: ESRCH), not a bad argument; a descriptor that is no
+// pidfd at all is ENOTTY there.
+func TestCreateSessionWithPIDFDOfAReapedLeader(t *testing.T) {
+	m := usersBus(t)
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.PidfdOpen(cmd.Process.Pid, 0)
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if err != nil {
+		t.Skipf("no pidfd_open: %v", err)
+	}
+	defer unix.Close(fd)
+	null, err := os.Open("/dev/null")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	for _, c := range []struct {
+		what string
+		fd   int
+		want string
+	}{
+		{"a reaped leader", fd, "org.freedesktop.DBus.Error.UnixProcessIdUnknown"},
+		{"/dev/null", int(null.Fd()), "System.Error.ENOTTY"},
+	} {
+		_, _, _, _, _, _, _, _, derr := m.CreateSessionWithPIDFD(root, 1000, dbus.UnixFD(c.fd),
+			"login", "tty", "user", "", "", 0, "", "", false, "", "", 0, nil)
+		if derr == nil || derr.Name != c.want {
+			t.Errorf("%s: %v, want %s", c.what, derr, c.want)
+		}
 	}
 }

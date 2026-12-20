@@ -496,6 +496,11 @@ Since 4.22.0:
   up again once the session's leader has gone, at its start if it has; until
   then the session is listed again. The same for a user's record.
 
+- slinit-logind: *CreateSessionWithPIDFD* answers as systemd when the pidfd
+  is not good: *UnixProcessIdUnknown* for a leader that is gone, and
+  *System.Error.ENOTTY* for a descriptor that is no pidfd. Both were
+  *InvalidArgs*.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

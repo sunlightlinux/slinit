@@ -302,7 +302,7 @@ func (m *manager) CreateSessionWithPIDFD(
 	}
 	pid, err := pidFromPidfd(int(pidfd))
 	if err != nil {
-		return invalid("Invalid leader PIDFD: " + err.Error())
+		return "", "", "", -1, 0, "", 0, false, errnoError(err, "leader PIDFD")
 	}
 	if pid == 1 || pid == uint32(os.Getpid()) {
 		return invalid("Invalid leader PID")

@@ -446,6 +446,11 @@ foreground VT, so either would let a second session count as active and
 local on somebody else's console. A greeter may share a VT either way
 round, which is how a display manager hands its VT to the user session.
 
+A leader that has exited by then, named by a pid or a pidfd, is refused
+with *org.freedesktop.DBus.Error.UnixProcessIdUnknown* (since 4.23.0). Only the
+leader is moved into the session's cgroup, never the process that started
+it.
+
 It refuses with *org.freedesktop.DBus.Error.InvalidArgs*, as
 systemd-logind does (since 4.9.0): a uid of -1; a leader of pid 1; a
 type other than *unspecified*, *tty*, *x11*, *wayland*, *mir* or *web*;
@@ -1666,6 +1671,9 @@ Root, the user of the seat's active local session, or whom polkit allows (since 
     the caller is checked, and VT 64 and up with *InvalidArgs*
     ("Invalid virtual terminal"), as systemd does; they came back
     *Failed* with the kernel's error before.
+    *ActivateSessionOnSeat* and the seat's *ActivateSession* refuse a
+    session of another seat with *org.freedesktop.login1.SessionNotOnSeat*;
+    an empty seat name is the seat of the caller's session (since 4.23.0).
 
 Anyone
 :   Every query.
