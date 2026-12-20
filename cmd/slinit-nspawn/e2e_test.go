@@ -326,8 +326,11 @@ script -qec "$NSPAWN --name t11 --boot $ROOTFS --machine-dir $DIR/machines --ini
 	}
 	var con, in string
 	for _, l := range strings.Split(tty, "\n") {
-		if f := strings.Fields(l); len(f) == 4 && f[0] == "CON" {
-			con, in = f[1], f[3]
+		// Not only at the start of the line: the terminal may echo the
+		// end of input script(1) sends it, "^@", just before.
+		_, l, _ = strings.Cut(l, "CON ")
+		if f := strings.Fields(l); len(f) == 3 && f[1] == "IN" {
+			con, in = f[0], f[2]
 		}
 	}
 	if con == "" || con != in || con == "1:3" {
