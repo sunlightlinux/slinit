@@ -468,3 +468,28 @@ func TestOnDemandReloadAppliesToTheNextStart(t *testing.T) {
 		}
 	})
 }
+
+// The same for the next client of an on-demand service: with the run-as of a
+// reload unresolved nothing is launched, its pre-start-command included.
+func TestOnDemandNotLaunchedWithoutTheUser(t *testing.T) {
+	dir := t.TempDir()
+	sock, ran := filepath.Join(dir, "od.sock"), filepath.Join(dir, "ran")
+	set, _ := newTestSet()
+	svc := newOnDemand(t, set, "od-user", sock, []string{"/bin/sh", "-c", "echo main >> " + ran + "; exec sleep 60"})
+	svc.SetPreStartCommand([]string{"/bin/sh", "-c", "echo pre >> " + ran})
+	defer stopAndWait(t, set, svc)
+	set.StartService(svc)
+	if st := svc.State(); st != StateStarted {
+		t.Fatal(st)
+	}
+	set.WithGraphLock(func() { svc.SetRunAsSpec("slinit-test-nobody") }) // as a reload does
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	waitUntil(t, "the end", func() bool { _, err := os.Stat(ran); return err == nil || svc.State() == StateStopped })
+	if b, err := os.ReadFile(ran); err == nil {
+		t.Errorf("ran %q", b)
+	}
+}
