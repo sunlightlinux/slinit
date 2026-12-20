@@ -728,6 +728,19 @@ func TestFuseMountUntrusted(t *testing.T) {
 			t.Errorf("mount %d: untrusted = %v, want %v", id, got, want)
 		}
 	}
+	// White space the kernel does not escape is part of a name.
+	for _, ws := range []string{"\r", "\u00a0"} {
+		for _, f := range [][3]string{
+			{"/home/u/a" + ws + "b" + ws + "-" + ws + "ext4", "fuse.x", "a"},
+			{"/home/u/a", "fuse.x", "a" + ws + "user_id=0"},
+			{"/home/u/a", "fuse.x" + ws + "a" + ws + "user_id=0", "a"},
+		} {
+			line := "50 22 0:50 / " + f[0] + " rw - " + f[1] + " " + f[2] + " rw,user_id=1000,group_id=1000\n"
+			if !fuseMountUntrusted(line, 50) {
+				t.Errorf("trusted: %q", line)
+			}
+		}
+	}
 }
 
 // In a user namespace the host's root shows as the overflow uid, and so

@@ -1765,7 +1765,7 @@ func mountTree(top string) ([]mountPoint, error) {
 func parseMountTable(mountinfo string) []mountEntry {
 	var out []mountEntry
 	for _, line := range strings.Split(mountinfo, "\n") {
-		f := strings.Fields(line)
+		f := strings.Split(line, " ") // other white space can be in a name
 		sep := -1
 		for i := 6; i < len(f); i++ {
 			if f[i] == "-" {
