@@ -533,7 +533,9 @@ func fullPty(t *testing.T) (ptm *os.File, pts string) {
 	if err != nil {
 		t.Skipf("open %s: %v", pts, err)
 	}
-	defer unix.Close(fd)
+	// Open until the end of the test: with nobody left on this side, a read
+	// of the other one fails once it has read what there is.
+	t.Cleanup(func() { unix.Close(fd) })
 	// Full, and still full a moment later: the kernel moves what was
 	// written towards the reader in the background, which makes a
 	// little room again after the first refusal.
