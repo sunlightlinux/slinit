@@ -2293,11 +2293,13 @@ func (s *ProcessService) BringUp() bool {
 	s.Record().warnLeftoverProcesses()
 	s.Record().removeDeadCgroup()
 
-	if err := s.Record().resolveDeferredRunAs(); err != nil {
-		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
-		return false
-	}
+	return s.Record().bringUpNamesLocked(s.bringUpNamedLocked)
+}
 
+// bringUpNamedLocked is the rest of BringUp once the users and groups of the
+// start have been looked up. False means the start failed. Caller holds
+// queueMu.
+func (s *ProcessService) bringUpNamedLocked() bool {
 	// Dynamic-user: allocate a transient UID/GID from the pool. This
 	// must happen before any UID-dependent setup (ServiceDirs chown,
 	// credentials chown) so they all see the same effective identity.
@@ -2357,6 +2359,10 @@ func (s *ProcessService) BringUp() bool {
 func (s *ProcessService) startExecConditionLocked() {
 	preds := s.predicates
 	res := make([]predResult, len(preds))
+	named := s.nameAnswers // answered already
+	for i, r := range named {
+		res[i] = r
+	}
 	envGen := s.envGenerator != ""
 	// Reads the service's settings when the command is prepared, off
 	// the lock: a reload refuses to change them while a state hook
@@ -2372,7 +2378,7 @@ func (s *ProcessService) startExecConditionLocked() {
 					if ctx.Err() != nil {
 						break
 					}
-					if p.Kind != PredServiceStarted {
+					if _, ok := named[i]; !ok && p.Kind != PredServiceStarted {
 						res[i].ok, res[i].why = p.evaluateCtx(ctx, prep)
 					}
 				}

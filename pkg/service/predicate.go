@@ -379,9 +379,9 @@ func evalRaw(ctx context.Context, p Predicate, prep func(*exec.Cmd)) (bool, stri
 	case PredOSRelease:
 		return checkOSRelease(p.Param)
 	case PredUser:
-		return checkUser(p.Param)
+		return checkUser(ctx, p)
 	case PredGroup:
-		return checkGroup(p.Param)
+		return checkGroup(ctx, p)
 	case PredEnvironment:
 		return checkEnvironment(p.Param)
 	case PredFileIsExecutable:

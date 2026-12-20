@@ -421,6 +421,13 @@ what tells you the oldest slinit your configuration will run on. See
     numeric *user* without a *group*, whose primary group is looked up
     (since 4.23.0; before, every part had to have one).
 
+    The look-up at the start waits 30 seconds at most for a user
+    database on a server (LDAP, sssd) that does not answer. The service
+    is STARTING meanwhile, others go on, and a stop ends the wait (since
+    4.23.0). The same goes for the names in **condition-user** and
+    **condition-group**; one without an answer does not hold, negated or
+    not.
+
     With a non-root *user*, the service's environment gets *HOME*,
     *USER*, *LOGNAME* and *SHELL* from that user's `/etc/passwd` entry
     (since 4.2.0), as systemd sets them for *User=*; see "Default

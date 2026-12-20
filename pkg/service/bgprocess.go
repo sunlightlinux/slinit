@@ -430,11 +430,13 @@ func (s *BGProcessService) BringUp() bool {
 	s.exitStatus = ExitStatus{}
 
 	s.Record().removeDeadCgroup()
-	if err := s.Record().resolveDeferredRunAs(); err != nil {
-		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
-		return false
-	}
+	return s.Record().bringUpNamesLocked(s.bringUpNamedLocked)
+}
 
+// bringUpNamedLocked is the rest of BringUp once the users and groups of the
+// start have been looked up. False means the start failed. Caller holds
+// queueMu.
+func (s *BGProcessService) bringUpNamedLocked() bool {
 	// Dynamic-user allocation (#13).
 	s.Record().resetDelegateSkipped()
 	if err := s.Record().allocateDynamicUID(); err != nil {
@@ -649,8 +651,8 @@ func (s *BGProcessService) BringDown() {
 	// A smooth recovery waiting out restart-delay has nothing left to
 	// launch.
 	s.cancelSmoothRecovery()
-	if s.stateHookRunning() {
-		return // its finish-command ends the stop
+	if s.stopWaitsForHook() {
+		return // the hook's completion goes on with the stop
 	}
 
 	pid := s.daemonPID
@@ -894,7 +896,7 @@ func (s *BGProcessService) execStopCommand() bool {
 
 // CanInterruptStart returns true if the starting process can be interrupted.
 func (s *BGProcessService) CanInterruptStart() bool {
-	if s.waitingForDeps {
+	if s.waitingForDeps || s.stateHookRunning() {
 		return true
 	}
 	return s.launcherPID > 0
@@ -906,6 +908,9 @@ func (s *BGProcessService) CanInterruptStart() bool {
 func (s *BGProcessService) InterruptStart() bool {
 	if s.waitingForDeps {
 		return true
+	}
+	if s.stopWaitsForHook() {
+		return true // nothing has run yet
 	}
 	if s.launcherPID > 0 {
 		process.SignalProcess(s.launcherPID, syscall.SIGINT, false)

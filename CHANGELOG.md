@@ -446,6 +446,19 @@ Since 4.22.0:
   concerned a container, a forced reboot, and a shutdown that could not go on
   from a fresh copy of slinit.
 
+- A user or group name that a start has to look up (a `run-as` that did not
+  resolve when the service was loaded, `condition-user`, `condition-group`)
+  is looked up without holding up the rest of slinit. With users on a server
+  (LDAP, sssd) that did not answer, no service started or stopped and no
+  `slinitctl` command was answered, for minutes. The look-up is given up
+  after 30 seconds, and a stop ends it; a `run-as` without an answer fails
+  the start, and a condition without one does not hold.
+
+- A scripted service with a `stop-command` and no start command, whose
+  `run-as` user did not exist when it was loaded, came up all the same and
+  ran its `stop-command` as slinit's own user. The user is looked up at the
+  start now, which fails without it, as for any other service.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

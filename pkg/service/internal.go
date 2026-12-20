@@ -8,6 +8,7 @@ import "time"
 // service that took a placeholder such as `sleep infinity`.
 type InternalService struct {
 	ServiceRecord
+	hookSlot
 	cronSlot
 }
 
@@ -34,6 +35,12 @@ func NewInternalService(set *ServiceSet, name string) *InternalService {
 
 // BringUp for an internal service just marks it as started immediately.
 func (s *InternalService) BringUp() bool {
+	return s.Record().bringUpNamesLocked(s.bringUpNamedLocked)
+}
+
+// bringUpNamedLocked is the rest of it once the names in the conditions have
+// been looked up. Caller holds queueMu.
+func (s *InternalService) bringUpNamedLocked() bool {
 	// condition-*/assert-* apply here too, as systemd's conditions do on
 	// a target: a false condition skips the milestone (STARTED, marked
 	// skipped, so dependents proceed), a false assert fails it. Until
@@ -58,6 +65,9 @@ func (s *InternalService) BringUp() bool {
 
 // BringDown for an internal service calls stopped immediately.
 func (s *InternalService) BringDown() {
+	if s.stopWaitsForHook() {
+		return // its completion goes on with the stop
+	}
 	s.stopCron()
 	s.Stopped()
 }
@@ -69,5 +79,6 @@ func (s *InternalService) CanInterruptStart() bool {
 
 // InterruptStart cancels the start immediately.
 func (s *InternalService) InterruptStart() bool {
+	s.stopWaitsForHook() // ends the look-up of a condition's name
 	return true
 }

@@ -907,6 +907,9 @@ type ServiceRecord struct {
 
 	// run-as value that did not resolve at load; resolved at start.
 	runAsSpec string
+	// nameAnswers: the answers to the predicates of this start that took a
+	// look-up, by index (bringUpNamesLocked).
+	nameAnswers map[int]predResult
 
 	// file-descriptor-store (systemd #14). When fdStoreMax > 0 a
 	// $NOTIFY_SOCKET is created at BringUp and the parent listens for
@@ -1205,28 +1208,8 @@ func (sr *ServiceRecord) DynamicUser() bool { return sr.dynamicUser }
 func (sr *ServiceRecord) DynamicUID() uint32 { return sr.dynamicUID }
 
 // SetRunAsSpec records a run-as value that did not resolve when the
-// service was loaded; "" clears it. See resolveDeferredRunAs.
+// service was loaded; "" clears it. See bringUpNamesLocked.
 func (sr *ServiceRecord) SetRunAsSpec(spec string) { sr.runAsSpec = spec }
-
-// resolveDeferredRunAs looks up a run-as value the loader could not
-// resolve, at start time — when a user created during boot (by
-// slinit-sysusers, say) exists. Failing here refuses the start: the
-// alternative is the process running as slinit itself, root for PID 1.
-// Called from each concrete BringUp before any UID-dependent setup.
-func (sr *ServiceRecord) resolveDeferredRunAs() error {
-	if sr.runAsSpec == "" {
-		return nil
-	}
-	uid, gid, err := process.ResolveRunAs(sr.runAsSpec)
-	if err != nil {
-		return fmt.Errorf("%w; refusing to start rather than run as slinit's own user", err)
-	}
-	if setter, ok := sr.self.(interface{ SetRunAs(uid, gid uint32) }); ok {
-		setter.SetRunAs(uid, gid)
-	}
-	sr.runAsSpec = ""
-	return nil
-}
 
 // allocateDynamicUID reserves a UID from the set's pool and records it
 // on the record. No-op when dynamic-user is disabled or a UID is
@@ -2366,7 +2349,9 @@ func (sr *ServiceRecord) CheckPredicates() (PredicateOutcome, string) {
 	prep := prepareExecCondition(hp)
 	res := make([]predResult, len(sr.predicates))
 	for i, p := range sr.predicates {
-		if p.Kind == PredServiceStarted {
+		if r, ok := sr.nameAnswers[i]; ok {
+			res[i] = r
+		} else if p.Kind == PredServiceStarted {
 			res[i].ok, res[i].why = sr.checkServiceStarted(p)
 		} else {
 			res[i].ok, res[i].why = p.evaluateWith(prep)

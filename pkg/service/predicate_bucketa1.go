@@ -3,13 +3,14 @@ package service
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"os"
-	"os/user"
 	"runtime"
 	"strconv"
 	"strings"
 
+	"github.com/sunlightlinux/slinit/internal/nss"
 	"github.com/sunlightlinux/slinit/pkg/envfile"
 	"golang.org/x/sys/unix"
 )
@@ -341,24 +342,21 @@ func readOSReleaseFile(path, key string) (string, error) {
 // number ("1000"), or a username ("root"). Compared against the daemon's
 // current euid. "@system" matches the system-uid range (uid < 1000)
 // per systemd's shorthand.
-func checkUser(param string) (bool, string) {
-	spec := strings.TrimSpace(param)
+func checkUser(ctx context.Context, p Predicate) (bool, string) {
+	spec := strings.TrimSpace(p.Param)
 	if spec == "@system" {
 		if os.Geteuid() < 1000 {
 			return true, ""
 		}
 		return false, fmt.Sprintf("user: euid %d is not a system uid", os.Geteuid())
 	}
-	if strings.HasPrefix(spec, "uid:") {
-		spec = strings.TrimPrefix(spec, "uid:")
-	}
-	if n, err := strconv.Atoi(spec); err == nil {
+	if n, known := p.predicateID(); known {
 		if os.Geteuid() == n {
 			return true, ""
 		}
 		return false, fmt.Sprintf("user: euid %d != %d", os.Geteuid(), n)
 	}
-	u, err := user.Lookup(spec)
+	u, err := nss.User(ctx, strings.TrimPrefix(spec, "uid:"))
 	if err != nil {
 		return false, fmt.Sprintf("user: lookup %q: %v", spec, err)
 	}
@@ -375,22 +373,17 @@ func checkUser(param string) (bool, string) {
 // checkGroup accepts a numeric gid or a group name. Matches when the
 // daemon's egid or any of its supplementary groups equals the target.
 // "@system" matches the system-gid range (gid < 1000).
-func checkGroup(param string) (bool, string) {
-	spec := strings.TrimSpace(param)
+func checkGroup(ctx context.Context, p Predicate) (bool, string) {
+	spec := strings.TrimSpace(p.Param)
 	if spec == "@system" {
 		if os.Getegid() < 1000 {
 			return true, ""
 		}
 		return false, fmt.Sprintf("group: egid %d is not a system gid", os.Getegid())
 	}
-	if strings.HasPrefix(spec, "gid:") {
-		spec = strings.TrimPrefix(spec, "gid:")
-	}
-	var want int
-	if n, err := strconv.Atoi(spec); err == nil {
-		want = n
-	} else {
-		g, err := user.LookupGroup(spec)
+	want, known := p.predicateID()
+	if !known {
+		g, err := nss.Group(ctx, strings.TrimPrefix(spec, "gid:"))
 		if err != nil {
 			return false, fmt.Sprintf("group: lookup %q: %v", spec, err)
 		}

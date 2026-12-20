@@ -6,6 +6,7 @@ package service
 // socket (Phase 4) or programmatically.
 type TriggeredService struct {
 	ServiceRecord
+	hookSlot
 	isTriggered bool
 }
 
@@ -19,6 +20,12 @@ func NewTriggeredService(set *ServiceSet, name string) *TriggeredService {
 // BringUp starts the triggered service. If already triggered, transitions to
 // STARTED immediately. Otherwise, stays in STARTING state until triggered.
 func (s *TriggeredService) BringUp() bool {
+	return s.Record().bringUpNamesLocked(s.bringUpNamedLocked)
+}
+
+// bringUpNamedLocked is the rest of it once the names in the conditions have
+// been looked up. Caller holds queueMu.
+func (s *TriggeredService) bringUpNamedLocked() bool {
 	// Predicates first, as for every other type since 3.7.0: a false
 	// condition skips the service at once (STARTED, marked skipped)
 	// rather than leaving it waiting for a trigger, a false assert fails
@@ -41,6 +48,9 @@ func (s *TriggeredService) BringUp() bool {
 
 // BringDown stops the triggered service immediately.
 func (s *TriggeredService) BringDown() {
+	if s.stopWaitsForHook() {
+		return // its completion goes on with the stop
+	}
 	s.Stopped()
 }
 
@@ -51,18 +61,19 @@ func (s *TriggeredService) CanInterruptStart() bool {
 
 // InterruptStart cancels the start immediately.
 func (s *TriggeredService) InterruptStart() bool {
+	s.stopWaitsForHook() // ends the look-up of a condition's name
 	return true
 }
 
 // SetTrigger sets or clears the trigger. When set to true and the service
 // is in STARTING state with nothing left to wait for, the service
 // transitions to STARTED. While it still waits — for its dependencies,
-// the console or a start slot — the trigger only latches, and BringUp
+// the console, a start slot or a look-up — the trigger only latches, and BringUp
 // completes the start when the wait is over.
 func (s *TriggeredService) SetTrigger(triggered bool) {
 	s.isTriggered = triggered
 	if s.isTriggered && s.state.Load() == StateStarting &&
-		!s.waitingForDeps && !s.waitingForConsole && !s.waitingForStartSlot {
+		!s.waitingForDeps && !s.waitingForConsole && !s.waitingForStartSlot && !s.stateHookRunning() {
 		s.Started()
 	}
 }

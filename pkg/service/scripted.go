@@ -33,6 +33,9 @@ type ScriptedService struct {
 	runAsGID          uint32
 	supplementaryGIDs []uint32
 
+	// startCalledOff: a stop ended the start before its command ran.
+	startCalledOff bool
+
 	// Process tracking
 	startPID    int
 	stopPID     int
@@ -299,13 +302,21 @@ func (s *ScriptedService) killStopCommand(grace time.Duration) {
 
 // BringUp runs the start command.
 func (s *ScriptedService) BringUp() bool {
+	s.startCalledOff = false
 	if len(s.startCommand) == 0 {
 		// No start command = started immediately (like internal). The
 		// stop-command's run is the one the finish-command follows (a
 		// oneshot with ExecStop= only).
-		s.launched()
-		s.Started()
-		return true
+		started := func() bool {
+			s.launched()
+			s.Started()
+			return true
+		}
+		if s.runAsSpec == "" {
+			return started()
+		}
+		// Not up with a stop-command that would run as slinit itself.
+		return s.Record().bringUpNamesLocked(started)
 	}
 
 	s.exitStatus = ExitStatus{}
@@ -313,11 +324,13 @@ func (s *ScriptedService) BringUp() bool {
 	s.interruptingStart = false
 
 	s.Record().removeDeadCgroup()
-	if err := s.Record().resolveDeferredRunAs(); err != nil {
-		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
-		return false
-	}
+	return s.Record().bringUpNamesLocked(s.bringUpNamedLocked)
+}
 
+// bringUpNamedLocked is the rest of BringUp once the users and groups of the
+// start have been looked up. False means the start failed. Caller holds
+// queueMu.
+func (s *ScriptedService) bringUpNamedLocked() bool {
 	// Dynamic-user allocation (#13). Mirrors ProcessService.BringUp:
 	// happens before any UID-dependent setup.
 	s.Record().resetDelegateSkipped()
@@ -478,12 +491,12 @@ func (s *ScriptedService) BringUp() bool {
 
 // BringDown runs the stop command.
 func (s *ScriptedService) BringDown() {
-	if s.stateHookRunning() {
-		return // its finish-command ends the stop
+	if s.stopWaitsForHook() {
+		return // the hook's completion goes on with the stop
 	}
-	// A start a condition skipped ran nothing, so there is nothing for
-	// the stop command to undo.
-	if len(s.stopCommand) == 0 || s.startSkipped {
+	// A start a condition skipped, or one called off before it ran
+	// anything, leaves nothing for the stop command to undo.
+	if len(s.stopCommand) == 0 || s.startSkipped || s.startCalledOff {
 		// No stop command = stopped immediately
 		s.Stopped()
 		return
@@ -554,7 +567,7 @@ func (s *ScriptedService) BringDown() {
 
 // CanInterruptStart returns true if the start command can be interrupted.
 func (s *ScriptedService) CanInterruptStart() bool {
-	if s.waitingForDeps {
+	if s.waitingForDeps || s.stateHookRunning() {
 		return true
 	}
 	return s.Flags.StartInterruptible
@@ -566,6 +579,9 @@ func (s *ScriptedService) CanInterruptStart() bool {
 func (s *ScriptedService) InterruptStart() bool {
 	if s.waitingForDeps {
 		return true
+	}
+	if s.stopWaitsForHook() {
+		return true // nothing has run yet
 	}
 
 	if s.startPID > 0 && s.Flags.StartInterruptible {

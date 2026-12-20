@@ -820,7 +820,7 @@ func TestGroupPredicate(t *testing.T) {
 	if g, err := user.LookupGroupId(strconv.Itoa(egid)); err == nil {
 		runPred(t, PredGroup, []predCase{{g.Name, false, true}, {g.Name, true, false}})
 	}
-	if _, why := checkGroup("no-such-group-slinit-test"); !strings.Contains(why, "lookup") {
+	if _, why := (Predicate{Kind: PredGroup, Param: "no-such-group-slinit-test"}).Evaluate(); !strings.Contains(why, "lookup") {
 		t.Errorf("unknown group reason %q should say lookup", why)
 	}
 }

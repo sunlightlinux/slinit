@@ -5,10 +5,8 @@ import (
 	"os/exec"
 	"slices"
 	"strconv"
-	"sync/atomic"
 	"time"
 
-	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -35,7 +33,7 @@ type finishHook struct {
 	finishDue      bool
 	finishExit     process.ChildExit
 	finishStopExit *process.ChildExit
-	finishRun      atomic.Pointer[stateHook]
+	hookSlot
 }
 
 // SetFinishCommand sets the finish command (runs after the service ends).
@@ -47,23 +45,6 @@ func (f *finishHook) SetHookTimeout(d time.Duration) { f.hookTimeout = d }
 
 func (f *finishHook) launched() {
 	f.finishDue, f.finishExit, f.finishStopExit = true, process.ChildExit{Vanished: true}, nil
-}
-
-// stateHookRunning, RunningStateHook and cancelStateHook are
-// ProcessService's, for the one hook these types have.
-func (f *finishHook) stateHookRunning() bool { return f.finishRun.Load() != nil }
-
-func (f *finishHook) RunningStateHook() string {
-	if h := f.finishRun.Load(); h != nil {
-		return h.kind.String()
-	}
-	return ""
-}
-
-func (f *finishHook) cancelStateHook() {
-	if h := f.finishRun.Load(); h != nil {
-		h.cancel()
-	}
 }
 
 // finishBeforeStopped starts the finish-command if this run still owes
@@ -82,32 +63,16 @@ func (f *finishHook) finishBeforeStopped(sr *ServiceRecord, prepare func(cmd *ex
 		sr.services.logger.Info("Service '%s': %s not run: processes are being killed", sr.serviceName, hookFinish)
 		return false
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	h := &stateHook{kind: hookFinish, cancel: cancel, done: make(chan struct{})}
 	timeout := f.hookTimeout
 	if timeout <= 0 {
 		timeout = defaultFinishTimeout
 	}
-	run := sr.prepareFinishCommand(ctx, f.finishCommand, f.finishExit, timeout, func(cmd *exec.Cmd) {
-		prepare(cmd)
-		cmd.Env = append(slices.Clip(cmd.Env), f.resultEnv(sr)...)
-	})
-	f.finishRun.Store(h)
-	// Published first, checked after: KillActiveServices does the two
-	// the other way round (startStateHookLocked).
-	if sr.services.finalKill.Load() {
-		cancel()
-	}
-	crashguard.Go("service.finishBeforeStopped", func() {
-		defer close(h.done)
-		_ = run()
-		cancel()
-		sr.services.queueMu.Lock()
-		defer sr.services.queueMu.Unlock()
-		f.finishRun.Store(nil)
-		then()
-		sr.services.processQueuesLocked()
-	})
+	f.startHookLocked(sr, hookFinish, func(ctx context.Context) func() error {
+		return sr.prepareFinishCommand(ctx, f.finishCommand, f.finishExit, timeout, func(cmd *exec.Cmd) {
+			prepare(cmd)
+			cmd.Env = append(slices.Clip(cmd.Env), f.resultEnv(sr)...)
+		})
+	}, func(error, bool) { then() })
 	return true
 }
 

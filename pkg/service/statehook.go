@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"sync/atomic"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -61,12 +62,14 @@ const (
 	hookEnvGen                            // env-generator of a smooth recovery
 	hookExecCondition                     // the start's predicates, with an exec-condition among them
 	hookResolve                           // the look-up of the names in socket-listen (socketresolve.go)
+	hookNames                             // the look-up of the start's users and groups (namelookup.go)
 )
 
 // endsWithStop reports whether a stop ends the hook rather than waiting
 // for it: one that prepares a launch the stop has called off.
 func (k hookKind) endsWithStop() bool {
-	return k == hookPreStart || k == hookEnvGen || k == hookExecCondition || k == hookResolve
+	return k == hookPreStart || k == hookEnvGen || k == hookExecCondition || k == hookResolve ||
+		k == hookNames
 }
 
 // parksExit reports whether a main-process exit during the hook waits
@@ -92,6 +95,8 @@ func (k hookKind) String() string {
 		return "exec-condition"
 	case hookResolve:
 		return "look-up of the socket-listen names"
+	case hookNames:
+		return "look-up of user and group names"
 	}
 	return "hook"
 }
@@ -216,7 +221,7 @@ func (s *ProcessService) bringUpBlockedLocked() bool {
 }
 
 // stateHookHolder is a service that runs state hooks: ProcessService, and
-// the types with a finishHook.
+// the types with a hookSlot.
 type stateHookHolder interface {
 	stateHookRunning() bool
 	cancelStateHook()
@@ -264,4 +269,63 @@ func (s *ProcessService) takePendingExit(pid int) (process.ChildExit, bool) {
 		return process.ChildExit{}, false
 	}
 	return *e, true
+}
+
+// hookSlot runs the state hooks of the types that need no more of them than
+// one at a time, nothing queued and no exit parked: all but ProcessService.
+// Its methods are ProcessService's.
+type hookSlot struct {
+	hookRun atomic.Pointer[stateHook]
+}
+
+func (s *hookSlot) stateHookRunning() bool { return s.hookRun.Load() != nil }
+
+func (s *hookSlot) RunningStateHook() string {
+	if h := s.hookRun.Load(); h != nil {
+		return h.kind.String()
+	}
+	return ""
+}
+
+func (s *hookSlot) cancelStateHook() {
+	if h := s.hookRun.Load(); h != nil {
+		h.cancel()
+	}
+}
+
+// stopWaitsForHook reports whether a stop has to wait for a hook, whose
+// completion then carries it on. One that prepares a start is ended first.
+// Caller holds queueMu.
+func (s *hookSlot) stopWaitsForHook() bool {
+	h := s.hookRun.Load()
+	if h != nil && h.kind.endsWithStop() {
+		h.cancel()
+	}
+	return h != nil
+}
+
+// startHookLocked is ProcessService.startStateHookLocked; no hook may be
+// running, and the final kill not sent. Caller holds queueMu.
+func (s *hookSlot) startHookLocked(sr *ServiceRecord, kind hookKind,
+	prepare func(ctx context.Context) func() error, then func(err error, cancelled bool)) {
+	ctx, cancel := context.WithCancel(context.Background())
+	h := &stateHook{kind: kind, cancel: cancel, done: make(chan struct{})}
+	run := prepare(ctx)
+	s.hookRun.Store(h)
+	// Published first, checked after: KillActiveServices does the two
+	// the other way round (startStateHookLocked).
+	if sr.services.finalKill.Load() {
+		cancel()
+	}
+	crashguard.Go("service.startHookLocked", func() {
+		defer close(h.done)
+		err := run()
+		cancelled := ctx.Err() != nil
+		cancel()
+		sr.services.queueMu.Lock()
+		defer sr.services.queueMu.Unlock()
+		s.hookRun.Store(nil)
+		then(err, cancelled)
+		sr.services.processQueuesLocked()
+	})
 }

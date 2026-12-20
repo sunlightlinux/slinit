@@ -153,13 +153,13 @@ func TestEnvironmentPredicate(t *testing.T) {
 // @system shorthand against the current process uid.
 func TestUserPredicate(t *testing.T) {
 	uid := os.Geteuid()
-	if ok, _ := checkUser("uid:" + strconv.Itoa(uid)); !ok {
+	if ok, _ := (Predicate{Kind: PredUser, Param: "uid:" + strconv.Itoa(uid)}).Evaluate(); !ok {
 		t.Error("uid:current should match self")
 	}
-	if ok, _ := checkUser(strconv.Itoa(uid)); !ok {
+	if ok, _ := (Predicate{Kind: PredUser, Param: strconv.Itoa(uid)}).Evaluate(); !ok {
 		t.Error("bare numeric should match self")
 	}
-	if ok, _ := checkUser("uid:" + strconv.Itoa(uid+123456)); ok {
+	if ok, _ := (Predicate{Kind: PredUser, Param: "uid:" + strconv.Itoa(uid+123456)}).Evaluate(); ok {
 		t.Error("random uid should not match")
 	}
 }
