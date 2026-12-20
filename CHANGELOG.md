@@ -24,6 +24,15 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The kernel's messages are in the journal once. `slinit --user` run by
+  root, which a login of root starts, read them as well and sent them to the
+  system journal, all of them again at each start; with
+  `kernel.dmesg_restrict=0` so did every user's. Compat: a user instance
+  itself holds no kernel messages any more, so `slinit-journalctl --user -k`
+  finds none; root reads them with `slinit-journalctl --system -k`.
+
 ## [4.23.0] — 2026-12-20
 
 **A journal that loses nothing while its daemon starts, more of systemd's
