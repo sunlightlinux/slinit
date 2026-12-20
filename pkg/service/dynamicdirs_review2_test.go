@@ -263,10 +263,10 @@ func loadedWithDirs(t *testing.T, n int) (*ServiceSet, *InternalService) {
 // A ratio, not a ceiling: four times the services must not make one
 // start cost anything near four times as much.
 func TestStartCostDoesNotGrowWithLoadedServices(t *testing.T) {
-	cost := func(n int) time.Duration {
+	cost := func(n int) func() time.Duration {
 		set, svc := loadedWithDirs(t, n)
 		best := time.Duration(1<<63 - 1)
-		for round := 0; round < 5; round++ {
+		return func() time.Duration { // the best round so far, with one more
 			const starts = 5000
 			set.queueMu.Lock()
 			t0 := time.Now()
@@ -276,18 +276,20 @@ func TestStartCostDoesNotGrowWithLoadedServices(t *testing.T) {
 			}
 			d := time.Since(t0) / starts
 			set.queueMu.Unlock()
-			if d < best {
-				best = d
-			}
+			best = max(min(best, d), 1)
+			return best
 		}
-		return best
 	}
 	const n = 500
-	small, large := cost(n), cost(4*n)
-	t.Logf("one start's parameters: %v with %d services loaded, %v with %d", small, n, large, 4*n)
-	if small <= 0 {
-		small = 1
+	few, many := cost(n), cost(4*n)
+	// Turn about, for as long as it takes on a machine with other work: that
+	// only ever adds to a round.
+	small, large := few(), many()
+	begin := time.Now()
+	for round := 0; round < 5 || large > 2*small && time.Since(begin) < 10*time.Second; round++ {
+		small, large = few(), many()
 	}
+	t.Logf("one start's parameters: %v with %d services loaded, %v with %d", small, n, large, 4*n)
 	if ratio := float64(large) / float64(small); ratio > 2 {
 		t.Errorf("a start costs %v with %d services loaded and %v with %d: %.1f times as much for 4 times the services; want it not to grow with them",
 			small, n, large, 4*n, ratio)

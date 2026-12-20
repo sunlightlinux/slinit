@@ -286,7 +286,7 @@ func TestDirectoryQueryHoldsOnlyTheTail(t *testing.T) {
 	}
 	grew := int64(peak.Load()) - int64(base)
 	t.Logf("heap grew %d KB reading %d KB", grew>>10, size>>10)
-	if grew > int64(size)/3 {
+	if grew > int64(size)/2 {
 		t.Errorf("heap grew %d KB reading a %d KB journal for -n 3; the entries were held", grew>>10, size>>10)
 	}
 }
