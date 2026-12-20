@@ -15,8 +15,11 @@ import (
 //
 // The --log-file's descriptor gets stderr put on it instead of being
 // closed: one atomic step, safe against a goroutine logging right now,
-// and the lines that follow reach the console. With --console-dup they
-// reach it already, so /dev/null goes there instead of a second copy.
+// and the lines that follow reach the console. The logger goes there by
+// itself before, through GuardConsole: without a catch-all logger behind
+// it fd 2 is the console, and a line to one that has stopped did not
+// return. With --console-dup they reach it already, so /dev/null goes
+// there instead of a second copy.
 //
 // The catch-all log stays when it is on /run's own file system, which
 // the unmount pass keeps (its default place).
@@ -38,6 +41,10 @@ func releaseLogFiles(logger *logging.Logger, lf *os.File, dupOnConsole bool, cal
 				defer unix.Close(null)
 				src = null
 			}
+		}
+		if src == 2 {
+			logger.SetOutput(os.Stderr)
+			logger.GuardConsole("/proc/self/fd/2")
 		}
 		_ = unix.Dup3(src, int(lf.Fd()), unix.O_CLOEXEC)
 	}
