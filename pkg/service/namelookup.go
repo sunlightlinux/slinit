@@ -107,11 +107,6 @@ func (sr *ServiceRecord) bringUpNamesLocked(rest func() bool) bool {
 						continue
 					}
 					ok, why := p.evaluateCtx(ctx, nil)
-					if ctx.Err() != nil {
-						// No answer is not "another user": a negated
-						// condition does not hold either.
-						ok, why = false, fmt.Sprintf("the look-up of %q got no answer in time", p.Param)
-					}
 					answers[i] = predResult{ok, why}
 				}
 				return nil

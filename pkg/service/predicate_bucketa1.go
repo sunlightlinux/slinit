@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -358,7 +359,7 @@ func checkUser(ctx context.Context, p Predicate) (bool, string) {
 	}
 	u, err := nss.User(ctx, strings.TrimPrefix(spec, "uid:"))
 	if err != nil {
-		return false, fmt.Sprintf("user: lookup %q: %v", spec, err)
+		return noSuchID("user", spec, err)
 	}
 	n, err := strconv.Atoi(u.Uid)
 	if err != nil {
@@ -368,6 +369,22 @@ func checkUser(ctx context.Context, p Predicate) (bool, string) {
 		return true, ""
 	}
 	return false, fmt.Sprintf("user: euid %d != %d (%s)", os.Geteuid(), n, spec)
+}
+
+// noTelling starts the reason of a user or group check that has no answer:
+// it does not hold, negated or not (evaluateCtx).
+const noTelling = "no telling: "
+
+// noSuchID is the result of a check whose look-up of name failed.
+func noSuchID(what, name string, err error) (bool, string) {
+	why := fmt.Sprintf("%s: lookup %q: %v", what, name, err)
+	switch {
+	case nss.NotFound(err):
+		return false, why
+	case errors.Is(err, context.DeadlineExceeded):
+		why = fmt.Sprintf("the look-up of %s %q got no answer in time", what, name)
+	}
+	return false, noTelling + why
 }
 
 // checkGroup accepts a numeric gid or a group name. Matches when the
@@ -385,7 +402,7 @@ func checkGroup(ctx context.Context, p Predicate) (bool, string) {
 	if !known {
 		g, err := nss.Group(ctx, strings.TrimPrefix(spec, "gid:"))
 		if err != nil {
-			return false, fmt.Sprintf("group: lookup %q: %v", spec, err)
+			return noSuchID("group", spec, err)
 		}
 		n, err := strconv.Atoi(g.Gid)
 		if err != nil {

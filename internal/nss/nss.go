@@ -5,7 +5,7 @@
 // server gone, that takes minutes. Such a call cannot be ended, and holds its
 // goroutine and thread until libc returns. So it runs on a goroutine of its
 // own: the caller's context ends the wait, not the call, and there is one call
-// at most for a name, which later look-ups of the name wait for too.
+// at most for a name at a time. Who asks while it runs shares the next one.
 package nss
 
 import (
@@ -55,11 +55,15 @@ func NotFound(err error) bool {
 	return errors.As(err, &u) || errors.As(err, &id) || errors.As(err, &g) || errors.Is(err, fs.ErrNotExist)
 }
 
-// call is a look-up under way. v and err are set once done is closed.
+// call is a look-up. v and err are set once done is closed.
 type call[T any] struct {
-	done chan struct{}
-	v    T
-	err  error
+	lookup func(string) (T, error)
+	done   chan struct{}
+	v      T
+	err    error
+	// next is made when this one is over, for all who asked while it ran:
+	// it may have missed a user created or changed since it began.
+	next *call[T]
 }
 
 // calls holds the look-ups under way, by name.
@@ -70,39 +74,44 @@ type calls[T any] struct {
 
 func (cs *calls[T]) do(ctx context.Context, name string, lookup func(string) (T, error)) (T, error) {
 	var none T
-	for first := true; ; first = false {
-		if err := ctx.Err(); err != nil {
-			return none, err
-		}
-		cs.mu.Lock()
-		c, joined := cs.m[name]
-		if !joined {
-			c = &call[T]{done: make(chan struct{}), err: errors.New("the look-up failed")}
-			if cs.m == nil {
-				cs.m = make(map[string]*call[T])
-			}
-			cs.m[name] = c
-			crashguard.Go("nss.look-up", func() {
-				defer func() {
-					cs.mu.Lock()
-					delete(cs.m, name)
-					cs.mu.Unlock()
-					close(c.done)
-				}()
-				c.v, c.err = lookup(name)
-			})
-		}
-		cs.mu.Unlock()
-		select {
-		case <-c.done:
-		case <-ctx.Done():
-			return none, ctx.Err()
-		}
-		// One that began before this look-up was asked for may have missed
-		// a user created since: ask once more.
-		if joined && first && c.err != nil {
-			continue
-		}
-		return c.v, c.err
+	if err := ctx.Err(); err != nil {
+		return none, err
 	}
+	cs.mu.Lock()
+	c := &call[T]{lookup: lookup, done: make(chan struct{}), err: errors.New("the look-up failed")}
+	if running := cs.m[name]; running == nil {
+		if cs.m == nil {
+			cs.m = make(map[string]*call[T])
+		}
+		cs.startLocked(name, c)
+	} else if running.next == nil {
+		running.next = c
+	} else {
+		c = running.next
+	}
+	cs.mu.Unlock()
+	select {
+	case <-c.done:
+		return c.v, c.err
+	case <-ctx.Done():
+		return none, ctx.Err()
+	}
+}
+
+// startLocked makes the call c. Caller holds cs.mu.
+func (cs *calls[T]) startLocked(name string, c *call[T]) {
+	cs.m[name] = c
+	crashguard.Go("nss.look-up", func() {
+		defer func() {
+			cs.mu.Lock()
+			if c.next != nil {
+				cs.startLocked(name, c.next)
+			} else {
+				delete(cs.m, name)
+			}
+			cs.mu.Unlock()
+			close(c.done)
+		}()
+		c.v, c.err = c.lookup(name)
+	})
 }

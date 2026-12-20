@@ -452,7 +452,9 @@ Since 4.22.0:
   (LDAP, sssd) that did not answer, no service started or stopped and no
   `slinitctl` command was answered, for minutes. The look-up is given up
   after 30 seconds, and a stop ends it; a `run-as` without an answer fails
-  the start, and a condition without one does not hold.
+  the start, and a condition without one does not hold, negated or not. The
+  same goes for a database that answers with an error, where a negated
+  condition held.
 
 - A scripted service with a `stop-command` and no start command, whose
   `run-as` user did not exist when it was loaded, came up all the same and

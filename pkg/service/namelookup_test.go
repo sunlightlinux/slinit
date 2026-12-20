@@ -196,6 +196,30 @@ func TestNameLookupLimitSkips(t *testing.T) {
 	}
 }
 
+// Nor does one hold when the database answers with an error; that there is no
+// such user is an answer.
+func TestNegatedConditionWithoutAnAnswer(t *testing.T) {
+	var answer error
+	swapVar(t, &nss.LookupUser, func(string) (*user.User, error) { return nil, answer })
+	swapVar(t, &nss.LookupGroup, func(string) (*user.Group, error) { return nil, answer })
+	for _, c := range []struct {
+		err   error
+		holds bool
+	}{{errors.New("input/output error"), false}, {user.UnknownUserError("x"), true}, {user.UnknownGroupError("x"), true}} {
+		answer = c.err
+		for _, kind := range []PredicateKind{PredUser, PredGroup} {
+			p := Predicate{Kind: kind, Param: "slinit-test-neg", Negate: true}
+			if ok, why := p.Evaluate(); ok != c.holds {
+				t.Errorf("%v, %v: %v (%s)", p, c.err, ok, why)
+			}
+			p.Negate = false
+			if ok, _ := p.Evaluate(); ok {
+				t.Errorf("%v, %v: holds", p, c.err)
+			}
+		}
+	}
+}
+
 // Found, the start goes on with the answer: for every type, and again for a
 // condition in each start.
 func TestNameLookupFound(t *testing.T) {

@@ -297,6 +297,9 @@ func (p Predicate) evaluateWith(prep func(*exec.Cmd)) (bool, string) {
 // hooks' commands do.
 func (p Predicate) evaluateCtx(ctx context.Context, prep func(*exec.Cmd)) (bool, string) {
 	raw, reason := evalRaw(ctx, p, prep)
+	if (p.Kind == PredUser || p.Kind == PredGroup) && !raw && strings.HasPrefix(reason, noTelling) {
+		return false, reason // not "another user"
+	}
 	if p.Negate {
 		if raw {
 			return false, fmt.Sprintf("%s is true (negated)", p.String())
