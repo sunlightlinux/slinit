@@ -261,14 +261,14 @@ func currentIdentity() UserIdentity {
 // passwdShell is the login shell /etc/passwd gives uid, "" if none.
 // os/user has no shell field.
 func passwdShell(uid int) string {
-	b, err := os.ReadFile("/etc/passwd")
+	b, err := os.ReadFile(passwdShellPath)
 	if err != nil {
 		return ""
 	}
 	want := strconv.Itoa(uid)
 	for _, line := range strings.Split(string(b), "\n") {
 		f := strings.Split(line, ":")
-		if len(f) == 7 && f[2] == want {
+		if len(f) == 7 && f[2] == want && strings.IndexAny(line, "#+-") != 0 {
 			return f[6]
 		}
 	}

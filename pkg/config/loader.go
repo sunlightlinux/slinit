@@ -3794,8 +3794,14 @@ func lookupShell(uid string) string {
 		}
 		passwdShellCache = make(map[string]string)
 		for _, line := range strings.Split(string(data), "\n") {
+			if strings.IndexAny(line, "#+-") == 0 {
+				continue // a comment, or an entry of the old NIS compat syntax
+			}
 			fields := strings.Split(line, ":")
-			if len(fields) >= 7 {
+			if len(fields) < 7 {
+				continue
+			}
+			if _, ok := passwdShellCache[fields[2]]; !ok {
 				passwdShellCache[fields[2]] = fields[6]
 			}
 		}

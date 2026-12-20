@@ -864,6 +864,8 @@ Since 4.22.0:
 
 - A line of `/etc/passwd` that is commented out gave a service with that UID
   its name and home, `USER=#old`, and slinit-logind took it for the user.
+  The shell for `$SHELL` in a service file was looked up so too, and of two
+  names with one UID it was the last one's.
 
 ## [4.22.0] — 2026-12-19
 
