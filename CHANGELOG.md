@@ -723,7 +723,8 @@ Since 4.22.0:
 - A service whose `run-as` user is not in `/etc/passwd` but known to NSS
   (LDAP, sssd) gets `HOME`, `USER` and `LOGNAME`, as under systemd. It had
   slinit's own `HOME=/`, and such a user's *user-manager* looked for its
-  services in `/.config`.
+  services in `/.config`. `run-as = UID:GID` takes no look-up, and gives
+  those of `/etc/passwd` alone, as before.
 
 - `slinit --user` started without `HOME` takes it from the user database. It
   searched one directory for services, found no `boot` and exited.

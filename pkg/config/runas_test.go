@@ -725,3 +725,26 @@ func TestPasswdVarsOfALateUser(t *testing.T) {
 		wait(service.StateStopped)
 	}
 }
+
+// The load tells the service who its run-as is, for HOME of a user who is not
+// in /etc/passwd, and a reload to a number with a group takes that back.
+func TestLoadNotesTheRunAsUser(t *testing.T) {
+	old := nss.LookupUser
+	t.Cleanup(func() { nss.LookupUser = old })
+	nss.LookupUser = func(n string) (*user.User, error) {
+		return &user.User{Username: n, Uid: "4242", Gid: "4242", HomeDir: "/home/" + n}, nil
+	}
+	_, set, dl := newReloadTestLoader(t)
+	svc := service.NewProcessService(set, "s")
+	dl.applyRunAs(svc, &ServiceDescription{RunAs: "ldapuser"})
+	if u := svc.Record().RunAsUser(); u == nil || u.HomeDir != "/home/ldapuser" {
+		t.Errorf("after the load: %+v", u)
+	}
+	for _, runAs := range []string{"4242:4242", ""} {
+		dl.applyRunAs(svc, &ServiceDescription{RunAs: "ldapuser"})
+		dl.applyRunAs(svc, &ServiceDescription{RunAs: runAs})
+		if u := svc.Record().RunAsUser(); u != nil {
+			t.Errorf("run-as = %q after a reload: still %+v", runAs, u)
+		}
+	}
+}

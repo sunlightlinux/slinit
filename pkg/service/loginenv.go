@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"os/user"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,21 +27,30 @@ type passwdEntry struct {
 
 // lookupPasswd finds uid's passwd entry. A variable so tests do not
 // depend on the host's /etc/passwd.
-var lookupPasswd = passwdOf
+var lookupPasswd = passwdFileEntry
 
-// passwdOf reads /etc/passwd, and for a user who is not there (LDAP, sssd)
-// takes what the look-up of their run-as found, which has no shell. It asks
-// nobody itself: it runs under queueMu.
-func passwdOf(uid uint32) (passwdEntry, error) {
-	pw, err := passwdFileEntry(uid)
-	if err != nil {
-		if u, ok := process.LookedUpUser(uid); ok {
-			return passwdEntry{name: u.Username, home: u.HomeDir}, nil
-		}
+// SetRunAsUser notes who the look-up of the service's run-as found, with the
+// uid SetRunAs is given; nil when it took none. Caller holds queueMu.
+func (sr *ServiceRecord) SetRunAsUser(u *user.User) { sr.runAsUser = u }
+
+// RunAsUser is the user SetRunAsUser noted.
+func (sr *ServiceRecord) RunAsUser() *user.User { return sr.runAsUser }
+
+// passwdOf is uid's entry in /etc/passwd, and for a run-as user who is not
+// there (LDAP, sssd) what the look-up of this service's run-as found, which
+// has no shell. It asks nobody itself: it runs under queueMu. A number that
+// was not looked up, and a dynamic user's, has no name but one in /etc/passwd:
+// who else had it is not this service's user.
+func (sr *ServiceRecord) passwdOf(uid uint32) (passwdEntry, error) {
+	pw, err := lookupPasswd(uid)
+	if u := sr.runAsUser; err != nil && u != nil && sr.DynamicUID() == 0 &&
+		u.Uid == strconv.FormatUint(uint64(uid), 10) {
+		return passwdEntry{name: u.Username, home: u.HomeDir}, nil
 	}
 	return pw, err
 }
 
+// passwdFileEntry reads uid's entry in /etc/passwd.
 func passwdFileEntry(uid uint32) (passwdEntry, error) {
 	f, err := os.Open("/etc/passwd")
 	if err != nil {
@@ -80,7 +90,7 @@ func findPasswdEntry(sc *bufio.Scanner, uid uint32) (passwdEntry, error) {
 func (sr *ServiceRecord) withDefaultEnv(env []string, uid uint32, keep func(string) bool) []string {
 	_, inherited := os.LookupEnv("PATH")
 	inheritedPath := inherited && (keep == nil || keep("PATH"))
-	env = defaultEnv(env, uid, inheritedPath, sr.UnsetEnvironment(), lookupPasswd)
+	env = defaultEnv(env, uid, inheritedPath, sr.UnsetEnvironment(), sr.passwdOf)
 	return serviceDirEnv(env, sr.serviceDirs, sr.UnsetEnvironment())
 }
 

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -674,6 +675,9 @@ type ServiceRecord struct {
 	watchdogSignal           syscall.Signal // 0 = default SIGABRT (systemd), or SIGTERM if the operator hasn't opted in — see fireWatchdogStop.
 	finalKillSignal          syscall.Signal // 0 = default SIGKILL
 	surviveFinalKillSignal   bool
+	// runAsUser is who the look-up of run-as found (SetRunAsUser). Under
+	// queueMu.
+	runAsUser *user.User
 	restartKillSignal        syscall.Signal
 	killMode                 KillMode
 

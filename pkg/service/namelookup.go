@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os/user"
 	"strconv"
 	"strings"
 	"time"
@@ -181,6 +182,7 @@ type startIDs struct {
 	envLookup func(ctx context.Context) (map[string]string, error)
 
 	uid, gid      uint32
+	user          *user.User // who run-as is, if that took a look-up
 	groups        []uint32
 	unknownGroups []string
 	env           map[string]string
@@ -227,7 +229,7 @@ func (sr *ServiceRecord) idsWanted() *startIDs {
 // say) exists. It needs no lock.
 func (ids *startIDs) resolve(ctx context.Context) (err error) {
 	if ids.runAs != "" {
-		if ids.uid, ids.gid, err = process.ResolveRunAsContext(ctx, ids.runAs); err != nil {
+		if ids.uid, ids.gid, ids.user, err = process.ResolveRunAsUser(ctx, ids.runAs); err != nil {
 			return fmt.Errorf("%w; refusing to start rather than run as slinit's own user", err)
 		}
 	}
@@ -253,6 +255,7 @@ func (sr *ServiceRecord) idsResolved(ids *startIDs, err error) bool {
 	if ids.runAs != "" {
 		if s, ok := sr.self.(interface{ SetRunAs(uid, gid uint32) }); ok {
 			s.SetRunAs(ids.uid, ids.gid)
+			sr.SetRunAsUser(ids.user)
 		}
 		sr.SetRunAsSpec("", false)
 	}

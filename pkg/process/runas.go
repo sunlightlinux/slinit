@@ -7,7 +7,6 @@ import (
 	"os/user"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/sunlightlinux/slinit/internal/nss"
 	"github.com/sunlightlinux/slinit/internal/util"
@@ -25,18 +24,25 @@ func ResolveRunAs(spec string) (uid, gid uint32, err error) {
 // ends. A number is taken as it is, and takes no look-up, but for the
 // primary group of a numeric user.
 func ResolveRunAsContext(ctx context.Context, spec string) (uid, gid uint32, err error) {
+	uid, gid, _, err = ResolveRunAsUser(ctx, spec)
+	return uid, gid, err
+}
+
+// ResolveRunAsUser is ResolveRunAsContext that also tells the user, when one
+// was looked up: nil for a number with a group.
+func ResolveRunAsUser(ctx context.Context, spec string) (uid, gid uint32, found *user.User, err error) {
 	userPart, groupPart := splitRunAs(spec)
 	if userPart == "" {
-		return 0, 0, fmt.Errorf("run-as %q: no user", spec)
+		return 0, 0, nil, fmt.Errorf("run-as %q: no user", spec)
 	}
 
 	uidNum, uidNumeric, err := util.ParseID(userPart)
 	if err != nil {
-		return 0, 0, fmt.Errorf("run-as: user %w", err)
+		return 0, 0, nil, fmt.Errorf("run-as: user %w", err)
 	}
 	gidNum, gidNumeric, err := util.ParseID(groupPart)
 	if err != nil {
-		return 0, 0, fmt.Errorf("run-as: group %w", err)
+		return 0, 0, nil, fmt.Errorf("run-as: group %w", err)
 	}
 
 	if !uidNumeric || groupPart == "" {
@@ -46,17 +52,17 @@ func ResolveRunAsContext(ctx context.Context, spec string) (uid, gid uint32, err
 		}
 		u, err := lookup(ctx, userPart)
 		if err != nil {
-			return 0, 0, runAsLookupError("user", userPart, err)
+			return 0, 0, nil, runAsLookupError("user", userPart, err)
 		}
 		n, err := strconv.ParseUint(u.Uid, 10, 32)
 		if err != nil {
-			return 0, 0, fmt.Errorf("run-as: user %q: bad uid %q", userPart, u.Uid)
+			return 0, 0, nil, fmt.Errorf("run-as: user %q: bad uid %q", userPart, u.Uid)
 		}
 		uidNum = int(n)
-		lookedUp.Store(uint32(n), u)
+		found = u
 		if groupPart == "" {
 			if n, err = strconv.ParseUint(u.Gid, 10, 32); err != nil {
-				return 0, 0, fmt.Errorf("run-as %q: bad gid %q", spec, u.Gid)
+				return 0, 0, nil, fmt.Errorf("run-as %q: bad gid %q", spec, u.Gid)
 			}
 			gidNum = int(n)
 		}
@@ -64,28 +70,15 @@ func ResolveRunAsContext(ctx context.Context, spec string) (uid, gid uint32, err
 	if groupPart != "" && !gidNumeric {
 		g, err := nss.Group(ctx, groupPart)
 		if err != nil {
-			return 0, 0, runAsLookupError("group", groupPart, err)
+			return 0, 0, nil, runAsLookupError("group", groupPart, err)
 		}
 		n, err := strconv.ParseUint(g.Gid, 10, 32)
 		if err != nil {
-			return 0, 0, fmt.Errorf("run-as %q: bad gid %q", spec, g.Gid)
+			return 0, 0, nil, fmt.Errorf("run-as %q: bad gid %q", spec, g.Gid)
 		}
 		gidNum = int(n)
 	}
-	return uint32(uidNum), uint32(gidNum), nil
-}
-
-// lookedUp has, by UID, the last answer about each user a run-as named.
-var lookedUp sync.Map
-
-// LookedUpUser is the user with this UID as the last ResolveRunAs that named
-// them found them, without a look-up: for a user who is not in /etc/passwd.
-func LookedUpUser(uid uint32) (u *user.User, ok bool) {
-	v, ok := lookedUp.Load(uid)
-	if !ok {
-		return nil, false
-	}
-	return v.(*user.User), true
+	return uint32(uidNum), uint32(gidNum), found, nil
 }
 
 func splitRunAs(spec string) (userPart, groupPart string) {

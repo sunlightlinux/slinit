@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -3692,10 +3693,11 @@ func (dl *DirLoader) applyRunAs(svc service.Service, desc *ServiceDescription) {
 	// No run-as: back to slinit's own credentials. Returning early here
 	// left the previous user in place when a reload removed run-as.
 	var uid, gid uint32
+	var found *user.User
 	var err error
 	if desc.RunAs != "" {
 		err = dl.lookUp(func(ctx context.Context) (err error) {
-			uid, gid, err = process.ResolveRunAsContext(ctx, desc.RunAs)
+			uid, gid, found, err = process.ResolveRunAsUser(ctx, desc.RunAs)
 			return err
 		})
 	}
@@ -3718,6 +3720,7 @@ func (dl *DirLoader) applyRunAs(svc service.Service, desc *ServiceDescription) {
 	rec.SetRunAsSpec("", false)
 	if s, ok := svc.(interface{ SetRunAs(uid, gid uint32) }); ok {
 		s.SetRunAs(uid, gid)
+		rec.SetRunAsUser(found)
 	}
 }
 
