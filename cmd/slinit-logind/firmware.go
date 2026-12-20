@@ -157,7 +157,7 @@ func (m *manager) authorizeAction(sender dbus.Sender, action, what string, inter
 		return nil
 	}
 	if m.polkit != nil {
-		ok, challenge, err := m.polkit.Check(sender, action, nil, interactive)
+		ok, challenge, err := m.polkit.CheckUID(sender, uid, action, nil, interactive)
 		if err == nil {
 			if ok {
 				return nil
@@ -169,7 +169,7 @@ func (m *manager) authorizeAction(sender dbus.Sender, action, what string, inter
 		}
 		if !polkit.Absent(err) {
 			m.dbgf("%s: refused uid %d, polkitd failed (%v)", what, uid, err)
-			return errAccessDenied("%s: access denied, polkitd did not answer", what)
+			return errNoAnswer(err, action, what)
 		}
 		m.dbgf("%s: polkitd not there (%v), built-in rule decides", what, err)
 	}
@@ -193,7 +193,7 @@ func (m *manager) canAction(sender dbus.Sender, action string) string {
 		return "yes"
 	}
 	if m.polkit != nil {
-		ok, challenge, err := m.polkit.Check(sender, action, nil, false)
+		ok, challenge, err := m.polkit.CheckUID(sender, uid, action, nil, false)
 		switch {
 		case err != nil && !polkit.Absent(err):
 			return "no" // the call would be refused

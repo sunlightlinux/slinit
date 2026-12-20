@@ -552,6 +552,19 @@ Since 4.22.0:
   for a session with no seat or VT, which has nothing to bring to the front,
   or by *SetRebootToBootLoaderEntry* for an entry that does not exist.
 
+- slinit-logind, slinit-hostnamed, slinit-localed, slinit-timedated: the
+  password prompts that wait for an answer are limited, to 4 for a user and
+  32 in all; one more call that needs one is refused with *LimitsExceeded*.
+  A program that made many such calls could keep everybody's calls from being
+  decided until they had timed out. So are a user's calls that wait for
+  polkit's word without a prompt, to 32. A prompt nobody answers within 25
+  seconds is also taken off the screen.
+
+- slinit-logind: a call polkit has said takes a password is refused when
+  polkitd leaves the bus before it can ask for one. The rules that stand in
+  for a polkitd that is not there decided then, and let the user of the
+  active session do it.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

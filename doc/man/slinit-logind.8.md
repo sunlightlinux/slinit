@@ -1669,7 +1669,11 @@ dismissed is *AccessDenied*. What
 the answer was about is looked at again when it comes: a session or user
 that has gone meanwhile is refused as not there, and a scheduled shutdown
 replaced by one of another type is asked about anew. The *Can...* calls
-never prompt.
+never prompt. At most 4 prompts of one user, and 32 of all users, wait for an
+answer at a time, and at most 32 calls of one user for polkit's word without
+one; the next is refused with
+*org.freedesktop.DBus.Error.LimitsExceeded*. A prompt is given up on, and
+taken back, after 25 seconds.
 
 The session's controller only
 :   *TakeDevice*, *ReleaseDevice*, *PauseDeviceComplete*, *ReleaseControl*:

@@ -482,11 +482,26 @@ func TestNoPromptInVain(t *testing.T) {
 // take a password. The caller hears that, as from systemd, and not that
 // access is denied.
 func TestPromptAllowedButNoAgent(t *testing.T) {
+	everyPrompt(t, true, nil, "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired")
+}
+
+// Nor is a call refused for want of room for one more prompt told that it
+// was denied.
+func TestTooManyPrompts(t *testing.T) {
+	everyPrompt(t, false, polkit.ErrTooManyWaiting, "org.freedesktop.DBus.Error.LimitsExceeded")
+}
+
+// everyPrompt makes calls that allow a prompt, with polkit's answer the
+// same for each.
+func everyPrompt(t *testing.T, challenge bool, checkErr error, want string) {
+	t.Helper()
 	w, _, _ := promptBus(t)
 	bob := w.caller(":1.bob", 1001, 777, "")
 	w.m.polkit = &polkit.Checker{
-		UID:   func(dbus.Sender) (uint32, error) { return 1001, nil },
-		Check: func(dbus.Sender, string, map[string]string, bool) (bool, bool, error) { return false, true, nil },
+		UID: func(dbus.Sender) (uint32, error) { return 1001, nil },
+		Check: func(dbus.Sender, string, map[string]string, bool) (bool, bool, error) {
+			return false, challenge, checkErr
+		},
 	}
 	old := queryScheduledFn
 	queryScheduledFn = func() (ScheduledShutdown, bool) { return ScheduledShutdown{Type: "reboot"}, true }
@@ -507,8 +522,65 @@ func TestPromptAllowedButNoAgent(t *testing.T) {
 			return err
 		},
 	} {
-		if err := f(); err == nil || err.Name != "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" {
-			t.Errorf("%s: %v, want InteractiveAuthorizationRequired", name, err)
+		if err := f(); err == nil || err.Name != want {
+			t.Errorf("%s: %v, want %s", name, err, want)
+		}
+	}
+}
+
+// leavingPolkitd says that everything takes a password and leaves the bus
+// before its answer is out.
+type leavingPolkitd struct {
+	conn  *dbus.Conn
+	asked chan uint32
+}
+
+func (p *leavingPolkitd) CheckAuthorization(_ struct {
+	Kind    string
+	Details map[string]dbus.Variant
+}, _ string, _ map[string]string, flags uint32, _ string) (struct {
+	Authorized, Challenge bool
+	Details               map[string]string
+}, *dbus.Error) {
+	p.asked <- flags
+	_, _ = p.conn.ReleaseName("org.freedesktop.PolicyKit1")
+	return struct {
+		Authorized, Challenge bool
+		Details               map[string]string
+	}{false, true, map[string]string{}}, nil
+}
+
+// Without polkitd the built-in rules decide, and let the active local user
+// do a good deal. They do not once polkitd has said that it takes a
+// password: that it has gone when the prompt is asked for is no yes.
+func TestPolkitdGoneAfterItsChallenge(t *testing.T) {
+	addr, _ := privateBus(t)
+	srv, pkc := busConnect(t, addr), busConnect(t, addr)
+	pk := &leavingPolkitd{conn: pkc, asked: make(chan uint32, 10)}
+	if err := pkc.Export(pk, "/org/freedesktop/PolicyKit1/Authority", "org.freedesktop.PolicyKit1.Authority"); err != nil {
+		t.Fatal(err)
+	}
+	w := newPowerWorld(t, 2)
+	w.session(SessionRecord{ID: "c2", UserID: 1000, UserName: "alice", SeatID: "seat0", VTNr: 2, Class: "user"})
+	desk := w.caller(":1.desk", 1000, 4242, "c2")
+	w.m.polkit = polkit.New(srv)
+	w.m.polkit.UID = func(dbus.Sender) (uint32, error) { return 1000, nil }
+	for what, call := range map[string]func() *dbus.Error{
+		"power-off":             func() *dbus.Error { return w.m.authorizePower(desk, "poweroff", true, false) },
+		"firmware setup":        func() *dbus.Error { return w.m.authorizeAction(desk, firmwareSetupAction, "test", true) },
+		"a block lock on sleep": func() *dbus.Error { return w.m.mayInhibit(desk, "sleep", "block", true) },
+	} {
+		if err := call(); err != nil {
+			t.Fatalf("%s without polkitd: %v; the built-in rule should allow it", what, err)
+		}
+		if _, err := pkc.RequestName("org.freedesktop.PolicyKit1", 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := call(); !denied(err) {
+			t.Errorf("%s, polkitd gone after its challenge: %v, want AccessDenied", what, err)
+		}
+		if len(pk.asked) != 1 || <-pk.asked != 0 {
+			t.Errorf("%s: polkitd was not asked once, without a prompt", what)
 		}
 	}
 }

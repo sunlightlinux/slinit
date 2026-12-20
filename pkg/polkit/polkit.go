@@ -12,6 +12,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -21,6 +24,7 @@ const (
 	authorityName  = "org.freedesktop.PolicyKit1"
 	authorityPath  = "/org/freedesktop/PolicyKit1/Authority"
 	checkMethod    = authorityName + ".Authority.CheckAuthorization"
+	cancelMethod   = authorityName + ".Authority.CancelCheckAuthorization"
 	allowUserInter = 1 // CheckAuthorizationFlags.AllowUserInteraction
 )
 
@@ -50,19 +54,38 @@ type Checker struct {
 	Conn *dbus.Conn
 	// UID returns the uid behind a bus name.
 	UID func(sender dbus.Sender) (uint32, error)
-	// Check asks polkitd; it returns (authorized, challenge, err).
+	// Check asks polkitd; it returns (authorized, challenge, err). Who
+	// knows the caller's uid already calls CheckUID instead.
 	Check func(sender dbus.Sender, action string, details map[string]string, interactive bool) (bool, bool, error)
 	// Timeout bounds Check's call to polkitd and UID's to the bus daemon;
 	// past it the call fails with an error that is not Absent: a refusal.
 	Timeout time.Duration
+
+	// checkUID is New's CheckUID; nil in a test's Checker, whose Check is
+	// all there is.
+	checkUID func(sender dbus.Sender, uid uint32, action string, details map[string]string, interactive bool) (bool, bool, error)
+	prompts  places        // prompts waiting for an answer
+	asking   places        // questions with no prompt, those waiting for a turn too
+	plain    chan struct{} // a turn for each question with no prompt
+	lastID   atomic.Uint64
 }
 
 // New returns a Checker that talks to the bus daemon and polkitd on conn.
 func New(conn *dbus.Conn) *Checker {
-	c := &Checker{Conn: conn, Timeout: DefaultTimeout}
+	c := &Checker{Conn: conn, Timeout: DefaultTimeout, plain: make(chan struct{}, maxPlain)}
 	c.UID = c.busUID
 	c.Check = c.polkitCheck
+	c.checkUID = c.polkitCheckUID
 	return c
+}
+
+// CheckUID is Check for a sender known to be uid, which Check would ask the
+// bus daemon for: what may wait for polkitd is counted by user.
+func (c *Checker) CheckUID(sender dbus.Sender, uid uint32, action string, details map[string]string, interactive bool) (bool, bool, error) {
+	if c.checkUID == nil {
+		return c.Check(sender, action, details, interactive)
+	}
+	return c.checkUID(sender, uid, action, details, interactive)
 }
 
 // Authorize returns nil when sender may perform action. Root always may;
@@ -77,9 +100,9 @@ func (c *Checker) Authorize(sender dbus.Sender, action string, details map[strin
 	if uid == 0 {
 		return nil
 	}
-	ok, challenge, err := c.Check(sender, action, details, interactive)
+	ok, challenge, err := c.CheckUID(sender, uid, action, details, interactive)
 	if err != nil {
-		return ErrAccessDenied(action)
+		return Refusal(err, action)
 	}
 	if ok {
 		return nil
@@ -144,25 +167,82 @@ func (c *Checker) bounded() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), timeout)
 }
 
-// polkitCheck calls CheckAuthorization for the subject "system-bus-name",
-// which polkitd resolves to the caller's process and session itself. The
-// call blocks while an agent prompts; godbus runs each method call in its
-// own goroutine, so the daemon keeps answering others meanwhile; the wait
-// is bounded by Timeout.
+// polkitCheck is Check on the bus.
 func (c *Checker) polkitCheck(sender dbus.Sender, action string, details map[string]string, interactive bool) (bool, bool, error) {
 	if c.Conn == nil {
 		return false, false, ErrNoBus
 	}
+	uid, err := c.UID(sender)
+	if err != nil {
+		return false, false, notAbsent("cannot identify the caller", err)
+	}
+	return c.polkitCheckUID(sender, uid, action, details, interactive)
+}
+
+// polkitCheckUID is CheckUID on the bus. A prompt is only asked for once
+// polkitd has said that the action takes one, so that what it decides by
+// itself never counts as a prompt (a desktop takes a handful of inhibitor
+// locks at login, each allowing one), and only with room for it (limits.go).
+func (c *Checker) polkitCheckUID(sender dbus.Sender, uid uint32, action string, details map[string]string, interactive bool) (bool, bool, error) {
+	if c.Conn == nil {
+		return false, false, ErrNoBus
+	}
+	ok, challenge, err := c.askPlain(sender, uid, action, details)
+	if err != nil || ok || !challenge || !interactive {
+		return ok, challenge, err
+	}
+	if !c.prompts.take(uid, maxPromptsPerUID, maxPrompts) {
+		return false, false, ErrTooManyWaiting
+	}
+	defer c.prompts.release(uid)
+	ok, challenge, err = c.ask(sender, action, details, true)
+	if err != nil {
+		// polkitd has said that it takes a password. Gone since, it is
+		// not absent: no built-in rule may say yes instead.
+		return false, false, notAbsent("after a challenge", err)
+	}
+	return ok, challenge, nil
+}
+
+// notAbsent is err with the D-Bus error in it out of reach of Absent.
+func notAbsent(what string, err error) error {
+	return fmt.Errorf("%s: %v", what, err)
+}
+
+// askPlain asks with no prompt, once there is a turn for it.
+func (c *Checker) askPlain(sender dbus.Sender, uid uint32, action string, details map[string]string) (bool, bool, error) {
+	if !c.asking.take(uid, maxPlainPerUID, math.MaxInt) {
+		return false, false, ErrTooManyWaiting
+	}
+	defer c.asking.release(uid)
+	if c.plain != nil {
+		ctx, cancel := c.bounded()
+		defer cancel()
+		select {
+		case c.plain <- struct{}{}:
+			defer func() { <-c.plain }()
+		case <-ctx.Done():
+			return false, false, ctx.Err()
+		}
+	}
+	return c.ask(sender, action, details, false)
+}
+
+// ask calls CheckAuthorization for the subject "system-bus-name", which
+// polkitd resolves to the caller's process and session itself. The call
+// blocks while an agent prompts; godbus runs each method call in its own
+// goroutine, so the daemon keeps answering others meanwhile. The wait is
+// bounded by Timeout. A prompt still up then is taken back: its answer
+// would count for nothing, and until polkitd gives one the bus goes on
+// counting the question against this connection. (polkitd itself takes
+// back the prompts of a caller that has left the bus.)
+func (c *Checker) ask(sender dbus.Sender, action string, details map[string]string, prompt bool) (bool, bool, error) {
 	subject := struct {
 		Kind    string
 		Details map[string]dbus.Variant
 	}{"system-bus-name", map[string]dbus.Variant{"name": dbus.MakeVariant(string(sender))}}
 	if details == nil {
 		details = map[string]string{}
-	}
-	var flags uint32
-	if interactive {
-		flags = allowUserInter
 	}
 	var result struct {
 		Authorized bool
@@ -171,9 +251,18 @@ func (c *Checker) polkitCheck(sender dbus.Sender, action string, details map[str
 	}
 	ctx, cancel := c.bounded()
 	defer cancel()
-	err := c.Conn.Object(authorityName, authorityPath).
-		CallWithContext(ctx, checkMethod, 0, subject, action, details, flags, "").Store(&result)
+	var flags uint32
+	id := ""
+	if prompt {
+		// polkitd wants an id that this connection has in use only once.
+		flags, id = allowUserInter, "slinit-"+strconv.FormatUint(c.lastID.Add(1), 10)
+	}
+	authority := c.Conn.Object(authorityName, authorityPath)
+	err := authority.CallWithContext(ctx, checkMethod, 0, subject, action, details, flags, id).Store(&result)
 	if err != nil {
+		if prompt && ctx.Err() != nil {
+			authority.Go(cancelMethod, dbus.FlagNoReplyExpected, nil, id)
+		}
 		return false, false, err
 	}
 	return result.Authorized, result.Challenge, nil

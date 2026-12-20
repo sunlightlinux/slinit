@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -84,8 +85,10 @@ func (m *manager) authorizeManage(sender dbus.Sender, goodUser int64, action str
 		return nil
 	}
 	if m.polkit != nil {
-		ok, challenge, perr := m.polkit.Check(sender, action, details, interactive)
+		ok, challenge, perr := m.polkit.CheckUID(sender, uid, action, details, interactive)
 		switch {
+		case errors.Is(perr, polkit.ErrTooManyWaiting):
+			return polkit.Refusal(perr, action)
 		case perr != nil:
 			m.dbgf("%s: polkitd not asked (%v)", what, perr)
 		case ok:
@@ -96,6 +99,15 @@ func (m *manager) authorizeManage(sender dbus.Sender, goodUser int64, action str
 	}
 	m.dbgf("%s: refused uid %d (%s)", what, uid, sender)
 	return errAccessDenied("%s: access denied", what)
+}
+
+// errNoAnswer is the refusal of a call polkitd was not asked about, or did
+// not answer (err).
+func errNoAnswer(err error, action, what string) *dbus.Error {
+	if errors.Is(err, polkit.ErrTooManyWaiting) {
+		return polkit.Refusal(err, action)
+	}
+	return errAccessDenied("%s: access denied, polkitd did not answer", what)
 }
 
 // authorizeSessionVerb decides a call on session id by its owner, root,
@@ -173,10 +185,10 @@ func (m *manager) authorizeCancel(sender dbus.Sender, what string, interactive b
 	uid, err := senderUID(m, sender)
 	rule, ok := powerRules[what]
 	if err == nil && uid != 0 && m.polkit != nil && ok {
-		granted, challenge, perr := m.polkit.Check(sender, rule.action, nil, interactive)
+		granted, challenge, perr := m.polkit.CheckUID(sender, uid, rule.action, nil, interactive)
 		if perr != nil && !polkit.Absent(perr) {
 			m.dbgf("%s: refused, polkitd failed (%v)", what, perr)
-			return errAccessDenied("%s: access denied, polkitd did not answer", what)
+			return errNoAnswer(perr, rule.action, what)
 		}
 		if perr == nil {
 			if granted {
@@ -430,11 +442,11 @@ func (m *manager) authorizePowerWith(sender dbus.Sender, what string, interactiv
 			return nil
 		}
 		for _, action := range asks {
-			ok, challenge, err := m.polkit.Check(sender, action, nil, interactive)
+			ok, challenge, err := m.polkit.CheckUID(sender, uid, action, nil, interactive)
 			if err != nil {
 				if !polkit.Absent(err) {
 					m.dbgf("%s: refused, polkitd failed on %s (%v)", what, action, err)
-					return errAccessDenied("%s: access denied, polkitd did not answer", what)
+					return errNoAnswer(err, action, what)
 				}
 				m.dbgf("%s: polkitd not there (%v), built-in rule decides", what, err)
 				return m.mayPower(sender, what)
@@ -515,7 +527,7 @@ func (m *manager) powerAnswer(sender dbus.Sender, uid uint32, what string) (stri
 		return "no", true
 	}
 	test := func(action string) (bool, bool, error) {
-		return m.polkit.Check(sender, action, nil, false)
+		return m.polkit.CheckUID(sender, uid, action, nil, false)
 	}
 	multiple, blocked := m.powerQuestions(uid, rule)
 	ok, challenge, err := test(rule.action)
@@ -708,7 +720,7 @@ func (m *manager) mayInhibit(sender dbus.Sender, what, mode string, interactive 
 		}
 		asked[action] = true
 		if m.polkit != nil {
-			ok, challenge, perr := m.polkit.Check(sender, action, nil, interactive)
+			ok, challenge, perr := m.polkit.CheckUID(sender, uid, action, nil, interactive)
 			if perr == nil {
 				if ok {
 					continue
@@ -721,7 +733,7 @@ func (m *manager) mayInhibit(sender dbus.Sender, what, mode string, interactive 
 			}
 			if !polkit.Absent(perr) {
 				m.dbgf("Inhibit %s/%s: refused uid %d, polkitd failed on %s (%v)", what, mode, uid, action, perr)
-				return errAccessDenied("Inhibit: access denied, polkitd did not answer")
+				return errNoAnswer(perr, action, "Inhibit")
 			}
 			m.dbgf("Inhibit: polkitd not there (%v), built-in rule decides on %s", perr, action)
 		}

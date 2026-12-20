@@ -108,8 +108,8 @@ func TestNewAsksTheBusAndPolkitd(t *testing.T) {
 	if got.action != "org.test.allowed" || got.details["zone"] != "Europe/Paris" {
 		t.Errorf("action %q details %v", got.action, got.details)
 	}
-	if got.flags != allowUserInter {
-		t.Errorf("interactive call sent flags %d, want %d", got.flags, allowUserInter)
+	if got.flags != 0 || got.cancel != "" {
+		t.Errorf("an action that takes no password: flags %d, cancellation id %q; want no prompt", got.flags, got.cancel)
 	}
 
 	err := c.Authorize(":1.10", "org.test.challenge", nil, false)
@@ -126,9 +126,18 @@ func TestNewAsksTheBusAndPolkitd(t *testing.T) {
 		err.Name != "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" {
 		t.Errorf("challenge with interaction, no agent: %v", err)
 	}
+	calls = pk.recorded()
+	if last := calls[len(calls)-1]; last.flags != allowUserInter || last.cancel == "" || last.subject.Details["name"].Value() != ":1.10" {
+		t.Errorf("the prompt was asked for with %+v", last)
+	}
 	if err := c.Authorize(":1.10", "org.test.refused", nil, true); err == nil ||
 		err.Name != "org.freedesktop.DBus.Error.AccessDenied" {
 		t.Errorf("refused action: %v", err)
+	}
+	// A plain no is the answer: no prompt is asked for after it.
+	calls, before := pk.recorded(), len(calls)
+	if last := calls[len(calls)-1]; len(calls) != before+1 || last.flags != 0 {
+		t.Errorf("refused action: asked %d times, last with flags %d; want once, with no prompt", len(calls)-before, last.flags)
 	}
 
 	// Root never reaches polkitd.
