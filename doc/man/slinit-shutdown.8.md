@@ -179,6 +179,10 @@ other name **-h** halts, as above.
 put there stays. It is also removed before a scheduled soft-reboot runs,
 since */run* survives one.
 
+Once a shutdown is under way no other can be scheduled: the request is
+refused, and what was scheduled before is dropped ahead of the last part of
+the shutdown, once the services are down (since 4.23.0).
+
 # ENVIRONMENT
 
 **SLINIT_CS_FD**

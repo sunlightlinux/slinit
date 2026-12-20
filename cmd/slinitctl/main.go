@@ -5268,13 +5268,15 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 	if err := control.WritePacket(conn, control.CmdScheduleShutdown, payload); err != nil {
 		return err
 	}
-	rply, _, err := readReply(conn)
+	rply, why, err := readReply(conn)
 	if err != nil {
 		return err
 	}
 	if rply == control.RplyACK {
 		shutdownAccepted = true
 		info("Shutdown (%s) scheduled in %v.\n", shutType, delay)
+	} else if rply == control.RplyNAK && len(why) > 0 {
+		return fmt.Errorf("schedule shutdown refused: %s", why)
 	} else {
 		return fmt.Errorf("schedule shutdown failed: reply %d", rply)
 	}

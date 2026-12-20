@@ -27,3 +27,17 @@ func switchRootBusy(active bool, loop *eventloop.EventLoop) error {
 		return fmt.Errorf("switch-root: a shutdown (%s) is under way", st)
 	}
 }
+
+// scheduleRefused says why no shutdown may be scheduled now, or nil: loop
+// is taking the machine down already. After a remain it stays up.
+func scheduleRefused(loop *eventloop.EventLoop) error {
+	if loop == nil {
+		return nil
+	}
+	switch st := loop.GetShutdownType(); st {
+	case service.ShutdownNone, service.ShutdownRemain:
+		return nil
+	default:
+		return fmt.Errorf("a shutdown (%s) is under way", st)
+	}
+}

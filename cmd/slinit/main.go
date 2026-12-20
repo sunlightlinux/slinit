@@ -2014,6 +2014,7 @@ func main() {
 			return
 		}
 		logger.Notice("Carrying out the shutdown (%s) requested over the control socket", st)
+		ctrlServer.CloseSchedule()
 		watchdogForShutdown(wd, st, containerMode, logger)
 		switch routeShutdown(st, flags, isPID1, containerMode) {
 		case routeImmediate:
@@ -2047,6 +2048,7 @@ func main() {
 	// /sys/power/state does not require PID 1 (a user manager
 	// on a laptop can suspend just as well) and the kernel
 	// rejects the write when the caller lacks CAP_SYS_ADMIN.
+	ctrlServer.ScheduleRefused = func() error { return scheduleRefused(currentLoop.Load()) }
 	ctrlServer.SuspendFunc = func(state string) error {
 		logger.Notice("suspend: writing %q to /sys/power/state", state)
 		return shutdown.Suspend(state, logger)
@@ -2652,6 +2654,7 @@ func main() {
 		if shutdownType != service.ShutdownNone {
 			if shutdownType != service.ShutdownRemain {
 				watchdogForShutdown(wd, shutdownType, containerMode, logger)
+				ctrlServer.CloseSchedule()
 			}
 			handlePID1Shutdown(shutdownType, cal, logger)
 			// handlePID1Shutdown returns only for a remain: back to an

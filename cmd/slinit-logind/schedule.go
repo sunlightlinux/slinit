@@ -159,9 +159,13 @@ func (m *manager) ScheduleShutdown(sender dbus.Sender, msg dbus.Message, kind st
 	if err != nil {
 		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{err.Error()})
 	}
-	rply, _, err := pid1Request(control.CmdScheduleShutdown, payload)
+	rply, why, err := pid1Request(control.CmdScheduleShutdown, payload)
 	if err != nil {
 		return dbus.NewError("org.freedesktop.DBus.Error.Failed", []any{err.Error()})
+	}
+	if rply == control.RplyNAK && len(why) > 0 {
+		return dbus.NewError("org.freedesktop.login1.OperationInProgress",
+			[]any{fmt.Sprintf("PID 1 refused to schedule the %s: %s", kind, why)})
 	}
 	if rply != control.RplyACK {
 		return dbus.NewError("org.freedesktop.DBus.Error.Failed",

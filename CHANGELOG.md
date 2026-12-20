@@ -813,6 +813,11 @@ Since 4.22.0:
   the shutdown, as it is with a later time; not with `--no-wall`, `--fast`
   or `--superfast`.
 
+- A shutdown scheduled while another one was under way was accepted, and
+  its `/run/nologin` outlived a soft reboot: the system that came up refused
+  every login. It is refused now, and a schedule that another shutdown
+  overtakes takes its file along.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

@@ -1460,7 +1460,9 @@ func (c *Connection) handleScheduleShutdown(payload []byte) error {
 	if !ok {
 		return c.writePacket(RplyBadReq, nil)
 	}
-	c.server.ScheduleShutdown(shutType, delay, message)
+	if err := c.server.ScheduleShutdown(shutType, delay, message); err != nil {
+		return c.writePacket(RplyNAK, []byte(err.Error()))
+	}
 	return c.writePacket(RplyACK, nil)
 }
 

@@ -113,6 +113,11 @@ type Server struct {
 	scheduledType      service.ShutdownType
 	scheduledDeadline  time.Time // zero means no scheduled shutdown
 	scheduledMessage   string
+	scheduleClosed     error // set by CloseSchedule: why none is taken
+
+	// ScheduleRefused, when set, says why no shutdown may be scheduled
+	// now, or returns nil. Called with scheduledMu held. Set before Start.
+	ScheduleRefused func() error
 
 	// NologinPath, when set, is created NologinLead before a scheduled
 	// shutdown (at once when the shutdown is closer than that), so
@@ -458,8 +463,21 @@ const NologinLead = 5 * time.Minute
 // If a shutdown is already scheduled, it is replaced. delay <= 0 triggers
 // an immediate shutdown. message is an operator-supplied blurb appended
 // to the wall broadcasts (empty is fine).
-func (s *Server) ScheduleShutdown(st service.ShutdownType, delay time.Duration, message string) {
+//
+// A delay is refused, with the reason, once the machine is going down
+// (ScheduleRefused) or the schedule is closed.
+func (s *Server) ScheduleShutdown(st service.ShutdownType, delay time.Duration, message string) error {
 	s.scheduledMu.Lock()
+	if delay > 0 {
+		err := s.scheduleClosed
+		if err == nil && s.ScheduleRefused != nil {
+			err = s.ScheduleRefused()
+		}
+		if err != nil {
+			s.scheduledMu.Unlock()
+			return err
+		}
+	}
 
 	// Cancel existing timer(s) if any.
 	s.clearScheduledLocked()
@@ -474,7 +492,7 @@ func (s *Server) ScheduleShutdown(st service.ShutdownType, delay time.Duration, 
 		if s.ShutdownFunc != nil {
 			s.ShutdownFunc(st, 0)
 		}
-		return
+		return nil
 	}
 	defer s.scheduledMu.Unlock()
 
@@ -536,6 +554,20 @@ func (s *Server) ScheduleShutdown(st service.ShutdownType, delay time.Duration, 
 		}
 	})
 	s.scheduledTimer = timer
+	return nil
+}
+
+// CloseSchedule drops the scheduled shutdown, the refusal of logins with
+// it, and takes no other. For slinit on its way to a soft reboot: /run is
+// kept, and a nologin file left in it would refuse every login on the
+// system that comes up, which does not know that the file is slinit's.
+func (s *Server) CloseSchedule() {
+	s.scheduledMu.Lock()
+	defer s.scheduledMu.Unlock()
+	s.clearScheduledLocked()
+	s.scheduledDeadline = time.Time{}
+	s.scheduledMessage = ""
+	s.scheduleClosed = errors.New("a shutdown is under way")
 }
 
 // clearScheduledLocked stops the main timer + every reminder and

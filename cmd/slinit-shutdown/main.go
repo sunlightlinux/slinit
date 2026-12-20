@@ -510,7 +510,7 @@ func scheduleOrCancel(useCFD bool, st service.ShutdownType, delay time.Duration,
 	if err := control.WritePacket(conn, cmd, payload); err != nil {
 		return err
 	}
-	rply, _, err := control.ReadPacket(conn)
+	rply, why, err := control.ReadPacket(conn)
 	if err != nil {
 		return err
 	}
@@ -522,6 +522,8 @@ func scheduleOrCancel(useCFD bool, st service.ShutdownType, delay time.Duration,
 	case !cancel && rply == control.RplyACK:
 		fmt.Printf("Shutdown (%s) scheduled for %s; use 'shutdown -c' to cancel.\n",
 			shutdownVerb(st), time.Now().Add(delay).Format("Mon 2006-01-02 15:04"))
+	case !cancel && rply == control.RplyNAK && len(why) > 0:
+		return fmt.Errorf("slinit refused the request: %s", why)
 	default:
 		return fmt.Errorf("slinit refused the request (reply %d)", rply)
 	}
