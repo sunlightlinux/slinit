@@ -24,8 +24,9 @@ slinit-shutdown - issue a shutdown, halt, reboot, or soft-reboot to slinit
 By default it connects to the running daemon over the control socket
 and asks it to perform an orderly shutdown — services are stopped in
 reverse dependency order, filesystems are synced and unmounted, and
-the kernel is reset. Once the daemon has acknowledged the request,
-**slinit-shutdown** waits until it is killed by the shutdown itself.
+the kernel is reset. **slinit-shutdown** exits once the daemon has
+acknowledged the request, as **systemctl reboot** does, and does not
+wait for the shutdown (since 4.23.0).
 
 The action is selected by either an option flag or by the name the
 binary was invoked under (so the conventional **halt**, **reboot**,
@@ -183,11 +184,9 @@ since */run* survives one.
 
 # EXIT STATUS
 
-**slinit-shutdown** normally does not return: the kernel is reset or
-the process is killed during the shutdown it requested.
-
 **0**
-:   **--help**, **--wtmp-only**, **--system -s** after the
+:   The daemon accepted the shutdown, which may end the process before it
+    has exited; **--help**, **--wtmp-only**, **--system -s** after the
     userspace teardown has finished, or a **shutdown** *time* or **-c**
     the daemon accepted.
 

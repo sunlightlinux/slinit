@@ -802,6 +802,12 @@ Since 4.22.0:
   stopped (Ctrl-S, Scroll Lock, XOFF on a serial line). Such a console
   costs it a second now.
 
+- `slinit-shutdown`, and `reboot`, `poweroff` and `halt` through it, ended
+  with a Go stack trace (*all goroutines are asleep - deadlock!*) and
+  status 2 once slinit had accepted the request, when built with
+  `CGO_ENABLED=0`. It exits with status 0 then, as `systemctl reboot`
+  does.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
