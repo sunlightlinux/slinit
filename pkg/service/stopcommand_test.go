@@ -530,3 +530,34 @@ func TestBGStopOfRecoveryAfterAnInterruptedStart(t *testing.T) {
 		t.Error("the new daemon was not sent SIGTERM")
 	}
 }
+
+// survive-final-kill-signal (SendSIGKILL=no) holds with
+// timeout-stop-failure-mode = kill too: the process was killed. Its own end is
+// what ends the stop.
+func TestStopFailureModeKillSpares(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	svc := NewProcessService(set, "p")
+	svc.SetCommand(trappingMain(t, dir, "TERM:", "INT:", "USR1:touch "+dir+"/ended; exit 0"))
+	svc.SetStopTimeout(100 * time.Millisecond)
+	svc.SetTimeoutAbortSec(time.Millisecond) // not used with kill
+	svc.Record().SetSurviveFinalKillSignal(true)
+	svc.Record().SetTimeoutStopFailureMode(TimeoutFailureKill)
+	main := startStopTest(t, set, svc, dir)
+	set.StopService(svc)
+	waitUntil(t, "the end of the stop-timeout", func() bool {
+		set.queueMu.RLock()
+		defer set.queueMu.RUnlock()
+		return svc.state.Load() == StateStopped || svc.stopIssued && svc.timerPurpose == timerNone
+	})
+	if st := svc.State(); st != StateStopping {
+		t.Errorf("state %v after the stop-timeout, want STOPPING", st)
+	}
+	if err := syscall.Kill(main, syscall.SIGUSR1); err != nil {
+		t.Errorf("the process was killed: %v", err)
+	}
+	mustReachState(t, svc, StateStopped)
+	if !pathExists(dir + "/ended") {
+		t.Error("the process did not end by itself")
+	}
+}

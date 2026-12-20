@@ -750,25 +750,6 @@ func (s *ProcessService) finalKillMainOnly() bool {
 	return s.Record().KillMode() == KillModeProcess
 }
 
-// stopTimeoutSignal picks the signal delivered when the stop-timeout
-// expires. Mirrors systemd's TimeoutStopFailureMode=:
-//   - terminate (default): SIGKILL (or SIGABRT-then-KILL if
-//     timeoutAbortSec is set — legacy path preserved).
-//   - abort: SIGABRT immediately (skip the timeoutAbortSec branch).
-//   - kill: SIGKILL immediately, bypass any SIGABRT phase.
-//
-// The escalation SIGKILL after abort is still finalKillSignal()
-// per FinalKillSignal=.
-func (s *ProcessService) stopTimeoutSignal() (syscall.Signal, string) {
-	switch s.Record().TimeoutStopFailureMode() {
-	case TimeoutFailureAbort:
-		return syscall.SIGABRT, "SIGABRT (stop-failure-mode=abort)"
-	case TimeoutFailureKill:
-		return s.Record().FinalKillSignal(), "SIGKILL (stop-failure-mode=kill)"
-	}
-	return 0, ""
-}
-
 // startTimeoutSignal returns the signal + human label for the
 // configured timeout-start-failure-mode.
 func (s *ProcessService) startTimeoutSignal() (syscall.Signal, string) {
@@ -5056,39 +5037,28 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 		// SERVICE_FAILURE_TIMEOUT: whatever the process or the
 		// stop-command does on the signal below, the run is not clean.
 		s.markFailedBySlinitAs("timeout")
-		// systemd TimeoutStopFailureMode= — if the operator picked
-		// abort or kill, honour that instead of the historical
-		// SIGABRT-then-SIGKILL cascade. Zero-value (terminate) falls
-		// through to the legacy path.
-		if sig, label := s.stopTimeoutSignal(); sig != 0 {
-			final := s.Record().TimeoutStopFailureMode() == TimeoutFailureKill
+		// systemd TimeoutStopFailureMode=: abort sends SIGABRT and, when
+		// that has not ended it in time, the final kill; kill goes to the
+		// final kill at once, whatever timeout-abort-sec says.
+		mode := s.Record().TimeoutStopFailureMode()
+		if mode == TimeoutFailureAbort {
 			if s.pid > 0 {
-				s.services.logger.Error("Service '%s': stop timeout exceeded, sending %s",
-					s.serviceName, label)
-				// abort is short of the final kill, kill is the final kill.
-				mainOnly := s.signalsMainOnly()
-				if final {
-					mainOnly = s.Flags.SignalProcessOnly || s.finalKillMainOnly()
-				}
-				s.signalMain(sig, mainOnly)
+				s.services.logger.Error("Service '%s': stop timeout exceeded, sending SIGABRT (stop-failure-mode=abort)",
+					s.serviceName)
+				s.signalMain(syscall.SIGABRT, s.signalsMainOnly())
 			}
-			if s.cgroupGetsSignal(final) {
-				s.killCgroupTree(sig)
+			if s.cgroupGetsSignal(false) {
+				s.killCgroupTree(syscall.SIGABRT)
 			}
-			// For abort mode arm a follow-on timer so we still escalate
-			// to the final-kill-signal. For kill mode we already sent
-			// the final signal; no further escalation.
-			if s.Record().TimeoutStopFailureMode() == TimeoutFailureAbort {
-				// Without timeout-abort-sec, stop-timeout again, as in
-				// systemd: with no time at all the SIGKILL came right
-				// behind the SIGABRT, and no core was written.
-				wait := s.timeoutAbortSec
-				if wait <= 0 {
-					wait = s.stopTimeout
-				}
-				if wait > 0 { // a reload may have turned both off
-					s.armTimer(wait, timerAbortTimeout)
-				}
+			// Without timeout-abort-sec, stop-timeout again, as in
+			// systemd: with no time at all the SIGKILL came right
+			// behind the SIGABRT, and no core was written.
+			wait := s.timeoutAbortSec
+			if wait <= 0 {
+				wait = s.stopTimeout
+			}
+			if wait > 0 { // a reload may have turned both off
+				s.armTimer(wait, timerAbortTimeout)
 			}
 			return
 		}
@@ -5096,7 +5066,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 		// insert a SIGABRT phase so the child can dump core / print
 		// a stack trace before SIGKILL — matches systemd
 		// TimeoutAbortSec=. Without it we go straight to SIGKILL.
-		if s.timeoutAbortSec > 0 && s.pid > 0 {
+		if mode != TimeoutFailureKill && s.timeoutAbortSec > 0 && s.pid > 0 {
 			s.services.logger.Error("Service '%s': stop timeout exceeded, sending SIGABRT (timeout-abort-sec=%v)",
 				s.serviceName, s.timeoutAbortSec)
 			s.signalMain(syscall.SIGABRT, s.signalsMainOnly())
@@ -5115,7 +5085,10 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 		if s.pid > 0 {
 			s.services.logger.Error("Service '%s': stop timeout exceeded, sending %s",
 				s.serviceName, signalName(finalSig))
-			s.signalMain(finalSig, s.finalKillMainOnly()) // the group, but for kill-mode = process
+			// The group, but for kill-mode = process (and, with
+			// stop-failure-mode = kill, signal-process-only).
+			s.signalMain(finalSig, s.finalKillMainOnly() ||
+				mode == TimeoutFailureKill && s.Flags.SignalProcessOnly)
 		}
 		// Kill entire cgroup tree on final-signal escalation, per
 		// kill-mode + kill-all-on-stop option.

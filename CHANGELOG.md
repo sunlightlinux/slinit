@@ -770,6 +770,11 @@ Since 4.22.0:
   until the next start of slinit-logind. At its start the look-ups of all
   lingering users together take at most 5 seconds.
 
+- `survive-final-kill-signal` (systemd's `SendSIGKILL=no`) holds with
+  `timeout-stop-failure-mode = kill`, as under systemd: a `type = process`
+  service with both was killed at its `stop-timeout`. Compat: such a service
+  now stays STOPPING until its process ends.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

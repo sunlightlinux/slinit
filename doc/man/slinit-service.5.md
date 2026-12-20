@@ -1917,7 +1917,11 @@ error. Repeat the line for several targets.
 **survive-final-kill-signal**=*yes*|*no*
 :   Opts out of the final SIGKILL escalation entirely. Rare;
     documented for specialised containers where the operator
-    manages hard-stop through some other mechanism.
+    manages hard-stop through some other mechanism. After the
+    **stop-timeout** the service stays STOPPING, and what depends on it
+    waits, until its process ends by itself or someone ends it; at a
+    shutdown the final kill does. It holds with
+    **timeout-stop-failure-mode** = *kill* too (since 4.23.0).
 
 **watchdog-signal**=*SIGNAL*
 :   Signal sent on watchdog miss (default *SIGABRT* — matches
