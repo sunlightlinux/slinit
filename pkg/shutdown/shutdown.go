@@ -330,18 +330,12 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 	// Everything logged since the journal daemon stopped — the last
 	// services going down, the sweep above — exists only in our ring
 	// buffer. Write it out while the filesystems are still read-write.
-	if persistJournalTail != nil {
-		persistJournalTail(logger)
-	}
+	writeJournalTail(logger)
 
 	// Persist current time for next boot's clock guard, while the
 	// filesystems are still writable: unmountAll ends by remounting /
 	// read-only.
-	if err := WriteClockTimestamp(); err != nil {
-		logger.Debug("Failed to save clock timestamp: %v", err)
-	} else {
-		logger.Debug("Clock timestamp saved for next boot")
-	}
+	saveClock(logger)
 
 	// Settle pause (s6-linux-init-maker -q): give journals and other
 	// flash-backed writers a beat to finish before umountall unwinds
@@ -478,9 +472,7 @@ func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
 	// Persist the clock timestamp — the file is small and the write is
 	// cheap; skipping it would cost the next boot a false-positive on
 	// the clock regression guard.
-	if err := WriteClockTimestamp(); err != nil {
-		logger.Debug("Failed to save clock timestamp: %v", err)
-	}
+	saveClock(logger)
 
 	// Sync unless -n / --no-sync. systemd's `reboot -ff` (double force)
 	// skips sync — same effect here via `reboot -f -n`.
