@@ -332,6 +332,6 @@ func (d *daemon) takeReady() {
 		}
 		delete(d.pending, key)
 		d.logger.Printf("%s: service(s) started: %s", pu.unit.Name, strings.Join(pu.unit.After, " "))
-		d.setupUnit(pu.unit, "")
+		d.setupOver(pu.unit)
 	}
 }

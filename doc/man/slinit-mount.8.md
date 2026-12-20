@@ -76,7 +76,12 @@ ignored, and an unrecognised key is an error. Recognised keys:
 :   Source device or path (e.g. */dev/sda1*; required).
 
 **where**
-:   Mount point (absolute path; required).
+:   Mount point (absolute path; required). Of two files with the same one
+    the later is used, the directories taken in the order given and the
+    files by name, and a warning is logged (since 4.23.0). A mount point
+    below another is set up after it and taken down before it (since
+    4.23.0); when the outer one has waited for an **after** service, the
+    inner one is taken down and set up again on it.
 
 **type**
 :   Filesystem type (required).
@@ -140,8 +145,10 @@ diffs the result against the running state (units are matched by
 - tears down units that have been removed or whose configuration
   changed in a way that requires re-establishing the autofs mount,
 - registers any new units,
-- leaves unchanged units alone, whether already set up or still
-  waiting for their **after** services.
+- sets up again the units below a mount point that it tore down or
+  registered (since 4.23.0),
+- leaves the other unchanged units alone, whether already set up or
+  still waiting for their **after** services.
 
 A change to **after** counts as a configuration change like any other
 key: the unit is torn down (or stops waiting) and is then deferred

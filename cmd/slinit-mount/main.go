@@ -11,10 +11,12 @@ package main
 import (
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -56,9 +58,11 @@ type daemon struct {
 	readyFD      int            // eventfd that wakes the loop for ready; -1 if none
 	dial         dialFunc
 	retry        time.Duration
-	expire       func(*autofs.AutofsMount) (int, error) // ExpireMulti; a field for tests
-	abandon      func(*autofs.AutofsMount)              // Abandon; a field for tests
-	sweeping     sync.Map                               // *autofs.AutofsMount being swept
+	expire       func(*autofs.AutofsMount) (int, error)               // ExpireMulti; a field for tests
+	abandon      func(*autofs.AutofsMount)                            // Abandon; a field for tests
+	setup        func(*autofs.MountUnit) (*autofs.AutofsMount, error) // Setup; a field for tests
+	closeMount   func(*autofs.AutofsMount) error                      // Close; a field for tests
+	sweeping     sync.Map                                             // *autofs.AutofsMount being swept
 }
 
 // startExpirySweep runs one expiry sweep over the active mounts in its
@@ -106,6 +110,108 @@ func mountUnitChanged(old, new *autofs.MountUnit) bool {
 		!slices.Equal(old.After, new.After)
 }
 
+// loadUnits reads the mount units, one for each mount point: of two
+// files that name the same one the later is used, with a warning. It is
+// the one that was on top while both were mounted, and a reload then told
+// the two apart only by chance.
+func loadUnits(dirs []string, logger *log.Logger) ([]*autofs.MountUnit, error) {
+	all, err := autofs.LoadMountUnits(dirs)
+	if err != nil {
+		return nil, err
+	}
+	var units []*autofs.MountUnit
+	for _, mu := range all { // sorted by mount point
+		if n := len(units); n > 0 && mountUnitKey(units[n-1]) == mountUnitKey(mu) {
+			logger.Printf("WARNING: %s and %s are both for %s; using %s",
+				units[n-1].Name, mu.Name, mu.Where, mu.Name)
+			units[n-1] = mu
+			continue
+		}
+		units = append(units, mu)
+	}
+	return units, nil
+}
+
+// below reports whether path lies under the directory dir.
+func below(path, dir string) bool {
+	return strings.HasPrefix(path, strings.TrimSuffix(dir, "/")+"/") && path != dir
+}
+
+// unitsToTakeDown returns the mount points of active that a change to the
+// units in next takes down, the inner ones first: those gone or changed,
+// and any below one that is taken down or set up, which would be
+// unmounted along with it or hidden under it. next holds those that wait
+// for their services too; what they cover later is not counted.
+func unitsToTakeDown(active, next map[string]*autofs.MountUnit) []string {
+	var touched []string
+	for key, mu := range active {
+		if nu := next[key]; nu == nil || mountUnitChanged(mu, nu) {
+			touched = append(touched, key)
+		}
+	}
+	for key, nu := range next {
+		if active[key] == nil && len(nu.After) == 0 {
+			touched = append(touched, key)
+		}
+	}
+	var down []string
+	for key := range active {
+		if slices.ContainsFunc(touched, func(t string) bool { return t == key || below(key, t) }) {
+			down = append(down, key)
+		}
+	}
+	slices.Sort(down)
+	slices.Reverse(down)
+	return down
+}
+
+// takeDown closes the mount of the pipe fd and forgets it.
+func (d *daemon) takeDown(fd int) {
+	mi := d.fdMap[fd]
+	d.logger.Printf("removing autofs mount: %s (%s)", mi.unit.Name, mi.unit.Where)
+	unix.EpollCtl(d.epfd, unix.EPOLL_CTL_DEL, fd, nil)
+	if err := d.closeMount(mi.am); err != nil {
+		d.logger.Printf("close %s: %v", mi.unit.Where, err)
+	}
+	delete(d.fdMap, fd)
+	d.activeMounts = slices.DeleteFunc(d.activeMounts, func(am *autofs.AutofsMount) bool { return am == mi.am })
+}
+
+// setupOver sets mu up with mount points below it set up already, as a
+// unit that waited for its services may find: they would be hidden, so
+// they are taken down and set up again on it.
+func (d *daemon) setupOver(mu *autofs.MountUnit) {
+	inner := make(map[string]int) // mount point → pipe fd
+	for fd, mi := range d.fdMap {
+		if below(mi.unit.Where, mu.Where) {
+			inner[mi.unit.Where] = fd
+		}
+	}
+	paths := slices.Sorted(maps.Keys(inner))
+	units := make([]*autofs.MountUnit, len(paths))
+	for i, p := range slices.Backward(paths) {
+		units[i] = d.fdMap[inner[p]].unit
+		d.takeDown(inner[p])
+	}
+	d.setupUnit(mu, "")
+	for _, u := range units {
+		d.setupUnit(u, "")
+	}
+}
+
+// closeAll closes the mounts, one below another before it: the outer one
+// takes what is below it along, and the inner one then failed to close.
+func (d *daemon) closeAll() {
+	byPath := slices.SortedFunc(maps.Values(d.fdMap), func(a, b *mountInfo) int {
+		return strings.Compare(b.unit.Where, a.unit.Where)
+	})
+	for _, mi := range byPath {
+		if err := d.closeMount(mi.am); err != nil {
+			d.logger.Printf("close %s: %v", mi.unit.Where, err)
+		}
+	}
+}
+
 // addUnit sets mu up now, or defers it until its after: services are
 // STARTED.
 func (d *daemon) addUnit(mu *autofs.MountUnit, how string) {
@@ -123,7 +229,7 @@ func (d *daemon) setupUnit(mu *autofs.MountUnit, how string) bool {
 	if how != "" {
 		prefix = how + ": "
 	}
-	am, err := autofs.Setup(mu)
+	am, err := d.setup(mu)
 	if err != nil {
 		d.logger.Printf("WARNING: %sfailed to set up autofs for %s (%s): %v",
 			prefix, mu.Name, mu.Where, err)
@@ -163,7 +269,7 @@ func (d *daemon) reloadConfig() {
 	logger := d.logger
 	logger.Println("reloading mount unit configuration...")
 
-	newUnits, err := autofs.LoadMountUnits(d.cfg.mountDirs)
+	newUnits, err := loadUnits(d.cfg.mountDirs, logger)
 	if err != nil {
 		logger.Printf("reload failed: load mount units: %v", err)
 		return
@@ -191,31 +297,15 @@ func (d *daemon) reloadConfig() {
 	}
 
 	// Phase 1: remove units that are gone or changed
-	removedMounts := make(map[*autofs.AutofsMount]bool)
+	active := make(map[string]*autofs.MountUnit, len(oldByKey))
 	for key, fd := range oldByKey {
-		nu, exists := newByKey[key]
-		if !exists || mountUnitChanged(d.fdMap[fd].unit, nu) {
-			mi := d.fdMap[fd]
-			removedMounts[mi.am] = true
-			logger.Printf("removing autofs mount: %s (%s)", mi.unit.Name, mi.unit.Where)
-			unix.EpollCtl(d.epfd, unix.EPOLL_CTL_DEL, fd, nil)
-			if err := mi.am.Close(); err != nil {
-				logger.Printf("close %s: %v", mi.unit.Where, err)
-			}
-			delete(d.fdMap, fd)
-			delete(oldByKey, key)
-		}
+		active[key] = d.fdMap[fd].unit
 	}
-
-	// Rebuild activeMounts slice (remove closed entries)
-	if len(removedMounts) > 0 {
-		var kept []*autofs.AutofsMount
-		for _, am := range d.activeMounts {
-			if !removedMounts[am] {
-				kept = append(kept, am)
-			}
-		}
-		d.activeMounts = kept
+	removed := 0
+	for _, key := range unitsToTakeDown(active, newByKey) {
+		d.takeDown(oldByKey[key])
+		delete(oldByKey, key)
+		removed++
 	}
 
 	// Phase 2: add new units and re-add changed units
@@ -239,7 +329,7 @@ func (d *daemon) reloadConfig() {
 	}
 
 	logger.Printf("reload complete: %d removed/changed, %d added, %d deferred, %d total active, %d pending",
-		len(removedMounts), added, deferred, len(d.activeMounts), len(d.pending))
+		removed, added, deferred, len(d.activeMounts), len(d.pending))
 }
 
 // readPacket reads the packet waiting on mi's pipe, fd; nil when there is
@@ -292,7 +382,7 @@ func main() {
 	logger := log.New(os.Stderr, "slinit-mount: ", log.LstdFlags)
 
 	// Load mount units
-	units, err := autofs.LoadMountUnits(cfg.mountDirs)
+	units, err := loadUnits(cfg.mountDirs, logger)
 	if err != nil {
 		fatal("load mount units: %v", err)
 	}
@@ -340,6 +430,9 @@ func main() {
 		retry:   controlRetryInterval,
 		expire:  (*autofs.AutofsMount).ExpireMulti,
 		abandon: (*autofs.AutofsMount).Abandon,
+
+		setup:      autofs.Setup,
+		closeMount: (*autofs.AutofsMount).Close,
 	}
 
 	// Claimed before the first mount: a signal that ended the daemon
@@ -485,11 +578,7 @@ func main() {
 	for key := range d.pending {
 		d.cancelPending(key)
 	}
-	for _, am := range d.activeMounts {
-		if err := am.Close(); err != nil {
-			logger.Printf("close %s: %v", am.Mountpoint(), err)
-		}
-	}
+	d.closeAll()
 	logger.Println("shutdown complete")
 }
 

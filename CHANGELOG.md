@@ -650,6 +650,13 @@ Since 4.22.0:
   `--mount`, `--remount` and what is printed; mount(8) got it as it was
   written.
 
+- `slinit-mount`: a mount point below another is set up after it, whatever
+  their files are called, and taken down before it. An outer one set up later
+  hid the inner one, at the start, after a reload that replaced it, and when
+  it had waited for an `after` service. Of two files for the same mount point
+  the later is used, with a warning; both were mounted, and a reload could
+  take down the wrong one.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

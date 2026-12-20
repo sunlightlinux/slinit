@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -127,7 +128,9 @@ func ValidateMountUnit(mu *MountUnit) error {
 	return nil
 }
 
-// LoadMountUnits scans directories for .mount files and parses them.
+// LoadMountUnits scans directories for .mount files and parses them. The
+// units come ordered by mount point, one above another before it: set up
+// the other way round, the outer mount point hid the inner one.
 func LoadMountUnits(dirs []string) ([]*MountUnit, error) {
 	var units []*MountUnit
 
@@ -162,10 +165,12 @@ func LoadMountUnits(dirs []string) ([]*MountUnit, error) {
 			if err := ValidateMountUnit(mu); err != nil {
 				return nil, err
 			}
+			mu.Where = filepath.Clean(mu.Where)
 
 			units = append(units, mu)
 		}
 	}
 
+	slices.SortStableFunc(units, func(a, b *MountUnit) int { return strings.Compare(a.Where, b.Where) })
 	return units, nil
 }

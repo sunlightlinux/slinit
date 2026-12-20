@@ -569,6 +569,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 532 | groups-no-answer | `supplementary-groups` and a group database that does not answer, a FIFO (4.23.0): the start waits, another service starts meanwhile, a stop ends the wait, and with the database back the process has its groups |
 | 533 | recovery-run-as | smooth recovery after a reload to a `run-as` that does not resolve launches no process (4.23.0); a start with a user that resolves runs as it |
 | 534 | userns-map-credentials | `namespace-user` with a map that leaves root out (4.23.0): the service is the map's user on the host, may not read root's file, has its own credential, and works with `run-as` and `protect-system`; a map with no user for it fails the start. A service with a mount namespace sees its own directory in `/run/credentials` and no other service's, one without sees all, as does one that binds another's directory through `/var/run`; nothing is left there after the stops |
+| 539 | slinit-mount-nested | one `slinit-mount` mount point below another, its unit file read first (4.23.0): both answer, also after a reload that replaces the outer one, and all of them close without an error at the stop (skips without autofs) |
 
 ## How It Works
 
