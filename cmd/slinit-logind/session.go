@@ -272,8 +272,10 @@ func seatFromTTY(seat, tty string, vtnr uint32) (string, string, uint32, error) 
 // pidfd, which pam_systemd has preferred since v254: a pid can be reused
 // between the caller reading it and logind acting on it, a pidfd cannot.
 // Same signature as systemd's (uhsssssussbsst + properties); flags must be
-// 0, as there. The pid is read from the pidfd once and the session then
-// goes the way of CreateSession, whose leader watch opens its own pidfd.
+// 0, as there. The pid is read from the pidfd and the session then goes the
+// way of CreateSession, whose leader watch opens its own pidfd; the pidfd is
+// asked once more at the end. While it names the same pid the process has
+// not been reaped, so the number was its own all along.
 func (m *manager) CreateSessionWithPIDFD(
 	sender dbus.Sender,
 	uid uint32,
@@ -307,8 +309,17 @@ func (m *manager) CreateSessionWithPIDFD(
 	if pid == 1 || pid == uint32(os.Getpid()) {
 		return invalid("Invalid leader PID")
 	}
-	return m.CreateSession(sender, uid, pid, service, sessionType, sessionClass, desktop,
+	id, path, runtime, fifo, ruid, rseat, rvt, existing, derr := m.CreateSession(sender, uid, pid,
+		service, sessionType, sessionClass, desktop,
 		seatID, vtnr, tty, display, remote, remoteUser, remoteHost, properties)
+	if derr == nil && !leaderStillPinned(int(pidfd), pid) {
+		// The number may be another process's by now, and what was moved
+		// into the scope with it: ended without KillUserProcesses.
+		m.dbgf("CreateSessionWithPIDFD %s: leader %d exited while the session was made; ending it", id, pid)
+		_ = m.endSession(id, true)
+		return "", "", "", -1, 0, "", 0, false, errLeaderExited(pid)
+	}
+	return id, path, runtime, fifo, ruid, rseat, rvt, existing, derr
 }
 
 // CreateSession — org.freedesktop.login1.Manager.CreateSession.

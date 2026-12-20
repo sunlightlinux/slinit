@@ -393,7 +393,7 @@ func (s *varlinkServer) createSession(c *varlinkCall) (map[string]any, *varlinkE
 	if derr != nil {
 		return nil, varlinkCreateError(derr)
 	}
-	if !varlinkLeaderAlive(fd, pid) {
+	if !leaderStillPinned(fd, pid) {
 		// Undone without KillUserProcesses: what landed in the scope
 		// may be a process that took the number, not the session's.
 		s.m.dbgf("varlink CreateSession %s: leader %d exited while the session was made; ending it", rec.ID, pid)
@@ -479,11 +479,11 @@ func invalidArgsParameter(msg string) string {
 	return ""
 }
 
-// varlinkLeaderAlive reports whether the process pidfd pins still holds
+// leaderStillPinned reports whether the process pidfd pins still holds
 // pid. The kernel stops reporting a pid for it once it has been reaped,
 // which is also when the number becomes free for another process (a
 // zombie keeps it). A variable for the tests.
-var varlinkLeaderAlive = func(fd int, pid uint32) bool {
+var leaderStillPinned = func(fd int, pid uint32) bool {
 	now, err := pidFromPidfd(fd)
 	return err == nil && now == pid
 }

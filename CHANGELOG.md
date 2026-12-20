@@ -499,7 +499,9 @@ Since 4.22.0:
 - slinit-logind: *CreateSessionWithPIDFD* answers as systemd when the pidfd
   is not good: *UnixProcessIdUnknown* for a leader that is gone, and
   *System.Error.ENOTTY* for a descriptor that is no pidfd. Both were
-  *InvalidArgs*.
+  *InvalidArgs*. A leader that dies, and is reaped, while its session is being
+  made is refused too, as it is over Varlink: its number could have gone to
+  another process, which would have led the session.
 
 ## [4.22.0] — 2026-12-19
 

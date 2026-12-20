@@ -203,3 +203,39 @@ func TestCreateSessionWithPIDFDOfAReapedLeader(t *testing.T) {
 		}
 	}
 }
+
+// The number read from the pidfd is all createSession goes by: a leader
+// that dies in the meantime can leave it to another process, which would
+// then lead the session. So the pidfd is asked again at the end, as over
+// Varlink. (Here the leader dies and is reaped just before that.)
+func TestCreateSessionWithPIDFDLeaderGoneMeanwhile(t *testing.T) {
+	if !inMountNS(t) {
+		return
+	}
+	m := nsLogind(t)
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	fd, err := unix.PidfdOpen(cmd.Process.Pid, 0)
+	if err != nil {
+		t.Skipf("no pidfd_open: %v", err)
+	}
+	defer unix.Close(fd)
+	orig := leaderStillPinned
+	leaderStillPinned = func(fd int, pid uint32) bool {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return orig(fd, pid)
+	}
+	t.Cleanup(func() { leaderStillPinned = orig })
+	id, _, _, _, _, _, _, _, derr := m.CreateSessionWithPIDFD(root, 0, dbus.UnixFD(fd),
+		"login", "tty", "user", "", "", 0, "", "", false, "", "", 0, nil)
+	if derr == nil || derr.Name != "org.freedesktop.DBus.Error.UnixProcessIdUnknown" {
+		t.Errorf("session %q, %v; want UnixProcessIdUnknown", id, derr)
+	}
+	if recs := loadSessionRecords(); len(recs) != 0 {
+		t.Errorf("sessions left: %v", recs)
+	}
+}

@@ -439,12 +439,12 @@ func TestVarlinkLeaderAlive(t *testing.T) {
 		t.Skipf("no pidfd: %v", err)
 	}
 	defer unix.Close(fd)
-	if !varlinkLeaderAlive(fd, pid) {
+	if !leaderStillPinned(fd, pid) {
 		t.Error("a live leader taken for dead")
 	}
 	cmd.Process.Kill()
 	cmd.Wait()
-	if varlinkLeaderAlive(fd, pid) {
+	if leaderStillPinned(fd, pid) {
 		t.Error("a reaped leader taken for alive")
 	}
 }
@@ -467,13 +467,13 @@ func TestVarlinkCreateSessionLeaderGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	leader := uint32(cmd.Process.Pid)
-	orig := varlinkLeaderAlive
-	varlinkLeaderAlive = func(fd int, pid uint32) bool {
+	orig := leaderStillPinned
+	leaderStillPinned = func(fd int, pid uint32) bool {
 		cmd.Process.Kill()
 		cmd.Wait()
 		return orig(fd, pid)
 	}
-	t.Cleanup(func() { varlinkLeaderAlive = orig })
+	t.Cleanup(func() { leaderStillPinned = orig })
 	v := vlDial(t, varlinkSocketPath)
 	p, e := v.call("io.systemd.Login.CreateSession", map[string]any{
 		"UID": 0, "PID": map[string]any{"pid": leader}, "Type": "tty", "Class": "user",
