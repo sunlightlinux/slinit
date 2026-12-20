@@ -1,6 +1,7 @@
 package shutdown
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -319,5 +320,42 @@ func TestHookFileTrusted(t *testing.T) {
 	}
 	if got := hookDirScripts([]string{dir}); len(got) != 0 {
 		t.Errorf("a hook owned by uid %d was accepted: %v", os.Getuid(), got)
+	}
+}
+
+// A machine on its way down does not go to sleep: not when the shutdown is
+// under way already, and not when it begins while the pre hooks run. Those
+// get their post call then, as after a sleep that failed.
+func TestNoSleepDuringAShutdown(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		asked int // the question that is answered with a refusal
+		hooks string
+	}{
+		{"begun before", 1, ""},
+		{"begun during the hooks", 2, "pre\npost\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			state := withFakePowerState(t, "freeze mem disk")
+			log := withSleepHook(t, `echo "$1" >> @LOG@`)
+			prev := suspendBusy
+			t.Cleanup(func() { suspendBusy = prev })
+			busy, asked := errors.New("a shutdown is under way"), 0
+			SetSuspendBusy(func() error {
+				if asked++; asked >= c.asked {
+					return busy
+				}
+				return nil
+			})
+			if err := Suspend("mem", nil); !errors.Is(err, busy) {
+				t.Errorf("got %v, want the refusal", err)
+			}
+			if b, _ := os.ReadFile(state); string(b) != "freeze mem disk\n" {
+				t.Errorf("the kernel was asked for %q", b)
+			}
+			if b, _ := os.ReadFile(log); string(b) != c.hooks {
+				t.Errorf("hooks %q, want %q", b, c.hooks)
+			}
+		})
 	}
 }

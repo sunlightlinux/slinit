@@ -2049,6 +2049,7 @@ func main() {
 	// on a laptop can suspend just as well) and the kernel
 	// rejects the write when the caller lacks CAP_SYS_ADMIN.
 	ctrlServer.ScheduleRefused = func() error { return scheduleRefused(currentLoop.Load()) }
+	shutdown.SetSuspendBusy(func() error { return suspendBusy(currentLoop.Load()) })
 	ctrlServer.SuspendFunc = func(state string) error {
 		logger.Notice("suspend: writing %q to /sys/power/state", state)
 		return shutdown.Suspend(state, logger)

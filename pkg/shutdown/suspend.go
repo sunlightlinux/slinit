@@ -76,6 +76,15 @@ func Suspend(state string, logger *logging.Logger) error {
 	return SuspendUsing(state, nil, logger)
 }
 
+// suspendBusy says why the machine may not be put to sleep now; see
+// SetSuspendBusy.
+var suspendBusy = func() error { return nil }
+
+// SetSuspendBusy sets what Suspend and SuspendUsing ask, before they do
+// anything and again before the machine goes to sleep, whether it may: f
+// returns why not, or nil. To be called before the first of them.
+func SetSuspendBusy(f func() error) { suspendBusy = f }
+
 // SuspendUsing is Suspend with elogind's SuspendByUsing= and
 // HibernateByUsing=: between the sleep hooks, each program in using is
 // run in turn instead of the kernel write until one exits 0, and the
@@ -83,6 +92,9 @@ func Suspend(state string, logger *logging.Logger) error {
 // hybrid disk mode and the checks are Suspend's. A program that is not
 // an absolute clean path is refused before anything runs.
 func SuspendUsing(state string, using []string, logger *logging.Logger) error {
+	if err := suspendBusy(); err != nil {
+		return err
+	}
 	for _, p := range using {
 		if !filepath.IsAbs(p) || filepath.Clean(p) != p {
 			return fmt.Errorf("suspend: program %q is not an absolute path", p)
@@ -124,7 +136,11 @@ func SuspendUsing(state string, using []string, logger *logging.Logger) error {
 	}
 	runSleepHook("pre", state, logger)
 	runSleepHookDirs("pre", state, logger)
-	slept, err := runSleepTools(using, state, logger)
+	// A shutdown may have begun while the hooks ran.
+	slept, err := false, suspendBusy()
+	if err == nil {
+		slept, err = runSleepTools(using, state, logger)
+	}
 	if !slept && err == nil {
 		if err = os.WriteFile(powerStatePath, []byte(kernelState), 0); err != nil {
 			err = fmt.Errorf("suspend: write %s: %w", powerStatePath, err)

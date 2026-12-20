@@ -828,6 +828,10 @@ Since 4.22.0:
   failed stood still when the console had stopped (Ctrl-S, Scroll Lock, XOFF
   on a serial line).
 
+- A suspend asked for while a shutdown was stopping the services put the
+  machine to sleep halfway; it finished going down on the next wake-up. It
+  is refused now.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

@@ -1460,7 +1460,8 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     was lost). The state is validated against the kernel-advertised list in
     */sys/power/state* so an unsupported target produces a clear
     error rather than an opaque EINVAL. Blocks until wake
-    (freeze/standby/mem). finit-parity (`initctl suspend`).
+    (freeze/standby/mem). finit-parity (`initctl suspend`). Refused
+    while a shutdown is stopping the services (since 4.23.0).
 
     Since 2.5.1 the request goes through **slinit-logind**(8) by
     default, which is what emits *PrepareForSleep* and so what makes

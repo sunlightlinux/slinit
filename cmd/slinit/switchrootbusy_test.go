@@ -42,6 +42,23 @@ func TestSwitchRootBusy(t *testing.T) {
 	}
 }
 
+func TestSuspendBusy(t *testing.T) {
+	logger := logging.New(logging.LevelError)
+	logger.SetOutput(io.Discard)
+	if err := suspendBusy(nil); err != nil {
+		t.Errorf("before the event loop: refused: %v", err)
+	}
+	for _, st := range []service.ShutdownType{service.ShutdownNone, service.ShutdownRemain, service.ShutdownPoweroff} {
+		loop := eventloop.New(service.NewServiceSet(nil), logger)
+		if st != service.ShutdownNone {
+			loop.InitiateShutdown(st)
+		}
+		if err := suspendBusy(loop); (err != nil) != (st != service.ShutdownNone) {
+			t.Errorf("shutdown %v: got %v", st, err)
+		}
+	}
+}
+
 func TestScheduleRefused(t *testing.T) {
 	logger := logging.New(logging.LevelError)
 	logger.SetOutput(io.Discard)

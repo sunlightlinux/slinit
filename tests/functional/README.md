@@ -573,6 +573,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 540 | path-no-answer | conditions, `required-files`, `working-dir` and `env-file` on a FUSE mount nobody serves (4.23.0): each service is STARTING, another one starts and `slinitctl` answers meanwhile, a stop ends the wait; `assert-path-is-mount-point` of the mount itself holds at once (skips without FUSE) |
 | 544 | soft-reboot-held-output | a soft reboot (4.23.0) with a process that holds PID 1's stdout, which is ended and not waited for, and a stopped one, which acts on its SIGTERM |
 | 545 | action-process-group | an `extra-command` runs in a process group of its own (4.23.0): one that signals its group goes on and no shutdown begins |
+| 546 | suspend-during-shutdown | a suspend asked for while a shutdown stops the services is refused (4.23.0) |
 | 549 | user-environment-d | `environment.d` of a user instance (4.23.0): a service of `user-manager@65534` has the variables of `/etc/environment.d` and `/usr/lib/environment.d`, the file in `/etc` hiding the one of its name, a value referring to one set before it, a link to `/dev/null` taking a file away; the system instance has none of them (fails on 4.22: no variable set) |
 
 ## How It Works

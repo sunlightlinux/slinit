@@ -28,6 +28,21 @@ func switchRootBusy(active bool, loop *eventloop.EventLoop) error {
 	}
 }
 
+// suspendBusy says why the machine may not be put to sleep now, or nil:
+// loop is stopping the services, for a shutdown or a switch-root. It would
+// sleep with half of them down, and finish going down when somebody woke
+// it. systemd-logind refuses it as well; slinit-logind knows only of a
+// shutdown that was asked for through it.
+func suspendBusy(loop *eventloop.EventLoop) error {
+	if loop == nil {
+		return nil
+	}
+	if st := loop.GetShutdownType(); st != service.ShutdownNone {
+		return fmt.Errorf("suspend: refused, a shutdown (%s) is under way", st)
+	}
+	return nil
+}
+
 // scheduleRefused says why no shutdown may be scheduled now, or nil: loop
 // is taking the machine down already. After a remain it stays up.
 func scheduleRefused(loop *eventloop.EventLoop) error {
