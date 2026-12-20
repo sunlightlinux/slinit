@@ -145,10 +145,10 @@ func (s Sweep) Started() func(pid int) bool {
 }
 
 // Saving reports whether a process on a terminal is left that has the
-// SIGTERM to act on, or was started by one that had. It is not yet time for HangUp then: a shell that
-// leaves hangs up what was started from it, and the kernel hangs up the
-// foreground processes of a session whose leader has gone, so a program
-// that was saving its work ended there.
+// SIGTERM to act on, or was started by one that had. It is not yet time for
+// HangUp then: a shell that leaves hangs up what was started from it, and the
+// kernel hangs up the foreground processes of a session whose leader has gone,
+// so a program that was saving its work ended there.
 func (s Sweep) Saving(started func(pid int) bool) bool {
 	pids, _, _ := s.Processes()
 	for _, pid := range pids {

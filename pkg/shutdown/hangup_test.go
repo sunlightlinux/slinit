@@ -164,23 +164,30 @@ while :; do sleep 0.05; done
 	}
 }
 
-// One that hands the saving to a program it starts, and leaves.
+// One that hands the saving to a program it starts, and leaves. In the
+// foreground that is saved by not being hung up itself, in the background by
+// the shell having to wait for it.
 func TestWhatAProgramStartsToSaveHasItsTime(t *testing.T) {
-	s := startShellSession(t)
-	if err := os.WriteFile(filepath.Join(s.dir, "hand.sh"), []byte(
-		`trap 'sh -c "sleep 0.3; echo saved > saved" & exit 0' TERM
-echo $$ > ready
+	// It stays a little, for the sweep to see the other one first: the rig
+	// shows the processes of the look before.
+	const script = `trap 'sh -c "sleep 0.3; echo saved > $1.saved" & sleep 0.05; exit 0' TERM
+echo $$ > "$1.ready"
 while :; do sleep 0.05; done
-`), 0o644); err != nil {
+`
+	s := startShellSession(t)
+	if err := os.WriteFile(filepath.Join(s.dir, "hand.sh"), []byte(script), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s.run("sh hand.sh", "ready")
+	s.run("sh hand.sh back &", "back.ready")
+	s.run("sh hand.sh fore", "fore.ready")
 	killGracePeriod = 60 * time.Second
 	KillAllProcesses(testLogger())
-	if s.read("saved") != "saved" {
-		t.Error("what the program started to save its work was ended")
+	for _, job := range []string{"back", "fore"} {
+		if s.read(job+".saved") != "saved" {
+			t.Errorf("what the %sground job started to save its work was ended", job)
+		}
 	}
-	if !strings.Contains(s.read("history"), "hand.sh") {
+	if !strings.Contains(s.read("history"), "hand.sh fore") {
 		t.Error("the shell did not write its history")
 	}
 }
