@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -136,5 +137,77 @@ func TestLingeringUserKnownLater(t *testing.T) {
 	m.userMgrs.inflight.Wait()
 	if fileExists(userFile(70003)) || len(calls.get()) != 1 {
 		t.Error("a user who lingers no more was added")
+	}
+}
+
+// A linger file is named as systemd names it, with C escapes, and one with
+// the plain name, which slinit-logind wrote before, still counts.
+func TestLingerFileNames(t *testing.T) {
+	for _, tc := range []struct{ user, file string }{
+		{"alice", "alice"},
+		{`DOM\bob`, `DOM\\bob`}, // DOM\bob plain reads as DOM, backspace, ob
+		{`DOM\zed`, `DOM\\zed`},
+		{"ionu\u021b", `ionu\310\233`},
+		{"a b'c", `a b\'c`},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			m, _, _ := lingerUserWorld(t, 0)
+			calls := recordCtl(t)
+			origLookup := lookupLingerUID
+			t.Cleanup(func() { lookupLingerUID = origLookup })
+			lookupLingerUID = func(_ context.Context, name string) (uint32, bool) { return 70001, name == tc.user }
+
+			if err := setLinger(tc.user, true); err != nil {
+				t.Fatal(err)
+			}
+			if !lingerFileExists(tc.file) {
+				ents, _ := os.ReadDir(lingerDirs[0])
+				t.Errorf("the files are %v, want %s", ents, tc.file)
+			}
+			// Both, as after an upgrade: one user.
+			if tc.file != tc.user {
+				linger(t, tc.user)
+			}
+			m.startLingeringUserManagers()
+			m.userMgrs.inflight.Wait()
+			if got := calls.get(); len(got) != 1 || !strings.HasSuffix(got[0], "start user-manager@70001") {
+				t.Errorf("calls %q, want one start", got)
+			}
+			if err := setLinger(tc.user, false); err != nil {
+				t.Fatal(err)
+			}
+			if ents, _ := os.ReadDir(lingerDirs[0]); len(ents) != 0 || userLingers(tc.user) {
+				t.Errorf("disabled, but there is still %v", ents)
+			}
+
+			// Each alone is enough.
+			for _, f := range lingerFiles(tc.user) {
+				linger(t, f)
+				if _, name, ok := lookupLingerFile(context.Background(), f); !ok || name != tc.user || !userLingers(tc.user) {
+					t.Errorf("%s is not the linger file of %s", f, tc.user)
+				}
+				if err := os.Remove(filepath.Join(lingerDirs[0], f)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// No name leads out of the directory, written or read.
+func TestLingerFileStaysInItsDirectory(t *testing.T) {
+	lingerUserWorld(t, 0)
+	for _, name := range []string{"", ".", "..", "../x", "a/b", "/x", "a\x00b"} {
+		if err := setLinger(name, true); err == nil {
+			t.Errorf("linger set for %q", name)
+		}
+		if setLinger(name, false) == nil || userLingers(name) {
+			t.Errorf("%q taken for a user name", name)
+		}
+	}
+	for _, file := range []string{`..\057x`, `\056\056`, `a\000b`} {
+		if got := lingerNames(file); !slices.Equal(got, []string{file}) {
+			t.Errorf("%s is read as %q", file, got)
+		}
 	}
 }

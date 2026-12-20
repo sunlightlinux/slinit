@@ -437,6 +437,16 @@ var lookupLingerUID = func(ctx context.Context, name string) (uint32, bool) {
 	return uint32(uid), err == nil
 }
 
+// lookupLingerFile is the user a linger file is of.
+func lookupLingerFile(ctx context.Context, file string) (uid uint32, name string, ok bool) {
+	for _, name := range lingerNames(file) {
+		if uid, ok := lookupLingerUID(ctx, name); ok {
+			return uid, name, true
+		}
+	}
+	return 0, "", false
+}
+
 // startLingeringUserManagers starts the managers of the users who
 // linger, as systemd-logind does at startup, with the runtime directory
 // their sessions would have made. Every user is added first and the
@@ -452,20 +462,24 @@ func (m *manager) startLingeringUserManagers() {
 	var unknown []string
 	ctx, cancel := context.WithTimeout(context.Background(), lingerLookupWait)
 	defer cancel()
-	seen := map[string]bool{}
+	seen, known := map[string]bool{}, map[uint32]bool{}
 	for _, d := range lingerDirs {
 		ents, _ := os.ReadDir(d)
 		for _, e := range ents {
-			name := e.Name()
-			if seen[name] || !validUserName(name) {
+			file := e.Name()
+			if seen[file] {
 				continue
 			}
-			seen[name] = true
-			uid, ok := lookupLingerUID(ctx, name)
+			seen[file] = true
+			uid, name, ok := lookupLingerFile(ctx, file)
 			if !ok {
-				unknown = append(unknown, name)
+				unknown = append(unknown, file)
 				continue
 			}
+			if known[uid] {
+				continue // under the older file name too
+			}
+			known[uid] = true
 			users = append(users, lingerer{uid, name})
 		}
 	}
@@ -505,7 +519,7 @@ var lingerRetries = []time.Duration{5 * time.Second, 10 * time.Second, 15 * time
 
 // retryLingering starts the managers of lingering users who were not known
 // yet, once they are, until lingerRetries ends or quit is closed.
-func (m *manager) retryLingering(names []string, quit <-chan struct{}) {
+func (m *manager) retryLingering(files []string, quit <-chan struct{}) {
 	for _, d := range lingerRetries {
 		t := time.NewTimer(d)
 		select {
@@ -515,19 +529,19 @@ func (m *manager) retryLingering(names []string, quit <-chan struct{}) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), d+lingerLookupWait)
-		names = slices.DeleteFunc(names, func(name string) bool {
-			if uid, ok := lookupLingerUID(ctx, name); ok {
+		files = slices.DeleteFunc(files, func(file string) bool {
+			if uid, name, ok := lookupLingerFile(ctx, file); ok {
 				m.startLingerUserManager(uid, name)
 				return true
 			}
-			return !userLingers(name)
+			return !lingerFileExists(file)
 		})
 		cancel()
-		if len(names) == 0 {
+		if len(files) == 0 {
 			return
 		}
 	}
-	fmt.Fprintf(os.Stderr, "slinit-logind: no such user, though set to linger: %s\n", strings.Join(names, ", "))
+	fmt.Fprintf(os.Stderr, "slinit-logind: no such user, though set to linger: %s\n", strings.Join(files, ", "))
 }
 
 // startLingerUserManager starts the manager of a user who lingers, with

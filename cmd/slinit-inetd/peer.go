@@ -1,12 +1,12 @@
 package main
 
 import (
-	"fmt"
 	"net"
 	"strconv"
 	"strings"
 	"unsafe"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"golang.org/x/sys/unix"
 )
 
@@ -77,28 +77,9 @@ func rawPeerName(fd int) []byte {
 func unixPeer(name []byte) string {
 	switch {
 	case len(name) > 1 && name[0] == 0:
-		return "@" + cescape(string(name[1:]))
+		return "@" + util.CEscape(string(name[1:]))
 	case len(name) > 0 && name[0] == '/':
-		return cescape(strings.TrimSuffix(string(name), "\x00"))
+		return util.CEscape(strings.TrimSuffix(string(name), "\x00"))
 	}
 	return ""
-}
-
-// cescape is systemd's cescape(): C escapes for control characters,
-// quotes and the backslash, and octal for the rest outside printable
-// ASCII. The result has no newline and no NUL.
-func cescape(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if j := strings.IndexByte("\a\b\f\n\r\t\v\\\"'", c); j >= 0 {
-			b.WriteByte('\\')
-			b.WriteByte(`abfnrtv\"'`[j])
-		} else if c < ' ' || c >= 127 {
-			fmt.Fprintf(&b, "\\%03o", c)
-		} else {
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
 }

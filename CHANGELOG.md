@@ -780,6 +780,12 @@ Since 4.22.0:
   ended whose manager it had not tried to start: after light or background
   sessions only, or after a restart of slinit-logind. It says nothing then.
 
+- slinit-logind names the files of `/var/lib/systemd/linger` as systemd does,
+  with C escapes: a winbind user `DOM\bob` is `DOM\\bob` there. Linger that
+  systemd or elogind had recorded for such a user, or for one with a name
+  outside ASCII, was not seen, nor theirs by systemd. A file with the plain
+  name, written before, still counts, and `disable-linger` removes both.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

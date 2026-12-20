@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/lateexec"
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 // listenFDsStart is the first fd passed by the sd_listen_fds protocol,
@@ -374,7 +375,7 @@ func handle(conn net.Conn, h handler) error {
 		// A Unix client picks its own address: escaped, or a newline
 		// in it would write log lines of the client's making.
 		fmt.Fprintf(os.Stderr, "slinit-inetd: connection from %s on %s\n",
-			cescape(fmt.Sprint(conn.RemoteAddr())), conn.LocalAddr())
+			util.CEscape(fmt.Sprint(conn.RemoteAddr())), conn.LocalAddr())
 	}
 
 	f, err := connFile(conn)

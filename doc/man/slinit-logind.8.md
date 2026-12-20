@@ -621,8 +621,10 @@ slice here.
 
 *SetUserLinger*, which **loginctl enable-linger** calls, is kept where
 systemd keeps it, an empty file per user under
-*/var/lib/systemd/linger*; elogind's */var/lib/elogind/linger* is read
-too, and disabling removes the user from both (since 4.6.0; before, the
+*/var/lib/systemd/linger*, named as systemd names it: the user name with
+C escapes, *DOM\\\\bob* for *DOM\\bob* (since 4.23.0; a file with the plain
+name, which was written before, still counts). elogind's
+*/var/lib/elogind/linger* is read too, and disabling removes the user from both (since 4.6.0; before, the
 call answered success and kept nothing). The user's *Linger* property
 reports it. A uid of 4294967295 (*UID_INVALID*), which systemd's
 **loginctl enable-linger** sends with no user named, is the user of the

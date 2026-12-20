@@ -10,6 +10,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
 
@@ -40,36 +41,68 @@ func validUserName(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00")
 }
 
-// userLingers reports whether the user has linger enabled.
-func userLingers(name string) bool {
+// lingerFiles are the names name's linger file can have. The first is the one
+// written, escaped as systemd writes it: a winbind user DOM\bob is DOM\\bob.
+// The second is the name as it is, which slinit-logind wrote before 4.23.0.
+func lingerFiles(name string) []string {
 	if !validUserName(name) {
-		return false
+		return nil
 	}
+	if esc := util.CEscape(name); esc != name {
+		return []string{esc, name}
+	}
+	return []string{name}
+}
+
+// lingerNames are the users a linger file can be of, the likelier first.
+func lingerNames(file string) []string {
+	names := []string{file}
+	if name, ok := util.CUnescape(file); ok && name != file && validUserName(name) {
+		names = []string{name, file}
+	}
+	return names
+}
+
+// lingerFileExists reports whether one of files is in lingerDirs.
+func lingerFileExists(files ...string) bool {
 	for _, d := range lingerDirs {
-		if _, err := os.Stat(filepath.Join(d, name)); err == nil {
-			return true
+		for _, f := range files {
+			if _, err := os.Stat(filepath.Join(d, f)); err == nil {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// userLingers reports whether the user has linger enabled.
+func userLingers(name string) bool {
+	return lingerFileExists(lingerFiles(name)...)
 }
 
 // setLinger records or removes the user's linger file. Disabling removes
 // it from every directory read, or an elogind-era file would keep the
 // user lingering after `disable-linger`.
 func setLinger(name string, on bool) error {
+	files := lingerFiles(name)
+	if len(files) == 0 {
+		return fmt.Errorf("%q is no user name", name)
+	}
 	if on {
 		if err := os.MkdirAll(lingerDirs[0], 0o755); err != nil {
 			return err
 		}
-		f, err := os.OpenFile(filepath.Join(lingerDirs[0], name), os.O_WRONLY|os.O_CREATE, 0o644)
+		f, err := os.OpenFile(filepath.Join(lingerDirs[0], files[0]), os.O_WRONLY|os.O_CREATE, 0o644)
 		if err != nil {
 			return err
 		}
 		return f.Close()
 	}
 	for _, d := range lingerDirs {
-		if err := os.Remove(filepath.Join(d, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+		for _, f := range files {
+			if err := os.Remove(filepath.Join(d, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	return nil
