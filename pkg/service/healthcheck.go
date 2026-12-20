@@ -34,6 +34,9 @@ type HealthChecker struct {
 	// left and unhealthyLeft are a check and an unhealthy-command that did
 	// not end when they were killed. Only the loop uses them.
 	left, unhealthyLeft leftBehind
+	// noUserSaid: the log has it that the check is not run for want of
+	// the service's user. Only the loop uses it.
+	noUserSaid bool
 	// cancel ends the loop and kills a check under way; doneCh is
 	// closed once the loop has exited. Both are nil while none runs.
 	cancel context.CancelFunc
@@ -166,17 +169,33 @@ func (hc *HealthChecker) checkOnce(ctx context.Context) bool {
 
 	cmd := exec.CommandContext(checkCtx, hc.command[0], hc.command[1:]...)
 	// The service's run-as, working directory and environment; it ran as root.
-	if !prepareHookCmdFor(checkCtx, hc.svc, cmd) {
+	err := prepareHookCmdFor(checkCtx, hc.svc, cmd)
+	if checkCtx.Err() != nil && err != nil {
 		if ctx.Err() != nil {
 			return false // stopped
 		}
 		return true // the lock was held for the whole interval: try again next tick
 	}
-	run := runHealthCheck // read here: the run may outlive the check
-	err := hc.left.run(checkCtx, hookKillGrace.Load(), func() error { return run(cmd) })
+	noUser := err != nil
+	if !noUser {
+		run := runHealthCheck // read here: the run may outlive the check
+		err = hc.left.run(checkCtx, hookKillGrace.Load(), func() error { return run(cmd) })
+	}
 	if ctx.Err() != nil {
 		return false // stopped: the check was cut short, not failed
 	}
+	if noUser {
+		// Not run, for want of its user: that says nothing about the
+		// service, and is no failure. It also means that nobody watches
+		// the service: say so, once, not at every interval.
+		if !hc.noUserSaid {
+			hc.noUserSaid = true
+			hc.logger.Error("Service '%s': health check could not be run, the service is not being checked: %v",
+				hc.svc.Name(), err)
+		}
+		return true
+	}
+	hc.noUserSaid = false
 
 	if err == nil {
 		// Healthy — reset failure counter
@@ -236,7 +255,10 @@ func (hc *HealthChecker) runUnhealthyCmd(ctx context.Context) {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, hc.unhealthyCmd[0], hc.unhealthyCmd[1:]...)
-	if !prepareHookCmdFor(ctx, hc.svc, cmd) { // run-as, working-dir, environment
+	if err := prepareHookCmdFor(ctx, hc.svc, cmd); err != nil { // run-as, working-dir, environment
+		if ctx.Err() == nil {
+			hc.logger.Error("Service '%s': unhealthy-command not run: %v", hc.svc.Name(), err)
+		}
 		return
 	}
 	if err := hc.unhealthyLeft.run(ctx, hookKillGrace.Load(), func() error { return runHookAdhoc(cmd) }); err != nil {

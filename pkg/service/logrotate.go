@@ -56,7 +56,7 @@ type LogRotator struct {
 	excludes  []*regexp.Regexp
 
 	// run-as, working-dir and environment for processor; nil = slinit's own
-	prepareProc func(context.Context, *exec.Cmd) bool
+	prepareProc func(context.Context, *exec.Cmd) error
 
 	// s6-log-style regex selection chain. Each entry carries a
 	// polarity (+ = include, - = exclude) and a compiled regex.
@@ -272,9 +272,9 @@ type LogRotatorConfig struct {
 
 	// PrepareProcessor gives the log-processor command the service's
 	// run-as, working directory and environment (prepareHookCmd); it ran
-	// as root. False: ctx ended before it could, do not run it. Nil
+	// as root. With an error, do not run it. Nil
 	// leaves the command as slinit's own.
-	PrepareProcessor func(context.Context, *exec.Cmd) bool
+	PrepareProcessor func(context.Context, *exec.Cmd) error
 }
 
 // NewLogRotator creates a new LogRotator with the given configuration.
@@ -1239,12 +1239,14 @@ func (lr *LogRotator) runProcessor(rotatedFile string) {
 	args = append(args, rotatedFile)
 
 	cmd := exec.CommandContext(ctx, lr.processor[0], args...)
-	if lr.prepareProc != nil && !lr.prepareProc(ctx, cmd) {
-		if lr.logger != nil {
-			lr.logger.Error("Service '%s': log-processor not run on %s: %v",
-				lr.serviceName, rotatedFile, ctx.Err())
+	if lr.prepareProc != nil {
+		if err := lr.prepareProc(ctx, cmd); err != nil {
+			if lr.logger != nil {
+				lr.logger.Error("Service '%s': log-processor not run on %s: %v",
+					lr.serviceName, rotatedFile, err)
+			}
+			return
 		}
-		return
 	}
 	if lr.logger != nil {
 		lr.logger.Info("Service '%s': running log-processor on %s", lr.serviceName, rotatedFile)
