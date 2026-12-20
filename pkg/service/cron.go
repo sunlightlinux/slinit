@@ -825,7 +825,13 @@ func (cr *CronRunner) executeCommand() error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// The service's run-as, working directory and environment; it ran as
 	// root. Setpgid stays: applyRunAs adds the credential to it.
-	if !prepareHookCmdFor(ctx, cr.svc, cmd) {
+	if err := prepareHookCmdFor(ctx, cr.svc, cmd); err != nil {
+		if ctx.Err() == nil {
+			// The reason may be gone by the next tick: no failure, which
+			// would end the job with cron-on-error=stop.
+			cr.logger.Error("Service '%s': cron-command skipped: %v", cr.svc.Name(), err)
+			return nil
+		}
 		// The run's time ran out waiting for the scheduling lock (held
 		// longer than the interval by a start or a stop), or the runner
 		// is being stopped. Neither is the command failing: this tick

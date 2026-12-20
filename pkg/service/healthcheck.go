@@ -205,19 +205,23 @@ func (hc *HealthChecker) checkOnce(ctx context.Context) bool {
 
 	cmd := exec.CommandContext(checkCtx, hc.command[0], hc.command[1:]...)
 	// The service's run-as, working directory and environment; it ran as root.
-	if !prepareHookCmdFor(checkCtx, hc.svc, cmd) {
+	err := prepareHookCmdFor(checkCtx, hc.svc, cmd)
+	if checkCtx.Err() != nil && err != nil {
 		if ctx.Err() != nil {
 			return false // stopped
 		}
 		return true // the lock was held for the whole interval: try again next tick
 	}
-	err := runHealthCheck(cmd)
+	noUser := err != nil
+	if !noUser {
+		err = runHealthCheck(cmd)
+	}
 	if ctx.Err() != nil {
 		return false // stopped: the check was cut short, not failed
 	}
-	if commandNotRun(err) {
-		// Not run, for want of a descriptor, memory or a pid: that
-		// says nothing about the service. Counted as failures, a few
+	if noUser || commandNotRun(err) {
+		// Not run, for want of its user, a descriptor, memory or a pid:
+		// that says nothing about the service. Counted as failures, a few
 		// such ticks stopped a healthy service, whose new start then
 		// failed for the same reason and left it down.
 		// It also means that nobody watches the service, and the cause
@@ -297,7 +301,10 @@ func (hc *HealthChecker) runUnhealthyCmd(ctx context.Context) {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, hc.unhealthyCmd[0], hc.unhealthyCmd[1:]...)
-	if !prepareHookCmdFor(ctx, hc.svc, cmd) { // run-as, working-dir, environment
+	if err := prepareHookCmdFor(ctx, hc.svc, cmd); err != nil { // run-as, working-dir, environment
+		if ctx.Err() == nil {
+			hc.logger.Error("Service '%s': unhealthy-command not run: %v", hc.svc.Name(), err)
+		}
 		return
 	}
 	if err := process.RunAdhoc(cmd); err != nil {

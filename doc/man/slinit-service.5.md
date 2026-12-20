@@ -423,7 +423,10 @@ what tells you the oldest slinit your configuration will run on. See
 
     A **reload** of a running service leaves its process as it is. If
     *user* does not exist by then, or was changed to one that does not
-    resolve, no new process is launched without a start. If the user
+    resolve, no new process is launched without a start: not by smooth
+    recovery, and **cron-command**, the health check with its
+    **unhealthy-command** and **log-processor** are skipped, with an
+    error in the log. If the user
     database does not answer, or with an error, and **run-as** is as it
     was, smooth recovery goes on with the ids the service has. The next
     start looks them up in any case (since 4.23.0).
@@ -2378,7 +2381,8 @@ apply OS-level changes:
 
 **output-logger**=*program* [*args*...], **error-logger**=*program* [*args*...]
 :   Spawn separate child processes for stdout / stderr. Implies
-    **log-type=command**.
+    **log-type=command**. They run as slinit's own user, whatever
+    **run-as** says.
 
 **shared-logger**=*service*
 :   Send output to the named logger service (a one-to-many fan-in,

@@ -532,6 +532,12 @@ Since 4.22.0:
   does. The commands of the run still up, such as its `stop-command`, go on
   as the user it had.
 
+- The `cron-command`, health check, `unhealthy-command` and `log-processor`
+  of such a service went on as the user it had before the reload. They are
+  skipped, with an error in the log, until a start has looked the user up. A
+  skipped run is no failure: it neither ends the cron job nor stops the
+  service.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

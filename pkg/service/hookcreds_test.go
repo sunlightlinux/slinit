@@ -59,7 +59,7 @@ func TestHookCmdKeepsSetpgid(t *testing.T) {
 	p.SetSupplementaryGroups([]uint32{10, 20})
 	cmd := exec.Command("/bin/true")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if !p.prepareHookCmd(context.Background(), cmd) {
+	if p.prepareHookCmd(context.Background(), cmd) != nil {
 		t.Fatal("prepareHookCmd refused with a live context")
 	}
 	if !cmd.SysProcAttr.Setpgid {
@@ -197,7 +197,7 @@ func TestPeriodicHooksReuseStartEnv(t *testing.T) {
 	s.prepareStartEnv()
 	for i := 0; i < 3; i++ {
 		cmd := exec.Command("/bin/true")
-		if !s.prepareHookCmd(context.Background(), cmd) {
+		if s.prepareHookCmd(context.Background(), cmd) != nil {
 			t.Fatal("prepareHookCmd refused")
 		}
 		found := false
@@ -249,7 +249,7 @@ func TestHookCmdEnvInheritsSlinitEnv(t *testing.T) {
 	set.queueMu.Unlock()
 
 	cmd := exec.Command("/bin/true")
-	if !p.prepareHookCmd(context.Background(), cmd) {
+	if p.prepareHookCmd(context.Background(), cmd) != nil {
 		t.Fatal("prepareHookCmd refused")
 	}
 	check("prepareHookCmd (cron, health, log-processor)", cmd.Env)

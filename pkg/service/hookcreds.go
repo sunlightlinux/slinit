@@ -43,9 +43,11 @@ func (s *ProcessService) prepareHookCmdLocked(cmd *exec.Cmd) {
 //
 // The wait for the lock ends with ctx. BringDown stops the health
 // checker with queueMu held and waits for its loop, so a check blocked
-// here on the lock would never see that Stop. False means ctx ended
-// first and cmd must not run.
-func (s *ProcessService) prepareHookCmd(ctx context.Context, cmd *exec.Cmd) bool {
+// here on the lock would never see that Stop. With an error, ctx's when it
+// ended first, cmd must not run. There is another one while run-as of a
+// reload has not resolved (runAsUnresolved): cmd is a new process, and the
+// user the service has is of the configuration before.
+func (s *ProcessService) prepareHookCmd(ctx context.Context, cmd *exec.Cmd) error {
 	mu := &s.services.queueMu
 	locked := make(chan struct{})
 	crashguard.Go("service.prepareHookCmd", func() {
@@ -61,16 +63,19 @@ func (s *ProcessService) prepareHookCmd(ctx context.Context, cmd *exec.Cmd) bool
 			<-locked
 			mu.RUnlock()
 		})
-		return false
+		return ctx.Err()
 	}
 	defer mu.RUnlock()
+	if err := s.runAsUnresolved(); err != nil {
+		return err
+	}
 	// A running service's checks and cron jobs share the environment of
 	// its current start (hookEnv), as its other hooks do: buildEnv would
 	// run the env-generator again for every check.
 	s.applyRunAs(cmd)
 	cmd.Dir = s.workingDir
 	cmd.Env = s.hookCmdEnv()
-	return true
+	return nil
 }
 
 func (s *ScriptedService) prepareHookCmdLocked(cmd *exec.Cmd) {
@@ -147,14 +152,14 @@ func prepareExecCondition(p hookCmdPreparer) func(*exec.Cmd) {
 
 // prepareHookCmdFor applies prepareHookCmd when svc has one; an
 // internal service (cron-command without a process) has no run-as and
-// keeps slinit's own. False: ctx ended, do not run cmd.
-func prepareHookCmdFor(ctx context.Context, svc Service, cmd *exec.Cmd) bool {
+// keeps slinit's own. With an error, do not run cmd.
+func prepareHookCmdFor(ctx context.Context, svc Service, cmd *exec.Cmd) error {
 	if p, ok := svc.(interface {
-		prepareHookCmd(context.Context, *exec.Cmd) bool
+		prepareHookCmd(context.Context, *exec.Cmd) error
 	}); ok {
 		return p.prepareHookCmd(ctx, cmd)
 	}
-	return true
+	return nil
 }
 
 // PrivilegedHooks says which of a service's commands carry systemd's
