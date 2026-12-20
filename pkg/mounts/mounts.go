@@ -19,7 +19,12 @@ var DefaultPath = "/proc/mounts"
 // Read parses the current mount table. Kept as a var so tests can
 // point at a fixture without touching /proc.
 func Read() ([]fstab.Entry, error) {
-	data, err := os.ReadFile(DefaultPath)
+	return ReadFile(DefaultPath)
+}
+
+// ReadFile parses the mount table at path.
+func ReadFile(path string) ([]fstab.Entry, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}

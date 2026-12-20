@@ -89,7 +89,7 @@ func main() {
 // LSB-style exit code so init.d scripts can `if slinit-mountinfo…`
 // their conditionals.
 func run(opts options) int {
-	entries, err := fstab.ReadFile(opts.procMounts)
+	entries, err := mounts.ReadFile(opts.procMounts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "read %s: %v\n", opts.procMounts, err)
 		return exitFailure
@@ -200,7 +200,7 @@ func accept(e fstab.Entry, opts options, fstabEntries []fstab.Entry) bool {
 }
 
 // printField prints one field the way OpenRC does: the raw
-// /proc/mounts text. fstab.Parse decodes the octal escapes in the spec
+// /proc/mounts text. mounts.ReadFile decodes the octal escapes in the spec
 // and mountpoint (\040 space, \011 tab, \012 newline, \134
 // backslash) so matching works on real paths; they are re-encoded
 // here, or a mountpoint with a space would print as two words and a
@@ -226,7 +226,7 @@ const (
 )
 
 // escapeMountField encodes every byte of s found in set as \ooo, the
-// inverse of fstab.Parse's decoding.
+// inverse of mounts.ReadFile's decoding.
 func escapeMountField(s, set string) string {
 	if !strings.ContainsAny(s, set) {
 		return s

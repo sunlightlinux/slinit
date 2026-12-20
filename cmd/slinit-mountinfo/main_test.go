@@ -385,3 +385,16 @@ host:/e\0431 /mnt/h ext4 rw 0 0
 		})
 	}
 }
+
+// The kernel writes nothing for an empty source: the line starts with the
+// blank that ends it.
+func TestRunEmptySource(t *testing.T) {
+	proc := filepath.Join(t.TempDir(), "mounts")
+	if err := os.WriteFile(proc, []byte("/dev/a / ext4 rw 0 0\n /mnt/empty tmpfs rw 0 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, code := captureStdout(t, func() int { return run(options{procMounts: proc}) })
+	if out != "/mnt/empty\n/\n" || code != 0 {
+		t.Errorf("printed %q, exit %d", out, code)
+	}
+}
