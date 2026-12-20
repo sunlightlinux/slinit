@@ -3289,17 +3289,6 @@ func (s *ProcessService) ensureStartEnvCtx(ctx context.Context) {
 	}
 }
 
-// hasExecCondition reports whether an exec-condition is among the
-// service's predicates.
-func (s *ProcessService) hasExecCondition() bool {
-	for _, p := range s.predicates {
-		if p.Kind == PredExecCondition {
-			return true
-		}
-	}
-	return false
-}
-
 // discardStartEnv drops the environment prepareStartEnv kept for a fork
 // that is not going to happen (pre-start-command failed), so a later
 // start does not take it for its own.

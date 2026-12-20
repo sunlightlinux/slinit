@@ -120,13 +120,29 @@ func (sr *ServiceRecord) bringUpNamesLocked(rest func() bool) bool {
 // up. Caller holds queueMu.
 func (sr *ServiceRecord) namesLookedUpLocked(ids *startIDs, err error, cancelled bool,
 	answers map[int]predResult, rest func() bool) {
+	sr.hookGoesOnLocked(func() bool {
+		if cancelled {
+			err = errNameLookupEnded
+		}
+		if !sr.idsResolved(ids, err) {
+			return false
+		}
+		sr.nameAnswers = answers
+		defer func() { sr.nameAnswers = nil }()
+		return rest()
+	})
+}
+
+// hookGoesOnLocked goes on with a start where a state hook of it is done:
+// with rest, unless a stop came meanwhile and waited for the hook. Caller
+// holds queueMu.
+func (sr *ServiceRecord) hookGoesOnLocked(rest func() bool) {
 	st := sr.state.Load()
 	switch st {
 	case StateStarting:
 	case StateStarted:
 		// A bgprocess launched again in place (smooth recovery).
 	case StateStopping:
-		// A stop came meanwhile, and waited for this.
 		if s, ok := sr.self.(*ScriptedService); ok {
 			s.startCalledOff = true
 		}
@@ -135,17 +151,7 @@ func (sr *ServiceRecord) namesLookedUpLocked(ids *startIDs, err error, cancelled
 	default:
 		return
 	}
-	if cancelled {
-		err = errNameLookupEnded
-	}
-	if !sr.idsResolved(ids, err) {
-		sr.bringUpFailedLocked(st)
-		return
-	}
-	sr.nameAnswers = answers
-	ok := rest()
-	sr.nameAnswers = nil
-	if !ok {
+	if !rest() {
 		sr.bringUpFailedLocked(st)
 	}
 }

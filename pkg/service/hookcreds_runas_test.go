@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -62,37 +64,39 @@ func TestUnhealthyCommandHonoursRunAs(t *testing.T) {
 	wantRunAsUID(t, dir, "unhealthy-command")
 }
 
-// exec-condition, through CheckPredicates as BringUp evaluates it (with
-// queueMu held), for each type that has run-as.
+// exec-condition, as a start evaluates it, for each type that has run-as: off
+// the lock it keeps the user, and one with + is slinit's own.
 func TestExecConditionHonoursRunAs(t *testing.T) {
 	if !inRootUserNS(t) {
 		return
 	}
 	dir := worldWritableDir(t)
-	set, _ := newTestSet()
-	cond := func(name string) []Predicate {
-		return []Predicate{{Kind: PredExecCondition,
-			Param: "id -u > " + filepath.Join(dir, name)}}
-	}
-
-	p := NewProcessService(set, "p")
-	p.SetRunAs(65534, 65534)
-	p.SetPredicates(cond("exec-condition-process"))
-	sc := NewScriptedService(set, "sc")
-	sc.SetRunAs(65534, 65534)
-	sc.SetPredicates(cond("exec-condition-scripted"))
-	bg := NewBGProcessService(set, "bg")
-	bg.SetRunAs(65534, 65534)
-	bg.SetPredicates(cond("exec-condition-bgprocess"))
-
-	set.queueMu.Lock()
-	for _, svc := range []Service{p, sc, bg} {
-		if outcome, why := svc.Record().CheckPredicates(); outcome != PredOK {
-			t.Errorf("%s: exec-condition failed: %s", svc.Name(), why)
+	set, log := newTestSet()
+	for name, svc := range nameServices(t, set, "/dev/null") {
+		s, ok := svc.(interface{ SetRunAs(uid, gid uint32) })
+		if !ok {
+			continue
 		}
-	}
-	set.queueMu.Unlock()
-	for _, n := range []string{"exec-condition-process", "exec-condition-scripted", "exec-condition-bgprocess"} {
-		wantRunAsUID(t, dir, n)
+		s.SetRunAs(65534, 65534)
+		own := filepath.Join(dir, "own-"+name)
+		svc.Record().SetPredicates([]Predicate{
+			{Kind: PredExecCondition, Param: "id -u > " + filepath.Join(dir, name)},
+			{Kind: PredExecCondition, Param: "id -u > " + own, Privileged: true},
+		})
+		set.StartService(svc)
+		waitUntil(t, name+" past its conditions", func() bool {
+			done := false
+			set.WithGraphLock(func() { done = !stateHookBusy(svc) })
+			return done
+		})
+		if svc.Record().WasStartSkipped() {
+			t.Errorf("%s: skipped: %v", name, log.errors)
+		}
+		wantRunAsUID(t, dir, name)
+		if b, _ := os.ReadFile(own); strings.TrimSpace(string(b)) != "0" {
+			t.Errorf("%s: the one with + ran as %q", name, b)
+		}
+		set.StopService(svc)
+		waitState(t, svc, StateStopped, 20*time.Second)
 	}
 }

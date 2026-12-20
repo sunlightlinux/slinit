@@ -46,15 +46,12 @@ func (s *InternalService) bringUpNamedLocked() bool {
 	// skipped, so dependents proceed), a false assert fails it. Until
 	// 3.7.0 only process, scripted and bgprocess evaluated them, and on
 	// an internal service they were ignored without a word.
-	switch outcome, reason := s.CheckPredicates(); outcome {
-	case PredFailed:
-		s.services.logger.Error("Service '%s': %s", s.serviceName, reason)
-		return false
-	case PredSkip:
-		s.services.logger.Info("Service '%s': skipped (%s)", s.serviceName, reason)
-		s.markSkippedStartReason(reason)
-		return true
-	}
+	return s.Record().bringUpPredicatesLocked(s.bringUpCheckedLocked)
+}
+
+// bringUpCheckedLocked is the rest of BringUp once the predicates hold. False
+// means the start failed. Caller holds queueMu.
+func (s *InternalService) bringUpCheckedLocked() bool {
 	s.Started()
 	if s.cronRunner != nil {
 		s.services.logger.Info("Service '%s': starting cron task (%s)", s.serviceName, s.cronRunner.Schedule(time.Now()))

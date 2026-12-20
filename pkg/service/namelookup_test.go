@@ -148,6 +148,106 @@ func TestNameLookupsAreOffTheLock(t *testing.T) {
 	}
 }
 
+// An exec-condition is evaluated off the lock by every type: while its command
+// runs others start and stop, and a stop of the service ends it, command and
+// all. The service's own commands do not run.
+func TestExecConditionIsOffTheLock(t *testing.T) {
+	for _, typ := range []string{"process", "scripted", "bgprocess", "internal", "triggered"} {
+		t.Run(typ, func(t *testing.T) {
+			dir := t.TempDir()
+			ran, pidFile := filepath.Join(dir, "ran"), filepath.Join(dir, "cond")
+			set, _ := newTestSet()
+			s := nameServices(t, set, ran)[typ]
+			addPredicate(s, Predicate{Kind: PredExecCondition,
+				Param: "echo $$ > " + pidFile + ".new; mv " + pidFile + ".new " + pidFile + "; exec sleep 600"})
+			other := NewInternalService(set, "other")
+			set.AddService(other)
+			begun := make(chan struct{})
+			go func() { set.StartService(s); close(begun) }()
+			waitUntil(t, "the command", func() bool { _, err := os.Stat(pidFile); return err == nil })
+			free := make(chan struct{})
+			go func() {
+				<-begun
+				set.StartService(other)
+				set.StopService(other)
+				close(free)
+			}()
+			select {
+			case <-free:
+			case <-time.After(5 * time.Second): // half of the condition's own limit
+				t.Fatal("nothing else starts or stops while the condition runs")
+			}
+			set.WithGraphLock(func() {
+				if tr, ok := s.(*TriggeredService); ok {
+					tr.SetTrigger(true) // latches
+				}
+				if h := s.(interface{ RunningStateHook() string }).RunningStateHook(); h != hookExecCondition.String() || s.State() != StateStarting {
+					t.Errorf("%v, hook %q", s.State(), h)
+				}
+			})
+			set.StopService(s)
+			if st := waitState(t, s, StateStopped, 5*time.Second); st != StateStopped {
+				t.Errorf("%v: the stop waits for the condition", st)
+			}
+			b, _ := os.ReadFile(pidFile)
+			pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+			waitUntil(t, "the end of the command", func() bool { return syscall.Kill(pid, 0) != nil })
+			if b, err := os.ReadFile(ran); err == nil {
+				t.Errorf("a command ran, as %q", b)
+			}
+		})
+	}
+}
+
+// The verdict of an exec-condition is the one it had, for every type, and its
+// command has the service's environment and directory.
+func TestExecConditionVerdict(t *testing.T) {
+	for _, typ := range []string{"process", "scripted", "bgprocess", "internal", "triggered"} {
+		for _, c := range []struct {
+			name             string
+			p                Predicate
+			started, skipped bool
+		}{
+			{"holds", Predicate{Param: "true"}, true, false},
+			{"skip", Predicate{Param: "false"}, true, true},
+			{"assert", Predicate{Param: "false", IsAssert: true}, false, false},
+			{"environment", Predicate{Param: `test "$COND_TEST" = x && test "$PWD" = /usr`}, true, false},
+		} {
+			t.Run(typ+"/"+c.name, func(t *testing.T) {
+				if c.name == "environment" && (typ == "internal" || typ == "triggered") {
+					t.Skip("has no environment of its own")
+				}
+				set, _ := newTestSet()
+				s := nameServices(t, set, filepath.Join(t.TempDir(), "ran"))[typ]
+				s.Record().SetEnvVar("COND_TEST", "x")
+				if w, ok := s.(interface{ SetWorkingDir(string) }); ok {
+					w.SetWorkingDir("/usr")
+				}
+				c.p.Kind = PredExecCondition
+				addPredicate(s, c.p)
+				set.StartService(s)
+				want := StateStarted
+				if !c.started {
+					want = StateStopped
+				}
+				waitUntil(t, "the start", func() bool {
+					done := false
+					set.WithGraphLock(func() { done = !stateHookBusy(s) && s.State() != StateStarting })
+					return done
+				})
+				if st := waitState(t, s, want, 10*time.Second); st != want || s.Record().WasStartSkipped() != c.skipped {
+					t.Errorf("%v, skipped %v", st, s.Record().WasStartSkipped())
+				}
+				if want == StateStopped && !s.Record().IsFailed() {
+					t.Error("not failed")
+				}
+				set.StopService(s)
+				waitState(t, s, StateStopped, 20*time.Second)
+			})
+		}
+	}
+}
+
 // A look-up without an answer is given up, and the start with it: no command
 // runs, the stop-command of a service without a start-command included.
 func TestNameLookupLimitFailsTheStart(t *testing.T) {

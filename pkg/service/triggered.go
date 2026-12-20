@@ -30,15 +30,12 @@ func (s *TriggeredService) bringUpNamedLocked() bool {
 	// condition skips the service at once (STARTED, marked skipped)
 	// rather than leaving it waiting for a trigger, a false assert fails
 	// it.
-	switch outcome, reason := s.CheckPredicates(); outcome {
-	case PredFailed:
-		s.services.logger.Error("Service '%s': %s", s.serviceName, reason)
-		return false
-	case PredSkip:
-		s.services.logger.Info("Service '%s': skipped (%s)", s.serviceName, reason)
-		s.markSkippedStartReason(reason)
-		return true
-	}
+	return s.Record().bringUpPredicatesLocked(s.bringUpCheckedLocked)
+}
+
+// bringUpCheckedLocked is the rest of BringUp once the predicates hold. False
+// means the start failed. Caller holds queueMu.
+func (s *TriggeredService) bringUpCheckedLocked() bool {
 	if s.isTriggered {
 		s.Started()
 	}

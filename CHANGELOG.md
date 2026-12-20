@@ -538,6 +538,11 @@ Since 4.22.0:
   skipped run is no failure: it neither ends the cron job nor stops the
   service.
 
+- The `exec-condition` of a scripted, bgprocess, internal or triggered
+  service runs without holding up the rest of slinit, as a process service's
+  does: until its command ended, for up to 10 seconds, no service started or
+  stopped and no `slinitctl` command was answered. A stop ends it.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

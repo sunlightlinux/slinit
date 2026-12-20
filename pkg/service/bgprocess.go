@@ -445,16 +445,12 @@ func (s *BGProcessService) bringUpNamedLocked() bool {
 	}
 
 	// Evaluate systemd-style start preconditions before doing any work.
-	switch outcome, reason := s.CheckPredicates(); outcome {
-	case PredFailed:
-		s.services.logger.Error("Service '%s': %s", s.serviceName, reason)
-		return false
-	case PredSkip:
-		s.services.logger.Info("Service '%s': skipped (%s)", s.serviceName, reason)
-		s.markSkippedStartReason(reason)
-		return true
-	}
+	return s.Record().bringUpPredicatesLocked(s.bringUpCheckedLocked)
+}
 
+// bringUpCheckedLocked is the rest of BringUp once the predicates hold. False
+// means the start failed. Caller holds queueMu.
+func (s *BGProcessService) bringUpCheckedLocked() bool {
 	// Fail-fast pre-start check: required_files / required_dirs must exist
 	// before fork/exec. See ProcessService.BringUp.
 	if err := s.CheckRequiredPaths(); err != nil {

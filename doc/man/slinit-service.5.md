@@ -5535,15 +5535,14 @@ form):
     the **+** prefix, `exec-condition = +test -w /dev/foo`, it runs as
     root (since 4.0.3), as systemd's *ExecCondition=+* does.
 
-    For a **process** service it runs outside slinit's scheduling lock
-    (since 4.0.3), with the service in *STARTING*, and so do the other
+    It runs outside slinit's scheduling lock (for a **process** service
+    since 4.0.3, for the other types since 4.23.0), with the service in *STARTING*, and so do the other
     predicates checked with it; before, every other service's starts
     and stops, and every **slinitctl** request, waited for it, for up
     to its 10 seconds. A stop that arrives meanwhile ends it, killing
     its process group, and the start ends there; a **reload** of the
     service is refused until it is done. The outcome is the same as
-    before: skipped, failed or started. For the other service types it
-    still runs inside the lock.
+    before: skipped, failed or started.
 
 **condition-boot-cond**=*name*, **assert-boot-cond**=*name*
 :   Match a value from the comma-separated **slinit.cond=** kernel-

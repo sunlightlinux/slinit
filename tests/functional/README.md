@@ -565,6 +565,9 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 517 | mount-activation-skipped | a `start-on-mount` service whose `condition-path-exists` skipped the first start has it checked again at the next mount, and runs (4.23.0) |
 | 519 | name-lookup-no-answer | a user that a start has to look up (`run-as`, `condition-user`) and a user database that does not answer, a FIFO (4.23.0): the service is STARTING, another one starts meanwhile, and a stop ends the wait |
 | 520 | socket-listen-name | a host name in `socket-listen` whose DNS server does not answer (4.23.0): the service is STARTING, another one starts meanwhile, and a stop ends the look-up |
+| 521 | exec-condition-off-lock | the `exec-condition` of a scripted and of a bgprocess service while its command runs (4.23.0): another service starts, `slinitctl` is answered, and a stop ends the command |
+| 532 | groups-no-answer | `supplementary-groups` and a group database that does not answer, a FIFO (4.23.0): the start waits, another service starts meanwhile, a stop ends the wait, and with the database back the process has its groups |
+| 533 | recovery-run-as | smooth recovery after a reload to a `run-as` that does not resolve launches no process (4.23.0); a start with a user that resolves runs as it |
 
 ## How It Works
 
