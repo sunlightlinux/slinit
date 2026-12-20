@@ -361,3 +361,32 @@ func TestTurnAndAnswerShareOneTimeout(t *testing.T) {
 	}
 	t.Errorf("no question ended within its Timeout: %v", took)
 }
+
+// The prompt has a Timeout of its own, whatever the plain question took of
+// its: a person would see it go as soon as it came up. Only a lower bound on
+// the time, which a loaded machine does not break.
+func TestPromptHasItsOwnTimeout(t *testing.T) {
+	plain := make(chan struct{})
+	c, pk := promptingWith(t, plain)
+	c.Timeout = 3 * time.Second
+	ended := make(chan error, 1)
+	go func() {
+		_, _, err := c.CheckUID(":1.5", 1000, "org.test.x", nil, true)
+		ended <- err
+	}()
+	waitFor(t, "the plain question", pk.plainIn)
+	time.Sleep(c.Timeout / 4)
+	answered := time.Now()
+	close(plain)
+	up := waitFor(t, "the prompt", pk.up)
+	if got := waitFor(t, "its cancel", pk.cancelled); got != up {
+		t.Errorf("cancelled %q, up %q", got, up)
+	}
+	if d := time.Since(answered); d < c.Timeout {
+		t.Errorf("the prompt had %v, want %v", d, c.Timeout)
+	}
+	if err := waitFor(t, "the end", ended); err == nil || Absent(err) {
+		t.Errorf("the call ended with %v, want a refusal", err)
+	}
+	noPromptsLeft(t, c)
+}
