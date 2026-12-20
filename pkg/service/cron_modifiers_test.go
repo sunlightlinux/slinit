@@ -2,7 +2,10 @@ package service
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -363,5 +366,112 @@ func TestCronClockChangeInsideDelayKeepsTheRun(t *testing.T) {
 		if got := cal.NextAfter(tc.cr.reckonFrom(tc.from, tc.now)); !got.Equal(tc.want) {
 			t.Errorf("%s: next %v, want %v", tc.what, got, tc.want)
 		}
+	}
+}
+
+// A run that did not take place, for want of its user or of something in
+// slinit, leaves the record as it was: the next start catches it up, once, and
+// records that one.
+func TestCronPersistentSkippedRunIsCaughtUp(t *testing.T) {
+	for _, why := range []string{"no user", "shortage"} {
+		for _, calendar := range []bool{false, true} {
+			dir := withCronPersistDir(t)
+			set, _ := newTestSet()
+			svc := NewProcessService(set, "job")
+			marker := filepath.Join(t.TempDir(), "ran")
+			cmd := []string{"/bin/sh", "-c", "echo >> " + marker}
+			stale := time.Now().Add(-72 * time.Hour).Truncate(time.Second)
+			if err := os.WriteFile(filepath.Join(dir, "job"), []byte(stale.Format(time.RFC3339Nano)+"\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			runner := func() *CronRunner {
+				// The delay is not for a catch-up; it keeps the first run of a
+				// start that has none to make out of the count.
+				cr := NewCronRunner(svc, cmd, 24*time.Hour, time.Hour, "stop", set.logger)
+				if calendar {
+					spec, err := ParseCalendar("daily")
+					if err != nil {
+						t.Fatal(err)
+					}
+					cr = NewCalendarCronRunner(svc, cmd, spec, 0, true, "stop", set.logger)
+				}
+				cr.SetPersistent(true)
+				return cr
+			}
+			runs := func() int { b, _ := os.ReadFile(marker); return len(b) }
+
+			// Each start of the job tries once, and the schedule goes on.
+			old := runCronCommand
+			tried := make(chan struct{}, 10)
+			if why == "no user" {
+				svc.Record().SetRunAsSpec("slinit-test-none", false)
+			} else {
+				runCronCommand = func(*exec.Cmd, func(int)) error { tried <- struct{}{}; return syscall.EMFILE }
+			}
+			for range 2 {
+				cr := runner()
+				cr.stopCh = make(chan struct{})
+				if calendar {
+					if !cr.catchUp(time.Now()) {
+						t.Errorf("%s: the job ended", why)
+					}
+				} else if !cr.runOnce() {
+					t.Errorf("%s: the job ended", why)
+				} else {
+					cr.persistRun(time.Now())
+				}
+				if got, ok := cr.readPersisted(); !ok || !got.Equal(stale) {
+					t.Errorf("%s, calendar %v: record %v, want %v", why, calendar, got, stale)
+				}
+			}
+			if why == "shortage" && len(tried) != 2 {
+				t.Errorf("tried %d times, want 2", len(tried))
+			}
+			runCronCommand = old
+			svc.Record().SetRunAsSpec("", false)
+
+			for range 2 { // the second start finds the record of the first
+				cr := runner()
+				cr.Start()
+				waitUntil(t, "the catch-up", func() bool {
+					got, _ := cr.readPersisted()
+					return runs() > 0 && got.After(stale)
+				})
+				cr.Stop()
+			}
+			if n := runs(); n != 1 {
+				t.Errorf("%s, calendar %v: caught up %d times, want once", why, calendar, n)
+			}
+		}
+	}
+}
+
+// Skipped in its turn, a calendar job waits for the next time it names.
+func TestCronSkippedRunDoesNotLoop(t *testing.T) {
+	withCronPersistDir(t)
+	set, log := newTestSet()
+	svc := NewProcessService(set, "job")
+	svc.Record().SetRunAsSpec("slinit-test-none", false)
+	spec, err := ParseCalendar("*:*:*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cr := NewCalendarCronRunner(svc, []string{"/bin/true"}, spec, 0, true, "stop", set.logger)
+	begun := time.Now()
+	cr.Start()
+	skips := func() (n int) {
+		log.mu.Lock()
+		defer log.mu.Unlock()
+		for _, l := range log.errors {
+			if strings.Contains(l, "cron-command skipped") {
+				n++
+			}
+		}
+		return n
+	}
+	waitUntil(t, "two skipped runs", func() bool { return skips() >= 2 })
+	cr.Stop()
+	if n, most := skips(), int(time.Since(begun)/time.Second)+2; n > most {
+		t.Errorf("%d skipped runs, want no more than %d", n, most)
 	}
 }

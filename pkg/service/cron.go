@@ -80,6 +80,8 @@ type CronRunner struct {
 	accuracy   time.Duration
 	persistent bool
 	lastRun    time.Time
+	// ran: the last runOnce ran the command. Only the loop uses it.
+	ran bool
 
 	// fixedRandomDelay pins the jitter offset for the life of the host
 	// instead of redrawing it. fixedOffset caches the derived value;
@@ -332,7 +334,7 @@ func (cr *CronRunner) loopInterval() {
 			if !cr.runOnce() {
 				return
 			}
-			cr.persist(time.Now())
+			cr.persistRun(time.Now())
 			caughtUp = true
 		}
 	}
@@ -344,7 +346,7 @@ func (cr *CronRunner) loopInterval() {
 		if !cr.runOnce() {
 			return
 		}
-		cr.persist(time.Now())
+		cr.persistRun(time.Now())
 	}
 
 	// The ticker keeps the cadence anchored to the interval rather than to
@@ -364,7 +366,7 @@ func (cr *CronRunner) loopInterval() {
 			if !cr.runOnce() {
 				return
 			}
-			cr.persist(time.Now())
+			cr.persistRun(time.Now())
 		case <-cr.stopCh:
 			return
 		}
@@ -423,6 +425,16 @@ func (cr *CronRunner) sleep(d time.Duration) bool {
 func (cr *CronRunner) persist(t time.Time) {
 	if cr.persistent {
 		cr.writePersisted(t)
+	}
+}
+
+// persistRun records the run just made by runOnce, at t. One that did not take
+// place (skipped, or commandNotRun) leaves the record as it was, for the
+// next start to catch up, as a systemd timer whose unit could not be queued
+// leaves its stamp. The schedule goes on from the time it was for all the same.
+func (cr *CronRunner) persistRun(t time.Time) {
+	if cr.ran {
+		cr.persist(t)
 	}
 }
 
@@ -515,8 +527,10 @@ func (cr *CronRunner) catchUp(now time.Time) bool {
 	if !cr.runOnce() {
 		return false
 	}
-	cr.lastRun = now
-	cr.persist(now)
+	if cr.ran {
+		cr.lastRun = now
+	}
+	cr.persistRun(now)
 	return true
 }
 
@@ -601,11 +615,15 @@ func (cr *CronRunner) loopCalendar() {
 		// The time of this run: after a step past it, next can be long
 		// ago, and recorded it would be caught up at the next start.
 		ran := calendarFrom(wallNow(), next)
+		last := cr.lastRun
 		cr.lastRun = ran
 		if !cr.runOnce() {
 			return
 		}
-		cr.persist(ran)
+		if !cr.ran {
+			cr.lastRun = last
+		}
+		cr.persistRun(ran)
 		from = calendarFrom(wallNow(), named)
 	}
 }
@@ -766,7 +784,11 @@ func (cr *CronRunner) runOnce() bool {
 	cr.running = true
 	cr.mu.Unlock()
 
+	cr.ran = true
 	err := cr.executeCommand()
+	if commandNotRun(err) {
+		cr.ran = false
+	}
 
 	cr.mu.Lock()
 	cr.running = false
@@ -809,7 +831,8 @@ func (cr *CronRunner) fireContext() (context.Context, context.CancelFunc) {
 	return ctx, cancel
 }
 
-// executeCommand runs the cron command in a process group of its own. Ending
+// executeCommand runs the cron command in a process group of its own; one it
+// skips is no error, and leaves ran false. Ending
 // it means SIGTERM to the group and SIGKILL after cronStopGrace: a kill of the
 // direct child alone left the rest of `sh -c "a; b"` running with nobody
 // watching. A command that finishes by itself may leave a daemon behind.
@@ -826,6 +849,7 @@ func (cr *CronRunner) executeCommand() error {
 	// The service's run-as, working directory and environment; it ran as
 	// root. Setpgid stays: applyRunAs adds the credential to it.
 	if err := prepareHookCmdFor(ctx, cr.svc, cmd); err != nil {
+		cr.ran = false
 		if ctx.Err() == nil {
 			// The reason may be gone by the next tick: no failure, which
 			// would end the job with cron-on-error=stop.

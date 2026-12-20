@@ -5166,7 +5166,10 @@ a second service naming a path another one watched got no watch).
     after every run, atomically, so **catch-up survives a reboot** —
     which is the whole point, and which the documentation up to 2.4.7
     wrongly denied ("the persistence store is currently in-memory
-    only"). It has been on disk since the directive shipped. In user
+    only"). It has been on disk since the directive shipped. A run that
+    did not take place, skipped with a message in the log or not started
+    for want of memory or descriptors in slinit, is not recorded (since
+    4.23.0): the next start of the service catches it up. In user
     mode the store moves under `$XDG_STATE_HOME/slinit/cron` (since
     2.4.8), because `/var/lib` is not writable there and every fire was
     logging a failure.

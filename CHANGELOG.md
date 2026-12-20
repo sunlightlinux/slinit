@@ -622,6 +622,12 @@ Since 4.22.0:
   `reload-post-command` is told at load that those run outside the jail, as
   they always did; the manual said nothing of it.
 
+- With `cron-persistent`, a run of a `cron-command` that did not take place
+  (skipped because slinit was busy for its whole time, or for want of its
+  user, or not started for want of memory or descriptors in slinit) was
+  recorded as made, and never caught up. The record stays as it was now, and
+  the next start of the service makes up for it, once.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
