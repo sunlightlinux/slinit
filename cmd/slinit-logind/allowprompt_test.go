@@ -15,8 +15,9 @@ import (
 )
 
 // promptBus is a manager on a bus of the test's own, as uid 1001 with no
-// session there sees it. polkitd wants a password for everything and gets
-// none, so that no call goes through.
+// session there sees it. polkitd wants a password for everything; a prompt
+// it may put up is dismissed, which it answers with neither authorized nor
+// challenge. So no call goes through.
 func promptBus(t *testing.T) (w *powerWorld, asked func() []string, call func(path dbus.ObjectPath, member string, flags dbus.Flags, args ...any) string) {
 	t.Helper()
 	addr, _ := privateBus(t)
@@ -35,7 +36,7 @@ func promptBus(t *testing.T) (w *powerWorld, asked func() []string, call func(pa
 			mu.Lock()
 			defer mu.Unlock()
 			qs = append(qs, fmt.Sprintf("%s %v", strings.TrimPrefix(action, "org.freedesktop.login1."), interactive))
-			return false, true, nil
+			return false, !interactive, nil
 		},
 	}
 	// The self and auto objects stand for alice's session, user and seat.
@@ -413,11 +414,47 @@ func TestNoLockWhilePrompting(t *testing.T) {
 				} else {
 					sessionMu.Unlock()
 				}
-				return false, true, nil
+				return false, false, nil // dismissed
 			},
 		}
 		if err := f(); !denied(err) || !prompting {
 			t.Errorf("%s: %v, prompted %v", name, err, prompting)
+		}
+	}
+}
+
+// With nobody there to put up the prompt (an ssh login with no agent),
+// polkitd answers a call that allows one as it does any other: it would
+// take a password. The caller hears that, as from systemd, and not that
+// access is denied.
+func TestPromptAllowedButNoAgent(t *testing.T) {
+	w, _, _ := promptBus(t)
+	bob := w.caller(":1.bob", 1001, 777, "")
+	w.m.polkit = &polkit.Checker{
+		UID:   func(dbus.Sender) (uint32, error) { return 1001, nil },
+		Check: func(dbus.Sender, string, map[string]string, bool) (bool, bool, error) { return false, true, nil },
+	}
+	old := queryScheduledFn
+	queryScheduledFn = func() (ScheduledShutdown, bool) { return ScheduledShutdown{Type: "reboot"}, true }
+	t.Cleanup(func() { queryScheduledFn = old })
+	for name, f := range map[string]func() *dbus.Error{
+		"TerminateSession": func() *dbus.Error { return w.m.TerminateSession(bob, promptMsg, "c2") },
+		"KillUser":         func() *dbus.Error { return w.m.KillUser(bob, promptMsg, 1000, 15) },
+		"ActivateSession":  func() *dbus.Error { return w.m.ActivateSession(bob, promptMsg, "c2") },
+		"PowerOff":         func() *dbus.Error { return w.m.PowerOff(bob, promptMsg, false) },
+		"RebootWithFlags":  func() *dbus.Error { return w.m.RebootWithFlags(bob, promptMsg, 0) },
+		"CancelScheduledShutdown": func() *dbus.Error {
+			_, err := w.m.CancelScheduledShutdown(bob, promptMsg)
+			return err
+		},
+		"SetRebootParameter": func() *dbus.Error { return w.m.SetRebootParameter(bob, promptMsg, "x") },
+		"Inhibit": func() *dbus.Error {
+			_, err := w.m.Inhibit(bob, promptMsg, "shutdown", "me", "test", "block")
+			return err
+		},
+	} {
+		if err := f(); err == nil || err.Name != "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" {
+			t.Errorf("%s: %v, want InteractiveAuthorizationRequired", name, err)
 		}
 	}
 }

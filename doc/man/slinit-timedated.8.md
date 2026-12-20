@@ -76,7 +76,8 @@ By default each needs an administrator's password (*auth_admin_keep*),
 even from the active session; GNOME Shell's polkit agent asks for it
 when the client marks the call interactive, with the method's argument or,
 since 4.23.0, with the flag D-Bus calls have for it (**busctl** sets it). A
-call that is not interactive and would need the password fails with
+call that would need the password and is not interactive, or whose caller
+has no agent to ask for it, fails with
 *org.freedesktop.DBus.Error.InteractiveAuthorizationRequired*.
 
 Root is always allowed. When polkitd is not running, nobody else is:

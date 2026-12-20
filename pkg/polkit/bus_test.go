@@ -121,9 +121,10 @@ func TestNewAsksTheBusAndPolkitd(t *testing.T) {
 		t.Errorf("non-interactive call: flags %d details %v (nil details must go as an empty map)",
 			last.flags, last.details)
 	}
+	// Still a challenge with interaction: polkitd had no agent to ask.
 	if err := c.Authorize(":1.10", "org.test.challenge", nil, true); err == nil ||
-		err.Name != "org.freedesktop.DBus.Error.AccessDenied" {
-		t.Errorf("challenge with interaction, not granted: %v", err)
+		err.Name != "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" {
+		t.Errorf("challenge with interaction, no agent: %v", err)
 	}
 	if err := c.Authorize(":1.10", "org.test.refused", nil, true); err == nil ||
 		err.Name != "org.freedesktop.DBus.Error.AccessDenied" {

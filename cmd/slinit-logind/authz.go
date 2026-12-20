@@ -90,7 +90,7 @@ func (m *manager) authorizeManage(sender dbus.Sender, goodUser int64, action str
 			m.dbgf("%s: polkitd not asked (%v)", what, perr)
 		case ok:
 			return nil
-		case challenge && !interactive:
+		case challenge:
 			return polkit.ErrInteractiveAuthRequired(action)
 		}
 	}
@@ -182,7 +182,7 @@ func (m *manager) authorizeCancel(sender dbus.Sender, what string, interactive b
 			if granted {
 				return nil
 			}
-			if challenge && !interactive {
+			if challenge {
 				return polkit.ErrInteractiveAuthRequired(rule.action)
 			}
 			return errAccessDenied("%s: access denied", what)
@@ -444,7 +444,7 @@ func (m *manager) authorizePowerWith(sender dbus.Sender, what string, interactiv
 				continue
 			}
 			m.dbgf("%s: refused uid %d by polkit on %s", what, uid, action)
-			if challenge && !interactive {
+			if challenge {
 				return polkit.ErrInteractiveAuthRequired(action)
 			}
 			if action == rule.action+"-ignore-inhibit" {
@@ -714,7 +714,7 @@ func (m *manager) mayInhibit(sender dbus.Sender, what, mode string, interactive 
 					continue
 				}
 				m.dbgf("Inhibit %s/%s: refused uid %d by polkit on %s", what, mode, uid, action)
-				if challenge && !interactive {
+				if challenge {
 					return polkit.ErrInteractiveAuthRequired(action)
 				}
 				return errAccessDenied("Inhibit: access denied")

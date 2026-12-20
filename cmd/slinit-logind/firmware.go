@@ -162,7 +162,7 @@ func (m *manager) authorizeAction(sender dbus.Sender, action, what string, inter
 			if ok {
 				return nil
 			}
-			if challenge && !interactive {
+			if challenge {
 				return polkit.ErrInteractiveAuthRequired(action)
 			}
 			return errAccessDenied("%s: access denied", what)

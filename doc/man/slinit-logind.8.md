@@ -1566,8 +1566,9 @@ Root, or whom polkit allows (since 4.6.0)
     *inhibit-delay-sleep* (a *block-weak* lock is a *block* one here),
     *inhibit-block-idle*, and *inhibit-handle-power-key* and the other
     *handle-\** keys; a lock is refused if any of them is. An agent may
-    prompt when the call's header allows interactive authorization, and a
-    refusal it could have turned round otherwise answers
+    prompt when the call's header allows interactive authorization; with
+    no prompt allowed, or no agent to show it, a refusal it could have
+    turned round answers
     *org.freedesktop.DBus.Error.InteractiveAuthorizationRequired*.
     Before 4.15.0 the defaults below were applied without asking, so a
     site's rule for these actions had no effect. A lock that names no
@@ -1606,8 +1607,8 @@ Root, or whom polkit allows (since 4.5.0)
     covers the call. A rule an administrator writes for these actions
     therefore applies here as under systemd-logind. The *interactive*
     argument, or *SD_LOGIND_INTERACTIVE* (bit 63) in the flags, lets an
-    authentication agent ask for a password; without it, a refusal an
-    agent could have turned round answers
+    authentication agent ask for a password; without it, or with no agent
+    there, a refusal an agent could have turned round answers
     *org.freedesktop.DBus.Error.InteractiveAuthorizationRequired*, and a
     refused override of a block lock
     *org.freedesktop.login1.BlockedByInhibitorLock*.
@@ -1662,7 +1663,9 @@ systemd: the calls on sessions, users and seats, the VT switches,
 *ScheduleShutdown*, *CancelScheduledShutdown* and the *SetReboot...* calls
 too, and beside the *interactive* argument of those that have one. Without
 it there is no prompt, and a refusal an agent could have turned round
-answers *org.freedesktop.DBus.Error.InteractiveAuthorizationRequired*. What
+answers *org.freedesktop.DBus.Error.InteractiveAuthorizationRequired*; so it
+does with it when the caller has no agent, over ssh for one. A prompt that is
+dismissed is *AccessDenied*. What
 the answer was about is looked at again when it comes: a session or user
 that has gone meanwhile is refused as not there, and a scheduled shutdown
 replaced by one of another type is asked about anew. The *Can...* calls

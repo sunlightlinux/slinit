@@ -88,6 +88,7 @@ func TestInhibitAndWallMessageAuthorizationMatrix(t *testing.T) {
 		{name: "a plain error naming ServiceUnknown", err: fmt.Errorf("org.freedesktop.DBus.Error.ServiceUnknown"), decidedBy: "refused"},
 		{name: "polkitd yes", ok: true, decidedBy: "polkit"},
 		{name: "polkitd no", decidedBy: "polkit", wantDenied: "org.freedesktop.DBus.Error.AccessDenied"},
+		// Also with a prompt allowed: then nobody was there to put one up.
 		{name: "polkitd challenge", chall: true, decidedBy: "polkit", wantDenied: "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"},
 	}
 	for _, pk := range polkitds {
@@ -131,9 +132,6 @@ func TestInhibitAndWallMessageAuthorizationMatrix(t *testing.T) {
 						want = ""
 					case pk.decidedBy == "polkit":
 						want = pk.wantDenied
-						if pk.chall && interactive {
-							want = "org.freedesktop.DBus.Error.AccessDenied"
-						}
 					case pk.decidedBy == "refused":
 						want = "org.freedesktop.DBus.Error.AccessDenied"
 					case c.def == defAny:

@@ -83,7 +83,7 @@ func newWorld(t *testing.T) *world {
 			if w.onAsk != nil {
 				w.onAsk()
 			}
-			return w.allow, !w.allow, nil
+			return w.allow, !w.allow && !i, nil // a prompt is dismissed
 		},
 	}, machine{
 		setSystemTime: func(tm time.Time) error { w.setTime = append(w.setTime, tm); return nil },

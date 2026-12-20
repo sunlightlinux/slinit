@@ -35,8 +35,10 @@ func ErrAccessDenied(action string) *dbus.Error {
 		[]any{fmt.Sprintf("access denied for %s", action)})
 }
 
-// ErrInteractiveAuthRequired is what systemd answers when the action needs
-// authentication and the caller did not allow interaction.
+// ErrInteractiveAuthRequired is what systemd answers when polkitd says
+// "challenge": the action needs authentication, and the caller did not allow
+// interaction or has no agent to prompt. (A prompt that was dismissed or
+// failed is neither authorized nor a challenge, which is AccessDenied.)
 func ErrInteractiveAuthRequired(action string) *dbus.Error {
 	return dbus.NewError("org.freedesktop.DBus.Error.InteractiveAuthorizationRequired",
 		[]any{fmt.Sprintf("interactive authentication required for %s", action)})
@@ -82,7 +84,7 @@ func (c *Checker) Authorize(sender dbus.Sender, action string, details map[strin
 	if ok {
 		return nil
 	}
-	if challenge && !interactive {
+	if challenge {
 		return ErrInteractiveAuthRequired(action)
 	}
 	return ErrAccessDenied(action)
