@@ -1,12 +1,15 @@
 // Package mounts is a thin wrapper around pkg/fstab that reads
 // /proc/mounts (the kernel's view of the currently-mounted
-// filesystems). Format is identical to /etc/fstab so the parser is
-// reused verbatim; this package only adds the "is this path
-// mounted?" and "does fstab flag this as _netdev?" helpers that
-// mountinfo(8) needs.
+// filesystems), and adds the "is this path mounted?" and "does fstab
+// flag this as _netdev?" helpers that mountinfo(8) needs. The format is
+// that of /etc/fstab, but for the fields: one space ends each, and an
+// empty source is written as nothing.
 package mounts
 
 import (
+	"os"
+	"strings"
+
 	"github.com/sunlightlinux/slinit/pkg/fstab"
 )
 
@@ -16,7 +19,21 @@ var DefaultPath = "/proc/mounts"
 // Read parses the current mount table. Kept as a var so tests can
 // point at a fixture without touching /proc.
 func Read() ([]fstab.Entry, error) {
-	return fstab.ReadFile(DefaultPath)
+	data, err := os.ReadFile(DefaultPath)
+	if err != nil {
+		return nil, err
+	}
+	var entries []fstab.Entry
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Split(line, " ")
+		if len(f) < 4 {
+			continue
+		}
+		entries = append(entries, fstab.Entry{
+			Spec: fstab.Unescape(f[0]), File: fstab.Unescape(f[1]), VFSType: f[2], MntOps: f[3],
+		})
+	}
+	return entries, nil
 }
 
 // IsMounted returns true iff any entry in the current mount table

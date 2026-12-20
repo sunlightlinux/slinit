@@ -181,3 +181,15 @@ func TestParseTrailingFieldsAndThreeFields(t *testing.T) {
 		t.Errorf("entries\n%v\nwant\n%v", got, want)
 	}
 }
+
+// Blanks and tabs alone end a field: other white space is part of a name,
+// which /proc/mounts does not escape.
+func TestParseNameWithOtherWhiteSpace(t *testing.T) {
+	got, err := Parse(strings.NewReader("t\t/mnt/no\u00a0break  tmpfs rw 0 0\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].File != "/mnt/no\u00a0break" || got[0].VFSType != "tmpfs" || got[0].MntOps != "rw" {
+		t.Errorf("got %+v", got)
+	}
+}

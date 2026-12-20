@@ -78,24 +78,7 @@ func btrfsBlockDevice(path string) ([2]uint32, error) {
 	if err != nil {
 		return [2]uint32{}, none
 	}
-	best, fstype, source := "", "", ""
-	for _, line := range strings.Split(string(data), "\n") {
-		f := strings.Fields(line)
-		sep := -1
-		for i := 6; i < len(f); i++ {
-			if f[i] == "-" {
-				sep = i
-				break
-			}
-		}
-		if sep < 0 || sep+2 >= len(f) {
-			continue
-		}
-		mp := unescapeOctal(f[4])
-		if (real == mp || mp == "/" || strings.HasPrefix(real, mp+"/")) && len(mp) >= len(best) {
-			best, fstype, source = mp, f[sep+1], unescapeOctal(f[sep+2])
-		}
-	}
+	fstype, source := mountOf(string(data), real)
 	if fstype != "btrfs" || !filepath.IsAbs(source) {
 		return [2]uint32{}, none
 	}
@@ -116,6 +99,30 @@ func btrfsBlockDevice(path string) ([2]uint32, error) {
 		}
 	}
 	return [2]uint32{unix.Major(st.Rdev), unix.Minor(st.Rdev)}, nil
+}
+
+// mountOf returns the type and the source of the mount that path, with no
+// link in it, is on, from the text of a mountinfo file.
+func mountOf(mountinfo, path string) (fstype, source string) {
+	best := ""
+	for _, line := range strings.Split(mountinfo, "\n") {
+		f := strings.Split(line, " ") // other white space can be in a name
+		sep := -1
+		for i := 6; i < len(f); i++ {
+			if f[i] == "-" {
+				sep = i
+				break
+			}
+		}
+		if sep < 0 || sep+2 >= len(f) {
+			continue
+		}
+		mp := unescapeOctal(f[4])
+		if (path == mp || mp == "/" || strings.HasPrefix(path, mp+"/")) && len(mp) >= len(best) {
+			best, fstype, source = mp, f[sep+1], unescapeOctal(f[sep+2])
+		}
+	}
+	return fstype, source
 }
 
 // originating follows a dm device to the one disk all its slaves come

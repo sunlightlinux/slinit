@@ -137,7 +137,8 @@ func stillSharedMount(r io.Reader) (string, error) {
 	n := 0
 	for sc.Scan() {
 		// id parent major:minor root mountpoint options [optional...] - fstype ...
-		fields := strings.Fields(sc.Text())
+		// One space ends a field; other white space can be in a name.
+		fields := strings.Split(sc.Text(), " ")
 		if len(fields) < 7 {
 			continue
 		}

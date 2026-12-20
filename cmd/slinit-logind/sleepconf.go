@@ -364,7 +364,8 @@ func hibernationPossible() bool {
 		return true
 	}
 	for i, line := range strings.Split(string(b), "\n") {
-		f := strings.Fields(line)
+		// Padded with blanks and tabs; other white space can be in a name.
+		f := strings.FieldsFunc(line, func(c rune) bool { return c == ' ' || c == '\t' })
 		if i == 0 || len(f) < 2 { // the header, the last line
 			continue
 		}

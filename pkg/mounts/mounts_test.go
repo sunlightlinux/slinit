@@ -80,3 +80,20 @@ func TestLookupNetdevMatchesTheOptionNotASubstring(t *testing.T) {
 		}
 	}
 }
+
+// The kernel writes nothing for an empty source, and does not escape white
+// space other than space, tab and newline in a name.
+func TestReadFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mounts")
+	if err := os.WriteFile(path, []byte(" /mnt/empty tmpfs rw 0 0\nt /mnt/no\u00a0break tmpfs rw 0 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	saved := DefaultPath
+	DefaultPath = path
+	t.Cleanup(func() { DefaultPath = saved })
+	for _, p := range []string{"/mnt/empty", "/mnt/no\u00a0break"} {
+		if ok, err := IsMounted(p); !ok || err != nil {
+			t.Errorf("%q: %v, %v", p, ok, err)
+		}
+	}
+}

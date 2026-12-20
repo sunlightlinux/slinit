@@ -645,7 +645,7 @@ func fuseUntrusted(statfsErr error, id int, idErr error, mountinfo string, table
 func fuseMountUntrusted(mountinfo string, id int) bool {
 	want := strconv.Itoa(id)
 	for _, line := range strings.Split(mountinfo, "\n") {
-		f := strings.Fields(line)
+		f := strings.Split(line, " ") // other white space can be in a name
 		if len(f) < 7 || f[0] != want {
 			continue
 		}

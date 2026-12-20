@@ -199,3 +199,15 @@ func TestBFQWeight(t *testing.T) {
 		}
 	}
 }
+
+func TestMountOf(t *testing.T) {
+	const table = "21 1 0:20 / / rw - btrfs /dev/sda1 rw\n22 21 0:21 / /nb\u00a0sp rw - tmpfs t rw\n" +
+		"23 21 0:22 /@d /d\\040a rw - btrfs /dev/sdb1 rw\n"
+	for path, want := range map[string][2]string{
+		"/nb/x": {"btrfs", "/dev/sda1"}, "/nb\u00a0sp/x": {"tmpfs", "t"}, "/d a": {"btrfs", "/dev/sdb1"},
+	} {
+		if fstype, source := mountOf(table, path); fstype != want[0] || source != want[1] {
+			t.Errorf("%q: %s %s, want %v", path, fstype, source, want)
+		}
+	}
+}

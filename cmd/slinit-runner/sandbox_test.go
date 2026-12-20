@@ -428,3 +428,15 @@ func TestCopiesOfMadeRO(t *testing.T) {
 		t.Errorf("turned back below /dst: %v, want %v", got, want)
 	}
 }
+
+// White space the kernel does not escape is part of a name.
+func TestMountTableNames(t *testing.T) {
+	const line = "36 25 8:17 /a\u00a0b /mnt/no\u00a0break rw shared:7 - ext4 /dev/sdb1 rw\n"
+	got := parseMountTable(line)
+	if len(got) != 1 || got[0].point != "/mnt/no\u00a0break" || got[0].root != "/a\u00a0b" || got[0].fstype != "ext4" {
+		t.Errorf("parseMountTable: %+v", got)
+	}
+	if p, err := stillSharedMount(strings.NewReader(line)); p != "/mnt/no\u00a0break" || err != nil {
+		t.Errorf("stillSharedMount: %q, %v", p, err)
+	}
+}

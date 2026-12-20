@@ -645,6 +645,12 @@ Since 4.22.0:
   other service started or stopped and no `slinitctl` command was answered
   until the server came back.
 
+- The mount table is split at single spaces, as the kernel writes it. An empty
+  source, or a name with white space that is not escaped (a no-break space, a
+  carriage return), shifted the fields: the shutdown then tried to unmount
+  another path, and the sandbox and `slinit-mountinfo` read a wrong one. In
+  `/etc/fstab` only blanks and tabs separate fields now, as for mount(8).
+
 - `start-on-mount`: a file system unmounted and another mounted in its place
   within the same second starts the service; the path looked as it had
   before. With `yes`, so does a mount made over another one. A path written

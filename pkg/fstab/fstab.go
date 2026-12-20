@@ -71,7 +71,9 @@ func Parse(r io.Reader) ([]Entry, error) {
 		if trimmed == "" || trimmed[0] == '#' {
 			continue
 		}
-		fields := strings.Fields(trimmed)
+		// Blanks and tabs alone end a field, as for libmount: /proc/mounts
+		// leaves other white space in a name as it is.
+		fields := strings.FieldsFunc(trimmed, func(c rune) bool { return c == ' ' || c == '\t' })
 		// Three fields are an entry with no options, and what follows
 		// the sixth is ignored, a trailing "# comment" included: both
 		// as libmount reads the file.

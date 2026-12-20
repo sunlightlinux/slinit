@@ -527,3 +527,28 @@ func TestUnmountOneWarnsWhenDetachedWritable(t *testing.T) {
 		t.Errorf("console at warn level got %q, want the refused remount of /home", got)
 	}
 }
+
+// One space ends a field. The kernel writes nothing for an empty source,
+// and leaves white space other than space, tab and newline in a name.
+func TestParseMountsFields(t *testing.T) {
+	got, err := parseMounts(strings.NewReader(" /mnt/empty tmpfs rw 0 0\n" +
+		"t /mnt/no\u00a0break tmpfs rw 0 0\ns\rx /mnt/cr nfs4 rw,hard 0 0\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []mountEntry{
+		{source: "", target: "/mnt/empty", fstype: "tmpfs", opts: "rw"},
+		{source: "t", target: "/mnt/no\u00a0break", fstype: "tmpfs", opts: "rw"},
+		{source: "s\rx", target: "/mnt/cr", fstype: "nfs4", opts: "rw,hard"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+func TestParseSwapsName(t *testing.T) {
+	got, err := parseSwaps(strings.NewReader("Filename\t\t\t\tType\t\tSize\n/swap\u00a0file   \t file\t\t1024\n"))
+	if err != nil || len(got) != 1 || got[0] != "/swap\u00a0file" {
+		t.Errorf("parseSwaps: %q, %v", got, err)
+	}
+}

@@ -424,7 +424,7 @@ func inSelfMountinfo(path string) bool {
 	for _, line := range strings.Split(string(b), "\n") {
 		// Field 5 is the mount point, with space, tab, newline and
 		// backslash octal-escaped; /run has none of them.
-		if f := strings.Fields(line); len(f) > 4 && f[4] == path {
+		if f := strings.Split(line, " "); len(f) > 4 && f[4] == path {
 			return true
 		}
 	}

@@ -3028,7 +3028,7 @@ func isSeparateVarMount() (bool, error) {
 	for _, line := range strings.Split(string(data), "\n") {
 		// mountinfo format: id parentID major:minor root mount-point ...
 		// We want field 5 (0-indexed 4).
-		fields := strings.Fields(line)
+		fields := strings.Split(line, " ")
 		if len(fields) >= 5 && fields[4] == "/var" {
 			return true, nil
 		}

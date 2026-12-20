@@ -124,7 +124,9 @@ func parseMounts(r io.Reader) ([]mountEntry, error) {
 	br := bufio.NewReader(r)
 	for {
 		line, err := br.ReadString('\n')
-		fields := strings.Fields(line)
+		// One space ends a field: a source can be empty, and white space
+		// other than what is escaped is part of a name.
+		fields := strings.Split(strings.TrimSuffix(line, "\n"), " ")
 		if len(fields) >= 3 && strings.HasSuffix(line, "\n") {
 			e := mountEntry{
 				source: unescapeMount(fields[0]),
@@ -589,7 +591,8 @@ func parseSwaps(r io.Reader) ([]string, error) {
 			first = false
 			continue
 		}
-		fields := strings.Fields(scanner.Text())
+		// Padded with blanks and tabs; other white space can be in a name.
+		fields := strings.FieldsFunc(scanner.Text(), func(c rune) bool { return c == ' ' || c == '\t' })
 		if len(fields) == 0 {
 			continue
 		}
