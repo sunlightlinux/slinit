@@ -421,6 +421,13 @@ what tells you the oldest slinit your configuration will run on. See
     numeric *user* without a *group*, whose primary group is looked up
     (since 4.23.0; before, every part had to have one).
 
+    A **reload** of a running service leaves its process as it is. If
+    *user* does not exist by then, or was changed to one that does not
+    resolve, no new process is launched without a start. If the user
+    database does not answer, or with an error, and **run-as** is as it
+    was, smooth recovery goes on with the ids the service has. The next
+    start looks them up in any case (since 4.23.0).
+
     The look-up at the start waits 30 seconds at most for a user
     database on a server (LDAP, sssd) that does not answer. The service
     is STARTING meanwhile, others go on, and a stop ends the wait (since
@@ -455,8 +462,10 @@ what tells you the oldest slinit your configuration will run on. See
 :   Space-separated list of group names (or numeric GIDs) installed
     as the child's supplementary group set before the **run-as** drop.
     Accepts `+=` to accumulate across lines. Unresolvable names are
-    logged and skipped; numeric fallback allows namespace-managed
-    GIDs with no `/etc/group` entry. Without **run-as** a service of
+    logged and skipped; a number is taken as it is, which allows
+    namespace-managed GIDs with no `/etc/group` entry. Groups on a
+    server that does not answer are looked up again at the start, as
+    **run-as** is, which fails without an answer (since 4.23.0). Without **run-as** a service of
     root's, and its hooks, get these groups as well, as in systemd (since
     4.22.0; before, the setting did nothing then). A user's own slinit,
     which may not set groups, and a service with **namespace-user**

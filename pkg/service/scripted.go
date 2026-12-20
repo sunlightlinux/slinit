@@ -312,7 +312,7 @@ func (s *ScriptedService) BringUp() bool {
 			s.Started()
 			return true
 		}
-		if s.runAsSpec == "" {
+		if !s.IDsPending() {
 			return started()
 		}
 		// Not up with a stop-command that would run as slinit itself.

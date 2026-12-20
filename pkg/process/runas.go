@@ -77,10 +77,20 @@ func splitRunAs(spec string) (userPart, groupPart string) {
 	return strings.TrimSpace(userPart), strings.TrimSpace(groupPart)
 }
 
+// notFoundError is for a name that does not exist: nss.NotFound tells it from
+// a look-up without an answer.
+type notFoundError struct {
+	msg string
+	err error
+}
+
+func (e notFoundError) Error() string { return e.msg }
+func (e notFoundError) Unwrap() error { return e.err }
+
 func runAsLookupError(what, name string, err error) error {
 	switch {
 	case nss.NotFound(err):
-		return fmt.Errorf("run-as: %s %q not found", what, name)
+		return notFoundError{fmt.Sprintf("run-as: %s %q not found", what, name), err}
 	case errors.Is(err, context.DeadlineExceeded):
 		return fmt.Errorf("run-as: the look-up of %s %q got no answer in time: %w", what, name, err)
 	}

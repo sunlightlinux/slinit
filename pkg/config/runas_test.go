@@ -5,8 +5,11 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -88,7 +91,7 @@ func TestResolveRunAsUserGroupSplit(t *testing.T) {
 // passes the list to setgroups(2) verbatim and the kernel does not
 // itself de-dup.
 func TestResolveSupplementaryGroupsNumeric(t *testing.T) {
-	gids, _ := resolveSupplementaryGroups("svc", []string{"0", "10", "0", "20"})
+	gids, _ := resolveGroups(&DirLoader{}, []string{"0", "10", "0", "20"})
 	if len(gids) != 3 {
 		t.Fatalf("len = %d, want 3 (dedup collapses the second 0); got %v", len(gids), gids)
 	}
@@ -102,10 +105,10 @@ func TestResolveSupplementaryGroupsNumeric(t *testing.T) {
 // return nil so the caller can treat "unset" and "explicitly blank"
 // identically (see loader.applySupplementaryGroups no-op path).
 func TestResolveSupplementaryGroupsEmpty(t *testing.T) {
-	if got, _ := resolveSupplementaryGroups("svc", nil); got != nil {
+	if got, _ := resolveGroups(&DirLoader{}, nil); got != nil {
 		t.Errorf("nil input: got %v, want nil", got)
 	}
-	if got, _ := resolveSupplementaryGroups("svc", []string{"", "  "}); got != nil {
+	if got, _ := resolveGroups(&DirLoader{}, []string{"", "  "}); got != nil {
 		t.Errorf("blank input: got %v, want nil", got)
 	}
 }
@@ -115,7 +118,7 @@ func TestResolveSupplementaryGroupsEmpty(t *testing.T) {
 // logged and skipped, not fatal. Rationale mirrors resolveRunAs's
 // forgiveness — a typo shouldn't drop the whole service.
 func TestResolveSupplementaryGroupsUnknownSkipped(t *testing.T) {
-	gids, _ := resolveSupplementaryGroups("svc",
+	gids, _ := resolveGroups(&DirLoader{},
 		[]string{"nosuchgroup-supp-probe", "0"})
 	if len(gids) != 1 || gids[0] != 0 {
 		t.Errorf("gids = %v, want [0] (unknown skipped)", gids)
@@ -270,5 +273,231 @@ func TestLoadGivesUpTheUserLookup(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatalf("%v: the stop waits for the look-up", svc.State())
 		}
+	}
+}
+
+func resolveGroups(dl *DirLoader, specs []string) ([]uint32, error) {
+	desc := &ServiceDescription{SupplementaryGroups: specs}
+	err := dl.resolveSupplementaryGroups("svc", desc)
+	return desc.supplementaryGIDs, err
+}
+
+// So are supplementary-groups with a database that does not answer: a load
+// takes a moment and leaves them to the start. A running service keeps those
+// it has, unless the reload changes them: then its process is not launched
+// again with them.
+func TestLoadGivesUpTheGroupLookup(t *testing.T) {
+	old, oldLimit := nss.LookupGroup, loadLookupTimeout
+	over := make(chan struct{})
+	t.Cleanup(func() { close(over); nss.LookupGroup, loadLookupTimeout = old, oldLimit })
+	dead := func(name string) (*user.Group, error) { <-over; return nil, user.UnknownGroupError(name) }
+	loadLookupTimeout = 10 * time.Millisecond
+
+	dir, ss, loader := newReloadTestLoader(t)
+	ran := filepath.Join(t.TempDir(), "ran")
+	const groups = "supplementary-groups = slinit-test-nogroup\n"
+	body := "type = process\ncommand = /bin/sh -c 'echo >> " + ran + "; exec sleep 600'\nsmooth-recovery = yes\nrestart-delay = 0\n"
+	ss.WithGraphLock(func() { nss.LookupGroup = dead })
+	writeServiceFile(t, dir, "a", body+groups)
+	svc, err := loader.LoadService("a")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	ss.StartService(svc)
+	if st := svc.State(); st != service.StateStarting {
+		t.Errorf("%v, want STARTING: the start looks the groups up", st)
+	}
+	wait := func(what string, done func() bool) {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); !done(); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: %v", what, svc.State())
+			}
+		}
+	}
+	ss.StopService(svc)
+	wait("the stop", func() bool { return svc.State() == service.StateStopped })
+
+	// Up without a group (root is needed to set one), the database gone.
+	reload := func(extra string) {
+		t.Helper()
+		writeServiceFile(t, dir, "a", body+extra)
+		var err error
+		ss.WithGraphLock(func() { _, err = loader.ReloadService(svc) })
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	pid := func() (pid int) {
+		ss.WithGraphLock(func() { pid = svc.PID() })
+		return pid
+	}
+	runs := func() int { b, _ := os.ReadFile(ran); return len(b) }
+	reload("")
+	ss.StartService(svc)
+	wait("the start", func() bool { return pid() > 0 && runs() == 1 })
+	reload("description = new\n")
+	first := pid()
+	syscall.Kill(first, syscall.SIGKILL)
+	wait("the recovery", func() bool { return runs() == 2 && pid() != first })
+	reload(groups)
+	syscall.Kill(pid(), syscall.SIGKILL)
+	wait("the end of the run", func() bool { return svc.State() == service.StateStopped || runs() > 2 })
+	if n := runs(); n != 2 {
+		t.Errorf("%d runs: launched again without the groups", n)
+	}
+	ss.StopService(svc)
+	wait("the stop", func() bool { return svc.State() == service.StateStopped })
+}
+
+// What a reload of a running service makes of run-as and the groups it leaves
+// as they were, when the database cannot tell (the run keeps them) and when it
+// says that the user, or a group, is gone. The next start asks again.
+func TestReloadWithoutTheUser(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		answer func(over chan struct{}) error // nil: never
+		gone   bool
+		fails  bool // a database error fails the groups' reload
+	}{
+		{"gone", func(chan struct{}) error { return user.UnknownUserError("x") }, true, false},
+		{"no answer", func(over chan struct{}) error { <-over; return errors.New("late") }, false, false},
+		{"database error", func(chan struct{}) error { return errors.New("input/output error") }, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ou, og, oldLimit := nss.LookupUser, nss.LookupGroup, loadLookupTimeout
+			over := make(chan struct{})
+			dir, ss, loader := newReloadTestLoader(t)
+			t.Cleanup(func() {
+				close(over)
+				ss.WithGraphLock(func() { nss.LookupUser, nss.LookupGroup, loadLookupTimeout = ou, og, oldLimit })
+			})
+			// slinit's own ids, which need no privilege.
+			nss.LookupUser = func(string) (*user.User, error) {
+				return &user.User{Username: "keep", Uid: "0", Gid: "0"}, nil
+			}
+			nss.LookupGroup = func(string) (*user.Group, error) { return &user.Group{Gid: "39"}, nil }
+			ran := filepath.Join(t.TempDir(), "ran")
+			const tail = "run-as = slinit-test-keep\n"
+			user1 := "type = process\ncommand = /bin/sh -c 'echo >> " + ran +
+				"; exec sleep 600'\nsmooth-recovery = yes\nrestart = no\nrestart-delay = 0\n" + tail
+			writeServiceFile(t, dir, "a", user1)
+			svc, err := loader.LoadService("a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wait := func(what string, done func() bool) {
+				t.Helper()
+				for end := time.Now().Add(20 * time.Second); !done(); time.Sleep(time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatalf("%s: %v", what, svc.State())
+					}
+				}
+			}
+			pid := func() (pid int) {
+				ss.WithGraphLock(func() { pid = svc.PID() })
+				return pid
+			}
+			runs := func() int { b, _ := os.ReadFile(ran); return len(b) }
+			// Without an answer the start waits or fails.
+			askedByTheStart := func(svc service.Service) {
+				t.Helper()
+				ss.StopService(svc)
+				wait("the stop of "+svc.Name(), func() bool { return svc.State() == service.StateStopped })
+				ss.StartService(svc)
+				waiting := c.name == "no answer"
+				wait("the next start", func() bool { return waiting || svc.State() != service.StateStarting })
+				hook := ""
+				ss.WithGraphLock(func() { hook = svc.(interface{ RunningStateHook() string }).RunningStateHook() })
+				if st := svc.State(); waiting != (hook != "") || st == service.StateStarted {
+					t.Errorf("the next start of %s: %v, looking up %q", svc.Name(), st, hook)
+				}
+				ss.StopService(svc)
+				wait("the end of "+svc.Name(), func() bool { return svc.State() == service.StateStopped })
+			}
+			ss.StartService(svc)
+			wait("the start", func() bool { return pid() > 0 && runs() == 1 })
+			first := pid()
+
+			ss.WithGraphLock(func() {
+				loadLookupTimeout = 10 * time.Millisecond
+				nss.LookupUser = func(string) (*user.User, error) { return nil, c.answer(over) }
+			})
+			writeServiceFile(t, dir, "a", user1+"description = new\n")
+			ss.WithGraphLock(func() { _, err = loader.ReloadService(svc) })
+			if err != nil || pid() != first {
+				t.Fatalf("the reload: %v, pid %d, was %d", err, pid(), first)
+			}
+			if c.gone {
+				// A later reload that gets no answer does not bring it back.
+				ss.WithGraphLock(func() {
+					nss.LookupUser = func(string) (*user.User, error) { return nil, errors.New("input/output error") }
+				})
+				writeServiceFile(t, dir, "a", user1+"description = newer\n")
+				ss.WithGraphLock(func() { _, err = loader.ReloadService(svc) })
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			syscall.Kill(first, syscall.SIGKILL)
+			if c.gone {
+				wait("the end of the run", func() bool { return svc.State() == service.StateStopped || runs() > 1 })
+			} else {
+				wait("the recovery", func() bool { return svc.State() == service.StateStopped || runs() > 1 && pid() > 0 })
+			}
+			if n := runs(); (n == 1) != c.gone {
+				t.Errorf("%d runs", n)
+			}
+			askedByTheStart(svc)
+			if n := runs(); n > 2 || c.gone && n > 1 {
+				t.Errorf("%d runs: one without a look-up", n)
+			}
+
+			// The groups: one that is gone is left out, as at a start.
+			// They need no run-as to be set.
+			ss.WithGraphLock(func() { loadLookupTimeout = oldLimit })
+			const body = "type = scripted\ncommand = /bin/true\nsupplementary-groups = slinit-test-g 7\n"
+			writeServiceFile(t, dir, "g", body)
+			g, err := loader.LoadService("g")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ss.StartService(g)
+			wait("the start of g", func() bool { return g.State() == service.StateStarted })
+			gids := func() (l []uint32) {
+				ss.WithGraphLock(func() {
+					v := reflect.ValueOf(g).Elem().FieldByName("supplementaryGIDs")
+					for i := range v.Len() {
+						l = append(l, uint32(v.Index(i).Uint()))
+					}
+				})
+				return l
+			}
+			if got := gids(); !slices.Equal(got, []uint32{39, 7}) {
+				t.Fatalf("groups %v", got)
+			}
+			ss.WithGraphLock(func() {
+				loadLookupTimeout = 10 * time.Millisecond
+				nss.LookupGroup = func(string) (*user.Group, error) {
+					if c.gone {
+						return nil, user.UnknownGroupError("slinit-test-g")
+					}
+					return nil, c.answer(over)
+				}
+			})
+			writeServiceFile(t, dir, "g", body+"description = new\n")
+			ss.WithGraphLock(func() { _, err = loader.ReloadService(g) })
+			want := []uint32{39, 7}
+			if c.gone {
+				want = want[1:]
+			}
+			if got := gids(); (err != nil) != c.fails || !slices.Equal(got, want) {
+				t.Errorf("after the reload: groups %v, %v; want %v", got, err, want)
+			}
+			if c.name == "no answer" {
+				askedByTheStart(g)
+			}
+			ss.StopService(g)
+		})
 	}
 }

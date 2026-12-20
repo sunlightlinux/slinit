@@ -482,7 +482,7 @@ func TestOnDemandNotLaunchedWithoutTheUser(t *testing.T) {
 	if st := svc.State(); st != StateStarted {
 		t.Fatal(st)
 	}
-	set.WithGraphLock(func() { svc.SetRunAsSpec("slinit-test-nobody") }) // as a reload does
+	set.WithGraphLock(func() { svc.SetRunAsSpec("slinit-test-nobody", false) }) // as a reload does
 	c, err := net.Dial("unix", sock)
 	if err != nil {
 		t.Fatal(err)

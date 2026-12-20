@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/nss"
 	"github.com/sunlightlinux/slinit/pkg/platform"
 	"github.com/sunlightlinux/slinit/pkg/posixglob"
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -1654,11 +1655,9 @@ func unlinkProducer(consumer service.Service) {
 // description a fresh load would refuse.
 func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 	// Here, where a failure still leaves a loaded service as it is.
-	gids, err := resolveSupplementaryGroups(name, desc.SupplementaryGroups)
-	if err != nil {
-		return &ServiceLoadError{ServiceName: name, Message: err.Error()}
+	if err := dl.resolveSupplementaryGroups(name, desc); err != nil {
+		return err
 	}
-	desc.supplementaryGIDs = gids
 
 	// A dynamic-user service owns nothing in its configuration
 	// directory and reads it as "other" (process.ensureServiceDirs):
@@ -3605,31 +3604,27 @@ func applyLoadOptions(svc service.Service, desc *ServiceDescription) {
 	rec.SetLoadEnv(vars)
 }
 
-// loadLookupTimeout bounds the look-up of a run-as user while a service is
-// loaded. A test changes it.
+// loadLookupTimeout bounds the look-ups of users and groups while a service
+// is loaded. A test changes it.
 var loadLookupTimeout = 2 * time.Second
 
-// lookUpRunAs resolves a run-as value. A load holds the scheduling lock, and
-// with users on a server that is gone a look-up takes libc minutes: that of a
-// service with nothing running is given up early, as the start makes it again
-// without the lock. Having given up once, the loads of the next half minute
-// wait for no longer than a local database takes. Another service goes on
-// using its user (its stop-command, say), so it has to have the answer now.
-func (dl *DirLoader) lookUpRunAs(svc service.Service, spec string) (uid, gid uint32, err error) {
-	if svc.State() != service.StateStopped {
-		return process.ResolveRunAs(spec)
-	}
+// lookUp runs f, which looks users or groups up, under a limit. A load holds
+// the scheduling lock, and with users on a server that is gone a look-up takes
+// libc minutes: it is given up early, as a start makes it again without the
+// lock. Having given up once, the loads of the next half minute wait for no
+// longer than a local database takes.
+func (dl *DirLoader) lookUp(f func(ctx context.Context) error) error {
 	limit := loadLookupTimeout
 	if !dl.lookupGaveUp.IsZero() && time.Since(dl.lookupGaveUp) < 30*time.Second {
 		limit = min(limit, 50*time.Millisecond)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	uid, gid, err = process.ResolveRunAsContext(ctx, spec)
+	err := f(ctx)
 	if errors.Is(err, context.DeadlineExceeded) && limit == loadLookupTimeout {
 		dl.lookupGaveUp = time.Now()
 	}
-	return uid, gid, err
+	return err
 }
 
 // applyRunAs resolves desc.RunAs and calls the type-specific
@@ -3638,14 +3633,25 @@ func (dl *DirLoader) lookUpRunAs(svc service.Service, spec string) (uid, gid uin
 // PID 1. It is kept on the record and resolved again when the service
 // starts (a user slinit-sysusers creates during boot exists by then),
 // and the start is refused if it still does not resolve.
+//
+// A running service whose run-as is as it was keeps its ids when there is no
+// telling, for as long as the run lasts (SetRunAsSpec). That the user is gone
+// is an answer: its number can be another's soon.
 func (dl *DirLoader) applyRunAs(svc service.Service, desc *ServiceDescription) {
 	// No run-as: back to slinit's own credentials. Returning early here
 	// left the previous user in place when a reload removed run-as.
 	var uid, gid uint32
 	var err error
 	if desc.RunAs != "" {
-		uid, gid, err = dl.lookUpRunAs(svc, desc.RunAs)
+		err = dl.lookUp(func(ctx context.Context) (err error) {
+			uid, gid, err = process.ResolveRunAsContext(ctx, desc.RunAs)
+			return err
+		})
 	}
+	rec := svc.Record()
+	keep := rec.RunAsText() == desc.RunAs && svc.State() != service.StateStopped &&
+		rec.RunAsInForce() && !nss.NotFound(err)
+	rec.SetRunAsText(desc.RunAs)
 	if err != nil {
 		why := "does not resolve yet"
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -3654,76 +3660,35 @@ func (dl *DirLoader) applyRunAs(svc service.Service, desc *ServiceDescription) {
 		fmt.Fprintf(os.Stderr, "slinit: service %q: run-as=%q %s; "+
 			"it is looked up again at start, which fails if it still does not resolve\n",
 			svc.Name(), desc.RunAs, why)
-		svc.Record().SetRunAsSpec(desc.RunAs)
+		rec.SetRunAsSpec(desc.RunAs, keep)
 		return
 	}
-	svc.Record().SetRunAsSpec("")
-	switch s := svc.(type) {
-	case *service.ProcessService:
-		s.SetRunAs(uid, gid)
-	case *service.ScriptedService:
-		s.SetRunAs(uid, gid)
-	case *service.BGProcessService:
+	rec.SetRunAsSpec("", false)
+	if s, ok := svc.(interface{ SetRunAs(uid, gid uint32) }); ok {
 		s.SetRunAs(uid, gid)
 	}
 }
 
-// lookupGroup and lookupGroupID are os/user's. A test replaces them.
-var (
-	lookupGroup   = user.LookupGroup
-	lookupGroupID = user.LookupGroupId
-)
-
-// resolveSupplementaryGroups decodes each entry in `supplementary-groups`
-// (a name or numeric GID) into a GID list. A group that does not exist is
-// logged and skipped rather than failing the whole service, matching
-// applyRunAs's forgiving behavior. When the group database could not be
-// read there is no telling, and that is an error: the service ran without
-// the groups until it was loaded again. Empty input returns nil so callers
-// can distinguish "unset" from "explicitly cleared" (only the former is
-// currently exposed at the config layer — [] would clear all groups,
-// which isn't a shape the directive supports).
-func resolveSupplementaryGroups(svcName string, specs []string) ([]uint32, error) {
-	var out []uint32
-	seen := make(map[uint32]struct{}, len(specs))
-	for _, spec := range specs {
-		spec = strings.TrimSpace(spec)
-		if spec == "" {
-			continue
-		}
-		g, err := lookupGroup(spec)
-		if err != nil {
-			if byID, idErr := lookupGroupID(spec); idErr == nil {
-				g, err = byID, nil
-			}
-		}
-		id := spec
-		if err == nil {
-			id = g.Gid
-		}
-		// A numeric id needs no entry: an admin may legitimately set a
-		// GID that has none in /etc/group (namespaces, dynamic IDs).
-		// Matches chpst -u's behaviour on unresolvable numeric ids.
-		n, perr := strconv.ParseUint(id, 10, 32)
-		if perr != nil {
-			var unknown user.UnknownGroupError
-			if err != nil && !errors.As(err, &unknown) && !errors.Is(err, fs.ErrNotExist) {
-				return nil, fmt.Errorf("supplementary-groups: looking up group %q: %w", spec, err)
-			}
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "slinit: service %q: supplementary-groups: group %q unresolved, skipped\n",
-					svcName, spec)
-			}
-			continue
-		}
-		gid := uint32(n)
-		if _, dup := seen[gid]; dup {
-			continue
-		}
-		seen[gid] = struct{}{}
-		out = append(out, gid)
+// resolveSupplementaryGroups looks desc's supplementary-groups up. One that
+// does not exist is logged and skipped rather than failing the whole service.
+// When the group database could not be read there is no telling, and that is
+// an error: the service ran without the groups until it was loaded again. One
+// that does not answer in time leaves them to the start, which fails without
+// an answer.
+func (dl *DirLoader) resolveSupplementaryGroups(name string, desc *ServiceDescription) error {
+	var unknown []string
+	err := dl.lookUp(func(ctx context.Context) (err error) {
+		desc.supplementaryGIDs, unknown, err = process.ResolveGroups(ctx, desc.SupplementaryGroups)
+		return err
+	})
+	desc.groupsPending = errors.Is(err, context.DeadlineExceeded)
+	if err != nil && !desc.groupsPending {
+		return &ServiceLoadError{ServiceName: name, Message: err.Error()}
 	}
-	return out, nil
+	for _, g := range unknown {
+		fmt.Fprintf(os.Stderr, "slinit: service %q: supplementary-groups: group %q unresolved, skipped\n", name, g)
+	}
+	return nil
 }
 
 // applySupplementaryGroups installs the GID list validateDesc resolved on
@@ -3731,18 +3696,26 @@ func resolveSupplementaryGroups(svcName string, specs []string) ([]uint32, error
 // UID drop the kernel keeps whatever groups the parent had (root's,
 // typically empty).
 func (dl *DirLoader) applySupplementaryGroups(svc service.Service, desc *ServiceDescription) {
+	s, ok := svc.(interface{ SetSupplementaryGroups(gids []uint32) })
+	if !ok {
+		return
+	}
+	rec := svc.Record()
+	// Running, with the groups as they were: it keeps those it has.
+	keep := slices.Equal(rec.GroupsText(), desc.SupplementaryGroups) &&
+		svc.State() != service.StateStopped && rec.GroupsInForce()
+	rec.SetGroupsText(desc.SupplementaryGroups)
+	if desc.groupsPending {
+		fmt.Fprintf(os.Stderr, "slinit: service %q: supplementary-groups got no answer in time; "+
+			"they are looked up again at start, which fails without\n", svc.Name())
+		rec.SetGroupSpecs(desc.SupplementaryGroups, keep)
+		return
+	}
 	// Applied even when empty: a reload that drops a group must drop it
 	// from the service too (finit had the same bug, bf42811a: a group
 	// removed from the configuration lingered until reboot).
-	gids := desc.supplementaryGIDs
-	switch s := svc.(type) {
-	case *service.ProcessService:
-		s.SetSupplementaryGroups(gids)
-	case *service.ScriptedService:
-		s.SetSupplementaryGroups(gids)
-	case *service.BGProcessService:
-		s.SetSupplementaryGroups(gids)
-	}
+	rec.SetGroupSpecs(nil, false)
+	s.SetSupplementaryGroups(desc.supplementaryGIDs)
 }
 
 // passwdShellCache caches UID→shell mappings from /etc/passwd, filled by

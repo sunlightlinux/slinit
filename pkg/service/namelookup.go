@@ -12,7 +12,8 @@ import (
 )
 
 // The user and group names a start has to look up: a run-as the loader could
-// not resolve, and condition-user and condition-group. libc may ask a server
+// not resolve, supplementary-groups it got no answer about, and condition-user
+// and condition-group. libc may ask a server
 // for them (LDAP, sssd), and with none there it takes minutes: under queueMu,
 // no other service started or stopped and no control request was answered
 // meanwhile. They are looked up before the start does anything else, off the
@@ -20,6 +21,9 @@ import (
 // a reload is refused. libc's own call goes on behind that (internal/nss).
 
 // nameLookupTimeout bounds the look-ups of one start. A test shortens it.
+// A look-up of a name that is being looked up already waits for that one and
+// then for its own (internal/nss): a database that takes more than half of
+// this for an answer can fail such a start.
 var nameLookupTimeout = 30 * time.Second
 
 // errNameLookupEnded: the final kill of a shutdown ended the look-up.
@@ -74,33 +78,25 @@ func (s *hookSlot) slot() *hookSlot { return s }
 // with rest, the rest of BringUp: here and now when there is no name to look
 // up. False means the start failed. Caller holds queueMu.
 func (sr *ServiceRecord) bringUpNamesLocked(rest func() bool) bool {
-	spec := sr.runAsSpec
 	preds := sr.predicates
-	names := process.RunAsHasNames(spec)
+	ids := sr.idsWanted()
+	names := process.RunAsHasNames(ids.runAs) || ids.groupSpecs != nil
 	for _, p := range preds {
 		names = names || p.looksUpName()
 	}
 	if !names {
-		if spec != "" {
-			uid, gid, err := process.ResolveRunAs(spec)
-			if !sr.runAsResolved(uid, gid, err) {
-				return false
-			}
-		}
-		return rest()
+		err := ids.resolve(context.Background())
+		return sr.idsResolved(ids, err) && rest()
 	}
 
-	var uid, gid uint32
 	answers := make(map[int]predResult)
 	if sr.startHookLocked(hookNames,
 		func(ctx context.Context) func() error {
 			return func() (err error) {
 				ctx, cancel := context.WithTimeout(ctx, nameLookupTimeout)
 				defer cancel()
-				if spec != "" {
-					if uid, gid, err = process.ResolveRunAsContext(ctx, spec); err != nil {
-						return err
-					}
+				if err = ids.resolve(ctx); err != nil {
+					return err
 				}
 				for i, p := range preds {
 					if !p.looksUpName() {
@@ -112,7 +108,7 @@ func (sr *ServiceRecord) bringUpNamesLocked(rest func() bool) bool {
 				return nil
 			}
 		},
-		func(err error, cancelled bool) { sr.namesLookedUpLocked(uid, gid, err, cancelled, answers, rest) }) {
+		func(err error, cancelled bool) { sr.namesLookedUpLocked(ids, err, cancelled, answers, rest) }) {
 		return true
 	}
 	sr.services.logger.Error("Service '%s': start while a hook of it still runs", sr.serviceName)
@@ -121,7 +117,7 @@ func (sr *ServiceRecord) bringUpNamesLocked(rest func() bool) bool {
 
 // namesLookedUpLocked carries the start on once its names have been looked
 // up. Caller holds queueMu.
-func (sr *ServiceRecord) namesLookedUpLocked(uid, gid uint32, err error, cancelled bool,
+func (sr *ServiceRecord) namesLookedUpLocked(ids *startIDs, err error, cancelled bool,
 	answers map[int]predResult, rest func() bool) {
 	st := sr.state.Load()
 	switch st {
@@ -141,11 +137,9 @@ func (sr *ServiceRecord) namesLookedUpLocked(uid, gid uint32, err error, cancell
 	if cancelled {
 		err = errNameLookupEnded
 	}
-	if cancelled || sr.runAsSpec != "" {
-		if !sr.runAsResolved(uid, gid, err) {
-			sr.bringUpFailedLocked(st)
-			return
-		}
+	if !sr.idsResolved(ids, err) {
+		sr.bringUpFailedLocked(st)
+		return
 	}
 	sr.nameAnswers = answers
 	ok := rest()
@@ -166,22 +160,90 @@ func (sr *ServiceRecord) bringUpFailedLocked(st ServiceState) {
 	sr.failedToStart(false, true)
 }
 
-// runAsResolved takes the answer for a run-as value the loader could not
-// resolve, looked up again at start time, when a user created during boot
-// (by slinit-sysusers, say) exists. Without one the start is refused, and
-// why is logged: the alternative is the process running as slinit itself,
-// root for PID 1. Caller holds queueMu.
-func (sr *ServiceRecord) runAsResolved(uid, gid uint32, err error) bool {
-	if err != nil {
-		if sr.runAsSpec != "" {
-			err = fmt.Errorf("%w; refusing to start rather than run as slinit's own user", err)
+// startIDs is what a start has to look up for run-as and
+// supplementary-groups, and what it found.
+type startIDs struct {
+	runAs      string   // "" for nothing to look up
+	groupSpecs []string // nil likewise
+
+	uid, gid      uint32
+	groups        []uint32
+	unknownGroups []string
+}
+
+// IDsPending reports whether the loader left run-as or supplementary-groups
+// to the start.
+func (sr *ServiceRecord) IDsPending() bool { return sr.runAsSpec != "" || sr.groupSpecs != nil }
+
+// runAsUnresolved is an error when a reload of the running service gave it a
+// run-as or supplementary-groups that did not resolve, and the ids it has are
+// of the configuration before. What launches a process without a start, a
+// smooth recovery or an on-demand client, has to end the run then: only a
+// start looks them up again. Caller holds queueMu.
+func (sr *ServiceRecord) runAsUnresolved() error {
+	switch {
+	case !sr.RunAsInForce():
+		return fmt.Errorf("run-as %q did not resolve when the service was reloaded", sr.runAsSpec)
+	case !sr.GroupsInForce():
+		return fmt.Errorf("supplementary-groups %q did not resolve when the service was reloaded", sr.groupSpecs)
+	}
+	return nil
+}
+
+// idsWanted returns what the loader could not look up. A bgprocess launched
+// again within its run keeps the ids it has if they are in force still, as a
+// process does. Caller holds queueMu.
+func (sr *ServiceRecord) idsWanted() *startIDs {
+	ids := &startIDs{runAs: sr.runAsSpec, groupSpecs: sr.groupSpecs}
+	if sr.state.Load() == StateStarted {
+		if sr.runAsKept {
+			ids.runAs = ""
 		}
+		if sr.groupsKept {
+			ids.groupSpecs = nil
+		}
+	}
+	return ids
+}
+
+// resolve looks ids up, when a user created during boot (by slinit-sysusers,
+// say) exists. It needs no lock.
+func (ids *startIDs) resolve(ctx context.Context) (err error) {
+	if ids.runAs != "" {
+		if ids.uid, ids.gid, err = process.ResolveRunAsContext(ctx, ids.runAs); err != nil {
+			return fmt.Errorf("%w; refusing to start rather than run as slinit's own user", err)
+		}
+	}
+	if ids.groupSpecs != nil {
+		if ids.groups, ids.unknownGroups, err = process.ResolveGroups(ctx, ids.groupSpecs); err != nil {
+			return fmt.Errorf("%w; refusing to start without them", err)
+		}
+	}
+	return nil
+}
+
+// idsResolved installs what resolve found. With an error the start is
+// refused, and why is logged: the alternative is the process running as
+// slinit itself, root for PID 1. Caller holds queueMu.
+func (sr *ServiceRecord) idsResolved(ids *startIDs, err error) bool {
+	if err != nil {
 		sr.services.logger.Error("Service '%s': %v", sr.serviceName, err)
 		return false
 	}
-	if setter, ok := sr.self.(interface{ SetRunAs(uid, gid uint32) }); ok {
-		setter.SetRunAs(uid, gid)
+	if ids.runAs != "" {
+		if s, ok := sr.self.(interface{ SetRunAs(uid, gid uint32) }); ok {
+			s.SetRunAs(ids.uid, ids.gid)
+		}
+		sr.SetRunAsSpec("", false)
 	}
-	sr.runAsSpec = ""
+	if ids.groupSpecs != nil {
+		for _, g := range ids.unknownGroups {
+			logWarn(sr.services.logger, "Service '%s': supplementary-groups: group %q unresolved, skipped", sr.serviceName, g)
+		}
+		if s, ok := sr.self.(interface{ SetSupplementaryGroups(gids []uint32) }); ok {
+			s.SetSupplementaryGroups(ids.groups)
+		}
+		sr.SetGroupSpecs(nil, false)
+	}
 	return true
 }

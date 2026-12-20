@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -67,9 +69,10 @@ func addPredicate(s Service, p Predicate) {
 // not even the stop-command, and libc is asked once whatever the starts.
 func TestNameLookupsAreOffTheLock(t *testing.T) {
 	for name, set1 := range map[string]func(Service, string){
-		"run-as user":    func(s Service, n string) { s.Record().SetRunAsSpec(n) },
-		"run-as group":   func(s Service, n string) { s.Record().SetRunAsSpec("1:" + n) },
-		"run-as number":  func(s Service, n string) { s.Record().SetRunAsSpec(strconv.Itoa(100000 + len(n))) },
+		"run-as user":    func(s Service, n string) { s.Record().SetRunAsSpec(n, false) },
+		"run-as group":   func(s Service, n string) { s.Record().SetRunAsSpec("1:"+n, false) },
+		"run-as, groups": func(s Service, n string) { s.Record().SetGroupSpecs([]string{"7", n}, false) },
+		"run-as number":  func(s Service, n string) { s.Record().SetRunAsSpec(strconv.Itoa(100000+len(n)), false) },
 		"condition-user": func(s Service, n string) { addPredicate(s, Predicate{Kind: PredUser, Param: n}) },
 		"assert-group":   func(s Service, n string) { addPredicate(s, Predicate{Kind: PredGroup, Param: n, IsAssert: true}) },
 		"exec and a name": func(s Service, n string) {
@@ -148,8 +151,10 @@ func TestNameLookupsAreOffTheLock(t *testing.T) {
 // A look-up without an answer is given up, and the start with it: no command
 // runs, the stop-command of a service without a start-command included.
 func TestNameLookupLimitFailsTheStart(t *testing.T) {
-	for _, typ := range []string{"process", "scripted", "bgprocess", "stop-command only"} {
+	for _, typ := range []string{"process", "scripted", "bgprocess", "stop-command only",
+		"process groups", "scripted groups", "bgprocess groups", "stop-command only groups"} {
 		t.Run(typ, func(t *testing.T) {
+			typ, groups := strings.CutSuffix(typ, " groups")
 			deadNSS(t)
 			swapVar(t, &nameLookupTimeout, 10*time.Millisecond)
 			ran := filepath.Join(t.TempDir(), "ran")
@@ -161,7 +166,12 @@ func TestNameLookupLimitFailsTheStart(t *testing.T) {
 				s = svcs["scripted"]
 				s.(*ScriptedService).SetStartCommand(nil)
 			}
-			s.Record().SetRunAsSpec("slinit-test-limit-" + strings.Fields(typ)[0])
+			name := "slinit-test-limit-" + strings.Fields(typ)[0]
+			if groups {
+				s.Record().SetGroupSpecs([]string{name}, false)
+			} else {
+				s.Record().SetRunAsSpec(name, false)
+			}
 			set.StartService(s)
 			waitUntil(t, "the failure", func() bool {
 				failed := false
@@ -260,7 +270,7 @@ func TestRunAsFoundAtStart(t *testing.T) {
 		if !ok {
 			continue
 		}
-		s.Record().SetRunAsSpec("slinit-test-me")
+		s.Record().SetRunAsSpec("slinit-test-me", false)
 		set.StartService(s)
 		waitUntil(t, typ+" past the look-up", func() bool {
 			done := false
@@ -274,13 +284,87 @@ func TestRunAsFoundAtStart(t *testing.T) {
 	}
 }
 
+// The same for supplementary-groups: the order is kept, and a group that does
+// not exist is left out, as at load.
+func TestGroupsFoundAtStart(t *testing.T) {
+	swapVar(t, &nss.LookupGroup, func(name string) (*user.Group, error) {
+		if name == "slinit-test-none" {
+			return nil, user.UnknownGroupError(name)
+		}
+		return &user.Group{Gid: "39"}, nil
+	})
+	set, _ := newTestSet()
+	for typ, s := range nameServices(t, set, "/dev/null") {
+		var got *[]uint32
+		switch s := s.(type) {
+		case *ProcessService:
+			got = &s.supplementaryGIDs
+		case *ScriptedService:
+			got = &s.supplementaryGIDs
+		case *BGProcessService:
+			got = &s.supplementaryGIDs
+		default:
+			continue
+		}
+		s.Record().SetGroupSpecs([]string{"4242", "slinit-test-none", "slinit-test-video", "39", "7"}, false)
+		set.StartService(s)
+		waitUntil(t, typ+" past the look-up", func() bool {
+			done := false
+			set.WithGraphLock(func() { done = !stateHookBusy(s) && !s.Record().IDsPending() })
+			return done
+		})
+		set.WithGraphLock(func() {
+			if !slices.Equal(*got, []uint32{4242, 39, 7}) {
+				t.Errorf("%s: groups %v", typ, *got)
+			}
+		})
+		set.StopService(s)
+		waitState(t, s, StateStopped, 20*time.Second)
+	}
+}
+
+// A bgprocess launched again within its run keeps the ids that are in force
+// still, as a process does, and does not wait for a database that is gone; the
+// next start asks it.
+func TestBGProcessRecoveryKeepsTheIDs(t *testing.T) {
+	deadNSS(t)
+	set, _ := newTestSet()
+	s := nameServices(t, set, "/dev/null")["bgprocess"].(*BGProcessService)
+	s.SetSmoothRecovery(true)
+	s.SetRestartDelay(0)
+	set.StartService(s)
+	if st := waitState(t, s, StateStarted, 10*time.Second); st != StateStarted {
+		t.Fatal(st)
+	}
+	var pid int
+	set.WithGraphLock(func() { // as a reload does
+		pid = s.PID()
+		s.Record().SetRunAsSpec("slinit-test-bgkept", true)
+		s.Record().SetGroupSpecs([]string{"slinit-test-bgkept"}, true)
+	})
+	syscall.Kill(pid, syscall.SIGKILL)
+	waitUntil(t, "the recovery", func() bool {
+		n := 0
+		set.WithGraphLock(func() { n = s.PID() })
+		return n > 0 && n != pid && s.State() == StateStarted
+	})
+	set.StopService(s)
+	waitState(t, s, StateStopped, 20*time.Second)
+	set.StartService(s)
+	if st := s.State(); st != StateStarting {
+		t.Errorf("the next start: %v, want STARTING: it looks them up", st)
+	}
+	set.StopService(s)
+	waitState(t, s, StateStopped, 20*time.Second)
+}
+
 // Where nothing needs a look-up, the start is made in the same step.
 func TestNoNameNoLookup(t *testing.T) {
 	asked := deadNSS(t)
 	set, _ := newTestSet()
 	s := nameServices(t, set, filepath.Join(t.TempDir(), "ran"))["process"]
 	me := strconv.Itoa(os.Geteuid())
-	s.Record().SetRunAsSpec("0:0") // slinit's own: needs no privilege
+	s.Record().SetRunAsSpec("0:0", false) // slinit's own: needs no privilege
 	for _, p := range []Predicate{{Kind: PredUser, Param: me}, {Kind: PredUser, Param: "uid:" + me},
 		{Kind: PredUser, Param: "root", Trigger: true}, {Kind: PredGroup, Param: "gid:" + strconv.Itoa(os.Getegid()), Trigger: true}} {
 		addPredicate(s, p)

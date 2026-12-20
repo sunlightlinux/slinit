@@ -3489,18 +3489,6 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 	return c.buf.Write(p)
 }
 
-// runAsUnresolved is an error when a reload of the running service gave it a
-// run-as that did not resolve. What launches a process without a start, a
-// smooth recovery or an on-demand client, has to end the run then: only a
-// start looks the user up again, and the one the service has is that of the
-// configuration before. Caller holds queueMu.
-func (s *ProcessService) runAsUnresolved() error {
-	if s.runAsSpec == "" {
-		return nil
-	}
-	return fmt.Errorf("run-as %q did not resolve when the service was reloaded", s.runAsSpec)
-}
-
 // startProcess forks and execs the service process.
 func (s *ProcessService) startProcess() error {
 	// Crash-shell freeze: catches the smooth-recovery restart path

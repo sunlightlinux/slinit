@@ -117,7 +117,8 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   user database: `run-as = 1000:1000` starts on a machine without a user
   1000, where the start was refused. A numeric user without a group still
   needs an entry, for its primary group. Compat: a user or group whose name
-  is all digits, which `useradd` refuses, has to be given by its number.
+  is all digits, which `useradd` refuses, has to be given by its number. The
+  same goes for a group in `supplementary-groups`.
 
 ### Added
 
@@ -461,9 +462,13 @@ Since 4.22.0:
   ran its `stop-command` as slinit's own user. The user is looked up at the
   start now, which fails without it, as for any other service.
 
-- Loading a service whose `run-as` user is on such a server no longer takes
-  until the server is given up: after 2 seconds (0.05 for the services loaded
-  right after it) the look-up is left to the start.
+- Loading a service whose `run-as` user or `supplementary-groups` are on such
+  a server no longer takes until the server is given up: after 2 seconds (0.05
+  for the services loaded right after it) the look-up is left to the start,
+  which fails without an answer. A running service that is reloaded keeps the
+  ones it has until it is stopped, if the reload does not change them. A user
+  that no longer exists is not such a case: the service runs on, and no new
+  process is launched as that user.
 
 - slinit-logind: a session is refused, with *UnixProcessIdUnknown*, when its
   leader has exited by the time of *CreateSession*. It was made all the

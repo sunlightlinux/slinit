@@ -17,7 +17,7 @@ func TestRunAsUnresolvedRefusesStart(t *testing.T) {
 	set, _ := newTestSet()
 	svc := NewProcessService(set, "runas-missing")
 	svc.SetCommand([]string{"/bin/sh", "-c", "touch " + marker + "; sleep 60"})
-	svc.Record().SetRunAsSpec("nosuchuser-slinit-test")
+	svc.Record().SetRunAsSpec("nosuchuser-slinit-test", false)
 	set.AddService(svc)
 
 	set.StartService(svc)
@@ -53,7 +53,7 @@ func TestRunAsDeferredResolvesAtStart(t *testing.T) {
 	set, _ := newTestSet()
 	svc := NewProcessService(set, "runas-late")
 	svc.SetCommand([]string{"/bin/sh", "-c", "id -u > " + out + "; sleep 60"})
-	svc.Record().SetRunAsSpec("nobody")
+	svc.Record().SetRunAsSpec("nobody", false)
 	set.AddService(svc)
 	defer func() {
 		set.StopService(svc)

@@ -907,6 +907,13 @@ type ServiceRecord struct {
 
 	// run-as value that did not resolve at load; resolved at start.
 	runAsSpec string
+	// groupSpecs is the same for supplementary-groups.
+	groupSpecs []string
+	// The ids in force are of these values all the same (SetRunAsSpec).
+	runAsKept, groupsKept bool
+	// runAsText and groupsText are the two as written.
+	runAsText  string
+	groupsText []string
 	// nameAnswers: the answers to the predicates of this start that took a
 	// look-up, by index (bringUpNamesLocked).
 	nameAnswers map[int]predResult
@@ -1209,7 +1216,32 @@ func (sr *ServiceRecord) DynamicUID() uint32 { return sr.dynamicUID }
 
 // SetRunAsSpec records a run-as value that did not resolve when the
 // service was loaded; "" clears it. See bringUpNamesLocked.
-func (sr *ServiceRecord) SetRunAsSpec(spec string) { sr.runAsSpec = spec }
+//
+// keep says that the ids the service has are those of this value, as far as
+// anybody can tell (a reload that does not change it and gets no answer): a
+// process launched again within the run has them still, and the next start
+// looks the value up all the same.
+func (sr *ServiceRecord) SetRunAsSpec(spec string, keep bool) {
+	sr.runAsSpec, sr.runAsKept = spec, keep
+}
+
+// SetGroupSpecs is SetRunAsSpec for the supplementary-groups entries; nil
+// clears them.
+func (sr *ServiceRecord) SetGroupSpecs(specs []string, keep bool) {
+	sr.groupSpecs, sr.groupsKept = specs, keep
+}
+
+// RunAsInForce and GroupsInForce report whether the ids the service has are
+// those of its configuration.
+func (sr *ServiceRecord) RunAsInForce() bool  { return sr.runAsSpec == "" || sr.runAsKept }
+func (sr *ServiceRecord) GroupsInForce() bool { return sr.groupSpecs == nil || sr.groupsKept }
+
+// SetRunAsText and SetGroupsText record run-as and supplementary-groups as
+// written, for a reload to tell whether it changes them.
+func (sr *ServiceRecord) SetRunAsText(spec string)      { sr.runAsText = spec }
+func (sr *ServiceRecord) SetGroupsText(groups []string) { sr.groupsText = groups }
+func (sr *ServiceRecord) RunAsText() string             { return sr.runAsText }
+func (sr *ServiceRecord) GroupsText() []string          { return sr.groupsText }
 
 // allocateDynamicUID reserves a UID from the set's pool and records it
 // on the record. No-op when dynamic-user is disabled or a UID is

@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/sunlightlinux/slinit/internal/nss"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
@@ -64,19 +65,14 @@ func TestUnreadableGroupDatabaseFailsTheLoad(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, filepath.Join(root, "web"), "type = process\ncommand = /bin/true\nrun-as = 1000:1000\nsupplementary-groups = video nosuch 4242\n")
 	var dbErr error
-	t.Cleanup(func() { lookupGroup, lookupGroupID = user.LookupGroup, user.LookupGroupId })
-	lookupGroup = func(name string) (*user.Group, error) {
+	old := nss.LookupGroup
+	t.Cleanup(func() { nss.LookupGroup = old })
+	nss.LookupGroup = func(name string) (*user.Group, error) {
 		if dbErr == nil && name == "video" {
 			return &user.Group{Gid: "39", Name: name}, nil
 		}
 		if dbErr == nil {
 			return nil, user.UnknownGroupError(name)
-		}
-		return nil, dbErr
-	}
-	lookupGroupID = func(id string) (*user.Group, error) {
-		if dbErr == nil {
-			return nil, user.UnknownGroupIdError(id)
 		}
 		return nil, dbErr
 	}
@@ -87,7 +83,7 @@ func TestUnreadableGroupDatabaseFailsTheLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gids, err := resolveSupplementaryGroups("web", []string{"video", "nosuch", "4242"})
+	gids, err := resolveGroups(dl, []string{"video", "nosuch", "4242"})
 	if err != nil || len(gids) != 2 || gids[0] != 39 || gids[1] != 4242 {
 		t.Errorf("groups %v, error %v; want [39 4242]", gids, err)
 	}
@@ -96,7 +92,7 @@ func TestUnreadableGroupDatabaseFailsTheLoad(t *testing.T) {
 		t.Errorf("reload: error %v, want one naming supplementary-groups", err)
 	}
 	// A number is its own answer.
-	if gids, err := resolveSupplementaryGroups("web", []string{"4242"}); err != nil || len(gids) != 1 {
+	if gids, err := resolveGroups(dl, []string{"4242"}); err != nil || len(gids) != 1 {
 		t.Errorf("a numeric group: %v, %v", gids, err)
 	}
 }

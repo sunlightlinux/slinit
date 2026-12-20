@@ -388,6 +388,7 @@ type ServiceDescription struct {
 	// UID drop). Matches systemd's SupplementaryGroups=.
 	SupplementaryGroups []string
 	supplementaryGIDs   []uint32 // SupplementaryGroups, resolved by validateDesc
+	groupsPending       bool     // not resolved: left to the start
 
 	// DynamicUser allocates a transient UID/GID from the daemon's
 	// pool at every BringUp, released in Stopped(). Conflicts with
