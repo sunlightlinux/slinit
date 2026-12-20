@@ -118,19 +118,27 @@ func (l *wholeLogger) Error(format string, args ...interface{}) { l.Info(format,
 // Why a service stays down is told at the end of the interval, also when the
 // path starts nothing more.
 func TestErrorsOfTheLastQuietRunAreReported(t *testing.T) {
+	t.Run("restart", func(t *testing.T) { testQuietRunErrors(t, false, 1) })
+	// Each recovery is an error of the same run, before the one that counts.
+	t.Run("smooth recoveries", func(t *testing.T) { testQuietRunErrors(t, true, 2*maxQuietErrs) })
+}
+
+func testQuietRunErrors(t *testing.T, smooth bool, restarts int) {
 	log := &wholeLogger{}
 	set := NewServiceSet(log)
 	s := NewProcessService(set, "j")
 	s.SetCommand([]string{"/bin/sh", "-c", "kill -SEGV $$"})
 	s.SetAutoRestart(RestartAlways)
 	s.SetRestartDelay(0)
-	s.SetRestartLimits(time.Minute, 1)
+	s.SetSmoothRecovery(smooth)
+	s.SetRestartLimits(time.Minute, restarts)
 	set.AddService(s)
 	set.WithGraphLock(func() {
-		// The next start is the one that says the rest is left out, and an
-		// earlier run has used the one restart.
-		s.pathLogFrom, s.pathLogCount = time.Now().Add(300*time.Millisecond-pathLogInterval), pathLogBurst
-		s.restartIntervalTime, s.restartIntervalCount = time.Now(), 1
+		// The next start is the one that says the rest is left out.
+		s.pathLogFrom, s.pathLogCount = time.Now().Add(time.Second-pathLogInterval), pathLogBurst
+		if !smooth { // an earlier run has used the restarts
+			s.restartIntervalTime, s.restartIntervalCount = time.Now(), restarts
+		}
 	})
 	set.StartOnPath(s, "/p", func() {})
 	const end = "1 more starts were not logged"

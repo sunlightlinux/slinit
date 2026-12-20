@@ -332,7 +332,8 @@ func (sr *ServiceRecord) runLogger() ServiceLogger {
 	return sr.services.logger
 }
 
-// maxQuietErrs bounds what is kept of one run.
+// maxQuietErrs bounds what is kept of one run: the last ones, as a run that
+// recovers many times says only at its end why it does not any more.
 const maxQuietErrs = 8
 
 type pathQuietLogger struct{ sr *ServiceRecord }
@@ -350,8 +351,9 @@ func (l pathQuietLogger) ServiceFailed(_ string, depFailed bool) {
 }
 
 func (l pathQuietLogger) Error(format string, args ...interface{}) {
-	if len(l.sr.quietErrs) < maxQuietErrs {
-		m := strings.TrimPrefix(fmt.Sprintf(format, args...), "Service '"+l.sr.serviceName+"': ")
-		l.sr.quietErrs = append(l.sr.quietErrs, m)
+	if len(l.sr.quietErrs) == maxQuietErrs {
+		l.sr.quietErrs = slices.Delete(l.sr.quietErrs, 0, 1)
 	}
+	m := strings.TrimPrefix(fmt.Sprintf(format, args...), "Service '"+l.sr.serviceName+"': ")
+	l.sr.quietErrs = append(l.sr.quietErrs, m)
 }
