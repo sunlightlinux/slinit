@@ -1671,9 +1671,10 @@ that has gone meanwhile is refused as not there, and a scheduled shutdown
 replaced by one of another type is asked about anew. The *Can...* calls
 never prompt. At most 4 prompts of one user, and 32 of all users, wait for an
 answer at a time, and at most 32 calls of one user for polkit's word without
-one; the next is refused with
-*org.freedesktop.DBus.Error.LimitsExceeded*. A prompt is given up on, and
-taken back, after 25 seconds.
+one; at the limit an action is refused with
+*org.freedesktop.DBus.Error.LimitsExceeded*, and a *Can...* call answers
+*no*. Polkit has 25 seconds for its word without a prompt, the wait for a turn
+included. A prompt is given up on, and taken back, after 25 seconds more.
 
 The session's controller only
 :   *TakeDevice*, *ReleaseDevice*, *PauseDeviceComplete*, *ReleaseControl*:
