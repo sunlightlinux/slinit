@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sunlightlinux/slinit/pkg/fstab"
@@ -127,16 +128,34 @@ func inMountTable(path string) bool {
 // (mounts.MayNotAnswer) is on the way, behind symbolic links too. It looks
 // at no such file system itself: it stops at the first.
 func (t *mountTable) mayNotAnswerAt(path string) bool {
+	id, _ := t.slowMountAt(path)
+	return id != ""
+}
+
+// slowMountAt names the mount mayNotAnswerAt is about, or returns "": by its
+// id, and that of the mount path itself is on, which may be another one
+// mounted below. A mount that takes the place of one of them has an id of its
+// own, as long as something waits on the old one. resolved is path without
+// the symbolic links, up to such a mount.
+func (t *mountTable) slowMountAt(path string) (id, resolved string) {
 	if !t.mayNotAnswer || !filepath.IsAbs(path) {
-		return false
+		return "", path
 	}
 	if t.root.id == "" {
-		return true // a chroot without a mount at its root: no telling
+		return "?", path // a chroot without a mount at its root: no telling
 	}
-	blocks := func(p string) bool { return mounts.MayNotAnswer(t.on(p).fstype) }
 	at := "/" // resolved so far
-	if blocks(at) {
+	slow := func(p string, rest []string) bool {
+		m := t.on(p)
+		if !mounts.MayNotAnswer(m.fstype) {
+			return false
+		}
+		resolved = filepath.Join(p, filepath.Join(rest...))
+		id = m.id + ">" + t.on(resolved).id
 		return true
+	}
+	if slow(at, strings.Split(path, "/")) {
+		return id, resolved
 	}
 	todo := strings.Split(path, "/")
 	for links := 0; len(todo) > 0; {
@@ -150,8 +169,8 @@ func (t *mountTable) mayNotAnswerAt(path string) bool {
 			continue
 		}
 		next := filepath.Join(at, c)
-		if blocks(next) {
-			return true
+		if slow(next, todo) {
+			return id, resolved
 		}
 		target, err := os.Readlink(next)
 		if err != nil {
@@ -159,12 +178,43 @@ func (t *mountTable) mayNotAnswerAt(path string) bool {
 			continue
 		}
 		if links++; links > 40 {
-			return false // ELOOP, at once
+			return "", path // ELOOP, at once
 		}
 		if filepath.IsAbs(target) {
 			at = "/"
 		}
 		todo = append(strings.Split(target, "/"), todo...)
 	}
-	return false
+	return "", at
+}
+
+// slowMounts is slowMountAt for all of paths: pathCall.on.
+func (t *mountTable) slowMounts(paths ...string) string {
+	var ids []string
+	for _, p := range paths {
+		if id, _ := t.slowMountAt(p); id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return strings.Join(ids, " ")
+}
+
+// slowMountsOf is slowMounts for a pattern, which may match on any mount
+// below the directory its fixed part names.
+func (t *mountTable) slowMountsOf(pattern string) string {
+	dir := pattern
+	if i := strings.IndexAny(pattern, `*?[\`); i >= 0 {
+		dir = pattern[:strings.LastIndexByte(pattern[:i], '/')+1]
+	}
+	id, dir := t.slowMountAt(dir)
+	ids := []string{id}
+	for _, ms := range t.children {
+		for _, m := range ms {
+			if mounts.MayNotAnswer(m.fstype) && strings.HasPrefix(m.at, strings.TrimSuffix(dir, "/")+"/") {
+				ids = append(ids, m.id)
+			}
+		}
+	}
+	slices.Sort(ids)
+	return strings.Join(ids, " ")
 }

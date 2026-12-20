@@ -48,48 +48,80 @@ func noPathAnswer(path string, limit time.Duration) string {
 	return fmt.Sprintf("the file system of %q gave no answer in %v", path, limit)
 }
 
+// pathCallsMax bounds the calls of one check that are under way.
+const pathCallsMax = 4
+
 // pathCall is a look at a path that may take for ever. Nothing can end it
 // but an answer: who waits for it gives up, and the call goes on with its
-// thread. So there is one of each at a time, however often a service is
-// started. Who asks again meanwhile waits for the next one, not for an answer
-// that may be older than the question.
+// thread. So a check, which is what is asked about which path, has one call at
+// a time on the same mounts, however often a service is started. On others it
+// has one more, since a mount that has taken the place of a dead one answers,
+// but no more than pathCallsMax in all, as each of those may be dead too.
+//
+// Who asks with no call of its own waits for the next one, not for an answer
+// that may be older than the question: the next on the same mounts, or with
+// pathCallsMax under way the one after the newest.
+//
+// on does not name a mount reached through a link inside a network mount that
+// answers (slowMountAt): one that takes its place gets no call of its own.
 type pathCall struct {
-	look func() any
-	done chan struct{}
-	v    any       // set once done is closed
-	next *pathCall // under pathCalls
+	check, on string // what is asked, and the mounts it may wait for
+	look      func() any
+	done      chan struct{}
+	v         any       // set once done is closed
+	next      *pathCall // under pathCalls
 }
 
+// pathCalls has the calls under way, by a number that grows.
 var pathCalls struct {
 	sync.Mutex
-	m map[string]*pathCall
+	m    map[int]*pathCall
+	last int
 }
 
-// startPathCall calls look on a goroutine of its own, once the call with the
-// same key that is under way, if any, is over.
-func startPathCall(key string, look func() any) *pathCall {
+// startPathCall has look called on a goroutine of its own, at once or after a
+// call that is under way (pathCall).
+func startPathCall(check, on string, look func() any) *pathCall {
 	pathCalls.Lock()
 	defer pathCalls.Unlock()
-	c := &pathCall{look: look, done: make(chan struct{})}
-	if cur := pathCalls.m[key]; cur != nil {
+	same, newest, n := 0, 0, 0
+	for nr, c := range pathCalls.m {
+		if c.check == check {
+			n++
+			newest = max(newest, nr)
+			if c.on == on {
+				same = max(same, nr)
+			}
+		}
+	}
+	if same == 0 && n >= pathCallsMax {
+		same = newest
+	}
+	c := &pathCall{check: check, on: on, look: look, done: make(chan struct{})}
+	if same != 0 {
+		cur := pathCalls.m[same]
 		if cur.next == nil {
 			cur.next = c
 		}
+		cur.next.on = on // it will look at what is there then
 		return cur.next
 	}
 	if pathCalls.m == nil {
-		pathCalls.m = make(map[string]*pathCall)
+		pathCalls.m = make(map[int]*pathCall)
 	}
-	pathCalls.m[key] = c
+	pathCalls.last++
+	nr := pathCalls.last
+	pathCalls.m[nr] = c
 	crashguard.Go("service.startPathCall", func() {
 		for c := c; c != nil; {
 			c.v = c.look()
 			pathCalls.Lock()
+			delete(pathCalls.m, nr)
 			next := c.next
 			if next != nil {
-				pathCalls.m[key] = next
-			} else {
-				delete(pathCalls.m, key)
+				pathCalls.last++
+				nr = pathCalls.last
+				pathCalls.m[nr] = next
 			}
 			pathCalls.Unlock()
 			close(c.done)
@@ -197,14 +229,14 @@ func probePath(path string) {
 
 // pathCheck is a look at a path: take gets the answer, or nil for none.
 type pathCheck struct {
-	key  string
-	look func() any
-	take func(any)
+	check, on string // as in pathCall
+	look      func() any
+	take      func(any)
 }
 
 // probeCheck asks the file system path is on for an answer, whatever it is.
-func probeCheck(path string, none func()) pathCheck {
-	return pathCheck{"probe " + path,
+func (t *mountTable) probeCheck(path string, none func()) pathCheck {
+	return pathCheck{"probe " + path, t.slowMounts(path),
 		func() any { probePath(path); return true },
 		func(v any) {
 			if v == nil {
@@ -223,7 +255,7 @@ func (sr *ServiceRecord) lookLocked(checks []pathCheck, limit time.Duration, the
 				defer cancel()
 				calls := make([]*pathCall, len(checks))
 				for i, c := range checks {
-					calls[i] = startPathCall(c.key, c.look)
+					calls[i] = startPathCall(c.check, c.on, c.look)
 				}
 				for i, c := range checks {
 					c.take(calls[i].wait(ctx))
@@ -277,7 +309,7 @@ func (sr *ServiceRecord) predicatePathsLocked(rest func() bool) bool {
 		if !t.mayNotAnswerAt(path) {
 			continue
 		}
-		checks = append(checks, probeCheck(path, func() {
+		checks = append(checks, t.probeCheck(path, func() {
 			for i, p := range preds {
 				if p.Kind == PredExecCondition {
 					answers[i] = predResult{why: noPathAnswer(path, limit)}
@@ -287,7 +319,7 @@ func (sr *ServiceRecord) predicatePathsLocked(rest func() bool) bool {
 	}
 	for i, p := range preds {
 		if !exec && t.mayNotAnswerFor(p) {
-			checks = append(checks, predicateCheck(p, limit, func(r predResult) { answers[i] = r }))
+			checks = append(checks, t.predicateCheck(p, limit, func(r predResult) { answers[i] = r }))
 		}
 	}
 	if len(checks) == 0 {
@@ -301,8 +333,12 @@ func (sr *ServiceRecord) predicatePathsLocked(rest func() bool) bool {
 }
 
 // predicateCheck evaluates p, which is no exec-condition.
-func predicateCheck(p Predicate, limit time.Duration, take func(predResult)) pathCheck {
-	return pathCheck{p.String(),
+func (t *mountTable) predicateCheck(p Predicate, limit time.Duration, take func(predResult)) pathCheck {
+	on := t.slowMounts(p.checkedPath())
+	if p.Kind == PredPathExistsGlob {
+		on = t.slowMountsOf(p.checkedPath())
+	}
+	return pathCheck{p.String(), on,
 		func() any { ok, why := p.Evaluate(); return predResult{ok, why} },
 		func(v any) {
 			r, ok := v.(predResult)
@@ -331,8 +367,8 @@ func (e *predicateEval) evaluate(ctx context.Context, p Predicate, prep func(*ex
 		if e.table.mayNotAnswerFor(p) {
 			ctx, cancel := context.WithTimeout(ctx, e.limit)
 			defer cancel()
-			c := predicateCheck(p, e.limit, func(got predResult) { r = got })
-			c.take(startPathCall(c.key, c.look).wait(ctx))
+			c := e.table.predicateCheck(p, e.limit, func(got predResult) { r = got })
+			c.take(startPathCall(c.check, c.on, c.look).wait(ctx))
 			return r
 		}
 	}
@@ -382,7 +418,7 @@ func (sr *ServiceRecord) bringUpPathsLocked(launch func() bool) bool {
 	limit, mountsCheck := pathCheckTimeout, wantsMountsCheck // read here, under the lock
 	var checks []pathCheck
 	for i, path := range wants {
-		checks = append(checks, pathCheck{"wants " + path,
+		checks = append(checks, pathCheck{"wants " + path, t.slowMounts(path),
 			func() any { ok, why := mountsCheck(path); return predResult{ok, why} },
 			func(v any) {
 				r, ok := v.(predResult)
@@ -395,7 +431,7 @@ func (sr *ServiceRecord) bringUpPathsLocked(launch func() bool) bool {
 	var requiredErr, launchErr error
 	if len(required) > 0 {
 		type result struct{ err error }
-		checks = append(checks, pathCheck{fmt.Sprintf("required %q %q", dirs, files),
+		checks = append(checks, pathCheck{fmt.Sprintf("required %q %q", dirs, files), t.slowMounts(required...),
 			func() any { return result{checkRequiredPaths(dirs, files)} },
 			func(v any) {
 				r, ok := v.(result)
@@ -408,7 +444,7 @@ func (sr *ServiceRecord) bringUpPathsLocked(launch func() bool) bool {
 	}
 	for _, path := range paths {
 		if t.mayNotAnswerAt(path) {
-			checks = append(checks, probeCheck(path, func() { launchErr = errors.New(noPathAnswer(path, limit)) }))
+			checks = append(checks, t.probeCheck(path, func() { launchErr = errors.New(noPathAnswer(path, limit)) }))
 		}
 	}
 	return sr.lookLocked(checks, limit, func() bool {

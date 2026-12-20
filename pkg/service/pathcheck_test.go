@@ -286,12 +286,12 @@ func TestPathCallsAreShared(t *testing.T) {
 	var calls atomic.Int32
 	look := func() any { n := calls.Add(1); <-over; return n }
 	ctx, cancel := context.WithCancel(context.Background())
-	first := startPathCall("shared", look)
+	first := startPathCall("shared", "1", look)
 	cancel()
 	if v := first.wait(ctx); v != nil {
 		t.Errorf("an answer before there was one: %v", v)
 	}
-	second, third := startPathCall("shared", look), startPathCall("shared", look)
+	second, third := startPathCall("shared", "1", look), startPathCall("shared", "1", look)
 	waitUntil(t, "the first call", func() bool { return calls.Load() > 0 })
 	if second != third || calls.Load() != 1 {
 		t.Errorf("%d calls at a time", calls.Load())
@@ -307,7 +307,7 @@ func TestPathCallsAreShared(t *testing.T) {
 		}
 	}
 	// None is under way: the next one looks anew.
-	if v := startPathCall("shared", look).wait(context.Background()); v != int32(3) {
+	if v := startPathCall("shared", "1", look).wait(context.Background()); v != int32(3) {
 		t.Errorf("answer of call %v, want 3", v)
 	}
 }
@@ -410,5 +410,261 @@ func TestNoWaitForPathsNotNeeded(t *testing.T) {
 		set.StartService(s)
 		waitUntil(t, typ+": the start", func() bool { return s.State() == StateStarted })
 		set.StopService(s)
+	}
+}
+
+// A mount that has taken the place of one that does not answer is looked at,
+// though the looks at the old one never end. Those stay one for each check.
+func TestNewMountInPlaceOfADeadOne(t *testing.T) {
+	dead, inside := deadMount(t)
+	if !inside {
+		return
+	}
+	swapVar(t, &pathCheckTimeout, 200*time.Millisecond)
+	swapVar(t, &wantsMountsCheck, func(p string) (bool, string) { return pathIsMountPoint(p) })
+	set, tl := newTestSet()
+	logger := &warnLogger{testLogger: tl}
+	set.logger = logger
+	services := map[string]*ScriptedService{}
+	for name, set1 := range map[string]func(*ScriptedService){
+		"condition": func(s *ScriptedService) { addPredicate(s, Predicate{Kind: PredPathExists, Param: dead + "/x"}) },
+		"glob": func(s *ScriptedService) {
+			addPredicate(s, Predicate{Kind: PredPathExistsGlob, Param: filepath.Dir(dead) + "/*/x"})
+		},
+		"after a command": func(s *ScriptedService) {
+			addPredicate(s, Predicate{Kind: PredExecCondition, Param: "true"})
+			addPredicate(s, Predicate{Kind: PredPathIsDirectory, Param: dead})
+		},
+		"a command in it": func(s *ScriptedService) {
+			addPredicate(s, Predicate{Kind: PredExecCondition, Param: "true"})
+			s.SetWorkingDir(dead)
+		},
+		"required":    func(s *ScriptedService) { s.SetRequiredPaths([]string{dead + "/x"}, []string{dead}) },
+		"working-dir": func(s *ScriptedService) { s.SetWorkingDir(dead) },
+		"wants":       func(s *ScriptedService) { s.SetWantsMountsFor([]string{dead}) },
+	} {
+		s := NewScriptedService(set, name)
+		s.SetStartCommand([]string{"/bin/true"})
+		set1(s)
+		set.AddService(s)
+		services[name] = s
+	}
+	// run starts each once and tells which went ahead.
+	run := func() map[string]bool {
+		for _, s := range services {
+			set.StartService(s)
+		}
+		went := map[string]bool{}
+		for name, s := range services {
+			waitUntil(t, name+": the start", func() (over bool) {
+				set.WithGraphLock(func() {
+					over = s.State() == StateStarted || s.State() == StateStopped && s.DidStartFail()
+					went[name] = s.State() == StateStarted && !s.WasStartSkipped()
+				})
+				return over
+			})
+			set.StopService(s)
+			waitUntil(t, name+": the stop", func() bool { return s.State() == StateStopped })
+		}
+		return went
+	}
+	calls := func() int { pathCalls.Lock(); defer pathCalls.Unlock(); return len(pathCalls.m) }
+	run()
+	before := calls()
+	for name, went := range run() {
+		if went != (name == "wants") {
+			t.Errorf("%s: went ahead %v on the dead mount", name, went)
+		}
+	}
+	if n := calls(); before == 0 || n != before {
+		t.Errorf("%d calls wait after a second round, %d after the first", n, before)
+	}
+
+	if err := unix.Unmount(dead, unix.MNT_DETACH); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mount("live", dead, "tmpfs", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dead+"/x", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(mountTablePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	swapVar(t, &mountTablePath, filepath.Join(t.TempDir(), "mountinfo"))
+	table := strings.Replace(string(b), " - tmpfs live ", " - nfs4 live ", 1)
+	if err := os.WriteFile(mountTablePath, []byte(table), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !readMountTable().mayNotAnswerAt(dead) {
+		t.Fatal("the table does not call the new mount NFS")
+	}
+	logger.mu.Lock()
+	logger.warns = nil
+	logger.mu.Unlock()
+	for name, went := range run() {
+		if !went {
+			t.Errorf("%s: no answer from the new mount", name)
+		}
+	}
+	logger.mu.Lock()
+	defer logger.mu.Unlock()
+	if len(logger.warns) != 0 {
+		t.Errorf("the new mount: %q", logger.warns)
+	}
+}
+
+// A dead mount whose place another dead one takes, again and again, costs no
+// more than pathCallsMax threads; nor does a pattern over a dead mount and one
+// that comes and goes.
+func TestCallsUnderWayAreBounded(t *testing.T) {
+	dead, inside := deadMount(t)
+	if !inside {
+		return
+	}
+	swapVar(t, &pathCheckTimeout, 5*time.Millisecond)
+	b, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := readMountTable().on(dead).id
+	swapVar(t, &mountTablePath, filepath.Join(t.TempDir(), "mountinfo"))
+	for _, p := range []Predicate{
+		{Kind: PredPathExists, Param: dead + "/x"},
+		{Kind: PredPathExistsGlob, Param: filepath.Dir(dead) + "/*/x"},
+	} {
+		set, _ := newTestSet()
+		s := NewInternalService(set, "s")
+		set.AddService(s)
+		addPredicate(s, p)
+		for round := range 20 {
+			// The table gives the dead mount another id each time.
+			table := strings.Replace("\n"+string(b), "\n"+id+" ", fmt.Sprintf("\n%d ", 900000+round), 1)
+			if err := os.WriteFile(mountTablePath, []byte(table[1:]), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			set.StartService(s)
+			waitUntil(t, "the start", func() bool { return s.State() == StateStarted })
+			set.StopService(s)
+		}
+		n := 0
+		pathCalls.Lock()
+		for _, c := range pathCalls.m {
+			if c.check == p.String() {
+				n++
+			}
+		}
+		pathCalls.Unlock()
+		if n != 4 {
+			t.Errorf("%s: %d calls under way after 20 starts, want 4", p.String(), n)
+		}
+	}
+}
+
+// With no call to spare, who asks about a further mount gets the answer after
+// the newest call, and is then the one that mount's askers wait for.
+func TestPathCallsOnOtherMounts(t *testing.T) {
+	over := map[string]chan struct{}{}
+	look := func(on string) func() any {
+		over[on] = make(chan struct{})
+		ch := over[on]
+		return func() any { <-ch; return on }
+	}
+	calls := map[string]*pathCall{}
+	for _, on := range []string{"1", "2", "3", "4", "5"} {
+		calls[on] = startPathCall("other mounts", on, look(on))
+	}
+	if c := startPathCall("another check", "5", func() any { return "free" }); c.wait(context.Background()) != "free" {
+		t.Error("the calls of one check hold up another's")
+	}
+	second := startPathCall("other mounts", "2", func() any { return "after 2" })
+	if second == calls["5"] {
+		t.Error("an asker of mount 2 waits behind the newest call")
+	}
+	if startPathCall("other mounts", "6", nil) != calls["5"] {
+		t.Error("two calls wait behind the newest")
+	}
+	close(over["4"])
+	if v := calls["4"].wait(context.Background()); v != "4" {
+		t.Errorf("the newest: %v", v)
+	}
+	// With one to spare again, the call under way is mount 6's, whose asker
+	// was the last: no other is made for it.
+	close(over["1"])
+	if v := calls["1"].wait(context.Background()); v != "1" {
+		t.Errorf("mount 1's: %v", v)
+	}
+	after := startPathCall("other mounts", "6", func() any { return "after 6" })
+	if after == calls["5"] {
+		t.Error("an asker of mount 6 gets an answer that may be older than the question")
+	}
+	pathCalls.Lock()
+	waits := false
+	for _, c := range pathCalls.m {
+		waits = waits || c.next == after
+	}
+	pathCalls.Unlock()
+	if !waits {
+		t.Error("a second call on mount 6")
+	}
+	close(over["5"])
+	if v := calls["5"].wait(context.Background()); v != "5" {
+		t.Errorf("after the newest: %v", v)
+	}
+	if v := after.wait(context.Background()); v != "after 6" {
+		t.Errorf("after that: %v", v)
+	}
+	for _, on := range []string{"2", "3"} {
+		close(over[on])
+		calls[on].wait(context.Background())
+	}
+	if v := second.wait(context.Background()); v != "after 2" {
+		t.Errorf("after mount 2's: %v", v)
+	}
+}
+
+// The key of a call names each mount the look may wait for: the first on the
+// way, behind a link too, and one mounted below it. Other mounts do not change
+// it.
+func TestSlowMountsInTheKey(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir+"/nfs", dir+"/link"); err != nil {
+		t.Fatal(err)
+	}
+	swapVar(t, &mountTablePath, filepath.Join(dir, "mountinfo"))
+	keys := func(outer, inner, other string) (k [6]string) {
+		table := "21 1 8:1 / / rw - ext4 /dev/sda1 rw\n" +
+			outer + " 21 0:40 / " + dir + "/nfs rw - nfs4 srv:/x rw\n" +
+			inner + " " + outer + " 0:41 / " + dir + "/nfs/in rw - nfs4 srv:/y rw\n" +
+			other + " 21 0:42 / /elsewhere rw - fuse x rw\n"
+		if err := os.WriteFile(mountTablePath, []byte(table), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mt := readMountTable()
+		return [6]string{mt.slowMounts(dir + "/nfs/a"), mt.slowMounts(dir + "/nfs/in/a"),
+			mt.slowMounts(dir + "/link/in/a"), mt.slowMounts(dir, dir+"/nfs/in/a"),
+			mt.slowMountsOf(dir + "/*/in/a"), mt.slowMountsOf(dir + "/link/i?/a")}
+	}
+	was := keys("22", "23", "24")
+	if now := keys("22", "23", "34"); now != was {
+		t.Errorf("another mount: %q, was %q", now, was)
+	}
+	for what, c := range map[string]struct {
+		now  [6]string
+		same string // by index: 1 where the key stays
+	}{
+		"outer": {keys("32", "23", "24"), "000000"},
+		"inner": {keys("22", "33", "24"), "100000"},
+	} {
+		for i := range c.now {
+			if same := c.now[i] == was[i]; same != (c.same[i] == '1') || c.now[i] == "" {
+				t.Errorf("a new %s mount, key %d: %q, was %q", what, i, c.now[i], was[i])
+			}
+		}
 	}
 }
