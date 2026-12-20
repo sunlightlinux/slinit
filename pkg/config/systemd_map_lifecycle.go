@@ -760,8 +760,8 @@ func lcRestartMode(v string) (string, []SystemdWarning, error) {
 
 func lcStopFailureMode(v string) (string, []SystemdWarning, error) {
 	if v == "abort" {
-		return v, []SystemdWarning{{"NOTE", "TimeoutStopFailureMode=abort: slinit waits timeout-abort-sec after the " +
-			"SIGABRT before final-kill-signal, 0 unless set by hand; systemd waits TimeoutAbortSec=, else TimeoutStopSec="}}, nil
+		return v, []SystemdWarning{{"NOTE", "TimeoutStopFailureMode=abort: slinit waits stop-timeout after the " +
+			"SIGABRT before final-kill-signal, as systemd without TimeoutAbortSec=; with it, set timeout-abort-sec by hand"}}, nil
 	}
 	return v, nil, nil
 }

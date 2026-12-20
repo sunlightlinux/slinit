@@ -250,6 +250,41 @@ func TestProcessStopFailureModeAbort(t *testing.T) {
 	}
 }
 
+// Without timeout-abort-sec the process has stop-timeout once more to write
+// its core after the SIGABRT. It was killed at once.
+func TestProcessStopFailureModeAbortGivesTime(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	svc := NewProcessService(set, "p")
+	svc.SetCommand(trappingMain(t, dir, "TERM:", "INT:", "ABRT:sleep 0.2; touch "+dir+"/dumped; exit 0"))
+	svc.Flags.SignalProcessOnly = true
+	svc.SetStopTimeout(3 * time.Second)
+	svc.Record().SetTimeoutStopFailureMode(TimeoutFailureAbort)
+	startStopTest(t, set, svc, dir)
+
+	stopWithin(t, set, svc, 20*time.Second)
+	if !pathExists(dir + "/dumped") {
+		t.Error("the process was killed before it was done with the SIGABRT")
+	}
+}
+
+// One that does not end by it is killed then.
+func TestProcessStopFailureModeAbortStillKills(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	svc := NewProcessService(set, "p")
+	svc.SetCommand(trappingMain(t, dir, "TERM:", "INT:", "ABRT:"))
+	svc.Flags.SignalProcessOnly = true
+	svc.SetStopTimeout(300 * time.Millisecond)
+	svc.Record().SetTimeoutStopFailureMode(TimeoutFailureAbort)
+	main := startStopTest(t, set, svc, dir)
+
+	stopWithin(t, set, svc, 20*time.Second)
+	if processAlive(main) {
+		t.Errorf("main process %d survived the abort timeout", main)
+	}
+}
+
 // timeout-stop-failure-mode=kill goes straight to the final kill at the
 // stop-timeout, skipping the SIGABRT step timeout-abort-sec would add.
 func TestProcessStopFailureModeKillSkipsAbort(t *testing.T) {

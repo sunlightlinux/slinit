@@ -701,6 +701,12 @@ Since 4.22.0:
 - `slinit --user` started without `HOME` takes it from the user database. It
   searched one directory for services, found no `boot` and exited.
 
+- `timeout-stop-failure-mode = abort` (systemd's `TimeoutStopFailureMode=`)
+  without `timeout-abort-sec` sent the SIGKILL right behind the SIGABRT, so a
+  hung service never left a core. It now has `stop-timeout` once more to write
+  it, as under systemd. Compat: the stop of such a service can take twice its
+  `stop-timeout`; `timeout-abort-sec` sets another wait.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

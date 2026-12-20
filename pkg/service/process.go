@@ -5085,7 +5085,16 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 			// to the final-kill-signal. For kill mode we already sent
 			// the final signal; no further escalation.
 			if s.Record().TimeoutStopFailureMode() == TimeoutFailureAbort {
-				s.armTimer(s.timeoutAbortSec, timerAbortTimeout)
+				// Without timeout-abort-sec, stop-timeout again, as in
+				// systemd: with no time at all the SIGKILL came right
+				// behind the SIGABRT, and no core was written.
+				wait := s.timeoutAbortSec
+				if wait <= 0 {
+					wait = s.stopTimeout
+				}
+				if wait > 0 { // a reload may have turned both off
+					s.armTimer(wait, timerAbortTimeout)
+				}
 			}
 			return
 		}

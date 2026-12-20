@@ -1935,7 +1935,11 @@ error. Repeat the line for several targets.
 
 **timeout-stop-failure-mode**=*terminate*|*abort*|*kill*
 :   Mirror of the start variant, but for stop-timeout expiry.
-    Overrides **timeout-abort-sec** when set to *abort* or *kill*.
+    *abort* sends **SIGABRT**, and **final-kill-signal** after
+    **timeout-abort-sec** or, without one, after **stop-timeout** once
+    more (since 4.23.0; before, at once, which left no time to write a
+    core). *kill* sends **final-kill-signal** and ignores
+    **timeout-abort-sec**.
 
 **exit-type**=*main*|*cgroup*
 :   With *cgroup* the service is not considered stopped when the
