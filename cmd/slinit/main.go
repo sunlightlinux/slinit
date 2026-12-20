@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/nss"
 	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/bootmode"
@@ -1089,6 +1090,10 @@ func main() {
 	}
 	wd := startWatchdog(isPID1, containerMode, noWatchdog,
 		watchdogDevice, watchdogTimeoutStr, watchdogIntervalStr, probe, logger)
+
+	if !systemMode {
+		setUserHome(logger)
+	}
 
 	// Determine service directories
 	dirs := resolveServiceDirs(serviceDirs, systemMode)
@@ -3261,6 +3266,31 @@ func resolveServiceDirs(flagValue string, systemMode bool) []string {
 	)
 	return dirs
 }
+
+// setUserHome gives a user instance started without a usable $HOME (none, or
+// no absolute path) the user's home directory, as systemd's get_home_dir
+// falls back to the user database. Without it the instance searched one
+// directory for services, the relative default, and found no boot.
+func setUserHome(logger *logging.Logger) {
+	if filepath.IsAbs(os.Getenv("HOME")) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), userHomeWait)
+	defer cancel()
+	u, err := nss.UserID(ctx, strconv.Itoa(os.Getuid()))
+	if err == nil && !filepath.IsAbs(u.HomeDir) {
+		err = fmt.Errorf("the user's home directory is %q", u.HomeDir)
+	}
+	if err != nil {
+		logger.Warn("HOME is not set and not known: %v", err)
+		return
+	}
+	os.Setenv("HOME", u.HomeDir)
+	logger.Info("HOME was not set: %s", u.HomeDir)
+}
+
+// userHomeWait bounds the look-up of setUserHome.
+const userHomeWait = 10 * time.Second
 
 // readKernelUptime reads /proc/uptime and returns the system uptime duration.
 // This represents the time from kernel boot to when slinit started.

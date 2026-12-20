@@ -693,6 +693,14 @@ Since 4.22.0:
   or swapping machine: a keepalive that waits to be read, on the readiness
   pipe or the notify socket, is taken before the timeout counts as a miss.
 
+- A service whose `run-as` user is not in `/etc/passwd` but known to NSS
+  (LDAP, sssd) gets `HOME`, `USER` and `LOGNAME`, as under systemd. It had
+  slinit's own `HOME=/`, and such a user's *user-manager* looked for its
+  services in `/.config`.
+
+- `slinit --user` started without `HOME` takes it from the user database. It
+  searched one directory for services, found no `boot` and exited.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

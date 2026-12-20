@@ -1187,9 +1187,12 @@ confinement only.
     * *HOME*, *USER*, *LOGNAME* and *SHELL* from the `/etc/passwd`
       entry of the **run-as** user, when there is one and it is not
       root. Before 4.2.0 such a service saw slinit's *HOME=/*, so a
-      daemon that keeps its files under *$HOME* looked in `/`. A UID
-      with no `/etc/passwd` entry (a **dynamic-user** one, a user only
-      NSS knows) gets none of them, and the start goes ahead.
+      daemon that keeps its files under *$HOME* looked in `/`. A user
+      who is not in `/etc/passwd` but whom NSS knows (LDAP, sssd) gets
+      them without *SHELL* (since 4.23.0; before, none), unless
+      **run-as** is numbers only, user and group, which takes no
+      look-up. A UID nobody has, or a **dynamic-user** one, gets none
+      of them, and the start goes ahead.
     * *PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin* when the
       process would otherwise have no *PATH* at all, with or without
       **run-as**. A *PATH* from anywhere, slinit's own included, is left

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/user"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/sunlightlinux/slinit/internal/nss"
 	"github.com/sunlightlinux/slinit/internal/util"
@@ -51,6 +53,7 @@ func ResolveRunAsContext(ctx context.Context, spec string) (uid, gid uint32, err
 			return 0, 0, fmt.Errorf("run-as: user %q: bad uid %q", userPart, u.Uid)
 		}
 		uidNum = int(n)
+		lookedUp.Store(uint32(n), u)
 		if groupPart == "" {
 			if n, err = strconv.ParseUint(u.Gid, 10, 32); err != nil {
 				return 0, 0, fmt.Errorf("run-as %q: bad gid %q", spec, u.Gid)
@@ -70,6 +73,19 @@ func ResolveRunAsContext(ctx context.Context, spec string) (uid, gid uint32, err
 		gidNum = int(n)
 	}
 	return uint32(uidNum), uint32(gidNum), nil
+}
+
+// lookedUp has, by UID, the last answer about each user a run-as named.
+var lookedUp sync.Map
+
+// LookedUpUser is the user with this UID as the last ResolveRunAs that named
+// them found them, without a look-up: for a user who is not in /etc/passwd.
+func LookedUpUser(uid uint32) (u *user.User, ok bool) {
+	v, ok := lookedUp.Load(uid)
+	if !ok {
+		return nil, false
+	}
+	return v.(*user.User), true
 }
 
 func splitRunAs(spec string) (userPart, groupPart string) {

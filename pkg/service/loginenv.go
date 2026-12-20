@@ -26,7 +26,22 @@ type passwdEntry struct {
 
 // lookupPasswd finds uid's passwd entry. A variable so tests do not
 // depend on the host's /etc/passwd.
-var lookupPasswd = func(uid uint32) (passwdEntry, error) {
+var lookupPasswd = passwdOf
+
+// passwdOf reads /etc/passwd, and for a user who is not there (LDAP, sssd)
+// takes what the look-up of their run-as found, which has no shell. It asks
+// nobody itself: it runs under queueMu.
+func passwdOf(uid uint32) (passwdEntry, error) {
+	pw, err := passwdFileEntry(uid)
+	if err != nil {
+		if u, ok := process.LookedUpUser(uid); ok {
+			return passwdEntry{name: u.Username, home: u.HomeDir}, nil
+		}
+	}
+	return pw, err
+}
+
+func passwdFileEntry(uid uint32) (passwdEntry, error) {
 	f, err := os.Open("/etc/passwd")
 	if err != nil {
 		return passwdEntry{}, err
@@ -120,7 +135,7 @@ func defaultEnv(env []string, uid uint32, inheritedPath bool, unset []string,
 	}
 	var add []string
 	if uid != 0 {
-		// No entry (a dynamic-user UID, a user only NSS knows): the
+		// No entry (a dynamic-user UID, a number nobody has): the
 		// environment stays as it was; the start goes ahead.
 		if pw, err := lookup(uid); err == nil {
 			for _, kv := range [...][2]string{
