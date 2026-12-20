@@ -645,6 +645,11 @@ Since 4.22.0:
   with a trailing or a doubled slash is found in the mount table; it never
   matched.
 
+- `slinit-fstabinfo`: an octal escape in the options or the type of an fstab
+  line (`credentials=/etc/my\040creds`) is decoded, as OpenRC's does, for
+  `--mount`, `--remount` and what is printed; mount(8) got it as it was
+  written.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

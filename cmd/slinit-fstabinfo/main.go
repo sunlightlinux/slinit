@@ -168,6 +168,9 @@ func run(entries []fstab.Entry, opts options) int {
 			continue
 		}
 		e := *ep
+		// As getmntent(3) does for OpenRC: an option with a space in
+		// it reached mount(8) with the \040 fstab has for it.
+		e.MntOps, e.VFSType = fstab.Unescape(e.MntOps), fstab.Unescape(e.VFSType)
 		switch opts.mode {
 		case outputMount:
 			result += doMount(e, false)
