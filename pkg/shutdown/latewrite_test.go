@@ -2,6 +2,7 @@ package shutdown
 
 import (
 	"fmt"
+	"os/exec"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -20,6 +21,7 @@ func shortLateWrites(t *testing.T) {
 	t.Cleanup(func() {
 		journalTailTimeout, clockWriteTimeout, persistJournalTail, writeClockFunc = origTail, origClock, origPersist, origWrite
 		lateWriteStuck.Store(false)
+		lateFileStuck.Store(false)
 	})
 	journalTailTimeout, clockWriteTimeout = 10*time.Millisecond, 10*time.Millisecond
 }
@@ -127,7 +129,12 @@ func TestUtmpWritesLeftBehind(t *testing.T) {
 				})
 				killGracePeriod, wtmpEnabled = 0, true
 				utmpFlushTimeout = 10 * time.Millisecond
-				persistJournalTail = nil
+				journalTailTimeout = 30 * time.Second
+				tails, syncs := 0, 0
+				persistJournalTail = func(*logging.Logger) { tails++ }
+				origCmd := syncChildCmd
+				t.Cleanup(func() { syncChildCmd = origCmd })
+				syncChildCmd = func() *exec.Cmd { syncs++; return origCmd() }
 				hold := make(chan struct{})
 				end := sync.OnceFunc(func() { close(hold) })
 				t.Cleanup(end)
@@ -161,6 +168,14 @@ func TestUtmpWritesLeftBehind(t *testing.T) {
 				}
 				if !stuck {
 					return
+				}
+				if tails+syncs != 0 {
+					t.Errorf("%d sync(s) and %d journal tail(s) before a full reboot", syncs, tails)
+				}
+				// The journal may be on a disk that answers.
+				writeJournalTail(testLogger())
+				if tails != 1 {
+					t.Error("the full reboot does not write the journal's tail")
 				}
 				lateWriteStuck.Store(false)
 				freshImageHooks(t, 1, true)

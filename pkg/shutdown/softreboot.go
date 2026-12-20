@@ -24,6 +24,9 @@ var catchAllStopTimeout = 7 * time.Second
 // statFunc is a mockable os.Stat for testing the snapshot-detection branch.
 var statFunc = os.Stat
 
+// errLateWrite is why a soft reboot becomes a full one (lateWriteStuck).
+var errLateWrite = errors.New("a write to a file system that does not answer would hold up the exec")
+
 // SoftReboot performs a soft reboot by re-executing slinit with the same
 // arguments. This restarts the init system without rebooting the kernel.
 //
@@ -104,6 +107,9 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	}
 	KillAllProcesses(logger)
 	settleUtmpWrites(logger)
+	if lateWriteStuck.Load() {
+		return errLateWrite // a sync now would only wait for that disk
+	}
 
 	// What is dirty goes out first, for as long as that makes progress:
 	// the journal's tail below is synced within a fixed time, and that of
@@ -117,7 +123,7 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	if lateWriteStuck.Load() {
 		// The exec would wait for that thread, for good if the file
 		// system does not come back. A reboot waits for nothing.
-		return errors.New("a write to a file system that does not answer would hold up the exec")
+		return errLateWrite
 	}
 
 	// Sync filesystems to flush any pending writes before re-exec, the

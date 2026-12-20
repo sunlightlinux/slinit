@@ -24,11 +24,15 @@ var (
 // thread of the process to end. See continueInFreshImage and SoftReboot.
 var lateWriteStuck atomic.Bool
 
+// lateFileStuck is set with it when the write was one of those bounded here
+// and not a record in utmp or wtmp, which may be on another file system.
+var lateFileStuck atomic.Bool
+
 // writeLate runs write, waiting at most limit for it. What it writes is
 // worth less than the shutdown: past the limit it is left behind, and
 // nothing more is written after it, most likely to the same file system.
 func writeLate(what string, limit time.Duration, write func(), logger *logging.Logger) {
-	if lateWriteStuck.Load() {
+	if lateFileStuck.Load() {
 		return
 	}
 	done := make(chan struct{})
@@ -41,6 +45,7 @@ func writeLate(what string, limit time.Duration, write func(), logger *logging.L
 	select {
 	case <-done:
 	case <-timer.C:
+		lateFileStuck.Store(true)
 		lateWriteStuck.Store(true)
 		logger.Error("Writing %s: not done after %v, going on without it", what, limit)
 	}
