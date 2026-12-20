@@ -1422,7 +1422,10 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
         also joined into the message, as with SysV **shutdown**. Those
         words need the *time* before them: a word in its place that is
         not a time is a usage error, not the message of an immediate
-        shutdown (since 4.0.4). With **-k** no *time* is needed.
+        shutdown (since 4.0.4). With **-k** no *time* is needed. An
+        immediate shutdown sends it ahead as a warning of its own (since
+        4.23.0; it was dropped before), except with **\--fast** and
+        **\--superfast**.
 
     **-i**, **\--interactive**
     :   Ask for the host name and refuse to proceed unless it matches,

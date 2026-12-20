@@ -3,8 +3,12 @@ package main
 import (
 	"errors"
 	"net"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/control"
 )
 
 func TestParseShutdownTimeNow(t *testing.T) {
@@ -157,6 +161,56 @@ func TestShutdownRejectsBadTimeAfterKind(t *testing.T) {
 		var ue usageError
 		if got := errors.As(err, &ue); got != c.usage {
 			t.Errorf("shutdown %q: err = %v, usage error = %v, want %v", c.args, err, got, c.usage)
+		}
+	}
+}
+
+// The message of an immediate shutdown was dropped without a word. It is
+// sent as a warning ahead of the request, which carries none; --fast
+// leaves nobody the time to read one.
+func TestImmediateShutdownSendsItsMessage(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		rply uint8 // to the warning
+		want []uint8
+	}{
+		{[]string{"reboot", "now", "disk", "swap"}, control.RplyACK, []uint8{control.CmdWallNotice, control.CmdShutdown}},
+		{[]string{"reboot", "-m", "disk swap"}, control.RplyACK, []uint8{control.CmdWallNotice, control.CmdShutdown}},
+		{[]string{"reboot", "-m", "disk swap"}, control.RplyBadReq, []uint8{control.CmdWallNotice, control.CmdShutdown}},
+		{[]string{"reboot", "--fast", "-m", "disk swap"}, control.RplyACK, []uint8{control.CmdShutdown}},
+		{[]string{"reboot", "now"}, control.RplyACK, []uint8{control.CmdShutdown}},
+	} {
+		a, b := net.Pipe()
+		var got []uint8
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				cmd, p, err := control.ReadPacket(b)
+				if err != nil {
+					return
+				}
+				got = append(got, cmd)
+				rply := control.RplyACK
+				if cmd == control.CmdWallNotice {
+					rply = c.rply
+					if !strings.Contains(string(p), "disk swap") {
+						t.Errorf("%q: warning %q lacks the message", c.args, p)
+					}
+				}
+				if control.WritePacket(b, rply, nil) != nil {
+					return
+				}
+			}
+		}()
+		if err := cmdShutdownDispatch(a, append([]string(nil), c.args...)); err != nil {
+			t.Errorf("%q: %v", c.args, err)
+		}
+		a.Close()
+		<-done
+		b.Close()
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%q sent %v, want %v", c.args, got, c.want)
 		}
 	}
 }

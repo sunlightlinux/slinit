@@ -159,6 +159,9 @@ other name **-h** halts, as above.
     Before 3.20.0 only a time meaning now was accepted.
     Options may also follow the operands (**shutdown now -r** reboots);
     **\--** ends the options.
+    With **now**, *message* is sent to every terminal as a warning ahead
+    of the shutdown, unless **\--no-wall** is given (since 4.23.0; it was
+    dropped before).
 
 **shutdown -c** [*message*...]
 :   Cancel the scheduled shutdown, which lets logins in again. The

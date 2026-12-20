@@ -808,6 +808,11 @@ Since 4.22.0:
   `CGO_ENABLED=0`. It exits with status 0 then, as `systemctl reboot`
   does.
 
+- `shutdown now MESSAGE` and `slinitctl shutdown KIND now MESSAGE` (or `-m`)
+  dropped the message without a word. It is sent to every terminal ahead of
+  the shutdown, as it is with a later time; not with `--no-wall`, `--fast`
+  or `--superfast`.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

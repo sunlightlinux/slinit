@@ -93,6 +93,7 @@ func main() {
 	// shutdown(8): a later time or -c goes to the daemon's scheduler,
 	// which walls the countdown and refuses logins in the last five
 	// minutes. "now" (or no time) keeps the path below.
+	nowMessage := "" // the words after "now"
 	if execName == "shutdown" {
 		delay, message, err := parseOperands(o.operands, o.cancel, time.Now())
 		if err != nil {
@@ -117,6 +118,7 @@ func main() {
 			}
 			return
 		}
+		nowMessage = message
 	}
 
 	if o.forceMode {
@@ -141,6 +143,15 @@ func main() {
 	if err := checkProtocolVersion(conn); err != nil {
 		fmt.Fprintf(os.Stderr, "Protocol error: %v\n", err)
 		os.Exit(1)
+	}
+
+	// The message of an immediate shutdown: its request carries none, so
+	// it goes ahead as a warning of its own. One that is refused does not
+	// keep the shutdown from being asked for.
+	if nowMessage != "" && !o.noWall {
+		if err := wallNotice(conn, shutdown.ShutdownNoticeText(o.shutdownType, 0, nowMessage)); err != nil {
+			fmt.Fprintf(os.Stderr, "shutdown: %v\n", err)
+		}
 	}
 
 	fmt.Println("Issuing shutdown command...")
@@ -528,6 +539,15 @@ func sendWarning(useCFD bool, text string) error {
 	if err := checkProtocolVersion(conn); err != nil {
 		return err
 	}
+	if err := wallNotice(conn, text); err != nil {
+		return err
+	}
+	fmt.Println("Shutdown warning sent; nothing is scheduled.")
+	return nil
+}
+
+// wallNotice has slinit wall text to every logged-in user.
+func wallNotice(conn net.Conn, text string) error {
 	msg := []byte(text)
 	if len(msg) > 0xFFFF {
 		msg = msg[:0xFFFF]
@@ -543,7 +563,6 @@ func sendWarning(useCFD bool, text string) error {
 	if rply != control.RplyACK {
 		return fmt.Errorf("slinit refused the warning (reply %d)", rply)
 	}
-	fmt.Println("Shutdown warning sent; nothing is scheduled.")
 	return nil
 }
 

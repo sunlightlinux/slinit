@@ -5221,6 +5221,15 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 		if flags != 0 {
 			payload = append(payload, flags)
 		}
+		// The request carries no message: one that was given goes ahead
+		// as a warning of its own. Not with --fast and --superfast, which
+		// leave nobody the time to read it, and a refusal does not keep
+		// the shutdown from being asked for.
+		if message != "" && !fast && !superFast {
+			if err := wallNotice(conn, shutdown.ShutdownNoticeText(st, 0, message)); err != nil {
+				fmt.Fprintf(os.Stderr, "slinitctl: %v\n", err)
+			}
+		}
 		if err := control.WritePacket(conn, control.CmdShutdown, payload); err != nil {
 			return err
 		}
@@ -5276,6 +5285,15 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 // message to the daemon, which walls it to every logged-in user via
 // its own utmp binding.
 func sendWallNotice(conn net.Conn, msg string) error {
+	if err := wallNotice(conn, msg); err != nil {
+		return err
+	}
+	info("Wall message broadcast.\n")
+	return nil
+}
+
+// wallNotice has the daemon wall msg to every logged-in user.
+func wallNotice(conn net.Conn, msg string) error {
 	msgBytes := []byte(msg)
 	if len(msgBytes) > 0xFFFF {
 		msgBytes = msgBytes[:0xFFFF]
@@ -5295,7 +5313,6 @@ func sendWallNotice(conn net.Conn, msg string) error {
 	if rply != control.RplyACK {
 		return fmt.Errorf("wall notice failed: reply %d", rply)
 	}
-	info("Wall message broadcast.\n")
 	return nil
 }
 
