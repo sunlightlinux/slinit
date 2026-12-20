@@ -361,3 +361,17 @@ func TestNSSLookupsAtATime(t *testing.T) {
 		t.Errorf("%d questions under way, want %d", n, cap(nssSlots))
 	}
 }
+
+// Escaped, a name can be too long for a file name; a file with the plain name
+// is removed all the same. disable-linger failed and left it.
+func TestDisableLingerOfALongName(t *testing.T) {
+	lingerUserWorld(t, 0)
+	name := strings.Repeat("\u021b", 32) // 64 bytes, 256 escaped
+	linger(t, name)
+	if !userLingers(name) {
+		t.Fatal("the file with the plain name does not count")
+	}
+	if err := setLinger(name, false); err != nil || userLingers(name) {
+		t.Errorf("disabled: %v; lingers still: %v", err, userLingers(name))
+	}
+}

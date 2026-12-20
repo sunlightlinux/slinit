@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/godbus/dbus/v5"
 
@@ -100,7 +101,10 @@ func setLinger(name string, on bool) error {
 	}
 	for _, d := range lingerDirs {
 		for _, f := range files {
-			if err := os.Remove(filepath.Join(d, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			err := os.Remove(filepath.Join(d, f))
+			// Escaped, a name can be too long for a file: then there is
+			// none, but there may be one with the plain name.
+			if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENAMETOOLONG) {
 				return err
 			}
 		}

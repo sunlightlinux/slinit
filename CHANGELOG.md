@@ -786,7 +786,8 @@ Since 4.22.0:
   with C escapes: a winbind user `DOM\bob` is `DOM\\bob` there. Linger that
   systemd or elogind had recorded for such a user, or for one with a name
   outside ASCII, was not seen, nor theirs by systemd. A file with the plain
-  name, written before, still counts, and `disable-linger` removes both.
+  name, written before, still counts, and `disable-linger` removes both, also
+  where the escaped name would be too long for a file.
 
 - A shutdown waited for ever for a `/var` that no longer answers, such as a
   network file system whose server is gone, while it wrote the journal's
