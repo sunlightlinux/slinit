@@ -322,7 +322,10 @@ what tells you the oldest slinit your configuration will run on. See
     looked up again when the service starts — so a user that
     **slinit-sysusers**(8) creates earlier in the same boot works. If it
     still does not resolve then, the start fails; the service never
-    falls back to slinit's own credentials (root, under PID 1).
+    falls back to slinit's own credentials (root, under PID 1). That
+    goes for a service with a **stop-command** and no start command too
+    (before, it started without the look-up, and the stop-command ran as
+    slinit's own user when the user had not been there at load).
 
 **supplementary-groups**=*grp1* [*grp2*...]
 :   Space-separated list of group names (or numeric GIDs) installed

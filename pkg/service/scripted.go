@@ -274,7 +274,13 @@ func (s *ScriptedService) BringUp() bool {
 		return true
 	}
 	if len(s.startCommand) == 0 {
-		// No start command = started immediately (like internal)
+		// No start command = started immediately (like internal). Not
+		// with a run-as that has no user yet: the stop-command would
+		// run as slinit itself, root for PID 1.
+		if err := s.Record().resolveDeferredRunAs(); err != nil {
+			s.services.logger.Error("Service '%s': %v", s.serviceName, err)
+			return false
+		}
 		s.Started()
 		return true
 	}
