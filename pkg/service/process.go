@@ -3489,6 +3489,18 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 	return c.buf.Write(p)
 }
 
+// runAsUnresolved is an error when a reload of the running service gave it a
+// run-as that did not resolve. What launches a process without a start, a
+// smooth recovery or an on-demand client, has to end the run then: only a
+// start looks the user up again, and the one the service has is that of the
+// configuration before. Caller holds queueMu.
+func (s *ProcessService) runAsUnresolved() error {
+	if s.runAsSpec == "" {
+		return nil
+	}
+	return fmt.Errorf("run-as %q did not resolve when the service was reloaded", s.runAsSpec)
+}
+
 // startProcess forks and execs the service process.
 func (s *ProcessService) startProcess() error {
 	// Crash-shell freeze: catches the smooth-recovery restart path
@@ -3500,6 +3512,9 @@ func (s *ProcessService) startProcess() error {
 	// gives up cleanly.
 	if s.services.IsCrashPaused() {
 		return fmt.Errorf("service '%s': start suppressed (crash-shell freeze)", s.serviceName)
+	}
+	if err := s.runAsUnresolved(); err != nil {
+		return err
 	}
 	s.lastStartTime = time.Now()
 	s.startDelayDone = false
@@ -4889,6 +4904,12 @@ func (s *ProcessService) fireSmoothRecoveryLocked(t *time.Timer) {
 // run the generator under it. The service stays STARTED meanwhile; a
 // stop ends the wait, killing the generator. Caller holds queueMu.
 func (s *ProcessService) smoothRelaunchLocked() {
+	if err := s.runAsUnresolved(); err != nil {
+		s.services.logger.Error("Service '%s': smooth recovery failed: %v", s.serviceName, err)
+		s.doingSmoothRecov = false
+		s.handleRecoveryFailureLocked()
+		return
+	}
 	if s.envGenerator == "" {
 		s.smoothRelaunchNowLocked()
 		return

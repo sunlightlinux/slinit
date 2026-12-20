@@ -268,6 +268,11 @@ func (s *ProcessService) activateOnDemandLocked() {
 		return
 	}
 	s.demandLastClean = false
+	if err := s.runAsUnresolved(); err != nil {
+		s.services.logger.Error("Service '%s': not launched: %v", s.serviceName, err)
+		s.handleTerminationLocked(ReasonFailed)
+		return
+	}
 	s.services.logger.Info("Service '%s': socket activity, launching process", s.serviceName)
 
 	// The pre-start-command, and the env-generator, run off the lock as

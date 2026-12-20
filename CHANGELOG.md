@@ -515,6 +515,13 @@ Since 4.22.0:
   may ask for a password. They meant to, but the D-Bus library drops that
   flag, so what needs one was refused at once, agent or not.
 
+- A running process service that was reloaded with a `run-as` that did not
+  resolve kept the user it had, and `smooth-recovery`, or the next client of
+  an on-demand service, launched its process again with that one. The run
+  ends as failed there now, and a restart looks the user up, as any start
+  does. The commands of the run still up, such as its `stop-command`, go on
+  as the user it had.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
