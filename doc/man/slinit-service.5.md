@@ -1872,7 +1872,9 @@ error. Repeat the line for several targets.
 
 **restart-kill-signal**=*SIGNAL*
 :   Signal used when the current stop is part of a restart cycle
-    (vs a plain stop). Falls back to **term-signal** when unset.
+    (vs a plain stop). Falls back to **term-signal** when unset. For
+    **type** = *process* only; what a **stop-command** leaves running
+    gets it too (since 4.23.0).
 
 **kill-mode**=*process*|*control-group*|*mixed*|*none*
 :   Which processes get signalled on stop. **type** = *process* only;
