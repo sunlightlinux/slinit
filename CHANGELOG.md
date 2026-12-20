@@ -674,6 +674,10 @@ Since 4.22.0:
   what it was itself started with. From a shell with umask 077 the files the
   container's services made could be read only by root in it.
 
+- An `extra-command` that signals its process group (`trap 'kill 0' EXIT`)
+  signalled PID 1 as well, which takes a SIGTERM as a request to reboot.
+  Actions run in a process group of their own.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
