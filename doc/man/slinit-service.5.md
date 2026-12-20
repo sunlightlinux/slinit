@@ -428,6 +428,15 @@ what tells you the oldest slinit your configuration will run on. See
     **condition-group**; one without an answer does not hold, negated or
     not.
 
+    A running service that is reloaded takes a changed **run-as** at
+    once: for a process launched again by **smooth-recovery** or for an
+    on-demand client, and for its **stop-command**, **finish-command**,
+    **reload-command** and other commands, as systemd's do after a
+    *daemon-reload*. One that does not resolve at the reload launches no
+    process (the run ends as failed when it would; a start looks the user
+    up again), and the commands of the run still up keep the user they
+    had.
+
     With a non-root *user*, the service's environment gets *HOME*,
     *USER*, *LOGNAME* and *SHELL* from that user's `/etc/passwd` entry
     (since 4.2.0), as systemd sets them for *User=*; see "Default
