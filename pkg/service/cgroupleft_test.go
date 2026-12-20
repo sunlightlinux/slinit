@@ -183,3 +183,35 @@ func TestCgroupLeftOutlastsAnAbandonedStart(t *testing.T) {
 		t.Errorf("removed %v, want %s", got, cg)
 	}
 }
+
+// The time of the look does not run out while such a start waits, however long
+// that is; it did, and the cgroup stayed.
+func TestCgroupLeftOutlastsALongStart(t *testing.T) {
+	set, _ := newTestSet()
+	cg, populated, removed := busyCgroup(t)
+	rec := stoppedIn(t, set, cg, false).Record()
+	set.queueMu.Lock()
+	l := rec.cgroupLook
+	rec.SetCgroupPath(cg)
+	rec.state.Store(StateStarting)
+	if l != nil {
+		l.end = time.Time{} // it has waited for that long
+	}
+	set.queueMu.Unlock()
+	if l == nil {
+		t.Fatal("nothing looks at the cgroup again")
+	}
+	if rec.lookStep(l) {
+		t.Error("the look ended during the start")
+	}
+	set.queueMu.Lock()
+	rec.state.Store(StateStopped) // given up
+	set.queueMu.Unlock()
+	populated(false)
+	waitUntil(t, "the end of the looks", lookEnded(set, rec))
+	set.queueMu.Lock()
+	defer set.queueMu.Unlock()
+	if got := removed(); !slices.Equal(got, []string{cg}) {
+		t.Errorf("removed %v, want %s", got, cg)
+	}
+}

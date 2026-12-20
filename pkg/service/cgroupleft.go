@@ -43,8 +43,12 @@ func (sr *ServiceRecord) lookAgainLocked(path string, remove func(string) error,
 	l := &cgroupLook{path: path, id: fi, remove: remove, end: time.Now().Add(cgroupLookWait)}
 	sr.cgroupLook = l
 	crashguard.Go("service.cgroupLook", func() {
-		for d := 5 * time.Millisecond; !sr.lookStep(l); d = min(2*d, cgroupLookPoll) {
+		begun, most := time.Now(), cgroupLookPoll
+		for d := 5 * time.Millisecond; !sr.lookStep(l); d = min(2*d, most) {
 			time.Sleep(d)
+			if time.Since(begun) > cgroupLookWait {
+				most = time.Second // a start that waits for long
+			}
 		}
 	})
 }
@@ -66,7 +70,10 @@ func (sr *ServiceRecord) lookStep(l *cgroupLook) bool {
 	// A start on its way there may have prepared it for the run; one that is
 	// given up before leaves it to this.
 	starting := run == nil && sr.state.Load() != StateStopped && sr.OwnCgroupPath() == l.path
-	if !populated && !starting {
+	if starting {
+		// For as long as it takes, which can be a wait for a dependency.
+		l.end = time.Now().Add(cgroupLookWait)
+	} else if !populated {
 		if fi, err := os.Stat(l.path); err != nil || !os.SameFile(fi, l.id) ||
 			sr.cgroupHolders()(filepath.Clean(l.path)) != "" {
 			// Gone; or made again since, perhaps by an administrator who
