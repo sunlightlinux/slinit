@@ -707,8 +707,10 @@ Since 4.22.0:
   the services, keep the machine up; a control protocol client can ask for
   one, `slinitctl` cannot) was stopping the services was accepted and lost,
   and the machine stayed up with nothing running. It runs once they are
-  down. Any other request that comes during a shutdown is still ignored, and
-  the log says so now.
+  down, as does one by a service's `failure-action` or `success-action` or by
+  a sentinel file. A signal is still lost then: during any shutdown it only
+  asks for more haste. Any other request that comes during a shutdown is
+  ignored, and the log says so now.
 
 - While an immediate shutdown ran its `system-down` hooks, a query or cancel
   of the scheduled shutdown from another client waited for them.

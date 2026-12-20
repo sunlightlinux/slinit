@@ -2404,10 +2404,16 @@ func main() {
 			// service cannot turn a shutdown already under way into a
 			// reboot with its own argument.
 			st := act.AsShutdownType()
-			loop.InitiateShutdownWith(st, func() {
+			setArg := func() {
 				if rebootArg != "" && st == service.ShutdownReboot {
 					logger.Info("system-action reboot with argument %q", rebootArg)
 					shutdown.SetRebootArgument(rebootArg)
+				}
+			}
+			shutdownGate.Ask(func() {
+				loop.InitiateShutdownWith(st, setArg)
+				if shutdownGate.holdPastRemain(loop.GetShutdownType(), st, 0, &switchRootActive) {
+					setArg()
 				}
 			})
 		}
@@ -2503,7 +2509,7 @@ func main() {
 					default:
 						return
 					}
-					loop.InitiateShutdown(st)
+					shutdownGate.Request(st, 0)
 				},
 			})
 			if err != nil {

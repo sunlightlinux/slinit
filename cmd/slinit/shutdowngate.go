@@ -50,13 +50,7 @@ func (g *shutdownGate) Request(st service.ShutdownType, flags uint8) {
 	if h := g.handler; h != nil {
 		g.inFlight++
 		g.mu.Unlock()
-		defer func() {
-			g.mu.Lock()
-			if g.inFlight--; g.inFlight == 0 {
-				g.idle.Broadcast()
-			}
-			g.mu.Unlock()
-		}()
+		defer g.returned()
 		h(st, flags)
 		return
 	}
@@ -64,16 +58,35 @@ func (g *shutdownGate) Request(st service.ShutdownType, flags uint8) {
 	g.holdLocked(st, flags)
 }
 
-// Hold keeps a request for the next event loop, or for whoever Takes it,
-// though one is taking requests now.
-func (g *shutdownGate) Hold(st service.ShutdownType, flags uint8) {
+// returned ends what inFlight counts.
+func (g *shutdownGate) returned() {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.holdLocked(st, flags)
+	if g.inFlight--; g.inFlight == 0 {
+		g.idle.Broadcast()
+	}
+	g.mu.Unlock()
 }
 
-// holdLocked holds a request. Caller holds g.mu.
-func (g *shutdownGate) holdLocked(st service.ShutdownType, flags uint8) {
+// Ask runs f, which asks an event loop for a shutdown past the handler;
+// Reclaim waits for it as for a Request.
+func (g *shutdownGate) Ask(f func()) {
+	g.mu.Lock()
+	g.inFlight++
+	g.mu.Unlock()
+	defer g.returned()
+	f()
+}
+
+// Hold keeps a request for the next event loop, or for whoever Takes it,
+// though one is taking requests now. It reports whether it is the one held.
+func (g *shutdownGate) Hold(st service.ShutdownType, flags uint8) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.holdLocked(st, flags)
+}
+
+// holdLocked is Hold. Caller holds g.mu.
+func (g *shutdownGate) holdLocked(st service.ShutdownType, flags uint8) bool {
 	// A held remain gives way to a real shutdown: at a boot-failure
 	// menu it is dropped (see Take's callers), and a poweroff behind
 	// it would be dropped with it.
@@ -84,18 +97,19 @@ func (g *shutdownGate) holdLocked(st service.ShutdownType, flags uint8) {
 			g.logf("Shutdown (%s) requested while a %s is already pending; the %s goes ahead",
 				st, g.st, g.st)
 		}
-		return
+		return false
 	}
 	g.st, g.flags, g.held = st, flags, true
 	// A remain (stop every service, keep running) is for an event
 	// loop to carry out, not a menu: it does not wake one.
 	if st == service.ShutdownRemain {
-		return
+		return true
 	}
 	select {
 	case g.wake <- struct{}{}:
 	default:
 	}
+	return true
 }
 
 // shutdownRequester is the event loop, for passToLoop.
@@ -113,10 +127,13 @@ type shutdownRequester interface {
 // Not for the remain of a switch-root (switching), as before: the next
 // loop would take the machine down beside the switch (see switchRootBusy).
 func (g *shutdownGate) passToLoop(loop shutdownRequester, st service.ShutdownType, flags uint8, kill bool, switching *atomic.Bool) {
-	under := loop.RequestShutdown(st, kill)
-	if under == service.ShutdownRemain && st != service.ShutdownRemain && !switching.Load() {
-		g.Hold(st, flags)
-	}
+	g.holdPastRemain(loop.RequestShutdown(st, kill), st, flags, switching)
+}
+
+// holdPastRemain holds st if under, the shutdown under way, is a remain
+// that ignored it (see passToLoop), and reports whether it did.
+func (g *shutdownGate) holdPastRemain(under, st service.ShutdownType, flags uint8, switching *atomic.Bool) bool {
+	return under == service.ShutdownRemain && st != service.ShutdownRemain && !switching.Load() && g.Hold(st, flags)
 }
 
 // Ready reports whether an event loop is taking requests.
