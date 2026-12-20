@@ -175,6 +175,18 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   failure to whatever supervises it. A container that asks for a reboot still
   gives 129. Compat: a script that looks for 130 has to look for 0.
 
+- **`slinit-nspawn` gives its container a terminal of its own** when it is
+  started in the foreground of a terminal with standard input and output on
+  it, as systemd-nspawn does: a pty in the container's `/dev/pts`, the
+  controlling terminal of the init's own session, to which `/dev/console`
+  points. The container used the launcher's terminal itself, with no
+  controlling terminal, so a shell in it had no job control, and it could
+  leave the terminal in any mode. The pty follows the window's size, the
+  terminal's modes are put back however `slinit-nspawn` ends, and Ctrl-]
+  three times within a second kills the container. Compat: standard error
+  goes to the pty as well, so `2>file` does not catch the container's;
+  with standard input or output redirected everything is as before.
+
 ### Added
 
 - `slinit-journald --vacuum-keep-free BYTES` prunes the oldest rotated

@@ -45,6 +45,31 @@ namespaced process.
 Must be run as root (effective UID 0); this is checked before anything
 is created.
 
+# CONSOLE
+
+Started in the foreground of a terminal, with that terminal on standard
+input and output, **slinit-nspawn** gives the container a terminal of its
+own (since 4.23.0), as **systemd-nspawn**(1) does: a pty in the container's
+*/dev/pts*, which */dev/console* points at. The init leads a session of its
+own, with the pty as its controlling terminal and its standard input, output
+and error. **slinit-nspawn** copies between the pty and the terminal, whose
+window size the pty follows. The terminal is in raw mode meanwhile, so that
+Ctrl-C and the like go to the container, and is as before when
+**slinit-nspawn** ends, however it ends: a second process, its guard, puts
+the modes back if it is killed. Output the container wrote before it ended
+is all copied first.
+
+Ctrl-] pressed three times within one second kills the container.
+
+Otherwise the init gets the standard input, output and error
+**slinit-nspawn** was started with, as in **systemd-nspawn**(1)'s pipe mode:
+**slinit-nspawn --boot** *DIR* **| cat** is a way to ask for that.
+*/dev/console* is then the terminal on standard input, or */dev/null* when
+that is none, and the container runs in a process group of its own, which is
+the terminal's foreground one while it runs if **slinit-nspawn**'s was (since
+4.0.3). Started in the background of a job-control shell, **slinit-nspawn**
+leaves the terminal to the shell; an init there must not read it.
+
 # ISOLATION
 
 The rootfs is mounted **nodev** (since 4.0.3), recursively, so a device
@@ -58,20 +83,8 @@ image's own */dev*), as under **systemd-nspawn**(1). It holds only
 *null*, *zero*, *full*, *random*, *urandom* and *tty*, bind-mounted
 from the host; the */dev/fd*, */dev/stdin*, */dev/stdout* and
 */dev/stderr* links; */dev/ptmx* pointing at *pts/ptmx*; the mount
-points for */dev/pts* and */dev/shm*; and */dev/console*. The
-container's init keeps the terminal **slinit-nspawn** was started on as
-its standard input, and that terminal is bound onto */dev/console*;
-when standard input is not a terminal, */dev/console* is */dev/null*,
-as in **systemd-nspawn**(1)'s pipe and read-only console modes.
-The container runs in a process group of its own. When that terminal's
-foreground process group is the one **slinit-nspawn** was started in,
-the container's group becomes the foreground one for as long as it runs
-(since 4.0.3), and the terminal is handed back when it exits: the init
-can read the terminal, and Ctrl-C and the other terminal signals go to
-the init, not to **slinit-nspawn**. Before, an init that read the
-terminal spun at full CPU on a SIGTTIN it never acts on. Started in the
-background of a job-control shell, **slinit-nspawn** leaves the terminal
-to the shell; an init there must not read it. There
+points for */dev/pts* and */dev/shm*; and */dev/console*, see
+**CONSOLE**. There
 is no */dev/kmsg* (nor under **systemd-nspawn**(1)); **slinit**(8)
 skips its kernel log reader without it.
 

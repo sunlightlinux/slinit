@@ -25,6 +25,16 @@ func buildNspawn(t *testing.T) string {
 	return bin
 }
 
+// rootfsPrelude makes $ROOTFS of the host's programs.
+const rootfsPrelude = `set -u
+mkdir -p "$ROOTFS"
+for d in usr bin lib lib64 sbin; do
+	if [ -L /$d ]; then ln -s "$(readlink /$d)" "$ROOTFS/$d"
+	elif [ -d /$d ]; then mkdir -p "$ROOTFS/$d" && mount --rbind /$d "$ROOTFS/$d"
+	fi
+done
+`
+
 // runInUserns runs script with sh inside `unshare -Urm` (root in a
 // user + mount namespace, which is all slinit-nspawn needs), after
 // building a rootfs under dir/rootfs from bind mounts of the host's
@@ -47,15 +57,7 @@ func runInUsernsWith(t *testing.T, options, dir, script string) (string, int) {
 		t.Skip("cannot create a user + mount namespace here")
 	}
 	bin := buildNspawn(t)
-	prelude := `set -u
-mkdir -p "$ROOTFS"
-for d in usr bin lib lib64 sbin; do
-	if [ -L /$d ]; then ln -s "$(readlink /$d)" "$ROOTFS/$d"
-	elif [ -d /$d ]; then mkdir -p "$ROOTFS/$d" && mount --rbind /$d "$ROOTFS/$d"
-	fi
-done
-`
-	cmd := exec.Command(unshare, append(strings.Fields(options), "sh", "-c", prelude+script)...)
+	cmd := exec.Command(unshare, append(strings.Fields(options), "sh", "-c", rootfsPrelude+script)...)
 	cmd.Env = append(os.Environ(), "NSPAWN="+bin, "ROOTFS="+filepath.Join(dir, "rootfs"), "DIR="+dir)
 	out, err := cmd.CombinedOutput()
 	code := 0
@@ -306,7 +308,7 @@ func TestContainerConsole(t *testing.T) {
 	dir := t.TempDir()
 	out, code := runInUserns(t, dir, `mkdir -p "$DIR/machines"
 cat >"$ROOTFS/probe" <<'PROBE'
-echo CON $(stat -c %t:%T /dev/console) IN $(stat -L -c %t:%T /proc/self/fd/0)
+echo CON $(stat -L -c %t:%T /dev/console) IN $(stat -L -c %t:%T /proc/self/fd/0)
 echo VIA-CONSOLE >/dev/console && echo CONSOLE-WRITABLE
 PROBE
 echo "== pipe"

@@ -11,7 +11,7 @@
 //     pivot_root inside the child. Standard virtual FS bind mounts:
 //     /proc (rw, private), /sys (ro, private, rebound), /dev (fresh
 //     nodev tmpfs with the standard nodes bound in from the host),
-//     /dev/console the stdin terminal or /dev/null, /dev/pts (new
+//     /dev/console the pty, the stdin terminal or /dev/null, /dev/pts (new
 //     instance), /dev/shm, /run and /tmp (tmpfs). The
 //     rootfs is nodev, not nosuid. /proc/sys and nspawn's other
 //     read-only /proc entries are read-only, its inaccessible ones
@@ -26,9 +26,9 @@
 //     removes it on child exit. SIGTERM and SIGINT are forwarded to
 //     PID 1 inside the container, SIGHUP as SIGTERM; the init has
 //     SIGKILL as its parent death signal.
-//   - Console: the child keeps the launching TTY (no pty allocation
-//     yet — good enough for foreground demos, systemd-nspawn's
-//     -x pseudo-tty is deferred).
+//   - Console: a pty of the container's own, forwarded to the terminal
+//     on stdin and stdout (console.go); the launcher's stdin, stdout and
+//     stderr as they are when one of the two is no terminal.
 //
 // What's NOT inside:
 //   - CLONE_NEWUSER + uid mapping (rootless containers) — future.
@@ -99,6 +99,10 @@ func main() {
 	// build (-X main.version=...).
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
 		fmt.Printf("slinit-nspawn version %s\n", version)
+		return
+	}
+	if os.Getenv(guardEnv) != "" {
+		_ = guardMain()
 		return
 	}
 	if os.Getenv(reexecEnv) != "" {
@@ -277,7 +281,21 @@ func runParent(p childPayload) error {
 	// which a PID 1 does not act on, so the read restarted forever at
 	// full CPU. Ctrl-C and the other terminal signals then reach the
 	// init directly, as they reach it through systemd-nspawn's pty.
+	//
+	// With a terminal on stdout too the container gets a pty, in a session
+	// of its own, and the terminal stays with the launcher.
 	fg := ownsTerminal(0)
+	var con *console
+	if fg && isTerminal(1) {
+		fg = false
+		if con, err = newConsole(); err != nil {
+			return err
+		}
+		cmd.Env = append(cmd.Env, "_SLINIT_NSPAWN_PTY=1")
+		cmd.ExtraFiles = []*os.File{con.peer} // consoleSock
+		cmd.SysProcAttr.Setpgid = false
+		cmd.SysProcAttr.Setsid = true
+	}
 	if fg {
 		cmd.SysProcAttr.Foreground = true
 		cmd.SysProcAttr.Ctty = 0 // a descriptor of this process, for Foreground
@@ -292,6 +310,9 @@ func runParent(p childPayload) error {
 		return fmt.Errorf("clone into namespaces: %w", err)
 	}
 	childPid := cmd.Process.Pid
+	if con != nil {
+		con.peer.Close() // the child's copy alone keeps the socket open
+	}
 	if fg {
 		// The terminal goes back to this process group when the
 		// container is gone. From the background that needs SIGTTOU
@@ -359,7 +380,13 @@ func runParent(p childPayload) error {
 		}
 	}()
 
+	if con != nil {
+		go con.run(p.Name, func() { _ = cmd.Process.Kill() })
+	}
 	err = cmd.Wait()
+	if con != nil {
+		con.finish()
+	}
 	close(done)
 	signal.Stop(sigCh)
 	if err != nil {
@@ -421,6 +448,7 @@ func childMain() error {
 	hostname := os.Getenv("_SLINIT_NSPAWN_HOSTNAME")
 	rawArgs := os.Getenv("_SLINIT_NSPAWN_INIT_ARGS")
 	privateNet := os.Getenv("_SLINIT_NSPAWN_PRIVATE_NET") != ""
+	pty := os.Getenv("_SLINIT_NSPAWN_PTY") != ""
 	var setenv []string
 	for i := 0; ; i++ {
 		a, ok := os.LookupEnv(fmt.Sprintf("%sSETENV_%d", payloadPrefix, i))
@@ -503,9 +531,12 @@ func childMain() error {
 	if err != nil {
 		return err
 	}
-	console, err := unix.OpenTree(unix.AT_FDCWD, consoleSource(), unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
-	if err != nil {
-		return fmt.Errorf("clone the console: %w", err)
+	console := -1 // giveConsole makes it
+	if !pty {
+		console, err = unix.OpenTree(unix.AT_FDCWD, consoleSource(), unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
+		if err != nil {
+			return fmt.Errorf("clone the console: %w", err)
+		}
 	}
 	// /proc and /sys too: inside a user namespace the kernel mounts
 	// them only while a full mount of the same kind is already visible
@@ -555,7 +586,12 @@ func childMain() error {
 		{"tmpfs", "/tmp", "tmpfs", unix.MS_NOSUID | unix.MS_NODEV, "mode=1777"},
 	}
 	for _, mnt := range mounts {
-		if err := unix.Mount(mnt.src, mnt.dst, mnt.fstype, mnt.flags, mnt.data); err != nil {
+		err := unix.Mount(mnt.src, mnt.dst, mnt.fstype, mnt.flags, mnt.data)
+		if data, ok := strings.CutSuffix(mnt.data, ",gid=5"); ok && err == unix.EINVAL {
+			// A user namespace without that group.
+			err = unix.Mount(mnt.src, mnt.dst, mnt.fstype, mnt.flags, data)
+		}
+		if err != nil {
 			// Non-fatal — some kernels or rootfs
 			// setups (e.g. an existing devtmpfs bind on /dev) refuse
 			// remounts. Warn to stderr.
@@ -574,6 +610,14 @@ func childMain() error {
 	}
 	if err := installSeccomp(); err != nil {
 		return err
+	}
+
+	// Late, so that what fails above is reported on the launcher's own
+	// terminal.
+	if pty {
+		if err := giveConsole(consoleSock); err != nil {
+			return err
+		}
 	}
 
 	if err := defaultSignals(); err != nil {
@@ -679,6 +723,9 @@ func validEnvName(k string) bool {
 	return true
 }
 
+// consoleSock is the child's end of the socket of newConsole.
+const consoleSock = 3
+
 // isTerminal reports whether fd is a terminal.
 func isTerminal(fd int) bool {
 	_, err := unix.IoctlGetTermios(fd, unix.TCGETS)
@@ -727,7 +774,7 @@ func consoleSource() string {
 }
 
 // setupDev gives the container a fresh /dev, as systemd-nspawn does:
-// a tmpfs holding only the devNodes binds, console on /dev/console,
+// a tmpfs holding only the devNodes binds, console, unless -1, on /dev/console,
 // the /dev/fd and stdio links,
 // mount points for /dev/pts and /dev/shm, and /dev/ptmx pointing at
 // the container's own devpts. The image's /dev, and any device node in
@@ -748,13 +795,15 @@ func setupDev(nodes []int, console int) error {
 		}
 		unix.Close(nodes[i])
 	}
-	if err := os.WriteFile("/dev/console", nil, 0o600); err != nil {
-		return fmt.Errorf("create /dev/console: %w", err)
+	if console >= 0 {
+		if err := os.WriteFile("/dev/console", nil, 0o600); err != nil {
+			return fmt.Errorf("create /dev/console: %w", err)
+		}
+		if err := unix.MoveMount(console, "", unix.AT_FDCWD, "/dev/console", unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
+			return fmt.Errorf("bind /dev/console: %w", err)
+		}
+		unix.Close(console)
 	}
-	if err := unix.MoveMount(console, "", unix.AT_FDCWD, "/dev/console", unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
-		return fmt.Errorf("bind /dev/console: %w", err)
-	}
-	unix.Close(console)
 	for _, d := range []string{"/dev/pts", "/dev/shm"} {
 		if err := os.Mkdir(d, 0o755); err != nil {
 			return fmt.Errorf("mkdir %s: %w", d, err)
