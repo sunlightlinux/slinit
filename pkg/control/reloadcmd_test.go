@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -23,7 +24,9 @@ func TestReloadCommand(t *testing.T) {
 	hup := filepath.Join(dir, "hup")
 
 	svc := service.NewProcessService(ss, "rc")
-	svc.SetCommand([]string{"/bin/sh", "-c", "trap 'echo x >> " + hup + "' HUP; while :; do sleep 0.05; done"})
+	ready := filepath.Join(dir, "ready")
+	svc.SetCommand([]string{"/bin/sh", "-c", "trap 'echo x >> " + hup + "' HUP; trap 'echo u >> " + hup + "' USR1; " +
+		"echo > " + ready + "; while :; do sleep 0.05; done"})
 	svc.SetReloadCommand([]string{"/bin/sh", "-c", "echo $MAINPID > " + out + "; exit ${RC_EXIT:-0}"})
 	ss.AddService(svc)
 	conn := connectTest(t, sockPath)
@@ -42,12 +45,8 @@ func TestReloadCommand(t *testing.T) {
 		t.Errorf("a stopped service: reply %d, want SignalNoPID", r)
 	}
 	ss.StartService(svc)
-	deadline := time.Now().Add(3 * time.Second)
-	for svc.State() != service.StateStarted && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	time.Sleep(200 * time.Millisecond) // the trap is set
 	defer ss.StopService(svc)
+	waitFile(t, ready, "\n") // the traps are set
 
 	if r, b := reload(); r != RplyACK {
 		t.Fatalf("reply %d %q, want ACK", r, b)
@@ -62,10 +61,7 @@ func TestReloadCommand(t *testing.T) {
 	if r, b := reload(); r != RplyACK {
 		t.Fatalf("with a signal: reply %d %q", r, b)
 	}
-	time.Sleep(300 * time.Millisecond)
-	if h, _ := os.ReadFile(hup); strings.Count(string(h), "\n") != 1 {
-		t.Errorf("the reload-signal after the command reached the service %d times, want 1", strings.Count(string(h), "\n"))
-	}
+	waitFile(t, hup, "x\n")
 
 	// A failing command fails the reload, and sends no signal.
 	ss.WithGraphLock(func() {
@@ -74,9 +70,27 @@ func TestReloadCommand(t *testing.T) {
 	if r, b := reload(); r != RplySignalErr || !strings.Contains(b, "exited 3") {
 		t.Errorf("a failing command: reply %d %q, want SignalErr naming exit 3", r, b)
 	}
-	time.Sleep(300 * time.Millisecond)
-	if h, _ := os.ReadFile(hup); strings.Count(string(h), "\n") != 1 {
-		t.Error("a signal followed a failed reload-command")
+	// A shell runs its traps in the order of the signals' numbers: by the
+	// USR1's, that of a HUP sent before has run.
+	if _, err := ss.SignalService(svc, syscall.SIGUSR1); err != nil {
+		t.Fatal(err)
+	}
+	if h := waitFile(t, hup, "u\n"); h != "x\nu\n" {
+		t.Errorf("the service got %q, want one HUP, none after the failed reload-command, and the USR1", h)
+	}
+}
+
+// waitFile returns what path holds once that includes want.
+func waitFile(t *testing.T, path, want string) string {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		b, _ := os.ReadFile(path)
+		if strings.Contains(string(b), want) {
+			return string(b)
+		}
+		if time.Now().After(end) {
+			t.Fatalf("%s holds %q, want %q in it", filepath.Base(path), b, want)
+		}
 	}
 }
 
