@@ -339,6 +339,11 @@ const (
 	// RplyBootTimePart carries a leading piece of a boot-time reply too
 	// large for one packet (since 4.14.0; see BootTimePackets).
 	RplyBootTimePart uint8 = 123
+
+	// RplyJournalPart (since 4.23.0) carries the beginning of a journal
+	// entry larger than a packet; the next part, or the RplyJournalEntry
+	// with the end, follows. Sent only for a JournalQuery with Long set.
+	RplyJournalPart uint8 = 124
 )
 
 // Info codes (server → client, unsolicited).

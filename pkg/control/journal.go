@@ -79,6 +79,11 @@ type JournalQueryRequest struct {
 	// newest N that pass every filter. Limit, when set, wins.
 	MatchLimit int `json:"match_limit,omitempty"`
 
+	// Long asks for an entry larger than a packet in RplyJournalPart
+	// pieces (since 4.23.0). Without it, and from an older server, the
+	// end of its message is cut.
+	Long bool `json:"long,omitempty"`
+
 	// Limit caps the number of matching events returned. Zero or
 	// negative means "no cap"; positive limits keep the most recent N.
 	Limit int `json:"limit,omitempty"`
@@ -207,7 +212,20 @@ func (c *Connection) handleJournalQuery(payload []byte) error {
 	journal.GlobalExpectListener()
 	events, _ := buf.Query(filter, req.EffectiveLimit())
 	for _, evt := range events {
-		data, ok := journalEntryPayload(evt)
+		data, ok := []byte(nil), false
+		if req.Long {
+			var err error
+			data, err = evt.MarshalJSONL()
+			ok = err == nil
+			for ok && len(data) > MaxPayloadSize {
+				if err := c.writePacket(RplyJournalPart, data[:MaxPayloadSize]); err != nil {
+					return err
+				}
+				data = data[MaxPayloadSize:]
+			}
+		} else {
+			data, ok = journalEntryPayload(evt)
+		}
 		if !ok {
 			// One oversized/broken event should not sink the whole
 			// stream — skip it and keep going. The dropped counter on

@@ -82,6 +82,13 @@ type Emitter struct {
 	// through. The ring buffer keeps the events either way.
 	stalledSince atomic.Int64
 
+	// missed counts the events a listener that is there did not take in
+	// time, until it is told (noteMissed), be it the next daemon: the ring
+	// may not have kept them all for that one. notedAt is when (UnixNano)
+	// the last note was.
+	missed  atomic.Uint64
+	notedAt atomic.Int64
+
 	// Live in-process subscribers. Every Emit fans a *pointer* to the
 	// event out to each subscriber's channel. When a channel is full
 	// the emit path drops the event for that subscriber (never
@@ -302,6 +309,56 @@ const (
 //
 // now is the emit's clock reading, for connect's redial backoff.
 func (e *Emitter) publishToSocket(evt *Event, now time.Time) error {
+	err := e.deliver(evt, now)
+	switch {
+	case err == nil:
+		if e.missed.Load() != 0 {
+			e.noteMissed(now)
+		}
+	case errors.Is(err, os.ErrDeadlineExceeded), errors.Is(err, unix.EAGAIN), errors.Is(err, unix.ENOBUFS):
+		e.missed.Add(1)
+	}
+	return err
+}
+
+// missedNoteInterval is how often at most noteMissed writes a note.
+const missedNoteInterval = time.Second
+
+// noteMissed logs how many events slinit-journald did not take, once it
+// takes them again: nothing in the journal said so. They may be there all the
+// same, if it has read the ring since. One attempt that does not wait;
+// failing that, after a later event.
+func (e *Emitter) noteMissed(now time.Time) {
+	last := e.notedAt.Load()
+	since := now.UnixNano() - last // negative once the clock was set back
+	if since >= 0 && since < int64(missedNoteInterval) || !e.notedAt.CompareAndSwap(last, now.UnixNano()) {
+		return
+	}
+	e.connMu.Lock()
+	conn := e.conn
+	e.connMu.Unlock()
+	n := e.missed.Swap(0)
+	if conn == nil || n == 0 {
+		return
+	}
+	note := &Event{
+		Prio: PriorityWarning,
+		Msg:  fmt.Sprintf("slinit-journald did not read %d events in time; it stores those still in slinit's memory when it starts", n),
+	}
+	e.stampTrusted(note)
+	note.Now()
+	if sendNoWait(conn, note.appendJSON(nil)) != nil {
+		e.missed.Add(n)
+		return
+	}
+	if e.buffer != nil {
+		e.buffer.Push(note)
+	}
+	e.fanoutSubs(note)
+}
+
+// deliver sends evt to the listener, dialing it if need be.
+func (e *Emitter) deliver(evt *Event, now time.Time) error {
 	conn, err := e.connectAt(now)
 	if err != nil {
 		return err
@@ -459,6 +516,9 @@ func (e *Emitter) connectAt(now time.Time) (*net.UnixConn, error) {
 		}
 		return nil, err
 	}
+	// A datagram has to fit the send buffer, and by default (208 KB) one
+	// with a message near MaxMessageLen does not.
+	_ = conn.SetWriteBuffer(MaxEventSize)
 	e.dialErr = nil
 	e.conn = conn
 	return conn, nil

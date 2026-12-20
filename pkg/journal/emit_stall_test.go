@@ -391,3 +391,78 @@ func TestEmitConcurrentAcrossRestarts(t *testing.T) {
 		ln = listenUnixgram(t, p)
 	}
 }
+
+// Events the listener had no room for are counted in the journal itself.
+func TestEmitNotesMissedEvents(t *testing.T) {
+	initIDsForStallTest(t)
+	p := filepath.Join(t.TempDir(), "events.sock")
+	ln := listenUnixgram(t, p)
+	ring := NewEventBuffer(4096)
+	e := NewEmitter(ring, p)
+	defer e.Close()
+	var missed int
+	for missed < 3 {
+		if e.Emit(&Event{Msg: "fill"}) != nil {
+			missed++
+		}
+	}
+	buf := make([]byte, 64*1024)
+	for {
+		ln.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+		if _, err := ln.Read(buf); err != nil {
+			break
+		}
+	}
+	for range 3 { // one note, not one after each
+		if err := e.Emit(&Event{Msg: "room"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantNext(t, ln, "room")
+	wantNext(t, ln, "did not read 3 events")
+	wantNext(t, ln, "room")
+	wantNext(t, ln, "room")
+	e.missed.Store(2) // again within the second: told later
+	for range 2 {
+		e.Emit(&Event{Msg: "soon"})
+		wantNext(t, ln, "soon")
+	}
+	notes := 0
+	evs, _ := ring.Snapshot()
+	for _, ev := range evs {
+		if strings.Contains(ev.Msg, "did not read") {
+			notes++
+		}
+	}
+	if notes != 1 {
+		t.Errorf("%d notes in the ring, want 1", notes)
+	}
+
+	// The clock set back does not silence it, and the next daemon is told
+	// too.
+	e.missed.Store(5)
+	e.notedAt.Store(time.Now().Add(24 * time.Hour).UnixNano())
+	ln.Close()
+	os.Remove(p)
+	ln = listenUnixgram(t, p)
+	e.Emit(&Event{Msg: "new daemon"})
+	wantNext(t, ln, "new daemon")
+	wantNext(t, ln, "did not read 5 events")
+}
+
+// The longest message the ring takes goes over the socket too.
+func TestEmitLongestMessage(t *testing.T) {
+	initIDsForStallTest(t)
+	p := filepath.Join(t.TempDir(), "events.sock")
+	ln := listenUnixgram(t, p)
+	e := NewEmitter(nil, p)
+	defer e.Close()
+	if err := e.Emit(&Event{Msg: strings.Repeat("x", MaxMessageLen)}); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, MaxEventSize)
+	ln.SetReadDeadline(time.Now().Add(time.Second))
+	if n, err := ln.Read(buf); err != nil || n < MaxMessageLen {
+		t.Errorf("read %d bytes, %v", n, err)
+	}
+}

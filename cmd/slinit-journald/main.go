@@ -636,6 +636,7 @@ Flags:
 	recv.Run(ctx)
 
 	var backlog []*journal.Event
+	replay := &replaySink{Sink: sink}
 	if *controlSock != "" && !*dryRun {
 		var onDisk func([]*journal.Event) []*journal.Event
 		if guarded != nil && guarded.format == "binary" {
@@ -648,7 +649,7 @@ Flags:
 			}
 			return evts
 		}
-		if n, err := replayBacklog(ctx, *controlSock, sink, dedup); err != nil {
+		if n, err := replayBacklog(ctx, *controlSock, replay, dedup); err != nil {
 			fmt.Fprintf(os.Stderr,
 				"slinit-journald: WARN backlog replay from %s failed (%v) — pre-daemon events not persisted\n",
 				*controlSock, err)
@@ -656,8 +657,11 @@ Flags:
 			fmt.Fprintf(os.Stderr, "slinit-journald: replayed %d pre-daemon events from %s\n", n, *controlSock)
 		}
 	}
-	if n, err := gate.open(backlog); n > 0 {
-		fmt.Fprintf(os.Stderr, "slinit-journald: WARN %d events that came during the replay were not stored: %v\n", n, err)
+	if n := len(replay.refused); n > 0 {
+		fmt.Fprintf(os.Stderr, "slinit-journald: WARN %d pre-daemon events may not have been stored: %v\n", n, replay.err)
+	}
+	if n, err := gate.open(replay.stored(backlog)); n > 0 {
+		fmt.Fprintf(os.Stderr, "slinit-journald: WARN %d events that came during the replay may not have been stored: %v\n", n, err)
 	}
 
 	// PID file: written best-effort so `slinit-journalctl --sync` /
@@ -827,7 +831,7 @@ func replayBacklog(ctx context.Context, sockPath string, sink journald.Sink, ded
 	// but do not wait for a slinit that does not answer.
 	defer context.AfterFunc(ctx, func() { conn.SetDeadline(time.Now().Add(replayStopGrace)) })()
 
-	payload, err := json.Marshal(control.JournalQueryRequest{})
+	payload, err := json.Marshal(control.JournalQueryRequest{Long: true})
 	if err != nil {
 		return 0, err
 	}
@@ -851,13 +855,21 @@ func replayBacklog(ctx context.Context, sockPath string, sink journald.Sink, ded
 		}
 		return n
 	}
+	var part []byte // of an entry larger than a packet
 	for {
 		typ, body, err := control.ReadPacket(conn)
 		if err != nil {
 			return persist(), fmt.Errorf("read reply: %w", err)
 		}
 		switch typ {
+		case control.RplyJournalPart:
+			if part = append(part, body...); len(part) > journal.MaxEventSize {
+				return persist(), fmt.Errorf("an entry of more than %d bytes", journal.MaxEventSize)
+			}
 		case control.RplyJournalEntry:
+			if part != nil {
+				body, part = append(part, body...), nil
+			}
 			evt, err := journal.UnmarshalEvent(body)
 			if err != nil {
 				continue // one bad entry doesn't sink the whole replay

@@ -36,7 +36,10 @@ events slinit's ring buffer already holds, so events emitted
 before the daemon bound to its events socket are not lost. It binds
 the socket first and keeps what arrives there until the replay is
 stored, so events emitted during its start are not lost either, and one
-that came both ways is written once (since 4.23.0). With the
+that came both ways is written once (since 4.23.0). If the daemon does
+not read them fast enough, slinit does not wait for it: the events stay in
+its ring, which keeps the last 4096, and a warning in the journal says how
+many were not read in time. With the
 binary format, the backlog events of this boot that are already in the
 journal (written by an earlier run of the daemon) are skipped, so a
 restart does not write them twice; any other backlog event is written,

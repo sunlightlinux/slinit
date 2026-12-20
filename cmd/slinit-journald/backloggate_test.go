@@ -96,3 +96,98 @@ func TestBacklogGateFullOfBytes(t *testing.T) {
 		t.Errorf("stored %d events, want 2", n)
 	}
 }
+
+// Large fields count too, not only the message.
+func TestBacklogGateCountsFields(t *testing.T) {
+	e := ev(1, "m")
+	e.Fields = map[string]string{"A": strings.Repeat("x", 1000)}
+	if n := eventSize(e); n < 1000 {
+		t.Errorf("eventSize = %d, want the field counted", n)
+	}
+}
+
+// slowSink lets the test act while the gate stores something.
+type slowSink struct {
+	collectSink
+	during func(*journal.Event)
+}
+
+func (s *slowSink) Handle(e *journal.Event) error {
+	if s.during != nil {
+		s.during(e)
+	}
+	return s.collectSink.Handle(e)
+}
+
+// While a slow disk takes what was held, the receiver goes on, in order.
+func TestBacklogGateTakesMoreWhileOpening(t *testing.T) {
+	sink := &slowSink{}
+	g := newBacklogGate(sink)
+	g.Handle(ev(1, "first"))
+	sink.during = func(e *journal.Event) {
+		if e.Msg != "first" {
+			return
+		}
+		done := make(chan struct{})
+		go func() { g.Handle(ev(2, "meanwhile")); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("the receiver waits for the disk")
+		}
+	}
+	g.open(nil)
+	g.Handle(ev(3, "after"))
+	wantMsgs(t, &sink.collectSink, "first", "meanwhile", "after")
+}
+
+// Events that never stop coming do not keep the gate from opening.
+func TestBacklogGateOpensUnderLoad(t *testing.T) {
+	sink := &slowSink{}
+	g := newBacklogGate(sink)
+	n := 0
+	sink.during = func(*journal.Event) {
+		if n++; n > 1000 || !g.mu.TryLock() {
+			return // shut: the receiver would wait
+		}
+		g.mu.Unlock()
+		g.Handle(ev(int64(n), "more"))
+	}
+	g.Handle(ev(0, "first"))
+	g.open(nil)
+	if n > 1000 || g.holding || len(g.held) != 0 {
+		t.Errorf("after %d events: holding %v, %d held", n, g.holding, len(g.held))
+	}
+}
+
+// onceSink refuses the first event.
+type onceSink struct {
+	collectSink
+	refused bool
+}
+
+func (s *onceSink) Handle(e *journal.Event) error {
+	if !s.refused {
+		s.refused = true
+		return errors.New("full")
+	}
+	return s.collectSink.Handle(e)
+}
+
+// What the sink refused from the backlog is stored if it came live too.
+func TestRefusedBacklogEventTriedAgain(t *testing.T) {
+	sink := &onceSink{}
+	g := newBacklogGate(sink)
+	g.Handle(ev(1, "a"))
+	g.Handle(ev(2, "b"))
+	r := &replaySink{Sink: sink}
+	backlog := []*journal.Event{ev(1, "a"), ev(2, "b")}
+	for _, e := range backlog {
+		r.Handle(e)
+	}
+	if len(r.refused) != 1 || r.err == nil {
+		t.Errorf("refused %d, %v; want one", len(r.refused), r.err)
+	}
+	g.open(r.stored(backlog))
+	wantMsgs(t, &sink.collectSink, "b", "a")
+}

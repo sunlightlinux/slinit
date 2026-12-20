@@ -288,7 +288,13 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   up to a second later. The daemon now binds first, PID 1 looks again when
   it is asked for the backlog, and an event refused by the socket of a
   daemon that has ended is sent to the new one. Both programs need this
-  version for it.
+  version for it. slinit still does not wait for a daemon that reads too
+  slowly; the journal now says how many events it did not read in time.
+
+- `slinit-journald` cut a message of more than 64 KB when it took it from
+  slinit's memory at its start, and did not say when events from there
+  could not be stored. One of more than about 208 KB came only that way:
+  it did not fit the socket.
 
 - `slinit-mount` did not look at the oldest protocol version the server
   still accepts, so a server too new for it was only noticed at a later

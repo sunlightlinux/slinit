@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/control"
@@ -37,6 +38,10 @@ func fakeRing(t *testing.T, evts []*journal.Event) string {
 		}
 		for _, e := range evts {
 			b, _ := e.MarshalJSONL()
+			for len(b) > control.MaxPayloadSize {
+				control.WritePacket(c, control.RplyJournalPart, b[:control.MaxPayloadSize])
+				b = b[control.MaxPayloadSize:]
+			}
 			control.WritePacket(c, control.RplyJournalEntry, b)
 		}
 		control.WritePacket(c, control.RplyJournalDone, nil)
@@ -204,5 +209,15 @@ func TestReplayPassesOverADamagedFile(t *testing.T) {
 	}
 	if got := msgs(sink.got); !sameMsgs(got, []string{"c"}) {
 		t.Errorf("replayed %q, want c alone", got)
+	}
+}
+
+// A message larger than a control packet is stored whole.
+func TestReplayLongMessage(t *testing.T) {
+	long := strings.Repeat("x", 150*1024) + "end"
+	var sink collectSink
+	n, err := replayBacklog(t.Context(), fakeRing(t, []*journal.Event{ev(1, "a"), ev(2, long), ev(3, "b")}), &sink, nil)
+	if err != nil || n != 3 || !sameMsgs(msgs(sink.got), []string{"a", long, "b"}) {
+		t.Errorf("replayed %d, %v; want all three whole", n, err)
 	}
 }

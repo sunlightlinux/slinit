@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -11,7 +12,7 @@ import (
 
 // backlogGateMax is how many events the gate holds. Past it the receiver
 // waits, and the socket fills up, as it does behind a slow disk. The same
-// past backlogGateMaxBytes of messages.
+// past backlogGateMaxBytes of text in them.
 const (
 	backlogGateMax      = 16384
 	backlogGateMaxBytes = 32 << 20
@@ -28,7 +29,7 @@ type backlogGate struct {
 	opened  *sync.Cond
 	holding bool
 	held    []*journal.Event
-	bytes   int // of the held messages
+	bytes   int // eventSize of the held ones
 
 	// inBacklog counts the backlog's events not seen on the socket yet.
 	// PID 1 puts an event in its ring first and sends it after, so a copy
@@ -67,7 +68,7 @@ func (g *backlogGate) Handle(e *journal.Event) error {
 	}
 	if g.holding {
 		g.held = append(g.held, e)
-		g.bytes += len(e.Msg)
+		g.bytes += eventSize(e)
 		g.mu.Unlock()
 		return nil
 	}
@@ -96,9 +97,25 @@ func (g *backlogGate) duplicate(e *journal.Event) bool {
 	return true
 }
 
-// open stores what was held and lets everything after it through. backlog is
-// what PID 1 sent, whether it was stored now or was on disk already. It
-// returns how many held events the sink refused, and the last error.
+// eventSize is about what e holds in memory.
+func eventSize(e *journal.Event) int {
+	n := 512 + len(e.Msg) + len(e.SyslogIdentifier) + len(e.Cmdline) + len(e.Exe)
+	for k, v := range e.Fields {
+		n += len(k) + len(v) + 32
+	}
+	return n
+}
+
+// backlogGateRounds is how often open lets more events in while it stores
+// the ones it had. If they come faster than that, it stores the last ones
+// with the gate shut: the daemon must get on with its start.
+const backlogGateRounds = 16
+
+// open stores what was held and lets everything after it through. What
+// arrives meanwhile is held in its turn, so that a slow disk does not stop
+// the receiver and fill the socket. backlog is what PID 1 sent, whether it
+// was stored now or was on disk already. It returns how many held events the
+// sink refused, and the last error.
 func (g *backlogGate) open(backlog []*journal.Event) (failed int, err error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -111,15 +128,50 @@ func (g *backlogGate) open(backlog []*journal.Event) (failed int, err error) {
 			g.newest = max(g.newest, e.Mts)
 		}
 	}
-	for _, e := range g.held {
-		if g.duplicate(e) {
-			continue
+	for round := 0; len(g.held) > 0; round++ {
+		batch := slices.DeleteFunc(g.held, g.duplicate)
+		g.held, g.bytes = nil, 0
+		shut := round >= backlogGateRounds
+		if !shut {
+			g.opened.Broadcast() // there is room again
+			g.mu.Unlock()
 		}
-		if herr := g.Sink.Handle(e); herr != nil {
-			failed, err = failed+1, herr
+		for _, e := range batch {
+			if herr := g.Sink.Handle(e); herr != nil {
+				failed, err = failed+1, herr
+			}
+		}
+		if !shut {
+			g.mu.Lock()
 		}
 	}
-	g.held, g.bytes, g.holding = nil, 0, false
+	g.holding = false
 	g.opened.Broadcast()
 	return failed, err
+}
+
+// replaySink remembers which events of the backlog the sink refused. It may
+// have stored one all the same, when only the fsync or a rotation after it
+// failed.
+type replaySink struct {
+	journald.Sink
+	refused map[*journal.Event]bool
+	err     error // the last one
+}
+
+func (r *replaySink) Handle(e *journal.Event) error {
+	err := r.Sink.Handle(e)
+	if err != nil {
+		if r.refused == nil {
+			r.refused = map[*journal.Event]bool{}
+		}
+		r.refused[e], r.err = true, err
+	}
+	return err
+}
+
+// stored returns the backlog without what was refused: one of those that
+// comes on the socket too is tried again. At worst it is there twice.
+func (r *replaySink) stored(backlog []*journal.Event) []*journal.Event {
+	return slices.DeleteFunc(backlog, func(e *journal.Event) bool { return r.refused[e] })
 }
