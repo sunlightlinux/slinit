@@ -274,6 +274,14 @@ Three fixes that are in 4.22.0 and were left out of its notes:
 
 ### Fixed
 
+- `slinit-journalctl --rotate` with a `--vacuum-` option could leave the
+  file it had just rotated behind as `.jsonl.gz` and still succeed, when
+  `slinit-journald` began to compress it at that moment. The vacuum is
+  now repeated until the daemon is done with its rotated files; when that
+  takes more than 10 seconds, the command says so and exits with 1. A
+  vacuum also no longer removes the new file of a daemon that rotates
+  while it runs.
+
 - `slinit-mount` did not look at the oldest protocol version the server
   still accepts, so a server too new for it was only noticed at a later
   command. It is refused at once now, as `slinitctl` does.

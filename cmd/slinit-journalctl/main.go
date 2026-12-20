@@ -2681,15 +2681,29 @@ func runRotate(opts options) error {
 // slinit-journald to let go of the files it was writing.
 var rotateWait = 10 * time.Second
 
+// vacuumJournal is journald.Vacuum, a variable so that tests can let the
+// daemon act while a vacuum runs.
+var vacuumJournal = journald.Vacuum
+
 // runRotateAndVacuum is --rotate with --vacuum-size, --vacuum-files or
 // --vacuum-time: the active files are rotated first, so that the vacuum,
 // which never takes a file being written, can take them too. The daemon
 // rotates when it gets the signal, not before the signal returns, so the
 // files it held are watched until it has moved on to new ones.
+//
+// It then compresses the rotated .jsonl, and nothing tells from outside
+// that it is about to: the file is closed, under its new name, until the
+// daemon opens it once more. A vacuum at that moment either passes over a
+// file that was just opened, or removes it and leaves the .gz that is made
+// from it. So the vacuum is repeated until one that started with no
+// rotated file open in the daemon finds nothing more to remove.
 func runRotateAndVacuum(opts options) error {
 	dir := journalDir(opts)
 	held := map[string]os.FileInfo{}
 	for _, p := range openJournalFiles("/proc", dir, "slinit-journald") {
+		if isRotatedJournalFile(p) {
+			continue // from an earlier rotation; waited for below
+		}
 		if st, err := os.Stat(p); err == nil {
 			held[p] = st
 		}
@@ -2698,36 +2712,59 @@ func runRotateAndVacuum(opts options) error {
 		return err
 	}
 	deadline := time.Now().Add(rotateWait)
-	for !rotatedAway(dir, held) {
+	for !rotatedAway(held) {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("--rotate: slinit-journald still writes to the same files in %s after %v; nothing was vacuumed", dir, rotateWait)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return runVacuum(opts)
+	total := 0
+	for {
+		exclude := currentJournalFiles(dir)
+		if !slices.ContainsFunc(exclude, isRotatedJournalFile) {
+			removed, err := vacuumDir(opts, dir, exclude)
+			total += removed
+			// A file that went away under the vacuum was compressed
+			// meanwhile: look again.
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			if err == nil && removed == 0 {
+				reportVacuum(opts, dir, total)
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("--rotate: slinit-journald is not done with the rotated files in %s after %v; the vacuum is not complete (removed %d file(s))", dir, rotateWait, total)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // rotatedAway reports whether none of the files in held is any more at
-// its path or open in slinit-journald, which reads a rotated .jsonl once
-// more to compress it.
-func rotatedAway(dir string, held map[string]os.FileInfo) bool {
+// its path.
+func rotatedAway(held map[string]os.FileInfo) bool {
 	for p, old := range held {
 		if st, err := os.Stat(p); err == nil && os.SameFile(st, old) {
 			return false
 		}
 	}
-	for _, p := range openJournalFiles("/proc", dir, "slinit-journald") {
-		st, err := os.Stat(p)
-		if err != nil {
-			continue
-		}
-		for _, old := range held {
-			if os.SameFile(st, old) {
-				return false
-			}
+	return true
+}
+
+// isRotatedJournalFile reports whether path, as openJournalFiles returns
+// it, is a rotated journal file or one being made from it: not the plain
+// date name the sinks write to. A file removed while open counts too; /proc
+// shows it with " (deleted)" after the name.
+func isRotatedJournalFile(path string) bool {
+	name := strings.TrimSuffix(filepath.Base(path), " (deleted)")
+	name = strings.TrimSuffix(strings.TrimSuffix(name, ".gz"), ".idx")
+	for _, sfx := range []string{".jsonl", ".journal"} {
+		if strings.HasSuffix(name, sfx) {
+			return !isUnrotatedJournalName(name, sfx)
 		}
 	}
-	return true
+	return false
 }
 
 // runVacuum runs journald.Vacuum in-process, excluding the current
@@ -2744,21 +2781,37 @@ func runVacuum(opts options) error {
 		}
 		return nil
 	}
-	vopts := journald.VacuumOptions{
+	removed, err := vacuumDir(opts, dir, currentJournalFiles(dir))
+	if err != nil {
+		return err
+	}
+	reportVacuum(opts, dir, removed)
+	return nil
+}
+
+// vacuumDir vacuums dir once, sparing exclude and the names a daemon that
+// is rotating right now gives its new files: one can appear after exclude
+// was made.
+func vacuumDir(opts options, dir string, exclude []string) (int, error) {
+	today := filepath.Join(dir, time.Now().UTC().Format("2006-01-02"))
+	exclude = append(exclude, today+".jsonl", today+".journal")
+	removed, err := vacuumJournal(dir, journald.VacuumOptions{
 		MaxFiles:     opts.vacuumFiles,
 		MaxTotalSize: opts.vacuumSize,
 		MaxAge:       opts.vacuumTime,
 		Suffixes:     []string{".jsonl", ".jsonl.gz", ".journal"},
-	}
-	exclude := currentJournalFiles(dir)
-	removed, err := journald.Vacuum(dir, vopts, exclude...)
+	}, exclude...)
 	if err != nil {
-		return fmt.Errorf("vacuum %s: %w", dir, err)
+		return removed, fmt.Errorf("vacuum %s: %w", dir, err)
 	}
+	return removed, nil
+}
+
+// reportVacuum prints how many files a vacuum of dir removed.
+func reportVacuum(opts options, dir string, removed int) {
 	if !opts.quiet {
 		fmt.Fprintf(os.Stdout, "vacuum %s: removed %d file(s)\n", dir, removed)
 	}
-	return nil
 }
 
 // journalDir picks the journal directory the maintenance ops act on.

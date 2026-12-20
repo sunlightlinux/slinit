@@ -433,7 +433,10 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     follows it, so that what was the active file until now counts too
     (since 4.22.0; before, the vacuum options were ignored beside
     **--rotate**). When the daemon has not rotated within 10 seconds,
-    nothing is vacuumed and the exit status is 1.
+    nothing is vacuumed and the exit status is 1. A rotated file that the
+    daemon is still compressing is waited for as well, within the same 10
+    seconds; after them the exit status is 1 and the message says that the
+    vacuum is not complete (since 4.23.0).
 
 **--vacuum-size=**\ *SIZE*, **--vacuum-files=**\ *N*, **--vacuum-time=**\ *TIME*
 :   Prune rotated files until total on-disk ≤ *SIZE* (bytes with
