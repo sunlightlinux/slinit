@@ -29,9 +29,8 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/utmp"
 )
 
-const (
-	defaultSystemSocket = "/run/slinit.socket"
-)
+// defaultSystemSocket is a variable for the tests.
+var defaultSystemSocket = "/run/slinit.socket"
 
 // version is set at build time with -ldflags "-X main.version=vX.Y.Z".
 var version = "dev"
@@ -163,8 +162,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Wait indefinitely — the system should shut down around us
-	select {}
+	// Accepted: done, as systemctl is. Waiting for the machine to go down
+	// would hold it up where slinit started this command, as a scripted
+	// service or a cron-command: the stop waits for those to end.
 }
 
 // options is the parsed command line.
