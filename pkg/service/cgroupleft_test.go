@@ -89,6 +89,7 @@ func TestCgroupLeftBusyIsLetBe(t *testing.T) {
 		{"new run", func(_ *ServiceSet, rec *ServiceRecord, l *cgroupLook) {
 			rec.SetCgroupPath(l.path)
 			rec.state.Store(StateStarting)
+			rec.enterCgroup()
 		}},
 		{"another service", func(set *ServiceSet, _ *ServiceRecord, l *cgroupLook) {
 			other := NewProcessService(set, "other")
@@ -131,6 +132,7 @@ func TestCgroupLeftBusyIsLetBe(t *testing.T) {
 			if got := removed(); len(got) != 0 {
 				t.Errorf("removed %v", got)
 			}
+			rec.runCgroup.Store(nil)
 			rec.state.Store(StateStopped)
 		})
 	}
@@ -148,5 +150,36 @@ func TestCgroupNeverRunInIsNotWaitedFor(t *testing.T) {
 	rec.removeOwnCgroup()
 	if rec.cgroupLook != nil {
 		t.Error("waits for a cgroup it never ran in")
+	}
+}
+
+// A start on its way to the cgroup keeps it, as pre-start commands may have
+// prepared it, but when it is given up before the run the look goes on. It
+// ended, and the cgroup stayed.
+func TestCgroupLeftOutlastsAnAbandonedStart(t *testing.T) {
+	set, _ := newTestSet()
+	cg, populated, removed := busyCgroup(t)
+	rec := stoppedIn(t, set, cg, false).Record()
+	set.queueMu.Lock()
+	l := rec.cgroupLook
+	rec.SetCgroupPath(cg)
+	rec.state.Store(StateStarting)
+	set.queueMu.Unlock()
+	if l == nil {
+		t.Fatal("nothing looks at the cgroup again")
+	}
+	populated(false)
+	ended := rec.lookStep(l)
+	set.queueMu.Lock()
+	if got := removed(); ended || len(got) != 0 {
+		t.Errorf("during the start: ended %v, removed %v", ended, got)
+	}
+	rec.state.Store(StateStopped)
+	set.queueMu.Unlock()
+	waitUntil(t, "the end of the looks", lookEnded(set, rec))
+	set.queueMu.Lock()
+	defer set.queueMu.Unlock()
+	if got := removed(); !slices.Equal(got, []string{cg}) {
+		t.Errorf("removed %v, want %s", got, cg)
 	}
 }

@@ -58,11 +58,15 @@ func (sr *ServiceRecord) lookStep(l *cgroupLook) bool {
 	if sr.cgroupLook != l {
 		return true // a later stop has its own
 	}
-	if sr.state.Load() != StateStopped && sr.OwnCgroupPath() == l.path {
+	run := sr.runCgroup.Load()
+	if run != nil && run.own == l.path {
 		sr.cgroupLook = nil // a new run's, whose stop removes it
 		return true
 	}
-	if !populated {
+	// A start on its way there may have prepared it for the run; one that is
+	// given up before leaves it to this.
+	starting := run == nil && sr.state.Load() != StateStopped && sr.OwnCgroupPath() == l.path
+	if !populated && !starting {
 		if fi, err := os.Stat(l.path); err != nil || !os.SameFile(fi, l.id) ||
 			sr.cgroupHolders()(filepath.Clean(l.path)) != "" {
 			// Gone; or made again since, perhaps by an administrator who
