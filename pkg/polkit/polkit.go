@@ -57,8 +57,10 @@ type Checker struct {
 	// Check asks polkitd; it returns (authorized, challenge, err). Who
 	// knows the caller's uid already calls CheckUID instead.
 	Check func(sender dbus.Sender, action string, details map[string]string, interactive bool) (bool, bool, error)
-	// Timeout bounds Check's call to polkitd and UID's to the bus daemon;
-	// past it the call fails with an error that is not Absent: a refusal.
+	// Timeout bounds each of UID's call to the bus daemon; Check's question
+	// to polkitd, the wait for its turn included; and the prompt that may
+	// follow, which has a Timeout of its own as a person answers it. Past
+	// it the call fails with an error that is not Absent: a refusal.
 	Timeout time.Duration
 
 	// checkUID is New's CheckUID; nil in a test's Checker, whose Check is
@@ -195,7 +197,9 @@ func (c *Checker) polkitCheckUID(sender dbus.Sender, uid uint32, action string, 
 		return false, false, ErrTooManyWaiting
 	}
 	defer c.prompts.release(uid)
-	ok, challenge, err = c.ask(sender, action, details, true)
+	ctx, cancel := c.bounded()
+	defer cancel()
+	ok, challenge, err = c.ask(ctx, sender, action, details, true)
 	if err != nil {
 		// polkitd has said that it takes a password. Gone since, it is
 		// not absent: no built-in rule may say yes instead.
@@ -209,15 +213,16 @@ func notAbsent(what string, err error) error {
 	return fmt.Errorf("%s: %v", what, err)
 }
 
-// askPlain asks with no prompt, once there is a turn for it.
+// askPlain asks with no prompt, once there is a turn for it. Both have to be
+// over within one Timeout.
 func (c *Checker) askPlain(sender dbus.Sender, uid uint32, action string, details map[string]string) (bool, bool, error) {
 	if !c.asking.take(uid, maxPlainPerUID, math.MaxInt) {
 		return false, false, ErrTooManyWaiting
 	}
 	defer c.asking.release(uid)
+	ctx, cancel := c.bounded()
+	defer cancel()
 	if c.plain != nil {
-		ctx, cancel := c.bounded()
-		defer cancel()
 		select {
 		case c.plain <- struct{}{}:
 			defer func() { <-c.plain }()
@@ -225,18 +230,18 @@ func (c *Checker) askPlain(sender dbus.Sender, uid uint32, action string, detail
 			return false, false, ctx.Err()
 		}
 	}
-	return c.ask(sender, action, details, false)
+	return c.ask(ctx, sender, action, details, false)
 }
 
 // ask calls CheckAuthorization for the subject "system-bus-name", which
 // polkitd resolves to the caller's process and session itself. The call
 // blocks while an agent prompts; godbus runs each method call in its own
 // goroutine, so the daemon keeps answering others meanwhile. The wait is
-// bounded by Timeout. A prompt still up then is taken back: its answer
+// bounded by ctx. A prompt still up then is taken back: its answer
 // would count for nothing, and until polkitd gives one the bus goes on
 // counting the question against this connection. (polkitd itself takes
 // back the prompts of a caller that has left the bus.)
-func (c *Checker) ask(sender dbus.Sender, action string, details map[string]string, prompt bool) (bool, bool, error) {
+func (c *Checker) ask(ctx context.Context, sender dbus.Sender, action string, details map[string]string, prompt bool) (bool, bool, error) {
 	subject := struct {
 		Kind    string
 		Details map[string]dbus.Variant
@@ -249,8 +254,6 @@ func (c *Checker) ask(sender dbus.Sender, action string, details map[string]stri
 		Challenge  bool
 		Details    map[string]string
 	}
-	ctx, cancel := c.bounded()
-	defer cancel()
 	var flags uint32
 	id := ""
 	if prompt {

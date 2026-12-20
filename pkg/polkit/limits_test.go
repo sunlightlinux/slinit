@@ -322,3 +322,42 @@ func TestCallerGoneIsNotPolkitdAbsent(t *testing.T) {
 		t.Errorf("caller gone: %v, read as polkitd absent: %v", err, Absent(err))
 	}
 }
+
+// The wait for a turn and the answer to the question come out of one
+// Timeout: the caller has given up by the time of a second. With one for
+// each, a question that got its turn late ends a whole Timeout after that at
+// the earliest, so a single try that ends sooner is proof; a busy machine
+// gets more tries, with more time.
+func TestTurnAndAnswerShareOneTimeout(t *testing.T) {
+	plain := make(chan struct{})
+	defer close(plain)
+	c, pk := promptingWith(t, plain) // polkitd answers nothing
+	for range maxPlain {
+		c.plain <- struct{}{}
+	}
+	var took []string
+	for timeout := 200 * time.Millisecond; timeout < 20*time.Second; timeout *= 2 {
+		c.Timeout = timeout
+		ended := make(chan time.Time, 1)
+		go func() {
+			if _, _, err := c.CheckUID(":1.5", 1000, "org.test.x", nil, false); err == nil || Absent(err) {
+				t.Errorf("a question polkitd does not answer: %v", err)
+			}
+			ended <- time.Now()
+		}()
+		time.Sleep(timeout / 2) // it waits for its turn
+		turn := time.Now()
+		<-c.plain
+		end := waitFor(t, "the end of the question", ended)
+		c.plain <- struct{}{}
+		select {
+		case <-pk.plainIn: // it had its turn, and was asked
+			if end.Before(turn.Add(timeout)) {
+				return
+			}
+		default:
+		}
+		took = append(took, fmt.Sprintf("%v after its turn, of %v", end.Sub(turn), timeout))
+	}
+	t.Errorf("no question ended within its Timeout: %v", took)
+}
