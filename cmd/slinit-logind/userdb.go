@@ -51,6 +51,9 @@ func passwdFileEntry(is func(fields []string) bool) (u dbUser, uid uint32, ok bo
 		return dbUser{}, 0, false
 	}
 	for _, line := range strings.Split(string(b), "\n") {
+		if strings.IndexAny(line, "#+-") == 0 {
+			continue // a comment, or an entry of the old NIS compat syntax
+		}
 		fields := strings.SplitN(line, ":", 5)
 		if len(fields) < 4 || !is(fields) {
 			continue
