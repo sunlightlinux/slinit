@@ -1790,6 +1790,14 @@ func TestParseIDMappingValid(t *testing.T) {
 	}
 }
 
+func TestParseIDMappingHighest(t *testing.T) {
+	for _, s := range []string{"0:0:4294967295", "0:4294967294:1", "4294967294:0:1"} {
+		if _, err := ParseIDMapping(s); err != nil {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+}
+
 func TestParseIDMappingSpaces(t *testing.T) {
 	m, err := ParseIDMapping(" 0 : 500 : 1 ")
 	if err != nil {
@@ -1804,10 +1812,17 @@ func TestParseIDMappingInvalid(t *testing.T) {
 	tests := []string{
 		"",
 		"0:1000",
-		"0:1000:0",       // size must be > 0
-		"-1:1000:1",      // negative container id
-		"abc:1000:1",     // non-numeric
-		"0:1000:1:extra", // too many parts (SplitN limits to 3, so "1:extra" fails Atoi)
+		"0:1000:0",                 // size must be > 0
+		"-1:1000:1",                // negative container id
+		"abc:1000:1",               // non-numeric
+		"0:4294967296:1",           // the kernel's 0
+		"0:4294967295:1",           // -1
+		"4294967296:1000:1",        // inside as well
+		"0:1000:4294967295",        // past the end, outside
+		"1:0:4294967295",           // past the end, inside
+		"0:0:18446744073709551615", // no number here
+		"0:1:9223372036854775807",  // start + size overflows
+		"0:1000:1:extra",           // too many parts (SplitN limits to 3, so "1:extra" fails Atoi)
 	}
 	for _, s := range tests {
 		if _, err := ParseIDMapping(s); err == nil {
