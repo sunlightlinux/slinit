@@ -851,6 +851,9 @@ Since 4.22.0:
   at most half of the grace period, until the programs on a terminal that
   handle SIGTERM have ended, as a shell that leaves hangs up those started
   from it, and one that handles SIGTERM but not SIGHUP does not get it.
+  Compat: a program started from a shell that takes longer than half of the
+  grace period to save (1.5 of 3 seconds by default) had all of it before;
+  `--shutdown-grace` gives it more.
 
 ## [4.22.0] — 2026-12-19
 
