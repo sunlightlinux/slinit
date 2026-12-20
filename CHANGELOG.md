@@ -633,6 +633,12 @@ Since 4.22.0:
   the variables of `load-options = export-passwd-vars`: `USER` and `HOME`
   were slinit's own. They are looked up again at the start, as `run-as` is.
 
+- `*-mounts-for`, `wants-mounts-for` and `*-path-is-mount-point` answer for a
+  mounted file system from the mount table, without asking the file system.
+  With one whose server was gone (NFS, sshfs) slinit waited for it, and no
+  other service started or stopped and no `slinitctl` command was answered
+  until the server came back.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

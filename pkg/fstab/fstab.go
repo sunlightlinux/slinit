@@ -79,8 +79,8 @@ func Parse(r io.Reader) ([]Entry, error) {
 			continue
 		}
 		e := Entry{
-			Spec:    unescape(fields[0]),
-			File:    unescape(fields[1]),
+			Spec:    Unescape(fields[0]),
+			File:    Unescape(fields[1]),
 			VFSType: fields[2],
 		}
 		if len(fields) >= 4 {
@@ -130,10 +130,10 @@ func FindByFile(entries []Entry, path string) *Entry {
 	return nil
 }
 
-// unescape decodes fstab's classic octal-triplet escapes: \040 for a
+// Unescape decodes fstab's classic octal-triplet escapes: \040 for a
 // space in a mountpoint, \011 for tab, etc. util-linux and libmount
 // use the same encoding when they emit fstab-like lines.
-func unescape(s string) string {
+func Unescape(s string) string {
 	if !strings.ContainsRune(s, '\\') {
 		return s
 	}
