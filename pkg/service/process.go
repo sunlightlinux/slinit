@@ -2401,7 +2401,7 @@ func (s *ProcessService) bringUpNamedLocked() bool {
 		s.markSkippedStartReason(reason)
 		return true
 	}
-	return s.bringUpCheckedLocked()
+	return s.bringUpPathsLocked(s.bringUpCheckedLocked)
 }
 
 // startExecConditionLocked evaluates the start's predicates, one of
@@ -2420,7 +2420,8 @@ func (s *ProcessService) startExecConditionLocked() {
 	for i, r := range named {
 		res[i] = r
 	}
-	envGen := s.envGenerator != ""
+	envGen := s.envGenerator != "" && !execConditionsAnswered(preds, named)
+	eval := predicateEval{limit: pathCheckTimeout}
 	// Reads the service's settings when the command is prepared, off
 	// the lock: a reload refuses to change them while a state hook
 	// runs (RunningStateHook).
@@ -2436,7 +2437,7 @@ func (s *ProcessService) startExecConditionLocked() {
 						break
 					}
 					if _, ok := named[i]; !ok && p.Kind != PredServiceStarted {
-						res[i].ok, res[i].why = p.evaluateCtx(ctx, prep)
+						res[i] = eval.evaluate(ctx, p, prep)
 					}
 				}
 				return ctx.Err()
@@ -2488,10 +2489,7 @@ func (s *ProcessService) execConditionDoneLocked(preds []Predicate, res []predRe
 		s.markSkippedStartReason(reason)
 		return
 	}
-	// The start goes ahead: wants-mounts-for's warning, as CheckPredicates
-	// gives it on the synchronous path.
-	s.warnWantsMountsFor()
-	if !s.bringUpCheckedLocked() {
+	if !s.bringUpPathsLocked(s.bringUpCheckedLocked) {
 		// As callBringUp does for a BringUp that fails.
 		s.state.Store(StateStopping)
 		s.failedToStart(false, true)
@@ -2499,18 +2497,10 @@ func (s *ProcessService) execConditionDoneLocked(preds []Predicate, res []predRe
 }
 
 // bringUpCheckedLocked is the rest of BringUp once the start's
-// predicates have passed: required paths, the activation socket, the
+// predicates and paths have passed: the activation socket, the
 // pre-start-command and the launch. False means the start failed.
 // Caller holds queueMu.
 func (s *ProcessService) bringUpCheckedLocked() bool {
-	// Fail-fast pre-start check: required_files / required_dirs must exist
-	// before we even attempt fork/exec. Produces a clear error instead of
-	// a cryptic ENOENT crash from the child.
-	if err := s.CheckRequiredPaths(); err != nil {
-		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
-		return false
-	}
-
 	paths, group := s.listenPaths(), s.SocketMulticastGroup()
 	if s.socketFD == nil && socketsHaveNames(paths, group) {
 		s.resolveSocketsLocked(paths, group)

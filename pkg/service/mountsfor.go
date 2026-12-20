@@ -73,14 +73,3 @@ func (sr *ServiceRecord) SetWantsMountsFor(paths []string) { sr.wantsMountsFor =
 
 // WantsMountsFor reports wants-mounts-for.
 func (sr *ServiceRecord) WantsMountsFor() []string { return sr.wantsMountsFor }
-
-// warnWantsMountsFor logs each wants-mounts-for path a mount on the way
-// is missing for; it never stops the start. Called by CheckPredicates
-// when the start goes ahead.
-func (sr *ServiceRecord) warnWantsMountsFor() {
-	for _, p := range sr.wantsMountsFor {
-		if ok, why := wantsMountsCheck(p); !ok {
-			logWarn(sr.services.logger, "Service '%s': wants-mounts-for: %s; starting without it", sr.serviceName, why)
-		}
-	}
-}

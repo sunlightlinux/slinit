@@ -343,16 +343,9 @@ func (s *ScriptedService) bringUpNamedLocked() bool {
 	return s.Record().bringUpPredicatesLocked(s.bringUpCheckedLocked)
 }
 
-// bringUpCheckedLocked is the rest of BringUp once the predicates hold. False
+// bringUpCheckedLocked is the rest of BringUp once predicates and paths hold. False
 // means the start failed. Caller holds queueMu.
 func (s *ScriptedService) bringUpCheckedLocked() bool {
-	// Fail-fast pre-start check: required_files / required_dirs must exist
-	// before we run the start script. See ProcessService.BringUp.
-	if err := s.CheckRequiredPaths(); err != nil {
-		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
-		return false
-	}
-
 	// Set up input pipe (consumer-of or shared-logger mux)
 	inputPipe, err := s.Record().inputPipe()
 	if err != nil {

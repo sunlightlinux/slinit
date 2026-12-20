@@ -17,8 +17,20 @@ func (sr *ServiceRecord) hasExecCondition() bool {
 	return false
 }
 
+// execConditionsAnswered reports whether answers has one for each
+// exec-condition: none of their commands is run.
+func execConditionsAnswered(preds []Predicate, answers map[int]predResult) bool {
+	for i, p := range preds {
+		if _, ok := answers[i]; !ok && p.Kind == PredExecCondition {
+			return false
+		}
+	}
+	return true
+}
+
 // bringUpPredicatesLocked evaluates the predicates of a start, and goes on
-// with rest, the rest of BringUp, when they hold. False means the start
+// with rest, the rest of BringUp, when they hold and the paths of the start
+// are there (bringUpPathsLocked). False means the start
 // failed. ProcessService has its own (startExecConditionLocked), for its
 // env-generator.
 //
@@ -36,13 +48,17 @@ func (sr *ServiceRecord) bringUpPredicatesLocked(rest func() bool) bool {
 	if sr.startHookLocked(hookExecCondition,
 		func(ctx context.Context) func() error {
 			hp, _ := sr.self.(hookCmdPreparer)
-			prep := preparedHookCmd(hp)
+			var prep func(*exec.Cmd)
+			if !execConditionsAnswered(preds, named) { // it reads the env-file
+				prep = preparedHookCmd(hp)
+			}
+			eval := predicateEval{limit: pathCheckTimeout}
 			return func() error {
 				for i, p := range preds {
 					if r, ok := named[i]; ok {
 						res[i] = r
 					} else if p.Kind != PredServiceStarted && ctx.Err() == nil {
-						res[i].ok, res[i].why = p.evaluateCtx(ctx, prep)
+						res[i] = eval.evaluate(ctx, p, prep)
 					}
 				}
 				return nil
@@ -61,9 +77,6 @@ func (sr *ServiceRecord) bringUpPredicatesLocked(rest func() bool) bool {
 					}
 				}
 				outcome, reason := combinePredicates(preds, res)
-				if outcome == PredOK {
-					sr.warnWantsMountsFor() // as CheckPredicates does
-				}
 				return sr.predicatesDone(outcome, reason, rest)
 			})
 		}) {
@@ -84,7 +97,7 @@ func (sr *ServiceRecord) predicatesDone(outcome PredicateOutcome, reason string,
 		sr.markSkippedStartReason(reason)
 		return true
 	}
-	return rest()
+	return sr.bringUpPathsLocked(rest)
 }
 
 // preparedHookCmd is prepareExecCondition with what p gives a command, its

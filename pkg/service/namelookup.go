@@ -77,9 +77,13 @@ func (sr *ServiceRecord) startHookLocked(kind hookKind,
 func (s *hookSlot) slot() *hookSlot { return s }
 
 // bringUpNamesLocked looks up the users and groups of the start, and goes on
-// with rest, the rest of BringUp: here and now when there is no name to look
+// with bringUp, the rest of it: here and now when there is no name to look
 // up. False means the start failed. Caller holds queueMu.
-func (sr *ServiceRecord) bringUpNamesLocked(rest func() bool) bool {
+//
+// The paths of its predicates that may get no answer come after the names,
+// before the rest (predicatePathsLocked).
+func (sr *ServiceRecord) bringUpNamesLocked(bringUp func() bool) bool {
+	rest := func() bool { return sr.predicatePathsLocked(bringUp) }
 	preds := sr.predicates
 	ids := sr.idsWanted()
 	names := process.RunAsHasNames(ids.runAs) || ids.groupSpecs != nil || ids.envLookup != nil

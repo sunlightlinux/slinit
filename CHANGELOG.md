@@ -722,6 +722,17 @@ Since 4.22.0:
   left: after a reload that had given the service another `cgroup`, or for a
   `slinitctl run` unit, for good. The stop does not wait for it.
 
+- A start that looks at a path on a file system with a server or a daemon
+  behind it (NFS, CIFS, FUSE, autofs) no longer holds up the rest of slinit
+  while that gives no answer: no service started or stopped, and no
+  `slinitctl` command was answered. This goes for the path conditions and
+  assertions, `required-files`, `required-dirs` and `wants-mounts-for`, and
+  for the paths the launch opens (`working-dir`, `chroot`, `env-file`,
+  `logfile`, `pid-file`, `standard-input-file`, the command). The service is
+  STARTING meanwhile, and a stop ends the wait. Without an answer in 30
+  seconds a condition, negated or not, skips the start and an assertion or any
+  other path fails it. Starts that look at no such path are as they were.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

@@ -449,16 +449,9 @@ func (s *BGProcessService) bringUpNamedLocked() bool {
 	return s.Record().bringUpPredicatesLocked(s.bringUpCheckedLocked)
 }
 
-// bringUpCheckedLocked is the rest of BringUp once the predicates hold. False
+// bringUpCheckedLocked is the rest of BringUp once predicates and paths hold. False
 // means the start failed. Caller holds queueMu.
 func (s *BGProcessService) bringUpCheckedLocked() bool {
-	// Fail-fast pre-start check: required_files / required_dirs must exist
-	// before fork/exec. See ProcessService.BringUp.
-	if err := s.CheckRequiredPaths(); err != nil {
-		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
-		return false
-	}
-
 	s.lastStartTime = time.Now()
 	s.stopIssued = false
 	// The deadline of an earlier interrupted start is not this run's.

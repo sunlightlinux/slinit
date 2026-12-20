@@ -1,10 +1,8 @@
 package service
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,7 +12,6 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/sunlightlinux/slinit/pkg/fstab"
 	"github.com/sunlightlinux/slinit/pkg/power"
 )
 
@@ -91,73 +88,6 @@ func pathIsMountPoint(path string) (bool, string) {
 		}
 	}
 	return pathIsMountPointByDev(path)
-}
-
-// mountTablePath is the mount table inMountTable reads; tests replace it.
-var mountTablePath = "/proc/self/mountinfo"
-
-// inMountTable reports whether the mount table says that path, absolute
-// and clean, is a mount point. It walks the table from the root as the
-// kernel walks the path, since a mount listed at path is not at path any
-// more once another one covers a directory above it. False also stands
-// for "cannot tell from the table": a symbolic link on the way, a table
-// that cannot be read, a root directory that is not a mount.
-func inMountTable(path string) bool {
-	f, err := os.Open(mountTablePath)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-
-	type mount struct{ id, at string }
-	children := make(map[string][]mount) // by the id of the parent mount
-	ids := make(map[string]bool)
-	// One space ends a field. Other white space the kernel leaves as it is,
-	// in a name too, and an overlay's line may be of any length.
-	br := bufio.NewReader(f)
-	for {
-		line, err := br.ReadString('\n')
-		if fields := strings.Split(line, " "); len(fields) >= 5 {
-			children[fields[1]] = append(children[fields[1]], mount{fields[0], fstab.Unescape(fields[4])})
-			ids[fields[0]] = true
-		}
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return false
-		}
-	}
-
-	// The root mount is the one whose parent is not listed.
-	cur := mount{}
-	for parent, ms := range children {
-		for _, m := range ms {
-			if m.at == "/" && (!ids[parent] || parent == m.id) {
-				cur = m
-			}
-		}
-	}
-	if cur.id == "" {
-		return false
-	}
-	for {
-		// Of the mounts on cur that lead to path, the walk meets the one
-		// nearest to the root first.
-		var next mount
-		for _, m := range children[cur.id] {
-			if m.id != cur.id && len(m.at) >= len(cur.at) &&
-				(m.at == path || m.at == "/" || strings.HasPrefix(path, m.at+"/")) &&
-				(next.id == "" || len(m.at) < len(next.at)) {
-				next = m
-			}
-		}
-		if next.id == "" {
-			return cur.at == path
-		}
-		delete(children, cur.id) // a torn read cannot make it go round
-		cur = next
-	}
 }
 
 // pathIsMountPointByDev is the last resort, for kernels whose statx

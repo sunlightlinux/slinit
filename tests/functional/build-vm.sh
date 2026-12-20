@@ -398,7 +398,7 @@ fi
 # not be mounted at all.
 mkdir -p "${ROOTFS_DIR}/lib/slinit-test-modules"
 if [ -f "${MODLOOP}" ]; then
-    for _mod in fs/autofs/autofs4.ko fs/efivarfs/efivarfs.ko; do
+    for _mod in fs/autofs/autofs4.ko fs/efivarfs/efivarfs.ko fs/fuse/fuse.ko; do
         _ko="${ROOTFS_DIR}/lib/slinit-test-modules/${_mod##*/}"
         if command -v unsquashfs >/dev/null 2>&1; then
             _ml="${BUILD_DIR}/modloop"

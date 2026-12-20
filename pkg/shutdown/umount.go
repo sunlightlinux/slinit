@@ -14,6 +14,7 @@ import (
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/logging"
+	"github.com/sunlightlinux/slinit/pkg/mounts"
 	"github.com/sunlightlinux/slinit/pkg/service"
 	"golang.org/x/sys/unix"
 )
@@ -443,16 +444,7 @@ func detachBounded(e mountEntry, retry bool, logger *logging.Logger) bool {
 
 // isNetworkFS reports a filesystem whose server may be gone at shutdown:
 // systemd's @network set plus the FUSE network filesystems it names.
-func isNetworkFS(fstype string) bool {
-	fstype = strings.TrimPrefix(fstype, "fuse.")
-	switch fstype {
-	case "afs", "ceph", "cifs", "gfs", "gfs2", "ncp", "ncpfs", "nfs", "nfs4",
-		"ocfs2", "orangefs", "pvfs2", "smb3", "smbfs",
-		"davfs", "glusterfs", "lustre", "sshfs":
-		return true
-	}
-	return false
-}
+func isNetworkFS(fstype string) bool { return mounts.IsNetwork(fstype) }
 
 // hasJournalToClose reports a writable file system on a local block
 // device, the kind the next boot replays or checks when it goes down

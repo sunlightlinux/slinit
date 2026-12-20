@@ -5316,6 +5316,25 @@ same way. *condition-path-exists = |/etc/foo.conf* with
 *condition-path-exists = |/etc/foo.d* starts the service when either is
 there.
 
+A look at a path on a file system with a server or a daemon behind it
+(NFS, CIFS and the like, FUSE, autofs) may never get an answer. Where the
+mount table puts a path a start looks at on one of those, a symbolic link
+on the way included, the look does not hold up the rest of slinit (since
+4.23.0): the service is STARTING meanwhile, a stop ends the wait, and
+**slinitctl reload** of it is refused. This goes for the paths of the
+predicates, **required-files**, **required-dirs** and **wants-mounts-for**,
+and for those the launch opens: **working-dir**, **chroot**,
+**env-file**, **logfile**, **pid-file**, **standard-input-file** and the
+command. Without an answer in 30 seconds a condition skips the start and an
+assertion fails it, negated ones too, since no answer is not "no"; any
+other path fails the start, but for **wants-mounts-for**, which logs its
+warning.
+With an **exec-condition** the predicates are evaluated one after the other,
+in their order, and each path among them has 30 seconds of its own.
+Its command needs **working-dir** and **env-file**: without an answer for
+those it could not run, which skips the start as a condition that does not
+hold. **start-timeout** does not bound these waits.
+
 Recognised predicates (each has both a `condition-` and an `assert-`
 form):
 

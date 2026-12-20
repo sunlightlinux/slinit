@@ -927,6 +927,7 @@ type ServiceRecord struct {
 	groupsText []string
 	// nameAnswers: the answers to the predicates of this start that took a
 	// look-up, by index (bringUpNamesLocked).
+	// So are those that took a look at a path that may get no answer.
 	nameAnswers map[int]predResult
 
 	// file-descriptor-store (systemd #14). When fdStoreMax > 0 a
@@ -2404,9 +2405,6 @@ func (sr *ServiceRecord) CheckPredicates() (PredicateOutcome, string) {
 		}
 	}
 	out, why := combinePredicates(sr.predicates, res)
-	if out == PredOK {
-		sr.warnWantsMountsFor()
-	}
 	return out, why
 }
 
@@ -2526,7 +2524,11 @@ func (sr *ServiceRecord) checkServiceStarted(p Predicate) (bool, string) {
 // stat+readable. Symlinks are followed (os.Stat, not os.Lstat) to match the
 // shell test operators [ -d ... ] and [ -r ... ].
 func (sr *ServiceRecord) CheckRequiredPaths() error {
-	for _, d := range sr.requiredDirs {
+	return checkRequiredPaths(sr.requiredDirs, sr.requiredFiles)
+}
+
+func checkRequiredPaths(dirs, files []string) error {
+	for _, d := range dirs {
 		st, err := os.Stat(d)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -2538,7 +2540,7 @@ func (sr *ServiceRecord) CheckRequiredPaths() error {
 			return fmt.Errorf("required directory %q is not a directory", d)
 		}
 	}
-	for _, f := range sr.requiredFiles {
+	for _, f := range files {
 		st, err := os.Stat(f)
 		if err != nil {
 			if os.IsNotExist(err) {

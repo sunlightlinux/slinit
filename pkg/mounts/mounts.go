@@ -57,6 +57,30 @@ func IsMounted(path string) (bool, error) {
 	return false, nil
 }
 
+// IsNetwork reports a filesystem type with a server behind it: systemd's
+// @network set plus the FUSE network filesystems it names.
+func IsNetwork(fstype string) bool {
+	switch strings.TrimPrefix(fstype, "fuse.") {
+	case "afs", "ceph", "cifs", "gfs", "gfs2", "ncp", "ncpfs", "nfs", "nfs4",
+		"ocfs2", "orangefs", "pvfs2", "smb3", "smbfs",
+		"davfs", "glusterfs", "lustre", "sshfs":
+		return true
+	}
+	return false
+}
+
+// MayNotAnswer reports a filesystem type on which a call waits for
+// somebody else, a server or a daemon, with no limit in time: a network
+// filesystem, one shared by the host of a virtual machine, FUSE, and
+// autofs, whose daemon is asked to mount something first.
+func MayNotAnswer(fstype string) bool {
+	switch fstype {
+	case "fuse", "fuseblk", "autofs", "9p", "virtiofs":
+		return true
+	}
+	return strings.HasPrefix(fstype, "fuse.") || IsNetwork(fstype)
+}
+
 // NetdevStatus reports how a mountpoint is annotated in /etc/fstab
 // with respect to the "_netdev" option. This is what mountinfo(8)'s
 // --netdev / --nonetdev filters key off of.
