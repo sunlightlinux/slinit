@@ -343,6 +343,10 @@ func copyOwner(st *unix.Stat_t, e entry) (uid, gid int) {
 	return uid, gid
 }
 
+// copyHook, when set, runs when copyAt has found a name in the source and
+// when it has opened a directory of it: tests remove it there.
+var copyHook func(step, name string)
+
 // copyAt copies sname in sdirfd (lstat'ed as sst) to name in dirfd.
 // merging says name is an existing directory to copy into, which keeps
 // its own owner and mode. into is the directory the whole copy goes to,
@@ -354,6 +358,9 @@ func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path st
 	switch sst.Mode & unix.S_IFMT {
 	case unix.S_IFREG:
 		ifd, err := unix.Openat(sdirfd, sname, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err == unix.ENOENT && into != nil {
+			return nil // removed since its directory was read
+		}
 		if err != nil {
 			return &os.PathError{Op: "open", Path: sname, Err: err}
 		}
@@ -391,6 +398,17 @@ func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path st
 		}
 		return err
 	case unix.S_IFDIR:
+		sfd, err := unix.Openat(sdirfd, sname, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err == unix.ENOENT && into != nil {
+			return nil
+		}
+		if err != nil {
+			return &os.PathError{Op: "open", Path: sname, Err: err}
+		}
+		defer unix.Close(sfd)
+		if copyHook != nil {
+			copyHook("opened", sname)
+		}
 		created := false
 		if !merging {
 			if err := unix.Mkdirat(dirfd, name, 0o700); err == nil {
@@ -410,29 +428,24 @@ func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path st
 				return &os.PathError{Op: "stat", Path: path, Err: err}
 			}
 		}
-		sfd, err := unix.Openat(sdirfd, sname, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if err != nil {
-			return &os.PathError{Op: "open", Path: sname, Err: err}
-		}
-		sd := os.NewFile(uintptr(sfd), sname)
-		defer sd.Close()
 		var dst unix.Stat_t
 		if err := unix.Fstat(sfd, &dst); err != nil || dst.Dev != sst.Dev || dst.Ino != sst.Ino {
 			return fmt.Errorf("%s changed while being copied", path)
 		}
 		names, first := []string(nil), tooDeep(path)
 		if first == nil {
-			if names, err = sd.Readdirnames(-1); err != nil {
-				return err
-			}
+			names, first = readNames(sfd, sname, 0)
 		}
 		for _, n := range names {
 			var cst unix.Stat_t
 			if err := unix.Fstatat(sfd, n, &cst, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-				if first == nil {
+				if err != unix.ENOENT && first == nil {
 					first = err
 				}
 				continue
+			}
+			if copyHook != nil {
+				copyHook("found", n)
 			}
 			if cst.Dev == into.Dev && cst.Ino == into.Ino {
 				continue
@@ -459,6 +472,9 @@ func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path st
 	case unix.S_IFLNK:
 		buf := make([]byte, unix.PathMax)
 		n, err := unix.Readlinkat(sdirfd, sname, buf)
+		if err == unix.ENOENT && into != nil {
+			return nil
+		}
 		if err != nil {
 			return err
 		}

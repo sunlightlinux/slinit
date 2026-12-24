@@ -578,6 +578,8 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 549 | user-environment-d | `environment.d` of a user instance (4.23.0): a service of `user-manager@65534` has the variables of `/etc/environment.d` and `/usr/lib/environment.d`, the file in `/etc` hiding the one of its name, a value referring to one set before it, a link to `/dev/null` taking a file away; the system instance has none of them (fails on 4.22: no variable set) |
 | 563 | network-interfaces | `restrict-network-interfaces` and `bind-network-interface` (systemd `RestrictNetworkInterfaces=`/`BindNetworkInterface=`, 4.24.0): a connection over the loopback goes through with `lo` listed, not with `~lo` nor with only a missing interface listed; a service bound to another interface does not reach 127.0.0.1, one bound to `lo` does, and one bound to an interface that is not there does not start; reload- and stop-commands run with the interfaces the service was started with, after one was removed or renamed (fails on 4.23: unknown settings) |
 | 598 | journald-full-disk | `slinit-journald` on a tmpfs that fills up (4.24.0): an old journal file that `--vacuum-keep-free` covers is removed when a write finds no room, and recording goes on; with nothing to remove the daemon says so on stderr, and the journal tells how many events are missing once there is room |
+| 603 | tmpfiles-deep-tree | `Z` on a tree of 2560 levels (4.24.0) fails and says why, and does what is beside it and above the limit; an `x` glob keeps what it names from `--clean`, and only that |
+| 604 | sysusers-member | an `m` line for a user who is in the group already runs no `gpasswd` (4.24.0) |
 
 ## How It Works
 

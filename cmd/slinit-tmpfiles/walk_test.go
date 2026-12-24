@@ -142,3 +142,34 @@ func TestOtherLinesIsGlobMatches(t *testing.T) {
 		t.Errorf("only %d matches: the table tests little", hits)
 	}
 }
+
+// What another process removes from the source while it is copied is left
+// out; the rest is copied, and the line does not fail.
+func TestCopySourceVanishes(t *testing.T) {
+	defer func() { copyHook = nil }()
+	for _, step := range []string{"found", "opened"} {
+		src, dst := t.TempDir(), filepath.Join(t.TempDir(), "copy")
+		for _, d := range []string{"gone", "stays"} {
+			if err := os.Mkdir(filepath.Join(src, d), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(src, "file"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("x", filepath.Join(src, "link")); err != nil {
+			t.Fatal(err)
+		}
+		copyHook = func(s, name string) {
+			if s == step && (name == "gone" || name == "file" || name == "link") {
+				os.Remove(filepath.Join(src, name))
+			}
+		}
+		if err := applyOne(entry{kind: "C", path: dst, arg: src, uid: -1, gid: -1, keepMode: true}); err != nil {
+			t.Errorf("%s: %v", step, err)
+		}
+		if st, err := os.Stat(filepath.Join(dst, "stays")); err != nil || !st.IsDir() {
+			t.Errorf("%s: the rest was not copied: %v", step, err)
+		}
+	}
+}
