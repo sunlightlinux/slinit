@@ -61,7 +61,7 @@ func TestRestartMaxConsecutive(t *testing.T) {
 	if n := s.ConsecutiveRestarts(); n != 2 {
 		t.Errorf("NConsecutiveRestarts %d, want 2", n)
 	}
-	waitState(t, rescue, StateStarted, 10*time.Second)
+	reached(t, rescue, StateStarted)
 	wantState(t, rescue, StateStarted)
 	select {
 	case a := <-acted:
@@ -267,7 +267,7 @@ func TestStabilityOfAPinnedRun(t *testing.T) {
 	s.SetAutoRestart(RestartAlways)
 	set.AddService(s)
 	set.StartService(s)
-	waitState(t, s, StateStarted, 10*time.Second)
+	reached(t, s, StateStarted)
 	set.WithGraphLock(func() {
 		s.PinStart()
 		up := s.upSince
@@ -370,7 +370,7 @@ func TestExplicitStartResetsDelayStep(t *testing.T) {
 				t.Errorf("stability-sec set %v: delay %v, want %v", set1, s.currentRestartDelay, want)
 			}
 		})
-		waitForState(t, s, StateStarted, 10*time.Second)
+		reached(t, s, StateStarted)
 		set.StopService(s)
 		gaveUp(t, set, s)
 	}

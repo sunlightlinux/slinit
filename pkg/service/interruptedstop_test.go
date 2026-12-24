@@ -81,7 +81,7 @@ func TestInterruptedStopKeepsScriptedRun(t *testing.T) {
 		t.Errorf("start command ran %d times, want 2", n)
 	}
 	set.StopService(s)
-	waitForState(t, s, StateStopped, 10*time.Second)
+	reached(t, s, StateStopped)
 }
 
 func TestInterruptedStopKeepsBGProcessDaemon(t *testing.T) {
@@ -238,7 +238,7 @@ func TestInterruptedStopDuringBGRecovery(t *testing.T) {
 			app.Record().AddDep(s, DepRegular)
 			set.StartService(s)
 			set.StartService(app)
-			waitState(t, s, StateStarted, 10*time.Second)
+			reached(t, s, StateStarted)
 			wantState(t, app, StateStarted)
 			t.Cleanup(func() {
 				os.WriteFile(goOn, nil, 0o644)
@@ -269,7 +269,7 @@ func TestInterruptedStopDuringBGRecovery(t *testing.T) {
 				return s.state.Load() == StateStarted && s.daemonPID > 0
 			})
 			set.StopService(s)
-			waitState(t, s, StateStopped, 10*time.Second)
+			reached(t, s, StateStopped)
 			b, _ := os.ReadFile(pids)
 			for _, p := range strings.Fields(string(b)) {
 				if pid, _ := strconv.Atoi(p); processAlive(pid) {
@@ -342,7 +342,7 @@ func TestNewRunAskedThenDependencyFailureRunsStopCommand(t *testing.T) {
 		set.processQueuesLocked()
 	})
 	release()
-	waitState(t, s, StateStopped, 10*time.Second)
+	reached(t, s, StateStopped)
 	if n := linesIn(downs); n != 1 {
 		t.Errorf("stop command ran %d times, want 1", n)
 	}
