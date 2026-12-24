@@ -515,7 +515,9 @@ so are *full* and *managed*.
 Not carried over, and reported: the directives
 listed in the notes of a conversion. (**Environment** becomes
 **environment** and **PrivateDevices** **private-devices** since
-4.1.0.)
+4.1.0. The device filter systemd adds with **PrivateDevices=yes** comes
+only with **DevicePolicy=** or **DeviceAllow=** in the unit; without
+either, a warning says so, since 4.24.0.)
 
 Warnings — something was dropped or will not behave as it did — are
 always printed on stderr; notes about mappings that did happen, or

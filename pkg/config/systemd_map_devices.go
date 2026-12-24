@@ -203,6 +203,7 @@ func mapBindInterface(cfg *SystemdConfig, key, val string) []SystemdWarning {
 // of its own: the slice systemd puts the unit in, as cgroupSlice does
 // for the resource settings (app.slice for a user instance).
 func finishDeviceFilter(cfg *SystemdConfig) []SystemdWarning {
+	warns := privateDevicesUnfiltered(cfg)
 	any := false
 	for _, k := range []string{"device-allow", "ip-address-allow", "ip-address-deny", "socket-bind-allow", "socket-bind-deny",
 		"restrict-network-interfaces", "bind-network-interface"} {
@@ -214,13 +215,13 @@ func finishDeviceFilter(cfg *SystemdConfig) []SystemdWarning {
 		any = true
 	}
 	if !any {
-		return nil
+		return warns
 	}
 	if _, ok := cfg.hasMapped("slice"); ok {
-		return nil
+		return warns
 	}
 	if _, ok := cfg.hasMapped("cgroup"); ok {
-		return nil
+		return warns
 	}
 	slice := "system.slice"
 	if cfg.scope.IsUser() {
@@ -228,7 +229,37 @@ func finishDeviceFilter(cfg *SystemdConfig) []SystemdWarning {
 	}
 	cfg.setMapped("slice", slice)
 	cfg.filterSlice = slice
-	return []SystemdWarning{{"NOTE", filterSliceNote(slice)}}
+	return append(warns, SystemdWarning{"NOTE", filterSliceNote(slice)})
+}
+
+// privateDevicesUnfiltered warns of a unit whose PrivateDevices= brings
+// systemd's device filter along: unit_patch_contexts turns DevicePolicy=
+// auto into closed. slinit's private-devices is the /dev alone. With
+// DeviceAllow= there is a filter here too. With RootDirectory= the /dev is
+// not made either, and secFinish warns of that. A user instance cannot
+// attach a filter, systemd's no more than this one: nothing is missing
+// there, and a DevicePolicy= would keep the service from starting. For a
+// service that is not root the nodes' permissions remain: a note.
+func privateDevicesUnfiltered(cfg *SystemdConfig) []SystemdWarning {
+	if cfg.scope.IsUser() {
+		return nil
+	}
+	if v, ok := cfg.hasMapped("private-devices"); !ok || v != "yes" || strings.TrimSpace(cfg.chroot) != "" {
+		return nil
+	}
+	if _, ok := cfg.hasMapped("device-allow"); ok {
+		return nil
+	}
+	if v, ok := cfg.hasMapped("device-policy"); ok && v != "auto" {
+		return nil
+	}
+	level := "WARN"
+	if user, _, _ := strings.Cut(cfg.runAs, ":"); (user != "" && user != "root" && user != "0") || secStateOf(cfg).dyn.on {
+		level = "NOTE"
+	}
+	return []SystemdWarning{{level, "PrivateDevices=yes: slinit gives the service a private /dev but not the device " +
+		"filter systemd adds, so one that runs as root can still open a host device it reaches elsewhere; " +
+		"DevicePolicy=closed in the unit adds the filter"}}
 }
 
 func filterSliceNote(slice string) string {

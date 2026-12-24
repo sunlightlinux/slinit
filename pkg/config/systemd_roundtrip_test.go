@@ -383,7 +383,7 @@ func TestSystemdUnexpressibleConfinementRefused(t *testing.T) {
 	}
 	if desc, warns := convertWarns(t, "[Service]\nExecStart=/bin/true\nPrivateDevices=yes\n"); desc == nil {
 		t.Error("PrivateDevices=yes refused")
-	} else if !desc.PrivateDevices || strings.Contains(fmt.Sprint(warns), "PrivateDevices") {
+	} else if !desc.PrivateDevices || strings.Count(fmt.Sprint(warns), "PrivateDevices") != 1 {
 		t.Errorf("PrivateDevices=yes: private-devices %v, warnings %v", desc.PrivateDevices, warns)
 	}
 	// PrivateDevices=no asks for nothing.

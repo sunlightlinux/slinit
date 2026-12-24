@@ -1961,7 +1961,9 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	case "PrivateDevices":
 		// slinit's private-devices builds the private /dev (since 4.1;
 		// before, the service saw every device of the host, with a
-		// warning). systemd's cgroup device filter has no counterpart.
+		// warning). The device filter systemd adds with it is
+		// device-policy = closed, which finishDeviceFilter says is
+		// not written.
 		switch on, err := systemdBool(trimQuotes(val)); {
 		case err != nil:
 			warns = append(warns, systemdIgnored(key, val))

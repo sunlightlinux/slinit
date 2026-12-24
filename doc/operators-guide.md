@@ -191,7 +191,8 @@ the notes. The common ones:
 - **An empty `CapabilityBoundingSet=`** is `capability-bounding-set =
   none` since 4.15.0: every capability is dropped, as in systemd.
   Before, it refused the unit. (`PrivateDevices=yes` is slinit's
-  `private-devices` since 4.1.)
+  `private-devices` since 4.1; the device filter systemd turns on with it
+  needs `DevicePolicy=closed` in the unit, and a warning says so.)
 - **`SuccessExitStatus=`** is `success-exit-status` since 4.15.0: a
   listed exit counts as a clean one wherever slinit asks, so
   `restart = on-failure` does not restart after it and `failure-action`

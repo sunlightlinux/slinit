@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -367,6 +368,54 @@ func TestNetworkInterfaceSettings(t *testing.T) {
 		}
 		if got := cgroupFilterProblem(d); (got == "") != (want == "") || !strings.Contains(got, want) {
 			t.Errorf("%q: %q, want %q", settings, got, want)
+		}
+	}
+}
+
+// systemd turns PrivateDevices=yes into DevicePolicy=closed as well, and
+// slinit's private-devices has no device filter: said once, unless the unit
+// has a filter, or no private /dev.
+func TestSystemdPrivateDevicesUnfilteredWarned(t *testing.T) {
+	const told = "not the device filter"
+	for lines, want := range map[string]int{
+		"PrivateDevices=yes":                                     1,
+		"PrivateDevices=yes\nPrivateDevices=yes":                 1,
+		"PrivateDevices=yes\nDevicePolicy=auto":                  1,
+		"PrivateDevices=yes\nDevicePolicy=closed\nDevicePolicy=": 0, // an empty one is ignored
+		"PrivateDevices=yes\nDevicePolicy=closed":                0,
+		"DevicePolicy=strict\nPrivateDevices=yes":                0,
+		"PrivateDevices=yes\nDeviceAllow=/dev/null rw":           0,
+		"PrivateDevices=yes\nPrivateDevices=no":                  0,
+		"PrivateDevices=no":                                      0,
+		"PrivateDevices=yes\nUser=root":                          1,
+		"PrivateDevices=yes\nUser=nobody":                        0,
+		"PrivateDevices=yes\nDynamicUser=yes":                    0,
+	} {
+		_, warns, _ := lcConvert(t, lines)
+		got := 0
+		for _, w := range warns {
+			if w.Level == "WARN" && strings.Contains(w.Msg, told) {
+				got++
+			}
+		}
+		if got != want {
+			t.Errorf("%q: warned %d times, want %d: %v", lines, got, want, warns)
+		}
+	}
+	_, warns, _ := lcConvert(t, "PrivateDevices=yes\nUser=nobody")
+	if !slices.ContainsFunc(warns, func(w SystemdWarning) bool { return w.Level == "NOTE" && strings.Contains(w.Msg, told) }) {
+		t.Errorf("User=nobody: no note: %v", warns)
+	}
+	// A user instance attaches no filter: the advice would keep the
+	// service from starting.
+	p := writeUnit(t, t.TempDir(), "u.service", "[Service]\nExecStart=/bin/true\nPrivateDevices=yes\n")
+	_, warns, err := ConvertSystemdUnitFor(&ManagerScope{User: true}, p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range warns {
+		if strings.Contains(w.Msg, told) {
+			t.Errorf("user instance: %v", w)
 		}
 	}
 }

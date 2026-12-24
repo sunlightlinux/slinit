@@ -782,6 +782,10 @@ verified with `git tag -v`.
   users with that group in `/etc/passwd`, and give each its own with
   `groupadd --system NAME` and `usermod -g NAME NAME`.
 
+- The unit converter warns that `PrivateDevices=yes` without `DevicePolicy=`
+  gives a private `/dev` only: systemd also turns the device filter on
+  (`DevicePolicy=closed`), and nothing said that slinit does not.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

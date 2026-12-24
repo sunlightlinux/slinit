@@ -17,8 +17,8 @@ import (
 // so no mknod is needed (and a user namespace allows it). The tmpfs is
 // nosuid and noexec, as systemd mounts it. CAP_MKNOD and CAP_SYS_RAWIO
 // leave the bounding set (dropPrivateDevCaps), as systemd drops them;
-// systemd's cgroup device filter, which slinit has not, is what an
-// already-open device would still be subject to.
+// the cgroup device filter systemd adds is a setting of its own here,
+// device-policy = closed.
 
 var privateDevNodes = []string{"null", "zero", "full", "random", "urandom", "tty"}
 
