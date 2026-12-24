@@ -108,6 +108,7 @@ func TestReloadSignalReadUnderReload(t *testing.T) {
 
 	ss := server.services
 	svc := service.NewInternalService(ss, "rs-race")
+	svc.Record().SetReloadSignal(syscall.SIGHUP) // the first request may come before the loop below
 	ss.AddService(svc)
 
 	conn := connectTest(t, sockPath)
@@ -131,7 +132,7 @@ func TestReloadSignalReadUnderReload(t *testing.T) {
 		if err := WritePacket(conn, CmdReloadSignal, EncodeHandle(handle)); err != nil {
 			t.Fatal(err)
 		}
-		readReply(t, conn)
+		wantReply(t, conn, RplySignalNoPID)
 	}
 	close(stop)
 	<-done

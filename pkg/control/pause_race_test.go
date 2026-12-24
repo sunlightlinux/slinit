@@ -60,7 +60,7 @@ func TestPauseContinueSignalRaceRestart(t *testing.T) {
 			if err := WritePacket(conn, req.cmd, req.payload); err != nil {
 				t.Fatal(err)
 			}
-			readReply(t, conn)
+			wantReply(t, conn, RplyACK, RplyNAK, RplySignalNoPID, RplySignalErr)
 		}
 	}
 }

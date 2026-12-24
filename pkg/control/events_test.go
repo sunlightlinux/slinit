@@ -118,7 +118,7 @@ func TestServiceEventStopped(t *testing.T) {
 	}
 	// Drain STARTED events (v5+v4) + ACK
 	readSpecificInfoPacket(t, conn, InfoServiceEvent, 2*time.Second)
-	readReply(t, conn)
+	wantReply(t, conn, RplyACK)
 
 	// Stop the service — should trigger EventStopped
 	if err := WritePacket(conn, CmdStopService, EncodeHandle(handle)); err != nil {
@@ -160,7 +160,7 @@ func TestServiceEventNoEventsAfterCloseHandle(t *testing.T) {
 	if err := WritePacket(conn, CmdCloseHandle, EncodeHandle(handle)); err != nil {
 		t.Fatal(err)
 	}
-	readReply(t, conn) // ACK
+	wantReply(t, conn, RplyACK)
 
 	// Start the service directly (not via protocol)
 	server.services.StartService(svc)
@@ -220,7 +220,7 @@ func TestListenEnvEventOverride(t *testing.T) {
 
 	// Subscribe
 	WritePacket(conn, CmdListenEnv, nil)
-	readReply(t, conn) // ACK
+	wantReply(t, conn, RplyACK)
 
 	// Set initial value
 	server.services.GlobalSetEnv("OVER_KEY", "v1")
@@ -254,7 +254,7 @@ func TestListenEnvEventUnset(t *testing.T) {
 
 	// Subscribe
 	WritePacket(conn, CmdListenEnv, nil)
-	readReply(t, conn)
+	wantReply(t, conn, RplyACK)
 
 	// Set then unset
 	server.services.GlobalSetEnv("DEL_KEY", "val")

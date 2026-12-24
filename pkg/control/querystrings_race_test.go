@@ -47,9 +47,10 @@ func TestQueryStringsUnderReload(t *testing.T) {
 	}()
 
 	for i := 0; i < 30; i++ {
-		for _, cmd := range []uint8{CmdQueryDescription, CmdQueryMetadata, CmdQueryBundleMembers} {
+		for cmd, want := range map[uint8]uint8{CmdQueryDescription: RplyDescription,
+			CmdQueryMetadata: RplyMetadata, CmdQueryBundleMembers: RplyBundleMembers} {
 			WritePacket(conn, cmd, EncodeHandle(handle))
-			readReply(t, conn)
+			wantReply(t, conn, want)
 		}
 	}
 	close(stop)

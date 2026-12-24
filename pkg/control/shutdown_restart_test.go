@@ -27,7 +27,7 @@ func TestRestartRefusedDuringShutdown(t *testing.T) {
 	conn := connectTest(t, sockPath)
 	defer conn.Close()
 	h := findHandle(t, conn, "slow")
-	request(t, conn, CmdStartService, EncodeHandle(h))
+	wantRequest(t, conn, CmdStartService, EncodeHandle(h), RplyACK)
 	deadline := time.Now().Add(5 * time.Second)
 	for svc.State() != service.StateStarted && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)

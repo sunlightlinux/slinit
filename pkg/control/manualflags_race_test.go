@@ -44,11 +44,11 @@ func TestStartStopReadManualFlagsUnderReload(t *testing.T) {
 
 	for i := 0; i < 30; i++ {
 		WritePacket(conn, CmdStartService, append(EncodeHandle(handle), 0))
-		readReply(t, conn)
+		wantReply(t, conn, RplyACK, RplyAlreadySS)
 		WritePacket(conn, CmdStopService, append(EncodeHandle(handle), 0))
-		readReply(t, conn)
+		wantReply(t, conn, RplyACK, RplyAlreadySS)
 		WritePacket(conn, CmdStartAll, nil)
-		readReply(t, conn)
+		wantReply(t, conn, RplyStartAllResult)
 	}
 	close(stop)
 	<-done

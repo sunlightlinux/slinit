@@ -74,7 +74,7 @@ func TestSetTriggerHoldsQueueLock(t *testing.T) {
 			if err := WritePacket(conn, CmdSetTrigger, append(EncodeHandle(h), v)); err != nil {
 				return err
 			}
-			readReply(t, conn)
+			wantReply(t, conn, RplyACK)
 		}
 		return nil
 	})
@@ -112,7 +112,7 @@ func TestServiceCommandsHoldQueueLock(t *testing.T) {
 			if err := WritePacket(conn, c.cmd, c.payload); err != nil {
 				return err
 			}
-			readReply(t, conn)
+			wantReply(t, conn, RplyACK, RplyAlreadySS)
 		}
 		return nil
 	})
@@ -141,12 +141,12 @@ func TestStatusRepliesHoldQueueLock(t *testing.T) {
 			if err := WritePacket(conn, cmd, EncodeHandle(h)); err != nil {
 				return err
 			}
-			readReply(t, conn)
+			wantReply(t, conn, RplyServiceStatus, RplyServiceShow)
 		}
 		if err := WritePacket(conn, CmdBootTime, nil); err != nil {
 			return err
 		}
-		readReply(t, conn)
+		wantReply(t, conn, RplyBootTime)
 		for _, cmd := range []uint8{CmdListServices, CmdListServices5} {
 			if err := WritePacket(conn, cmd, nil); err != nil {
 				return err

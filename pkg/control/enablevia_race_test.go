@@ -37,9 +37,9 @@ func TestEnableDisableReadEnableViaUnderReload(t *testing.T) {
 
 	for i := 0; i < 50; i++ {
 		WritePacket(conn, CmdEnableService, EncodeHandle(handle))
-		readReply(t, conn)
+		wantReply(t, conn, RplyACK)
 		WritePacket(conn, CmdDisableService, EncodeHandle(handle))
-		readReply(t, conn)
+		wantReply(t, conn, RplyACK)
 	}
 	<-done
 }

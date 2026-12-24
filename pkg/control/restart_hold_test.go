@@ -38,7 +38,7 @@ func TestClientRestartPendingBetweenStopAndStart(t *testing.T) {
 		if err := WritePacket(conn, cmd, payload); err != nil {
 			t.Fatal(err)
 		}
-		readReply(t, conn)
+		wantReply(t, conn, RplyACK, RplyAlreadySS)
 	}
 	waitPending := func(want bool) {
 		t.Helper()
@@ -123,7 +123,7 @@ func TestRestartDuringRestartDelayHolds(t *testing.T) {
 	if err := WritePacket(conn, CmdStartService, EncodeHandle(h)); err != nil {
 		t.Fatal(err)
 	}
-	readReply(t, conn)
+	wantReply(t, conn, RplyACK)
 
 	// Wait for the crash: STOPPED, inside the 5 s delay, still active.
 	deadline := time.Now().Add(3 * time.Second)
@@ -136,14 +136,14 @@ func TestRestartDuringRestartDelayHolds(t *testing.T) {
 	if err := WritePacket(conn, CmdStopService, append(EncodeHandle(h), StopFlagRestarting)); err != nil {
 		t.Fatal(err)
 	}
-	readReply(t, conn)
+	wantReply(t, conn, RplyAlreadySS)
 	if !server.services.ClientRestartPending() {
 		t.Fatalf("no restart hold for a restart in the restart delay (active %d)", server.services.CountActiveServices())
 	}
 	if err := WritePacket(conn, CmdStartService, EncodeHandle(h)); err != nil {
 		t.Fatal(err)
 	}
-	readReply(t, conn)
+	wantReply(t, conn, RplyACK)
 	// The hold ends in a deferred call after the reply is written (so
 	// that the wake-up it causes sees the service active), so the client
 	// can read the reply a moment before the hold is gone: wait for it,
@@ -172,7 +172,7 @@ func TestStopOfStoppedServiceDoesNotMark(t *testing.T) {
 	if err := WritePacket(conn, CmdStopService, append(EncodeHandle(h), 0)); err != nil {
 		t.Fatal(err)
 	}
-	readReply(t, conn)
+	wantReply(t, conn, RplyAlreadySS)
 	if server.services.OperatorStopRequested() {
 		t.Fatal("stopping a service that was already down counted as a stop on request")
 	}

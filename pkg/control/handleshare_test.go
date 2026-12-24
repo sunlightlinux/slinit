@@ -42,7 +42,7 @@ func TestUnloadRefusedWhileAnotherClientHoldsAHandle(t *testing.T) {
 	if err := WritePacket(a, CmdCloseHandle, EncodeHandle(ha)); err != nil {
 		t.Fatal(err)
 	}
-	readReply(t, a)
+	wantReply(t, a, RplyACK)
 	if err := WritePacket(b, CmdUnloadService, EncodeHandle(hb)); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestReloadTypeChangeMovesEveryClientsHandle(t *testing.T) {
 	if err := WritePacket(watcher, CmdStartService, EncodeHandle(hw)); err != nil {
 		t.Fatal(err)
 	}
-	readReply(t, watcher)
+	wantReply(t, watcher, RplyACK)
 	if err := WritePacket(watcher, CmdSetTrigger, append(EncodeHandle(hw), 1)); err != nil {
 		t.Fatal(err)
 	}

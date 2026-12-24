@@ -37,15 +37,21 @@ func TestServiceRusageScriptedPIDRace(t *testing.T) {
 	}()
 
 	payload := append([]byte{RusageScopeService}, EncodeHandle(handle)...)
+	answered := 0
 	for {
 		select {
 		case <-done:
+			if answered == 0 {
+				t.Error("no request met a running command")
+			}
 			return
 		default:
 		}
 		if err := WritePacket(conn, CmdServiceRusage, payload); err != nil {
 			t.Fatal(err)
 		}
-		readReply(t, conn)
+		if rply, _ := readReply(t, conn); rply == RplyServiceRusage {
+			answered++
+		}
 	}
 }

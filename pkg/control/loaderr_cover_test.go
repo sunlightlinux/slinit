@@ -127,11 +127,12 @@ func TestLoadServiceFailureIsLogged(t *testing.T) {
 
 	conn := connectTest(t, sockPath)
 	defer conn.Close()
-	for _, name := range []string{"badsyntax", "baddep", "absent"} {
+	for name, want := range map[string]uint8{"badsyntax": RplyServiceDescErr,
+		"baddep": RplyNoService, "absent": RplyNoService} {
 		if err := WritePacket(conn, CmdLoadService, EncodeServiceName(name)); err != nil {
 			t.Fatal(err)
 		}
-		readReply(t, conn)
+		wantReply(t, conn, want)
 	}
 	log := out.String()
 	for _, want := range []string{

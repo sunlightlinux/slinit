@@ -49,7 +49,7 @@ func TestStopDuringRestartDelayStopsService(t *testing.T) {
 		if force {
 			flags = 0x02
 		}
-		request(t, conn, CmdStopService, append(EncodeHandle(h), flags))
+		wantRequest(t, conn, CmdStopService, append(EncodeHandle(h), flags), RplyAlreadySS)
 
 		time.Sleep(time.Second) // past the restart delay
 		if st := svc.State(); st != service.StateStopped {

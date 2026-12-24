@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -77,6 +78,15 @@ func readReply(t *testing.T, conn net.Conn) (uint8, []byte) {
 			continue
 		}
 		return rply, payload
+	}
+}
+
+// wantReply reads a reply whose contents the test does not need, and fails
+// when it is none of codes: a refused request tests something else.
+func wantReply(t *testing.T, conn net.Conn, codes ...uint8) {
+	t.Helper()
+	if rply, _ := readReply(t, conn); !slices.Contains(codes, rply) {
+		t.Fatalf("reply %d, want one of %v", rply, codes)
 	}
 }
 
@@ -835,7 +845,7 @@ func TestUnsetEnv(t *testing.T) {
 
 	// Set then unset
 	WritePacket(conn, CmdSetEnv, EncodeSetEnv(handle, "KEY", "val", false))
-	readReply(t, conn)
+	wantReply(t, conn, RplyACK)
 
 	WritePacket(conn, CmdSetEnv, EncodeSetEnv(handle, "KEY", "", true))
 	rply, _ := readReply(t, conn)
@@ -873,9 +883,9 @@ func TestResetEnvClearsAllVars(t *testing.T) {
 	handle := findHandle(t, conn, "reset-svc")
 
 	WritePacket(conn, CmdSetEnv, EncodeSetEnv(handle, "FOO", "1", false))
-	readReply(t, conn)
+	wantReply(t, conn, RplyACK)
 	WritePacket(conn, CmdSetEnv, EncodeSetEnv(handle, "BAR", "2", false))
-	readReply(t, conn)
+	wantReply(t, conn, RplyACK)
 
 	WritePacket(conn, CmdResetEnv, EncodeHandle(handle))
 	rply, _ := readReply(t, conn)
@@ -977,7 +987,7 @@ func TestGlobalUnsetEnv(t *testing.T) {
 
 	// Set then unset global
 	WritePacket(conn, CmdSetEnv, EncodeSetEnv(0, "GKEY", "val", false))
-	readReply(t, conn)
+	wantReply(t, conn, RplyACK)
 
 	WritePacket(conn, CmdSetEnv, EncodeSetEnv(0, "GKEY", "", true))
 	rply, _ := readReply(t, conn)
@@ -1788,7 +1798,7 @@ func TestPreACKOnStop(t *testing.T) {
 	handle := binary.LittleEndian.Uint32(payload[1:5])
 
 	WritePacket(conn, CmdStartService, EncodeHandle(handle))
-	readReply(t, conn)
+	wantReply(t, conn, RplyACK)
 
 	// Stop with PREACK flag (bit 7 = 0x80) + restart (bit 2 = 0x04)
 	stopPayload := make([]byte, 5)
@@ -1828,7 +1838,7 @@ func TestNoPreACKWithoutFlag(t *testing.T) {
 	handle := binary.LittleEndian.Uint32(payload[1:5])
 
 	WritePacket(conn, CmdStartService, EncodeHandle(handle))
-	readReply(t, conn)
+	wantReply(t, conn, RplyACK)
 
 	// Stop without PREACK flag
 	WritePacket(conn, CmdStopService, EncodeHandle(handle))
@@ -1894,7 +1904,7 @@ func TestPinnedStartedReply(t *testing.T) {
 	binary.LittleEndian.PutUint32(startPayload, handle)
 	startPayload[4] = 0x01 // pin
 	WritePacket(conn, CmdStartService, startPayload)
-	readReply(t, conn) // ACK
+	wantReply(t, conn, RplyACK)
 
 	// Try to stop (non-force) — should get PinnedStarted
 	WritePacket(conn, CmdStopService, EncodeHandle(handle))

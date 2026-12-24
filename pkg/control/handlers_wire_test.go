@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -24,6 +25,14 @@ func request(t *testing.T, conn net.Conn, cmd uint8, payload []byte) (uint8, []b
 		t.Fatalf("cmd %d: write: %v", cmd, err)
 	}
 	return readReply(t, conn)
+}
+
+// wantRequest is request for a reply the test needs only the code of.
+func wantRequest(t *testing.T, conn net.Conn, cmd uint8, payload []byte, codes ...uint8) {
+	t.Helper()
+	if rply, _ := request(t, conn, cmd, payload); !slices.Contains(codes, rply) {
+		t.Fatalf("cmd %d: reply %d, want one of %v", cmd, rply, codes)
+	}
 }
 
 // expectBadReq checks the malformed and unknown-handle forms every

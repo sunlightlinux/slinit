@@ -49,14 +49,14 @@ func TestConfigReadsUnderReload(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 20; i++ {
-		request(t, conn, CmdCatLog, EncodeCatLogRequest(h, false))
-		request(t, conn, CmdListActions, EncodeHandle(h))
-		request(t, conn, CmdRunAction, append(EncodeHandle(h), EncodeServiceName("none")...))
-		request(t, conn, CmdQueryServiceLoadDir, EncodeHandle(h))
-		request(t, conn, CmdEnableServiceV7, EncodeHandle(h))
-		request(t, conn, CmdDisableServiceV7, EncodeHandle(h))
-		request(t, conn, CmdListProfiles, nil)
-		request(t, conn, CmdActivateProfile, EncodeServiceName([]string{"home", ""}[i%2]))
+		wantRequest(t, conn, CmdCatLog, EncodeCatLogRequest(h, false), RplyNAK)
+		wantRequest(t, conn, CmdListActions, EncodeHandle(h), RplyActionList)
+		wantRequest(t, conn, CmdRunAction, append(EncodeHandle(h), EncodeServiceName("none")...), RplyNAK)
+		wantRequest(t, conn, CmdQueryServiceLoadDir, EncodeHandle(h), RplyServiceDscDir)
+		wantRequest(t, conn, CmdEnableServiceV7, EncodeHandle(h), RplyServiceStatus)
+		wantRequest(t, conn, CmdDisableServiceV7, EncodeHandle(h), RplyServiceStatus)
+		wantRequest(t, conn, CmdListProfiles, nil, RplyProfileList)
+		wantRequest(t, conn, CmdActivateProfile, EncodeServiceName([]string{"home", ""}[i%2]), RplyActivateResult)
 	}
 	close(stop)
 	<-done
