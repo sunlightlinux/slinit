@@ -579,6 +579,10 @@ var tmpfsMountFlags = map[string]uintptr{
 	"nosuid": 0, "nodev": 0,
 }
 
+// tmpfsAtimeModes are the mutually exclusive ways to keep access times;
+// the last one named wins.
+const tmpfsAtimeModes = unix.MS_NOATIME | unix.MS_RELATIME | unix.MS_STRICTATIME
+
 // tmpfsNegations clear a flag, the later of the two winning (ro,rw is
 // writable), as in systemd's mount_option_mangle.
 var tmpfsNegations = map[string]uintptr{
@@ -601,6 +605,11 @@ func tmpfsOptions(opts string) (uintptr, string) {
 		switch f, ok := tmpfsMountFlags[o]; {
 		case o == "" || o == "suid" || o == "dev":
 		case ok:
+			// The atime modes exclude each other, and the kernel lets
+			// strictatime win over the two others wherever it stands.
+			if f&tmpfsAtimeModes != 0 {
+				flags &^= tmpfsAtimeModes
+			}
 			flags |= f
 		default:
 			data = append(data, o)

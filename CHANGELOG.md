@@ -24,6 +24,12 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- `temporary-filesystem` (`TemporaryFileSystem=`): of `noatime`, `relatime`
+  and `strictatime` the last one named wins, as with mount(8). Before, a
+  `strictatime` anywhere in the list beat the two others.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

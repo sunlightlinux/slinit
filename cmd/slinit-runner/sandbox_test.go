@@ -96,6 +96,19 @@ func TestTmpfsOptionsNegation(t *testing.T) {
 	if flags, _ := tmpfsOptions("rw,ro"); flags&unix.MS_RDONLY == 0 {
 		t.Error("ro after rw is not read-only")
 	}
+	// The atime modes exclude each other: the last one named wins.
+	for opts, want := range map[string]uintptr{
+		"strictatime,noatime":  unix.MS_NOATIME,
+		"noatime,relatime":     unix.MS_RELATIME,
+		"noatime,strictatime":  unix.MS_STRICTATIME,
+		"noatime,size=1M":      unix.MS_NOATIME,
+		"noatime,nodiratime":   unix.MS_NOATIME | unix.MS_NODIRATIME,
+		"nosymfollow,noatime,": unix.MS_NOSYMFOLLOW | unix.MS_NOATIME,
+	} {
+		if flags, _ := tmpfsOptions(opts); flags != want|unix.MS_NOSUID|unix.MS_NODEV {
+			t.Errorf("tmpfsOptions(%q) = %#x, want %#x", opts, flags, want|unix.MS_NOSUID|unix.MS_NODEV)
+		}
+	}
 }
 
 // What the remount of a tree may leave alone: a mount another mount
