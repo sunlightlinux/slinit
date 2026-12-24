@@ -185,8 +185,9 @@ func TestDeltaKinds(t *testing.T) {
 }
 
 // The user instance's own order: /etc, then /usr/lib before
-// /usr/local/lib; its conf.d overlays count; a drop-in directory's hidden
-// files and directories are no drop-ins.
+// /usr/local/lib; /etc/slinit.conf.d holds the system's overlays, which a
+// user instance does not read; a drop-in directory's hidden files and
+// directories are no drop-ins.
 func TestDeltaSlinitOrderAndDropins(t *testing.T) {
 	r := t.TempDir()
 	prev := root
@@ -204,9 +205,8 @@ func TestDeltaSlinitOrderAndDropins(t *testing.T) {
 	}
 	so, se, code := runDelta(t, "--diff=no")
 	want := `[OVERRIDDEN] /usr/lib/slinit.d/user/foo -> /usr/local/lib/slinit.d/user/foo
-[EXTENDED]   /usr/lib/slinit.d/user/foo -> /etc/slinit.conf.d/foo
 
-2 overridden configuration files found.
+1 overridden configuration files found.
 `
 	if code != 0 || so != want {
 		t.Errorf("exit %d %q, got:\n%s\nwant:\n%s", code, se, so, want)

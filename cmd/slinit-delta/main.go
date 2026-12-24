@@ -376,11 +376,15 @@ func (d *delta) processSuffix(suffix, onlyprefix string) (int, error) {
 				}
 			}
 		}
-		// slinit: the .override next to the description that wins, and
-		// a conf.d overlay of the service (the user instance reads them
-		// too, from the same default directory), extend it.
+		// slinit: the .override next to the description that wins, and,
+		// for a system service, a conf.d overlay extend it. A user
+		// instance reads its user's overlays, not these.
 		if slinitServiceDirs[suffix] {
-			for _, o := range []string{f + ".override", filepath.Join(root+confDir, key)} {
+			ext := []string{f + ".override"}
+			if suffix == "slinit.d" {
+				ext = append(ext, filepath.Join(root+confDir, key))
+			}
+			for _, o := range ext {
 				if isFile(o) && match(o) {
 					found += d.notify(showExtended, "[EXTENDED]", "  ", f, o)
 				}

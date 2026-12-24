@@ -90,6 +90,10 @@ verified with `git tag -v`.
   in its `/run/slinit-journal` no longer hide the persistent journal in
   `/var/log/slinit-journal`.
 
+- `slinit-delta` no longer reports a `/etc/slinit.conf.d` overlay as
+  extending a `slinit.d/user` service: a user instance has not read those
+  since 4.14.0.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

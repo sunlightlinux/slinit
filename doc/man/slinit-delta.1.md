@@ -34,8 +34,10 @@ shadows another is reported:
 **[EXTENDED]**
 :   a file adds to it: a *NAME.d/\*.conf* drop-in of a systemd unit; for a
     slinit service, the *NAME.override* next to the description that
-    wins, or the */etc/slinit.conf.d/NAME* overlay
-    (**slinit-service**(5), "conf.d overlays" and ".override files").
+    wins, or, for a system service, the */etc/slinit.conf.d/NAME* overlay
+    (**slinit-service**(5), "conf.d overlays" and ".override files"). The
+    overlays of a user instance, in the user's own
+    *~/.config/slinit.conf.d*, are not looked at.
 
 **[UNCHANGED]**
 :   (only with **\--type=unchanged**) nothing shadows it.
