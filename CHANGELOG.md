@@ -619,6 +619,10 @@ verified with `git tag -v`.
   start again, is stopped if that start is called off, by a stop of a service
   the dependency is `part-of`. It stayed STARTING.
 
+- A service that is up while its dependency restarts, and whose dependency
+  then fails to start, is stopped also where one that requires it came up
+  meanwhile: that one is stopped first. It stayed STOPPING.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -47,6 +47,46 @@ func TestReleaseCallsOffTheStartItsRequireQueued(t *testing.T) {
 	}
 }
 
+// s, up still, is starting again with its dependency when that fails; app,
+// whose start could not be interrupted, is up by then. s waits for app to
+// stop, and app is told to.
+func TestFailedDependencyOfAServiceThatIsUpStopsItsDependents(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "dep", "s", "app", "other")
+	dep, s, app, other := svcs[0], svcs[1], svcs[2], svcs[3]
+	s.Record().AddDep(dep, DepRegular)
+	app.Record().AddDep(s, DepRegular)
+	other.Record().AddDep(dep, DepRegular)
+	app.autoStart, other.autoStop = false, false
+	set.StartService(other)
+	set.StartService(app)
+	restart := func(v *testSvc) { // as two requests
+		set.MarkRestartingService(v)
+		set.StopService(v)
+		set.StartService(v)
+	}
+	restart(dep) // waits for other
+	restart(app) // and s comes back for it
+	wantState(t, dep, StateStopping)
+	wantState(t, s, StateStarting)
+	startedNow(set, app)
+	wantState(t, app, StateStarted)
+	dep.autoStart = false
+	stoppedNow(set, other)
+	wantState(t, dep, StateStarting)
+	set.WithGraphLock(func() {
+		dep.stopReason = ReasonFailed
+		dep.failedToStart(false, true)
+		set.processQueuesLocked()
+	})
+	for _, v := range svcs {
+		wantState(t, v, StateStopped)
+	}
+	if n := set.CountActiveServices(); n != 0 {
+		t.Errorf("%d services active, want 0", n)
+	}
+}
+
 // restart-mode = direct keeps the dependents up through an automatic
 // restart. One that comes from another service restarts them: the stop
 // waited for them, and nothing told them.

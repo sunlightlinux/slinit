@@ -5345,6 +5345,13 @@ func (sr *ServiceRecord) DoPropagation() {
 			sr.runAnew = false
 			sr.failedToStart(true, false)
 			sr.waitingForDeps = !sr.stopCheckDependents()
+			// One that is up, its start having gone on while this service
+			// was down and up again, does not fail with it: tell it.
+			for _, dept := range sr.dependents {
+				if dept.IsHard() && dept.From.State() == StateStarted {
+					dept.From.Record().followStoppingDependency()
+				}
+			}
 			sr.services.AddTransitionQueue(sr.self)
 		} else {
 			sr.state.Store(StateStopped)
