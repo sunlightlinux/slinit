@@ -170,6 +170,9 @@ via `./tests/fuzz/`.
 | pkg/control | FuzzParseShutdownTime | shutdown's time operand: refused, or a delay in 0..MaxShutdownDelay, and zero (an immediate shutdown) only from a spelling of "now" or zero minutes |
 | cmd/slinit | FuzzScanSysArgs | the PID-1 kernel command-line scan: no stray word becomes a boot service unless an `-m`/`-o` is on the line (a `-s` that did so caused a reboot loop), no returned word is an option or an invalid name |
 | cmd/slinit-journalctl | FuzzRenderSenderFields | every sender-chosen field (message, identifier, `_COMM`, hostname, unit) in each terminal format: no control character, DEL, C1 or invalid UTF-8 reaches the terminal; a newline cannot start an unindented line (short) or forge a field line (verbose) |
+| cmd/slinit-logind | FuzzVarlinkCall | what any local user can send to `io.systemd.Login`: messages are those between the NULs however the stream is cut, one over the limit is refused, a call that is taken reads the same when written out again and is refused with an unknown member, CreateSession has its mandatory parameters |
+| cmd/slinit-coredump | FuzzCrashRecord | the name, command line, working directory and host name of a crashing process: the file name stays in the storage directory, the log line is one printable line, the record gives every byte back |
+| pkg/config | FuzzSystemdSocketUnit | a `.socket` unit and a drop-in beside a service: what they are converted to loads, with the same listeners as the unit read directly |
 | cmd/slinit-killall5 | FuzzParseStat | `/proc/<pid>/stat` reader; a crafted process name must not shift the field indexing |
 
 Run per-package:

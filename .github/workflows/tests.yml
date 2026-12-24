@@ -477,6 +477,7 @@ jobs:
           - cmd/slinit-immortal-convert
           - cmd/slinit-journalctl
           - cmd/slinit-killall5
+          - cmd/slinit-logind
           - cmd/slinit-openrc-convert
           - cmd/slinit-runit-convert
           - cmd/slinit-sysusers
