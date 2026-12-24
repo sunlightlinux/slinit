@@ -197,6 +197,81 @@ func TestACronCommandNoKillEnds(t *testing.T) {
 	awaitState(t, web, StateStopped)
 }
 
+// Neither a stop nor a start waits, with the lock held, for a command that
+// was killed and does not end.
+func TestAStuckCommandIsNotWaitedForUnderTheLock(t *testing.T) {
+	quick := func(t *testing.T, what string, do func()) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() { do(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s waits for the command", what)
+		}
+	}
+	t.Run("health check", func(t *testing.T) {
+		started := stuckCommands(t)
+		hookKillGrace.Store(time.Hour)
+		set, _ := newTestSet()
+		web := sleeper(set, "web")
+		web.SetHealthCheck([]string{"/bin/false"}, time.Hour, 0, 0, []string{"/bin/sh", "stuck"})
+		set.StartService(web)
+		waitUntil(t, "the unhealthy-command", func() bool { return started() == 1 })
+		quick(t, "the stop", func() { set.StopService(web) })
+		awaitState(t, web, StateStopped)
+		quick(t, "the next start", func() { set.StartService(web) })
+		awaitState(t, web, StateStarted)
+		quick(t, "the last stop", func() { set.StopService(web) })
+		awaitState(t, web, StateStopped)
+	})
+	t.Run("post-start-command", func(t *testing.T) {
+		started := stuckCommands(t)
+		hookKillGrace.Store(time.Hour)
+		set, _ := newTestSet()
+		web := sleeper(set, "web")
+		web.SetPostStartCommand([]string{"/bin/sh", "stuck"})
+		set.StartService(web)
+		waitUntil(t, "the hook", func() bool { return started() == 1 })
+		quick(t, "the stop", func() { set.StopService(web) })
+		awaitState(t, web, StateStopped)
+		quick(t, "the next start", func() { set.StartService(web) })
+		awaitState(t, web, StateStarted)
+		quick(t, "the last stop", func() { set.StopService(web) })
+		awaitState(t, web, StateStopped)
+	})
+}
+
+// A checker that is started again while its loop still ends goes on after it.
+func TestHealthCheckerStartedWhileItStops(t *testing.T) {
+	begun, hold := make(chan struct{}, 1000), make(chan struct{})
+	swapVar(t, &runHealthCheck, func(*exec.Cmd) error { begun <- struct{}{}; <-hold; return nil })
+	set, _ := newTestSet()
+	hc := NewHealthChecker(sleeper(set, "web"), []string{"/bin/true"}, 5*time.Millisecond, 0, 1, nil, set.logger, nil)
+	hc.Start()
+	<-begun
+	hc.Stop()
+	if hc.running() {
+		t.Error("running after a Stop")
+	}
+	hc.Start()
+	if !hc.running() {
+		t.Error("not running, for a reload, after a Start")
+	}
+	close(hold)
+	select {
+	case <-begun:
+	case <-time.After(20 * time.Second):
+		t.Fatal("no check after the second start")
+	}
+	hc.Stop()
+	hcWait(t, "the loop to end", func() bool {
+		hc.mu.Lock()
+		defer hc.mu.Unlock()
+		return hc.cancel == nil
+	})
+}
+
 func awaitState(t *testing.T, s Service, want ServiceState) {
 	t.Helper()
 	if got := waitState(t, s, want, 20*time.Second); got != want {

@@ -45,10 +45,12 @@ type HealthChecker struct {
 	// closed once the loop has exited. Both are nil while none runs.
 	cancel context.CancelFunc
 	doneCh chan struct{}
-	// atLimit: the loop has given its verdict and is about to end.
-	// startAgain is a Start made meanwhile: the loop starts its successor
-	// as it exits.
-	atLimit, startAgain bool
+	// atLimit: the loop has given its verdict and is about to end;
+	// stopping: Stop has told it to. startAgain is a Start made meanwhile:
+	// the loop starts its successor as it exits.
+	atLimit, stopping, startAgain bool
+	// judged is the process that the last verdict is about.
+	judged int
 }
 
 // healthNotRunReport is how often a health check that still cannot be run is
@@ -85,7 +87,7 @@ func (hc *HealthChecker) Start() {
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
 	if hc.cancel != nil {
-		hc.startAgain = hc.atLimit
+		hc.startAgain = hc.atLimit || hc.stopping
 		return
 	}
 	hc.startLocked()
@@ -101,26 +103,26 @@ func (hc *HealthChecker) startLocked() {
 	crashguard.Go2("service.Start/loop", hc.loop, ctx, done)
 }
 
-// running reports whether the checker's loop is running.
+// running reports whether the checker's loop is running, or will be
+// again once it has ended.
 func (hc *HealthChecker) running() bool {
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
-	return hc.cancel != nil
+	return hc.cancel != nil && (!hc.stopping || hc.startAgain)
 }
 
-// Stop ends the health check loop and waits for it to exit. A check
-// under way is killed, not waited for: BringDown calls Stop with queueMu
-// held, and a check may run for its whole interval.
+// Stop ends the health check loop: a check under way is killed, and the loop
+// gives no verdict any more. It does not wait for the loop. BringDown calls
+// Stop with queueMu held, and a command that is stuck in the kernel keeps
+// the loop for hookKillGrace. A Start before the loop has ended follows it.
 func (hc *HealthChecker) Stop() {
 	hc.mu.Lock()
-	cancel, done := hc.cancel, hc.doneCh
+	defer hc.mu.Unlock()
 	hc.startAgain = false
-	hc.mu.Unlock()
-	if cancel == nil {
-		return
+	if hc.cancel != nil {
+		hc.stopping = true
+		hc.cancel()
 	}
-	cancel()
-	<-done
 }
 
 // ConsecutiveFailures returns the current consecutive failure count.
@@ -147,7 +149,7 @@ func (hc *HealthChecker) loop(ctx context.Context, done chan struct{}) {
 		}
 		close(done)
 		again := hc.startAgain
-		hc.atLimit, hc.startAgain = false, false
+		hc.atLimit, hc.stopping, hc.startAgain = false, false, false
 		if again {
 			hc.startLocked()
 		}
@@ -271,6 +273,13 @@ func (hc *HealthChecker) checkOnce(ctx context.Context) bool {
 
 	// Run unhealthy callback (best-effort, don't block long)
 	hc.runUnhealthyCmd(ctx)
+
+	// The process first: with no Stop until after that, it is the one that
+	// was checked, not one of a later start.
+	hc.judged = hc.svc.PID()
+	if ctx.Err() != nil {
+		return false
+	}
 
 	// Check if we've reached max failures
 	if hc.maxFailures > 0 && failures >= hc.maxFailures {

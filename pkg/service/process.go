@@ -1095,14 +1095,14 @@ func (s *ProcessService) SetHealthCheck(cmd []string, interval, delay time.Durat
 	if len(cmd) == 0 {
 		return
 	}
+	var hc *HealthChecker
 	onFail := func() {
-		// Not inline: the checker's Stop() waits for this goroutine
-		// and is called with queueMu held (BringDown), so taking the
-		// lock here would deadlock against it.
-		crashguard.Go1("service.SetHealthCheck/fireHealthCheckStop", s.fireHealthCheckStop, s.PID())
+		// Not inline: it stops the service, and with it this loop.
+		crashguard.Go1("service.SetHealthCheck/fireHealthCheckStop", s.fireHealthCheckStop, hc.judged)
 	}
-	s.healthChecker = NewHealthChecker(s, cmd, interval, delay, maxFailures, unhealthyCmd,
+	hc = NewHealthChecker(s, cmd, interval, delay, maxFailures, unhealthyCmd,
 		s.services.logger, onFail)
+	s.healthChecker = hc
 	if wasRunning {
 		s.healthChecker.Start()
 	}
@@ -2705,8 +2705,8 @@ func (s *ProcessService) launchLocked() bool {
 // startProcess on both the immediate and the start-delay path.
 //
 // The run belongs to this start. A previous start's run still going is
-// ended (its process group killed) and waited for first, and BringDown
-// ends it too. Before, nothing ended it short of hook-timeout: it ran on
+// ended (its process group killed) and waited for first, off the lock, and
+// BringDown ends it too. Before, nothing ended it short of hook-timeout: it ran on
 // after the service had stopped, and a quick stop and start had two
 // runs overlapping.
 func (s *ProcessService) launchPostStartCommand() {
@@ -2716,7 +2716,7 @@ func (s *ProcessService) launchPostStartCommand() {
 	if s.postStartAfter = s.execPending; s.postStartAfter {
 		return
 	}
-	s.cancelPostStart(true)
+	previous := s.cancelPostStart()
 	// Read here, under the caller's lock, not in the goroutine: a
 	// reload may replace the command while this run is under way.
 	argv := s.postStartCommand
@@ -2730,6 +2730,9 @@ func (s *ProcessService) launchPostStartCommand() {
 	crashguard.Go("service.launchPostStartCommand", func() {
 		defer close(done)
 		defer cancel()
+		if previous != nil {
+			<-previous
+		}
 		err := s.runHookCommandCtx(ctx, argv, "post-start-command", cred, success)
 		switch {
 		case err == nil:
@@ -2744,18 +2747,16 @@ func (s *ProcessService) launchPostStartCommand() {
 }
 
 // cancelPostStart ends a post-start-command still running, killing its
-// process group, and with wait set waits until it has gone.
-func (s *ProcessService) cancelPostStart(wait bool) {
+// process group. The last run, if there was one, has gone when the channel
+// is closed.
+func (s *ProcessService) cancelPostStart() <-chan struct{} {
 	s.postStartMu.Lock()
-	cancel, done := s.postStartCancel, s.postStartDone
-	s.postStartCancel, s.postStartDone = nil, nil
-	s.postStartMu.Unlock()
-	if cancel != nil {
-		cancel()
+	defer s.postStartMu.Unlock()
+	if s.postStartCancel != nil {
+		s.postStartCancel()
+		s.postStartCancel = nil
 	}
-	if wait && done != nil {
-		<-done
-	}
+	return s.postStartDone
 }
 
 // runHookCommand executes a one-shot hook (pre-start-command,
@@ -2839,7 +2840,7 @@ func (s *ProcessService) BringDown() {
 	// Nor does a socket watcher still waiting for its first client.
 	s.disarmOnDemand()
 	// A post-start-command still running ends with the service.
-	s.cancelPostStart(false)
+	s.cancelPostStart()
 	// Stop health checker and cron runner if active
 	s.stopHealthChecker()
 	s.stopCronRunner()

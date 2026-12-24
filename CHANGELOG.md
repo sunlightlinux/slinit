@@ -748,6 +748,11 @@ verified with `git tag -v`.
   whether it is its `stop-command`'s at one moment. A `stop-command` that
   began just then could be killed at once instead of having its grace.
 
+- A stop does not wait, with every other start and stop held up, for a
+  `healthcheck-command`, `unhealthy-command` or `post-start-command` that is
+  stuck in the kernel: two such services took 10 s. The next start does not
+  wait for it either.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
