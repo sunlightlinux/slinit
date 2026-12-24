@@ -109,6 +109,7 @@ type ServiceSet struct {
 	// Processing queues
 	propQueue    []Service // propagation queue
 	stopQueue    []Service // transition/stop queue
+	drain        uint64    // counts processQueuesLocked (startloop.go)
 	consoleQueue []Service // console access queue
 	consoleHeld  bool      // a service has the console (AcquiredConsole..releaseConsole)
 
@@ -1101,6 +1102,7 @@ func (ss *ServiceSet) ProcessQueues() {
 
 // processQueuesLocked is the core scheduling loop. Caller must hold queueMu.
 func (ss *ServiceSet) processQueuesLocked() {
+	ss.drain++
 	for {
 		ss.drainQueuesLocked()
 		if ss.startQueuedOnFailure() {

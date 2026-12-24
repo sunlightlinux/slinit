@@ -253,6 +253,12 @@ type ServiceRecord struct {
 	propRequire bool
 	propRelease bool
 	propFailure bool
+	// startLoops makes that failure the service's own: it was started
+	// too often in one go (startloop.go). startsInDrain counts, for the
+	// drain drainOfStarts.
+	startLoops    bool
+	startsInDrain int
+	drainOfStarts uint64
 	propStart   bool
 	propStop    bool
 	propPinDpt  bool
@@ -5335,7 +5341,12 @@ func (sr *ServiceRecord) DoPropagation() {
 
 	if sr.propFailure {
 		sr.propFailure = false
+		depFailed := !sr.startLoops
+		sr.startLoops = false
 		sr.stopReason = ReasonDepFailed
+		if !depFailed {
+			sr.stopReason = ReasonFailed
+		}
 		if sr.runUp {
 			// This start took back a stop, and the service is up still:
 			// it is stopped as any that is up, once its dependents are
@@ -5343,7 +5354,7 @@ func (sr *ServiceRecord) DoPropagation() {
 			// nothing supervising it. The new run it may have been is
 			// not asked for any more (wantNewRun).
 			sr.runAnew = false
-			sr.failedToStart(true, false)
+			sr.failedToStart(depFailed, false)
 			sr.waitingForDeps = !sr.stopCheckDependents()
 			// One that is up, its start having gone on while this service
 			// was down and up again, does not fail with it: tell it.
@@ -5355,7 +5366,7 @@ func (sr *ServiceRecord) DoPropagation() {
 			sr.services.AddTransitionQueue(sr.self)
 		} else {
 			sr.state.Store(StateStopped)
-			sr.failedToStart(true, true)
+			sr.failedToStart(depFailed, true)
 		}
 	}
 
@@ -5571,10 +5582,13 @@ func (sr *ServiceRecord) initiateStart() {
 	sr.newStart()
 	sr.gaveUp = false
 	sr.takeNextEnv()
-	sr.services.stopConflicting(sr.self)
+	loops := sr.startsTooOften()
+	if !loops {
+		sr.services.stopConflicting(sr.self)
+	}
 	wave := sr.inPartOfWave
 	sr.inPartOfWave = false
-	if sr.partOfRestartOnStart {
+	if sr.partOfRestartOnStart && !loops {
 		sr.partOfRestartOnStart = false
 		sr.services.propagatePartOfRestart(sr.self, wave)
 	}
@@ -5613,6 +5627,12 @@ func (sr *ServiceRecord) initiateStart() {
 	sr.broughtUp = false
 	sr.armJobTimeoutTimer()
 
+	if loops {
+		sr.startLoops = true
+		sr.propFailure = true
+		sr.services.AddPropQueue(sr.self)
+		return
+	}
 	if sr.startCheckDependencies() {
 		sr.services.AddTransitionQueue(sr.self)
 	}

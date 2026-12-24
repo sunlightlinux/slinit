@@ -72,6 +72,7 @@ type settleCfg struct {
 	restart          AutoRestartMode
 	delay, direct    bool
 	partOf           int // -1: none
+	conflicts        int // the same
 }
 
 func (s *settleSvc) GetExitStatus() ExitStatus { return s.exit }
@@ -217,12 +218,15 @@ func genSettleProg(seed int64) settleProg {
 		c := &p.cfg[i]
 		c.slowUp, c.slowDown = rng.Intn(2) == 0, rng.Intn(2) == 0
 		c.interrupt = rng.Intn(3)
-		c.restart = []AutoRestartMode{RestartNever, RestartNever, RestartAlways, RestartOnFailure}[rng.Intn(4)]
+		c.restart = []AutoRestartMode{RestartNever, RestartNever, RestartAlways, RestartOnFailure, RestartOnSuccess}[rng.Intn(5)]
 		c.delay = rng.Intn(3) == 0
 		c.direct = rng.Intn(4) == 0
-		c.partOf = -1
+		c.partOf, c.conflicts = -1, -1
 		if rng.Intn(5) == 0 {
 			c.partOf = rng.Intn(settleN)
+		}
+		if rng.Intn(6) == 0 {
+			c.conflicts = rng.Intn(settleN)
 		}
 	}
 	p.cut = rng.Intn(4) == 0
@@ -303,9 +307,12 @@ func (p settleProg) run() string {
 		if s.cfg.partOf >= 0 && s.cfg.partOf != i {
 			s.SetPartOf([]string{fmt.Sprintf("s%d", s.cfg.partOf)})
 		}
+		if s.cfg.conflicts >= 0 && s.cfg.conflicts != i {
+			s.SetConflicts([]string{fmt.Sprintf("s%d", s.cfg.conflicts)})
+		}
 		set.AddService(s)
 		svcs[i] = s
-		if c := (settleCfg{interrupt: 1, partOf: -1}); s.cfg != c {
+		if c := (settleCfg{interrupt: 1, partOf: -1, conflicts: -1}); s.cfg != c {
 			trace = append(trace, fmt.Sprintf("s%d: %+v", i, s.cfg))
 		}
 	}

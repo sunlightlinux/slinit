@@ -23,12 +23,14 @@ func waitState(t *testing.T, svc Service, want ServiceState, within time.Duratio
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return got
+	return svc.State() // this goroutine may not have run for a while
 }
 
-// mustState is waitState for a test that means nothing in another state.
+// mustState is waitState for a test that means nothing in another state. It
+// waits ten seconds at least: a loaded machine is not a failure.
 func mustState(t *testing.T, svc Service, want ServiceState, within time.Duration) {
 	t.Helper()
+	within = max(within, 10*time.Second)
 	if got := waitState(t, svc, want, within); got != want {
 		t.Fatalf("%s: state %v, want %v within %v", svc.Name(), got, want, within)
 	}

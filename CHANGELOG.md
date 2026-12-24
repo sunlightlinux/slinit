@@ -676,6 +676,11 @@ verified with `git tag -v`.
   while it takes the message up. The service was then never ready, whatever
   it sent after, and its start timed out.
 
+- Services without a process that stop and start each other for ever, as one
+  with `always-chain` does that conflicts with what it chains to, no longer
+  keep slinit from everything else. The one that is started more than 50
+  times in a row without a pause fails, and the log names it.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
