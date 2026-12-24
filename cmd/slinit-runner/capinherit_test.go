@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -57,6 +58,59 @@ func TestDroppedCapabilityNotInherited(t *testing.T) {
 			if has(after, set) {
 				t.Errorf("%s: capability %d is still in %s:\n%s", c.name, c.cap, set, after)
 			}
+		}
+	}
+}
+
+// With run-as, a capability asked for in capabilities= that private-devices,
+// protect-clock or capability-bounding-set takes out of the bounding set
+// failed the start: "cap 27: inheritable raise: capset: operation not
+// permitted". systemd leaves it out, and the service gets the others.
+func TestAmbientOutsideBoundingSetLeftOut(t *testing.T) {
+	runner := buildRunner(t)
+	const netRaw, sysTime, mknod = 13, 25, 27
+	for _, c := range []struct {
+		out   int
+		flags []string
+	}{
+		{mknod, []string{"--private-mounts", "--private-devices"}},
+		{sysTime, []string{"--protect-clock"}},
+		{mknod, []string{"--bounding-cap=13"}},
+	} {
+		run := func(flags ...string) (string, error) {
+			// One ID, the caller's own, is all a namespace needs no help
+			// to map: run-as is root here, which takes the same way.
+			cmd := exec.Command(runner, append(flags, "--run-as-uid=0", "--run-as-gid=0",
+				"--ambient-cap=13", "--ambient-cap="+strconv.Itoa(c.out), "--", "/bin/grep", "^Cap", "/proc/self/status")...)
+			cmd.SysProcAttr = &syscall.SysProcAttr{
+				Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS,
+				UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
+				GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
+			}
+			out, err := cmd.CombinedOutput()
+			return string(out), err
+		}
+		if out, err := run(); err != nil {
+			t.Skipf("in a user namespace: %v\n%s", err, out)
+		}
+		out, err := run(c.flags...)
+		if err != nil {
+			t.Errorf("%v: %v\n%s", c.flags, err, out)
+			continue
+		}
+		_, v, ok := strings.Cut(out, "CapAmb:\t")
+		if !ok {
+			t.Fatalf("%v: no CapAmb in %q", c.flags, out)
+		}
+		mask, err := strconv.ParseUint(v[:16], 16, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mask != 1<<netRaw {
+			t.Errorf("%v: ambient set %#x; want capability %d alone", c.flags, mask, netRaw)
+		}
+		if want := "capability " + strconv.Itoa(c.out) + " is outside the bounding set"; !strings.Contains(out, want) {
+			t.Errorf("%v: not told %q:\n%s", c.flags, want, out)
 		}
 	}
 }

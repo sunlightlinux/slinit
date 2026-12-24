@@ -97,6 +97,13 @@ verified with `git tag -v`.
   a name still takes the capability away, and slinit's own `capabilities`
   and `capability-bounding-set` take it as before.
 
+- A service with `run-as` and a capability in `capabilities` that its bounding
+  set leaves out (`capability-bounding-set`, or `protect-clock`,
+  `private-devices` and the like, which take some out) starts without that
+  capability, and a warning in its output names it. The start failed with
+  `inheritable raise: capset: operation not permitted`. systemd leaves it out
+  as well: `AmbientCapabilities=CAP_SYS_TIME` with `ProtectClock=yes`.
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,

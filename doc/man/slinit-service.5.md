@@ -4216,10 +4216,10 @@ mlockall       = current+future
     capability name — both are load errors. An empty value is not the
     empty set: it is the directive left out, and nothing is dropped.
     An ambient capability (**capabilities**) outside the bounding set,
-    empty or not, fails the start of a service with **run-as**: the
-    kernel refuses to raise it (since 4.15.0). Without **run-as** it is
-    not passed on, with a warning (since 4.22.0; before, the service kept
-    it). What slinit itself has in its inheritable set, as in some
+    empty or not, is not passed on to the service, and a warning in its
+    output names it by number, as in systemd (since 4.24.0; since 4.22.0
+    without **run-as**; before, the start failed with **run-as**, and
+    without it the service kept the capability). What slinit itself has in its inheritable set, as in some
     containers, is limited to the bounding set too. The capabilities
     that **private-devices**, **protect-kernel-modules**,
     **protect-kernel-logs** and **protect-clock** take out of the bounding

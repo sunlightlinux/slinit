@@ -145,11 +145,10 @@ func TestRunnerBoundingSetEmpty(t *testing.T) {
 	}
 }
 
-// An ambient capability outside the bounding set fails the start, for the
-// empty set as for a keep-list that leaves it out: the kernel refuses to
-// raise it into the inheritable set (capset EPERM), as systemd's start
-// fails with EXIT_CAPABILITIES. Neither is checked at load.
-func TestRunnerAmbientOutsideEmptyBoundingSetFails(t *testing.T) {
+// An ambient capability outside the bounding set, the empty set or a
+// keep-list that leaves it out, is not passed on, and named: systemd leaves
+// it out too. The start failed until 4.24.0.
+func TestRunnerAmbientOutsideBoundingSetLeftOut(t *testing.T) {
 	runner := buildRunner(t)
 	argv := []string{runner}
 	if os.Geteuid() != 0 {
@@ -163,16 +162,19 @@ func TestRunnerAmbientOutsideEmptyBoundingSetFails(t *testing.T) {
 	}
 	run := func(bounding string) (string, error) {
 		a := append(append([]string{}, argv...), bounding, "--run-as-uid=65534", "--run-as-gid=65534",
-			"--ambient-cap=10", "--", "/bin/sh", "-c", "grep '^CapAmb:' /proc/self/status")
+			"--ambient-cap=10", "--", "/bin/sh", "-c", "grep -E '^Cap(Prm|Eff|Amb):' /proc/self/status")
 		out, err := exec.Command(a[0], a[1:]...).CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}
-	if out, err := run("--bounding-cap=10"); err != nil || out != "CapAmb:\t0000000000000400" {
+	caps := func(v string) string { return "CapPrm:\t" + v + "\nCapEff:\t" + v + "\nCapAmb:\t" + v }
+	if out, err := run("--bounding-cap=10"); err != nil || out != caps("0000000000000400") {
 		t.Skipf("ambient cap_net_bind_service cannot be raised here: %q (%v)", out, err)
 	}
 	for _, b := range []string{"--bounding-set-empty", "--bounding-cap=1"} {
-		if out, err := run(b); err == nil || !strings.Contains(out, "inheritable raise") {
-			t.Errorf("%s with --ambient-cap=10: %q (%v); want the start refused", b, out, err)
+		out, err := run(b)
+		if err != nil || !strings.HasSuffix(out, caps("0000000000000000")) ||
+			!strings.Contains(out, "capability 10 is outside the bounding set") {
+			t.Errorf("%s with --ambient-cap=10: %q (%v); want a start without the capability, told", b, out, err)
 		}
 	}
 }

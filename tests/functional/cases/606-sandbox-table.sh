@@ -165,14 +165,14 @@ row bounding "capability-bounding-set = cap_net_raw" "cap:CapEff,21=0 cap:CapEff
     mount:/mnt=EPERM"
 row bounding-user "capability-bounding-set = cap_net_raw; run-as = nobody; capabilities = cap_net_raw" "cap:CapEff,21=0
     cap:CapPrm,21=0 cap:CapEff,13=1 sethostname=EPERM"
-# One asked for that a setting takes out of the bounding set: never passed
-# on. The start fails.
-for _r in "capability-bounding-set = cap_net_raw" "protect-clock = yes" "private-devices = yes"; do
-    case $_r in protect-clock*) _c=cap_sys_time ;; private*) _c=cap_mknod ;; *) _c=cap_sys_admin ;; esac
-    printf 'type = scripted\ncommand = /bin/true\nrun-as = nobody\ncapabilities = %s\n%s\n' "$_c" "$_r" > "$_sd/606-outside-$_c"
-    slinitctl --system start "606-outside-$_c" > "$_out/outside" 2>&1
-    assert_eq "$?" 1 "$_r with capabilities = $_c does not start"
-done
+# One asked for that a setting takes out of the bounding set: the service
+# starts without it, and with the others.
+row outside-bounding "capability-bounding-set = cap_net_raw; run-as = nobody; capabilities = cap_net_raw,cap_sys_admin" "cap:CapEff,21=0
+    cap:CapPrm,21=0 cap:CapAmb,21=0 cap:CapEff,13=1"
+row outside-clock "protect-clock = yes; run-as = nobody; capabilities = cap_net_raw,cap_sys_time" "cap:CapEff,25=0
+    cap:CapPrm,25=0 cap:CapAmb,25=0 cap:CapEff,13=1"
+row outside-devices "private-devices = yes; run-as = nobody; capabilities = cap_net_raw,cap_mknod" "cap:CapEff,27=0
+    cap:CapPrm,27=0 cap:CapAmb,27=0 cap:CapEff,13=1"
 row nnp "options = no-new-privs" "status:NoNewPrivs=1 chmod-suid:/srv/606=ok"
 row securebits "securebits = noroot no-setuid-fixup" "securebits=5"
 row umask "umask = 0077" "status:Umask=0077"
