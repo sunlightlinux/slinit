@@ -158,6 +158,11 @@ func run(out io.Writer, reg *features.Registry, opts options) error {
 func runLookup(out io.Writer, reg *features.Registry, opts options) error {
 	f := reg.Lookup(opts.name)
 	if f == nil {
+		// The options are registered as "option:NAME", to keep them
+		// apart from directives; NAME alone is what a service file says.
+		f = reg.Lookup("option:" + opts.name)
+	}
+	if f == nil {
 		if opts.format == "json" {
 			fmt.Fprintln(out, `{"supported":false}`)
 			return fmt.Errorf("no")

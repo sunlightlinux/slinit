@@ -29,8 +29,8 @@ Three feature spaces are covered:
   Names like *CmdStartService*, *CmdReloadAll*, *CmdSetTrigger*.
 - **Options** — every value valid under an *options:* directive
   line. They are named with an **option:** prefix, e.g.
-  *option:starts-on-console*, *option:pass-cs-fd*; the prefix is
-  needed for a look-up as well.
+  *option:starts-on-console*, *option:pass-cs-fd*; a look-up
+  finds one by its bare name too.
 
 Look-up mode (positional *NAME*, no **--list-\***) prints "Yes", the
 name, its kind, and its source, category and notes, and exits 0 if the

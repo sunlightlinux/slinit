@@ -72,6 +72,10 @@ verified with `git tag -v`.
   systemd-logind, which takes no more once it is full. The lock still ends
   when the descriptor is closed.
 
+- `slinit-supports NAME` knows the values of `options` by their own name:
+  `slinit-supports runs-on-console` answered No, and only
+  `option:runs-on-console` was known.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
