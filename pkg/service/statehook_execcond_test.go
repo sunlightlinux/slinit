@@ -51,7 +51,7 @@ func TestExecConditionRunsOffQueueMu(t *testing.T) {
 			t.Errorf("assert %v: pid %d skipped %v after a passing exec-condition", assert, s.PID(), s.WasStartSkipped())
 		}
 		set.StopService(s)
-		waitState(t, s, StateStopped, 5*time.Second)
+		mustState(t, s, StateStopped, 5*time.Second)
 		waitStateHooksGone(t, base, 2*time.Second)
 	}
 }
@@ -122,7 +122,7 @@ func TestExecConditionOutcomesOffQueueMu(t *testing.T) {
 			}
 		}
 		set.StopService(s)
-		waitState(t, s, StateStopped, 5*time.Second)
+		mustState(t, s, StateStopped, 5*time.Second)
 	}
 }
 

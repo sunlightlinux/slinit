@@ -175,7 +175,7 @@ func mainPIDService(t *testing.T, set *ServiceSet, name, mode string, env ...str
 	t.Cleanup(func() {
 		_ = os.WriteFile(goFile, nil, 0o644)
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 	})
 	return svc, goFile
 }
@@ -421,10 +421,10 @@ func TestMainPIDRefusedStrangerNotSignalled(t *testing.T) {
 	set, _ := newTestSet()
 	svc, _ := mainPIDService(t, set, "mpstranger2", "name", "SLINIT_MAINPID_TARGET="+strconv.Itoa(stranger.Process.Pid))
 	set.StartService(svc)
-	waitForState(t, svc, StateStarted, 5*time.Second)
+	mustState(t, svc, StateStarted, 5*time.Second)
 	time.Sleep(200 * time.Millisecond)
 	set.StopService(svc)
-	waitForState(t, svc, StateStopped, 5*time.Second)
+	mustState(t, svc, StateStopped, 5*time.Second)
 	if !procAlive(stranger.Process.Pid) {
 		t.Fatal("the process named by a refused MAINPID= was killed by the stop")
 	}
@@ -523,7 +523,7 @@ func TestNotifyAccessOverride(t *testing.T) {
 		t.Errorf("notify-access %v (set %v), want none", a, set)
 	}
 	set.StopService(svc)
-	waitForState(t, svc, StateStopped, 5*time.Second)
+	mustState(t, svc, StateStopped, 5*time.Second)
 	// The second run sends no NOTIFYACCESS=, and its READY=1 counts.
 	set.StartService(svc)
 	if st := waitForState(t, svc, StateStarted, 5*time.Second); st != StateStarted {
@@ -550,7 +550,7 @@ func TestNotifyGroupJoinerIsNoSender(t *testing.T) {
 	set.StartService(svc)
 	defer func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 	}()
 	var sock string
 	waitMP(t, 2*time.Second, func() bool { sock = svc.notifySocketPath(); return sock != "" })

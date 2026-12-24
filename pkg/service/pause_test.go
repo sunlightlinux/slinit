@@ -33,7 +33,7 @@ func startPausedSleep(t *testing.T, set *ServiceSet, name string, stopTimeout ti
 	pid := svc.PID()
 	t.Cleanup(func() {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		waitForState(t, svc, StateStopped, 2*time.Second)
+		mustState(t, svc, StateStopped, 2*time.Second)
 	})
 	if !set.PauseService(svc) {
 		t.Fatal("Pause() on a running service returned false")

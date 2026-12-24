@@ -240,5 +240,5 @@ func TestActivateProfileLeavesServicesInTheirNewState(t *testing.T) {
 		t.Errorf("batch's process %d outlived the swap", batchPID)
 	}
 	set.StopService(web)
-	waitState(t, web, StateStopped, 3*time.Second)
+	mustState(t, web, StateStopped, 3*time.Second)
 }

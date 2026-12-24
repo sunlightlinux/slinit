@@ -24,7 +24,7 @@ func TestAssertServiceStartedFailsWhenTheOtherIsDown(t *testing.T) {
 
 	// backing is loaded but never started.
 	set.StartService(svc)
-	waitState(t, svc, StateStopped, 5*time.Second)
+	mustState(t, svc, StateStopped, 5*time.Second)
 
 	if st := svc.State(); st == StateStarted {
 		t.Errorf("service started while its requisite was down; state = %v", st)

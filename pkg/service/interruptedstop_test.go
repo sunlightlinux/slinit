@@ -164,7 +164,7 @@ func TestInterruptedStopOfSkippedStartLooksAgain(t *testing.T) {
 	}
 	release()
 	set.StopService(s)
-	waitForState(t, s, StateStopped, 10*time.Second)
+	mustState(t, s, StateStopped, 10*time.Second)
 }
 
 // confirm-spawn asks before something is spawned: not for a run that goes

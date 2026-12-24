@@ -185,7 +185,7 @@ func stressRound(t *testing.T, round int, rnd func(uint64) uint64) {
 	set.StopService(b)
 	set.StopService(a)
 	st := waitState(t, a, StateStopped, 5*time.Second)
-	waitState(t, b, StateStopped, 3*time.Second)
+	mustState(t, b, StateStopped, 3*time.Second)
 	time.Sleep(50 * time.Millisecond)
 	close(stop)
 	<-sampled

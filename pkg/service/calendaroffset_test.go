@@ -114,7 +114,7 @@ func TestCalendarStarterClockEventStarts(t *testing.T) {
 	}
 	// A reload that clears it (Add again without it): not started.
 	set.StopService(onStep)
-	waitState(t, onStep, StateStopped, 3*time.Second)
+	mustState(t, onStep, StateStopped, 3*time.Second)
 	onStep.Record().SetStartOnClockChange(false, false)
 	cs.Add(onStep)
 	cs.ClockEvent(time.UTC, ClockStepped)
@@ -145,7 +145,7 @@ func TestCalendarStarterClockEventRunsTheJobOnce(t *testing.T) {
 	cs.Add(s)
 	clk.set(time.Date(2026, 12, 2, 3, 0, 5, 0, time.UTC))
 	cs.ClockEvent(time.UTC, ClockStepped)
-	waitState(t, s, StateStarted, 3*time.Second)
+	mustState(t, s, StateStarted, 3*time.Second)
 	time.Sleep(300 * time.Millisecond)
 	b, _ := os.ReadFile(runs)
 	if n := strings.Count(string(b), "\n"); n != 1 {

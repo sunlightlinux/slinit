@@ -97,7 +97,7 @@ func TestPathRerunWatchesAfterTheRun(t *testing.T) {
 		t.Errorf("a run for a path counted as %d restarts", n)
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 5*time.Second)
+	mustState(t, s, StateStopped, 5*time.Second)
 	if got := l.take(set); !samePathRearms(got, []PathRearm{PathWatchAgain}) {
 		t.Errorf("stopped by hand: %v, want watched again", got)
 	}
@@ -181,7 +181,7 @@ func TestPathRerunThatFailsWatchesAgain(t *testing.T) {
 	s.SetStartCommand([]string{"/bin/false"})
 	l.take(set)
 	startOnPath(t, set, s, "/p")
-	waitState(t, s, StateStopped, 10*time.Second)
+	mustState(t, s, StateStopped, 10*time.Second)
 	for end := time.Now().Add(10 * time.Second); s.startGen.Load() != 2 || s.State() != StateStopped; time.Sleep(2 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the second run has not failed")
@@ -233,13 +233,13 @@ func TestPathRerunRefused(t *testing.T) {
 	user := sleeper(set, "user")
 	user.Record().AddDep(s, DepRegular)
 	set.StartService(user)
-	waitState(t, user, StateStarted, 10*time.Second)
+	mustState(t, user, StateStarted, 10*time.Second)
 	if !startOnPath(t, set, s, "/p") {
 		t.Error("needed by a running service: not refused")
 	}
 	set.StopService(user)
-	waitState(t, user, StateStopped, 10*time.Second)
-	waitState(t, s, StateStopped, 10*time.Second)
+	mustState(t, user, StateStopped, 10*time.Second)
+	mustState(t, s, StateStopped, 10*time.Second)
 	set.WithGraphLock(s.PinStop)
 	if !startOnPath(t, set, s, "/p") {
 		t.Error("pinned stopped: not refused")
@@ -285,7 +285,7 @@ func TestPathActivationLeavesASkippedServiceSomethingNeeds(t *testing.T) {
 	set.StartService(s)
 	waitRun(t, s, 1)
 	set.StartService(user)
-	waitState(t, user, StateStarted, 10*time.Second)
+	mustState(t, user, StateStarted, 10*time.Second)
 	if !startOnPath(t, set, s, "/p") {
 		t.Error("not refused")
 	}
@@ -293,7 +293,7 @@ func TestPathActivationLeavesASkippedServiceSomethingNeeds(t *testing.T) {
 		t.Errorf("the service that needs it is %v", st)
 	}
 	set.StopService(user)
-	waitState(t, user, StateStopped, 10*time.Second)
+	mustState(t, user, StateStopped, 10*time.Second)
 	if startOnPath(t, set, s, "/p") {
 		t.Error("refused with that one stopped")
 	}
@@ -325,7 +325,7 @@ func TestPathRerunReplacedDuringTheWait(t *testing.T) {
 		if keeps {
 			waitRun(t, n, 1)
 			set.StopService(n)
-			waitState(t, n, StateStopped, 10*time.Second)
+			mustState(t, n, StateStopped, 10*time.Second)
 			continue
 		}
 		// A run held back after it, for a path it still has, marks the time.
@@ -368,13 +368,13 @@ func TestMountActivationChecksASkippedServiceAgain(t *testing.T) {
 	user := sleeper(set, "user")
 	user.Record().AddDep(s, DepRegular)
 	set.StartService(user)
-	waitState(t, user, StateStarted, 10*time.Second)
+	mustState(t, user, StateStarted, 10*time.Second)
 	mount()
 	if g := s.startGen.Load(); g != 2 || user.State() != StateStarted {
 		t.Errorf("start %d, the service that needs it %v; want both left alone", g, user.State())
 	}
 	set.StopService(user)
-	waitState(t, user, StateStopped, 10*time.Second)
+	mustState(t, user, StateStopped, 10*time.Second)
 
 	set.WithGraphLock(s.PinStart)
 	mount()

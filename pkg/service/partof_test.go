@@ -37,8 +37,8 @@ func newPartOfRig(t *testing.T, configure ...func(*partOfRig)) *partOfRig {
 	t.Cleanup(func() {
 		r.set.StopService(r.x)
 		r.set.StopService(r.m)
-		waitState(t, r.x, StateStopped, 3*time.Second)
-		waitState(t, r.m, StateStopped, 3*time.Second)
+		mustState(t, r.x, StateStopped, 3*time.Second)
+		mustState(t, r.m, StateStopped, 3*time.Second)
 	})
 	for _, f := range configure {
 		f(r)
@@ -83,7 +83,7 @@ func TestPartOfStopReachesMember(t *testing.T) {
 	// Not the other way round: m's stop leaves x alone.
 	r2 := newPartOfRig(t)
 	r2.set.StopService(r2.m)
-	waitState(t, r2.m, StateStopped, 3*time.Second)
+	mustState(t, r2.m, StateStopped, 3*time.Second)
 	partOfSettle()
 	if st := r2.x.State(); st != StateStarted {
 		t.Errorf("x is %v after m was stopped, want STARTED", st)
@@ -108,7 +108,7 @@ func TestPartOfClientRestartRestartsMember(t *testing.T) {
 	r := newPartOfRig(t)
 	r.set.MarkRestartingService(r.x)
 	r.set.StopService(r.x)
-	waitState(t, r.x, StateStopped, 3*time.Second)
+	mustState(t, r.x, StateStopped, 3*time.Second)
 	if st := r.m.State(); st != StateStarted {
 		t.Fatalf("m is %v during x's restart, want still STARTED (restarted, not stopped)", st)
 	}
@@ -159,10 +159,10 @@ func TestPartOfAutoRestart(t *testing.T) {
 func TestPartOfRestartLeavesStoppedMemberStopped(t *testing.T) {
 	r := newPartOfRig(t)
 	r.set.StopService(r.m)
-	waitState(t, r.m, StateStopped, 3*time.Second)
+	mustState(t, r.m, StateStopped, 3*time.Second)
 	r.set.MarkRestartingService(r.x)
 	r.set.StopService(r.x)
-	waitState(t, r.x, StateStopped, 3*time.Second)
+	mustState(t, r.x, StateStopped, 3*time.Second)
 	r.set.StartService(r.x)
 	r.waitStarts(t, "x", 2)
 	partOfSettle()
@@ -178,7 +178,7 @@ func TestPartOfLoop(t *testing.T) {
 	r.x.SetPartOf([]string{"m"})
 	r.set.MarkRestartingService(r.x)
 	r.set.StopService(r.x)
-	waitState(t, r.x, StateStopped, 3*time.Second)
+	mustState(t, r.x, StateStopped, 3*time.Second)
 	r.set.StartService(r.x)
 	r.waitStarts(t, "m", 2)
 	partOfSettle()
@@ -244,10 +244,10 @@ func TestPartOfRealNameWinsOverAlias(t *testing.T) {
 	other.SetPartOf([]string{"m"}) // the real m, not x
 	r.set.AddService(other)
 	r.set.StartService(other)
-	waitState(t, other, StateStarted, 3*time.Second)
-	t.Cleanup(func() { r.set.StopService(other); waitState(t, other, StateStopped, 3*time.Second) })
+	mustState(t, other, StateStarted, 3*time.Second)
+	t.Cleanup(func() { r.set.StopService(other); mustState(t, other, StateStopped, 3*time.Second) })
 	r.set.StopService(r.x)
-	waitState(t, r.x, StateStopped, 3*time.Second)
+	mustState(t, r.x, StateStopped, 3*time.Second)
 	partOfSettle()
 	if st := other.State(); st != StateStarted {
 		t.Errorf("o (part-of the real m) is %v after x, which provides m, stopped; want STARTED", st)

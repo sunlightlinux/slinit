@@ -69,7 +69,7 @@ func startPausedPair(t *testing.T, set *ServiceSet, name string, mode KillMode, 
 	t.Cleanup(func() {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
 		_ = syscall.Kill(child, syscall.SIGKILL)
-		waitForState(t, svc, StateStopped, 2*time.Second)
+		mustState(t, svc, StateStopped, 2*time.Second)
 	})
 	// Let the shell reach its wait before the pause.
 	time.Sleep(100 * time.Millisecond)
@@ -162,7 +162,7 @@ func startPausedStarting(t *testing.T, set *ServiceSet, name string, startTimeou
 	}
 	t.Cleanup(func() {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		waitForState(t, svc, StateStopped, 2*time.Second)
+		mustState(t, svc, StateStopped, 2*time.Second)
 	})
 	if !set.PauseService(svc) {
 		t.Fatal("Pause() on a starting service returned false")
@@ -213,7 +213,7 @@ func TestPausedServiceStopsKillModeNone(t *testing.T) {
 	pid := svc.PID()
 	t.Cleanup(func() {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		waitForState(t, svc, StateStopped, 2*time.Second)
+		mustState(t, svc, StateStopped, 2*time.Second)
 	})
 	if !set.PauseService(svc) {
 		t.Fatal("Pause() on a running service returned false")

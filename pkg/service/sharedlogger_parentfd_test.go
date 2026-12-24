@@ -62,7 +62,7 @@ func TestSharedLoggerProducerPipeClosedInParent(t *testing.T) {
 			set.StartService(svc)
 			defer func() {
 				set.StopService(svc)
-				waitState(t, svc, StateStopped, 5*time.Second)
+				mustState(t, svc, StateStopped, 5*time.Second)
 			}()
 
 			deadline := time.Now().Add(5 * time.Second)

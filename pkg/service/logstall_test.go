@@ -230,13 +230,13 @@ func TestOutputLoggerBesideLogfileLeavesNoGoroutine(t *testing.T) {
 		set.StartService(s)
 	}
 	for _, s := range svcs {
-		waitState(t, s, StateStarted, 5*time.Second)
+		mustState(t, s, StateStarted, 5*time.Second)
 	}
 	for _, s := range svcs {
 		set.StopService(s)
 	}
 	for _, s := range svcs {
-		waitState(t, s, StateStopped, 5*time.Second)
+		mustState(t, s, StateStopped, 5*time.Second)
 	}
 	for _, s := range svcs {
 		set.UnloadService(s)
@@ -451,7 +451,7 @@ func TestSyslogForwardLookupDoesNotHoldRestart(t *testing.T) {
 	set.StartService(svc)
 	defer func() {
 		runWithin(5*time.Second, func() { set.StopService(svc) })
-		waitState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 		svc.logRotator.Close() // waits for the reader, which later tests would race with
 	}()
 	if got := waitState(t, svc, StateStarted, 5*time.Second); got != StateStarted {

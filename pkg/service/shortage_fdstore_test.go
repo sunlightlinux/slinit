@@ -44,7 +44,7 @@ func TestFDStoreOutlivesFailedStart(t *testing.T) {
 	// Not preserved, they go with a start that fails.
 	rec.SetFDStorePreserve("no")
 	set.StartService(svc)
-	waitState(t, svc, StateStopped, 20*time.Second)
+	mustState(t, svc, StateStopped, 20*time.Second)
 	if _, err := w.Write([]byte("x")); !errors.Is(err, syscall.EPIPE) {
 		t.Errorf("write to the pipe of a store that is not preserved: %v, want EPIPE", err)
 	}

@@ -193,7 +193,7 @@ func TestSuccessExitPreStart(t *testing.T) {
 	set.StartService(svc)
 	defer func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 	}()
 	if got := waitForState(t, svc, StateStarted, 5*time.Second); got != StateStarted {
 		t.Fatalf("pre-start-command exiting 3 (listed): %v, want STARTED", got)
@@ -227,7 +227,7 @@ func TestSuccessExitReloadCommand(t *testing.T) {
 	set.AddService(s)
 	set.StartService(s)
 	defer set.StopService(s)
-	waitState(t, s, StateStarted, 3*time.Second)
+	mustState(t, s, StateStarted, 3*time.Second)
 	if has, err := set.RunReloadCommand(s); !has || err != nil {
 		t.Errorf("reload-command exiting 3 (listed): has %v err %v, want success", has, err)
 	}

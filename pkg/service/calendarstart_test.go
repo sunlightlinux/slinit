@@ -25,13 +25,13 @@ func TestCalendarStarter(t *testing.T) {
 		t.Fatalf("%v, want started by the calendar", got)
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 3*time.Second)
+	mustState(t, s, StateStopped, 3*time.Second)
 	if got := waitState(t, s, StateStarted, 3*time.Second); got != StateStarted {
 		t.Fatalf("%v, want started again at the next time", got)
 	}
 	cs.Remove("c")
 	set.StopService(s)
-	waitState(t, s, StateStopped, 3*time.Second)
+	mustState(t, s, StateStopped, 3*time.Second)
 	time.Sleep(1500 * time.Millisecond)
 	if st := s.State(); st != StateStopped {
 		t.Errorf("%v after the timer was removed, want STOPPED", st)
@@ -174,7 +174,7 @@ func TestCalendarRerunLeavesDependentsAlone(t *testing.T) {
 	dep := sleeper(set, "dep")
 	dep.Record().AddDep(job, DepRegular) // before either runs (-race)
 	set.StartService(job)                // explicitly: it stays up when dep stops
-	waitState(t, job, StateStarted, 3*time.Second)
+	mustState(t, job, StateStarted, 3*time.Second)
 	set.StartService(dep)
 	defer set.StopService(dep)
 	defer set.StopService(job)
@@ -191,7 +191,7 @@ func TestCalendarRerunLeavesDependentsAlone(t *testing.T) {
 	}
 	// With the dependent stopped it runs again, counted as no restart.
 	set.StopService(dep)
-	waitState(t, dep, StateStopped, 3*time.Second)
+	mustState(t, dep, StateStopped, 3*time.Second)
 	if st := job.State(); st != StateStarted {
 		t.Fatalf("job %v once dep stopped, want STARTED (the rerun path)", st)
 	}
@@ -209,7 +209,7 @@ func TestCalendarRerunLeavesDependentsAlone(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	waitState(t, job, StateStarted, 3*time.Second)
+	mustState(t, job, StateStarted, 3*time.Second)
 	if n := job.Record().RestartCount(); n != 0 {
 		t.Errorf("the rerun was counted as %d restarts", n)
 	}
@@ -306,7 +306,7 @@ func TestTimerFireSkippedAndDown(t *testing.T) {
 	}
 	set.StartService(s)
 	defer set.StopService(s)
-	waitState(t, s, StateStarted, 3*time.Second)
+	mustState(t, s, StateStarted, 3*time.Second)
 	if s.PID() > 0 {
 		t.Fatal("ran with its condition false")
 	}
@@ -328,9 +328,9 @@ func TestTimerFireSkippedAndDown(t *testing.T) {
 	j.Record().SetPredicates([]Predicate{{Kind: PredPathExists, Param: dir + "/never"}})
 	set.AddService(j)
 	set.StartService(j)
-	waitState(t, j, StateStarted, 3*time.Second)
+	mustState(t, j, StateStarted, 3*time.Second)
 	set.StopService(j)
-	waitState(t, j, StateStopped, 3*time.Second)
+	mustState(t, j, StateStopped, 3*time.Second)
 	if _, err := os.Stat(dir + "/stopped"); err == nil {
 		t.Error("a skipped job's stop ran its stop-command")
 	}

@@ -17,7 +17,7 @@ func TestTimerLeavesASkippedServiceSomethingNeeds(t *testing.T) {
 	set.StartService(s)
 	waitRun(t, s, 1)
 	set.StartService(user)
-	waitState(t, user, StateStarted, 10*time.Second)
+	mustState(t, user, StateStarted, 10*time.Second)
 	armed := func(*ServiceRecord) bool { return true }
 	if set.timerFire(s, "a timer", armed) {
 		t.Error("the timer restarted a service another one needs")
@@ -26,7 +26,7 @@ func TestTimerLeavesASkippedServiceSomethingNeeds(t *testing.T) {
 		t.Errorf("the service that needs it is %v", st)
 	}
 	set.StopService(user)
-	waitState(t, user, StateStopped, 10*time.Second)
+	mustState(t, user, StateStopped, 10*time.Second)
 	if !set.timerFire(s, "a timer", armed) {
 		t.Error("with that one stopped the conditions are not checked again")
 	}

@@ -149,7 +149,7 @@ func TestFinishCommandRunsBeforeRestart(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 5*time.Second)
+	mustState(t, s, StateStopped, 5*time.Second)
 	waitStateHooksGone(t, base, 3*time.Second)
 	lines := readLog(dir)
 	if len(lines) < 5 {
@@ -336,7 +336,7 @@ func TestStartDuringPreStopHook(t *testing.T) {
 		t.Errorf("order %q, want \"start prestop finish start\"", got)
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 5*time.Second)
+	mustState(t, s, StateStopped, 5*time.Second)
 	waitStateHooksGone(t, base, 3*time.Second)
 }
 
@@ -412,7 +412,7 @@ func TestPreStartCommandRunsOffQueueMu(t *testing.T) {
 		t.Errorf("order %q, want \"prestart start\"", got)
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 5*time.Second)
+	mustState(t, s, StateStopped, 5*time.Second)
 	waitStateHooksGone(t, base, 2*time.Second)
 }
 
@@ -457,7 +457,7 @@ func TestEnvGeneratorRunsOffQueueMu(t *testing.T) {
 		t.Errorf("process saw GENV=%q, want 7", got)
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 5*time.Second)
+	mustState(t, s, StateStopped, 5*time.Second)
 	waitStateHooksGone(t, base, 2*time.Second)
 }
 
@@ -507,7 +507,7 @@ func TestStopDuringPreStartCommand(t *testing.T) {
 		t.Fatalf("restart after a cancelled pre-start: state %v", st)
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 5*time.Second)
+	mustState(t, s, StateStopped, 5*time.Second)
 }
 
 // A shutdown during a pre-start-command ends the start, and the final
@@ -656,6 +656,6 @@ func TestSmoothRecoveryEnvGeneratorRunsOffQueueMu(t *testing.T) {
 		t.Errorf("after the recovery: state %v pid %d, want STARTED with a process", st, s.PID())
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 5*time.Second)
+	mustState(t, s, StateStopped, 5*time.Second)
 	waitStateHooksGone(t, base, 2*time.Second)
 }

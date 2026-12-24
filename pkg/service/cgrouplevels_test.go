@@ -216,7 +216,7 @@ func TestRealCgroupBelowShared(t *testing.T) {
 			}
 			for _, s := range svcs {
 				set.StopService(s)
-				waitForState(t, s, StateStopped, 5*time.Second)
+				mustState(t, s, StateStopped, 5*time.Second)
 			}
 			if err := process.RemoveCgroupTree(shared); err != nil {
 				t.Errorf("cleanup: %v", err)

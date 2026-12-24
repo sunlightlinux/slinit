@@ -120,7 +120,7 @@ func runAsService(t *testing.T, cmd ...string) (*ServiceSet, *textLogger, *Proce
 	set.AddService(svc)
 	t.Cleanup(func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 10*time.Second)
+		mustState(t, svc, StateStopped, 10*time.Second)
 	})
 	return set, lg, svc
 }

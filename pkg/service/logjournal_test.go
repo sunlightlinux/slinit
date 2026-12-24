@@ -44,7 +44,7 @@ func TestLogTypeJournal(t *testing.T) {
 	set.StartService(svc)
 	defer func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 	}()
 	got := journalMsgs(t, events, "jsvc", 2)
 	if strings.Join(got, "|") != "first|second" && strings.Join(got, "|") != "second|first" {
@@ -65,7 +65,7 @@ func TestLogTypeJournalWithLogfile(t *testing.T) {
 	set.StartService(svc)
 	defer func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 	}()
 	if got := journalMsgs(t, events, "jboth", 1); len(got) != 1 || got[0] != "hello" {
 		t.Fatalf("journal holds %q, want [hello]", got)
@@ -97,7 +97,7 @@ func TestJournalLineDropsTrailingCR(t *testing.T) {
 	set.StartService(svc)
 	defer func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 	}()
 	got := journalMsgs(t, events, "jcr", 2)
 	if len(got) != 2 || got[0] != "listening" || got[1] != "mid\rdle" {
@@ -128,12 +128,12 @@ func TestJournalStartedEventNamesSkip(t *testing.T) {
 	})
 	set.AddService(skipped)
 	set.StartService(skipped)
-	waitForState(t, skipped, StateStarted, 5*time.Second)
+	mustState(t, skipped, StateStarted, 5*time.Second)
 
 	ran := NewInternalService(set, "jran")
 	set.AddService(ran)
 	set.StartService(ran)
-	waitForState(t, ran, StateStarted, 5*time.Second)
+	mustState(t, ran, StateStarted, 5*time.Second)
 
 	started := func(unit string) *journal.Event {
 		for _, e := range events(unit) {

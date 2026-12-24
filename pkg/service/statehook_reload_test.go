@@ -30,7 +30,7 @@ func TestRunningStateHookNamesTheHook(t *testing.T) {
 		t.Errorf("RunningStateHook = %q, want pre-start-command", got)
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 3*time.Second)
+	mustState(t, s, StateStopped, 3*time.Second)
 	if got := s.RunningStateHook(); got != "" {
 		t.Errorf("RunningStateHook = %q after the stop", got)
 	}

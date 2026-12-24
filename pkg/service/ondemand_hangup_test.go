@@ -328,7 +328,7 @@ func TestOnDemandListenerShutDownBeforeTheLaunch(t *testing.T) {
 			hold(svc, gate)
 			defer stopAndWait(t, set, svc)
 			set.StartService(svc)
-			waitState(t, svc, StateStarted, 10*time.Second)
+			mustState(t, svc, StateStarted, 10*time.Second)
 			c, err := net.Dial("unix", sock)
 			if err != nil {
 				t.Fatal(err)

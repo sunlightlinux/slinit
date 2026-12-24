@@ -40,13 +40,13 @@ func TestOnSuccess(t *testing.T) {
 			defer set.StopService(s)
 			set.StartService(s)
 			if tc.stop {
-				waitState(t, s, StateStarted, 3*time.Second)
+				mustState(t, s, StateStarted, 3*time.Second)
 				set.StopService(s)
 			}
 			if tc.restart {
 				time.Sleep(800 * time.Millisecond) // two runs at least
 			} else {
-				waitState(t, s, StateStopped, 5*time.Second)
+				mustState(t, s, StateStopped, 5*time.Second)
 			}
 			if tc.want {
 				if got := waitState(t, h, StateStarted, 3*time.Second); got != StateStarted {
@@ -89,7 +89,7 @@ func TestOnSuccessNotForACancelledStart(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	set.StopService(s)
 	set.StopService(d)
-	waitState(t, s, StateStopped, 3*time.Second)
+	mustState(t, s, StateStopped, 3*time.Second)
 	time.Sleep(200 * time.Millisecond)
 	if st := h.State(); st != StateStopped {
 		t.Errorf("next %v, want left STOPPED", st)
@@ -113,8 +113,8 @@ func TestOnSuccessForAStopForADependencysFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	set.StartService(s)
-	waitState(t, s, StateStarted, 3*time.Second)
-	waitState(t, s, StateStopped, 5*time.Second)
+	mustState(t, s, StateStarted, 3*time.Second)
+	mustState(t, s, StateStopped, 5*time.Second)
 	if got := waitState(t, h, StateStarted, 3*time.Second); got != StateStarted {
 		t.Fatalf("next %v, want STARTED", got)
 	}

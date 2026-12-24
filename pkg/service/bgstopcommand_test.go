@@ -49,7 +49,7 @@ func startBgStopTest(t *testing.T, set *ServiceSet, svc *BGProcessService, dir s
 	t.Cleanup(func() {
 		killIfAlive(pid)
 		set.StopService(svc)
-		waitState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 	})
 	return pid
 }

@@ -91,7 +91,7 @@ func TestStartWarnsLeftover(t *testing.T) {
 	svc.Record().SetCgroupPath(dir)
 	set.AddService(svc)
 	set.StartService(svc)
-	waitForState(t, svc, StateStopped, 5*time.Second)
+	mustState(t, svc, StateStopped, 5*time.Second)
 	if !logger.hasError("left-over process") {
 		t.Errorf("no left-over warning at the start; errors %q", logger.errors)
 	}

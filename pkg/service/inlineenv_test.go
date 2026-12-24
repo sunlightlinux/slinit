@@ -49,7 +49,7 @@ func TestScriptedReadsEnvFile(t *testing.T) {
 	set.AddService(s)
 	set.StartService(s)
 	defer set.StopService(s)
-	waitState(t, s, StateStarted, 3*time.Second)
+	mustState(t, s, StateStarted, 3*time.Second)
 	if b, _ := os.ReadFile(out); strings.TrimSpace(string(b)) != "from-file" {
 		t.Errorf("scripted saw %q", b)
 	}

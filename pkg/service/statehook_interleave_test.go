@@ -127,7 +127,7 @@ func TestStartDuringFinishCommandWhileStopWaitsForDependent(t *testing.T) {
 	}
 	logger.mu.Unlock()
 	set.StopService(a)
-	waitState(t, a, StateStopped, 3*time.Second)
+	mustState(t, a, StateStopped, 3*time.Second)
 	waitStateHooksGone(t, base, 3*time.Second)
 }
 
@@ -182,7 +182,7 @@ func TestStartDuringSmoothRecoveryEnvGenWhileStopWaitsForDependent(t *testing.T)
 	}
 	logger.mu.Unlock()
 	set.StopService(a)
-	waitState(t, a, StateStopped, 3*time.Second)
+	mustState(t, a, StateStopped, 3*time.Second)
 	waitStateHooksGone(t, base, 3*time.Second)
 }
 
@@ -226,7 +226,7 @@ func TestNotStoppedWhileFinishCommandRuns(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	waitState(t, a, StateStopped, 4*time.Second)
+	mustState(t, a, StateStopped, 4*time.Second)
 	waitStateHooksGone(t, base, 3*time.Second)
 }
 
@@ -257,7 +257,7 @@ func TestBringUpWaitsForRunningStateHook(t *testing.T) {
 		t.Error("no process after the hook")
 	}
 	set.StopService(a)
-	waitState(t, a, StateStopped, 3*time.Second)
+	mustState(t, a, StateStopped, 3*time.Second)
 }
 
 // A hook asked for while another runs waits for it. It used to cancel
@@ -384,7 +384,7 @@ func TestStaleExitNotTakenByLaterStop(t *testing.T) {
 	set.AddService(a)
 	b := slowDependentOf(t, set, a)
 	set.StartService(b)
-	waitState(t, b, StateStarted, 3*time.Second)
+	mustState(t, b, StateStarted, 3*time.Second)
 	old := a.PID()
 	set.StopService(a)
 	set.StartService(a)
@@ -407,7 +407,7 @@ func TestStaleExitNotTakenByLaterStop(t *testing.T) {
 	}
 	set.StopService(b)
 	set.StopService(a)
-	waitState(t, a, StateStopped, 3*time.Second)
+	mustState(t, a, StateStopped, 3*time.Second)
 	if a.State() == StateStopped && processAlive(nw) {
 		t.Errorf("STOPPED while its process %d still runs", nw)
 	}
@@ -474,7 +474,7 @@ func TestStartProcessClearsParkedExit(t *testing.T) {
 		t.Errorf("the new run kept a parked exit (pid %d)", pe.PID)
 	}
 	set.StopService(a)
-	waitState(t, a, StateStopped, 3*time.Second)
+	mustState(t, a, StateStopped, 3*time.Second)
 }
 
 // After the shutdown's final kill, the completion of a pre-stop-hook it
@@ -595,6 +595,6 @@ func TestKeptProcessExitWhileStartWaitsForSlot(t *testing.T) {
 	set.StopService(b)
 	set.StopService(a)
 	set.StopService(c)
-	waitState(t, a, StateStopped, 3*time.Second)
-	waitState(t, c, StateStopped, 3*time.Second)
+	mustState(t, a, StateStopped, 3*time.Second)
+	mustState(t, c, StateStopped, 3*time.Second)
 }

@@ -243,7 +243,7 @@ func TestExecConditionVerdict(t *testing.T) {
 					t.Error("not failed")
 				}
 				set.StopService(s)
-				waitState(t, s, StateStopped, 20*time.Second)
+				mustState(t, s, StateStopped, 20*time.Second)
 			})
 		}
 	}
@@ -312,7 +312,7 @@ func TestExecConditionWithOthers(t *testing.T) {
 				t.Errorf("%s, %v: asked %d times, want %d", typ, c.p, n, c.asks)
 			}
 			set.StopService(s)
-			waitState(t, s, StateStopped, 20*time.Second)
+			mustState(t, s, StateStopped, 20*time.Second)
 		}
 	}
 }
@@ -371,7 +371,7 @@ func TestNameLookupLimitSkips(t *testing.T) {
 			t.Errorf("negate %v: %v, want skipped", negate, st)
 		}
 		set.StopService(s)
-		waitState(t, s, StateStopped, 10*time.Second)
+		mustState(t, s, StateStopped, 10*time.Second)
 	}
 }
 
@@ -449,7 +449,7 @@ func TestRunAsFoundAtStart(t *testing.T) {
 			return done
 		})
 		set.StopService(s)
-		waitState(t, s, StateStopped, 20*time.Second)
+		mustState(t, s, StateStopped, 20*time.Second)
 	}
 }
 
@@ -488,7 +488,7 @@ func TestGroupsFoundAtStart(t *testing.T) {
 			}
 		})
 		set.StopService(s)
-		waitState(t, s, StateStopped, 20*time.Second)
+		mustState(t, s, StateStopped, 20*time.Second)
 	}
 }
 
@@ -518,13 +518,13 @@ func TestBGProcessRecoveryKeepsTheIDs(t *testing.T) {
 		return n > 0 && n != pid && s.State() == StateStarted
 	})
 	set.StopService(s)
-	waitState(t, s, StateStopped, 20*time.Second)
+	mustState(t, s, StateStopped, 20*time.Second)
 	set.StartService(s)
 	if st := s.State(); st != StateStarting {
 		t.Errorf("the next start: %v, want STARTING: it looks them up", st)
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 20*time.Second)
+	mustState(t, s, StateStopped, 20*time.Second)
 }
 
 // Where nothing needs a look-up, the start is made in the same step.
@@ -543,7 +543,7 @@ func TestNoNameNoLookup(t *testing.T) {
 		t.Errorf("%v, skipped %v", s.State(), s.Record().WasStartSkipped())
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 10*time.Second)
+	mustState(t, s, StateStopped, 10*time.Second)
 	if len(asked) != 0 {
 		t.Errorf("looked up %q", <-asked)
 	}
@@ -598,6 +598,6 @@ func TestNameLookupInRecovery(t *testing.T) {
 			return p > 0 && p != pid && b.State() == StateStarted
 		})
 		set.StopService(b)
-		waitState(t, b, StateStopped, 10*time.Second)
+		mustState(t, b, StateStopped, 10*time.Second)
 	}
 }

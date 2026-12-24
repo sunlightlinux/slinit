@@ -146,7 +146,7 @@ func TestScriptedCancelledStartFiresNoFailureAction(t *testing.T) {
 	set.StartService(svc)
 	time.Sleep(200 * time.Millisecond)
 	set.StopService(svc)
-	waitForState(t, svc, StateStopped, 3*time.Second)
+	mustState(t, svc, StateStopped, 3*time.Second)
 	time.Sleep(100 * time.Millisecond)
 	set.queueMu.Lock()
 	defer set.queueMu.Unlock()

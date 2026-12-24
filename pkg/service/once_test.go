@@ -18,7 +18,7 @@ func TestOnceAppliesToOneRunOnly(t *testing.T) {
 	set.AddService(svc)
 	t.Cleanup(func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 2*time.Second)
+		mustState(t, svc, StateStopped, 2*time.Second)
 	})
 
 	set.StartOnceService(svc)

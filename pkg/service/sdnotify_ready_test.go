@@ -67,7 +67,7 @@ func TestSDNotifyReadiness(t *testing.T) {
 	set.StartService(svc)
 	defer func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 	}()
 	time.Sleep(450 * time.Millisecond) // after the early WATCHDOG=1, before READY=1
 	if st := svc.State(); st != StateStarting {
@@ -94,7 +94,7 @@ func TestSDNotifyWatchdogMiss(t *testing.T) {
 	set.StartService(svc)
 	defer func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 	}()
 	if st := waitForState(t, svc, StateStarted, 3*time.Second); st != StateStarted {
 		t.Fatalf("never STARTED: %v", st)
@@ -117,7 +117,7 @@ func TestSDNotifyIgnoresStrangers(t *testing.T) {
 	set.StartService(svc)
 	defer func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 	}()
 	var sock string
 	for deadline := time.Now().Add(2 * time.Second); sock == "" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
@@ -155,11 +155,11 @@ func TestSDNotifyFailedStartLeaksNothing(t *testing.T) {
 	svc.SetReadyNotificationSD(true)
 	set.AddService(svc)
 	set.StartService(svc)
-	waitForState(t, svc, StateStopped, 2*time.Second)
+	mustState(t, svc, StateStopped, 2*time.Second)
 	before := openFDs(t)
 	for i := 0; i < 5; i++ {
 		set.StartService(svc)
-		waitForState(t, svc, StateStopped, 2*time.Second)
+		mustState(t, svc, StateStopped, 2*time.Second)
 	}
 	if after := openFDs(t); after > before {
 		t.Errorf("open descriptors %d -> %d after five failed starts", before, after)

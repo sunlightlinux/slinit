@@ -51,7 +51,7 @@ func TestSmoothRecoveryRelaunchesAfterRestartDelay(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 3*time.Second)
+		mustState(t, svc, StateStopped, 3*time.Second)
 	})
 
 	syscall.Kill(first, syscall.SIGKILL) // well inside the 500ms delay
@@ -135,7 +135,7 @@ func TestSmoothRecoveryReadyCancelsStartTimeout(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 3*time.Second)
+		mustState(t, svc, StateStopped, 3*time.Second)
 	})
 	first := lockedPID(set, svc)
 	syscall.Kill(first, syscall.SIGKILL)
@@ -174,7 +174,7 @@ func TestSmoothRecoveryRearmsWatchdog(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 3*time.Second)
+		mustState(t, svc, StateStopped, 3*time.Second)
 	})
 	time.Sleep(300 * time.Millisecond)
 	first := lockedPID(set, svc)
@@ -382,7 +382,7 @@ func bgRecoveryFailureCase(t *testing.T, second string) {
 	set.AddService(b)
 	defer func() {
 		set.StopAllServices(ShutdownHalt)
-		waitState(t, a, StateStopped, 5*time.Second)
+		mustState(t, a, StateStopped, 5*time.Second)
 	}()
 
 	set.StartService(b)
@@ -433,7 +433,7 @@ func TestBGSmoothRecoveryNewDaemonAlreadyDead(t *testing.T) {
 	set.AddService(b)
 	defer func() {
 		set.StopAllServices(ShutdownHalt)
-		waitState(t, a, StateStopped, 5*time.Second)
+		mustState(t, a, StateStopped, 5*time.Second)
 	}()
 
 	set.StartService(b)
@@ -550,7 +550,7 @@ func TestSmoothRecoveryCrashIsNotAWatchdogMiss(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 3*time.Second)
+		mustState(t, svc, StateStopped, 3*time.Second)
 	})
 	time.Sleep(300 * time.Millisecond)
 	first := lockedPID(set, svc)
@@ -595,7 +595,7 @@ func TestReadyOfAKeptProcessDoesNotSkipTheDependencies(t *testing.T) {
 		touch("slow")
 		for _, s := range []Service{dependent, svc, slow} {
 			set.StopService(s)
-			waitState(t, s, StateStopped, 5*time.Second)
+			mustState(t, s, StateStopped, 5*time.Second)
 		}
 	})
 

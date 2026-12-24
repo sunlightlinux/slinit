@@ -29,7 +29,7 @@ func TestConflictsBothWays(t *testing.T) {
 	}()
 	set.StartService(x)
 	set.StartService(other)
-	waitState(t, x, StateStarted, 3*time.Second)
+	mustState(t, x, StateStarted, 3*time.Second)
 	set.StartService(a)
 	if got := waitState(t, x, StateStopped, 3*time.Second); got != StateStopped {
 		t.Fatalf("x is %v after a, which conflicts with it, started", got)
@@ -81,10 +81,10 @@ func TestOnFailure(t *testing.T) {
 			defer set.StopService(h)
 			set.StartService(s)
 			if tc.stop {
-				waitState(t, s, StateStarted, 3*time.Second)
+				mustState(t, s, StateStarted, 3*time.Second)
 				set.StopService(s)
 			}
-			waitState(t, s, StateStopped, 5*time.Second)
+			mustState(t, s, StateStopped, 5*time.Second)
 			if tc.want {
 				if got := waitState(t, h, StateStarted, 3*time.Second); got != StateStarted {
 					t.Fatalf("handler %v, want STARTED", got)
@@ -154,7 +154,7 @@ func TestOnFailureNotForADependencysFailure(t *testing.T) {
 			s.failureConditions = fc
 		}
 		set.StartService(s)
-		waitState(t, s, StateStopped, 3*time.Second)
+		mustState(t, s, StateStopped, 3*time.Second)
 		time.Sleep(200 * time.Millisecond)
 		want := StateStopped
 		if depCond {
@@ -185,7 +185,7 @@ func TestUpholds(t *testing.T) {
 		t.Fatalf("h %v after it was stopped while u is up, want started again", got)
 	}
 	set.StopService(u)
-	waitState(t, u, StateStopped, 3*time.Second)
+	mustState(t, u, StateStopped, 3*time.Second)
 	set.StopService(h)
 	time.Sleep(200 * time.Millisecond)
 	if st := h.State(); st != StateStopped {
@@ -246,7 +246,7 @@ func TestUpholdsLeavesARestartDelayAlone(t *testing.T) {
 	u.SetUpholds([]string{"h"})
 	defer func() { set.StopService(u); set.StopService(h) }()
 	set.StartService(h)
-	waitState(t, h, StateStarted, 3*time.Second)
+	mustState(t, h, StateStarted, 3*time.Second)
 	time.Sleep(200 * time.Millisecond)
 	syscall.Kill(h.PID(), syscall.SIGKILL)
 	time.Sleep(200 * time.Millisecond) // h waits out its delay
@@ -286,7 +286,7 @@ func TestConflictsThroughAnAlias(t *testing.T) {
 		set.StopService(x)
 	}()
 	set.StartService(x)
-	waitState(t, x, StateStarted, 3*time.Second)
+	mustState(t, x, StateStarted, 3*time.Second)
 	set.StartService(a)
 	if got := waitState(t, x, StateStopped, 3*time.Second); got != StateStopped {
 		t.Fatalf("x is %v after a, which conflicts with its alias, started", got)

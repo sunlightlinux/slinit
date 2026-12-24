@@ -92,7 +92,7 @@ func TestMonoActiveSecOnceFromLoad(t *testing.T) {
 	}
 	waitRuns(t, runs, 1, 2*time.Second)
 	set.StopService(s)
-	waitState(t, s, StateStopped, 3*time.Second)
+	mustState(t, s, StateStopped, 3*time.Second)
 	m.Remove("act")
 	m.Add(s)
 	time.Sleep(1500 * time.Millisecond)
@@ -117,7 +117,7 @@ func TestMonoUnitInactiveAfterStop(t *testing.T) {
 		t.Fatalf("started with no stop to count from: %v", st)
 	}
 	set.StartService(s) // the operator's start
-	waitState(t, s, StateStarted, 3*time.Second)
+	mustState(t, s, StateStarted, 3*time.Second)
 	time.Sleep(900 * time.Millisecond)
 	fires := func() int {
 		got := make(chan int)
@@ -129,7 +129,7 @@ func TestMonoUnitInactiveAfterStop(t *testing.T) {
 	}
 	stopped := time.Now()
 	set.StopService(s)
-	waitState(t, s, StateStopped, 3*time.Second)
+	mustState(t, s, StateStopped, 3*time.Second)
 	if got := waitState(t, s, StateStarted, 3*time.Second); got != StateStarted {
 		t.Fatalf("not started again after its stop: %v", got)
 	}
@@ -194,7 +194,7 @@ func TestMonoUnitInactiveNotWhileAProcessRuns(t *testing.T) {
 	defer set.StopService(s)
 	m.Add(s)
 	set.StartService(s)
-	waitState(t, s, StateStarted, 3*time.Second)
+	mustState(t, s, StateStarted, 3*time.Second)
 	time.Sleep(900 * time.Millisecond)
 	got := make(chan int)
 	m.do(func() { got <- m.fires })
@@ -216,7 +216,7 @@ func TestMonoActiveSecCountsAgainAfterAnUnload(t *testing.T) {
 	m.Add(s)
 	waitRuns(t, runs, 1, 3*time.Second)
 	set.StopService(s)
-	waitState(t, s, StateStopped, 3*time.Second)
+	mustState(t, s, StateStopped, 3*time.Second)
 	m.Remove("act-unload") // a reload
 	m.Add(s)
 	time.Sleep(700 * time.Millisecond)

@@ -163,7 +163,7 @@ func notifyRig(t *testing.T, reloadCmd string) (*ServiceSet, *ProcessService, st
 	set.AddService(s)
 	set.StartService(s)
 	t.Cleanup(func() { set.StopService(s) })
-	waitState(t, s, StateStarted, 3*time.Second)
+	mustState(t, s, StateStarted, 3*time.Second)
 	time.Sleep(200 * time.Millisecond) // the trap is set
 	return set, s, log
 }

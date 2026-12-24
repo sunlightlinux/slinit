@@ -92,9 +92,9 @@ func TestRuntimeMaxEndsTheRunAsAFailure(t *testing.T) {
 			svc.Record().SetRuntimeMax(0)
 			set.queueMu.Unlock()
 			set.StopService(svc)
-			waitForState(t, svc, StateStopped, 5*time.Second)
+			mustState(t, svc, StateStopped, 5*time.Second)
 		}()
-		waitForState(t, svc, StateStarted, 2*time.Second)
+		mustState(t, svc, StateStarted, 2*time.Second)
 		first := svc.PID()
 		deadline := time.Now().Add(3 * time.Second)
 		for svc.PID() == first || svc.State() != StateStarted {
@@ -111,7 +111,7 @@ func TestRuntimeMaxEndsTheRunAsAFailure(t *testing.T) {
 		svc.Record().SetRuntimeMax(100 * time.Millisecond)
 		set.AddService(svc)
 		set.StartService(svc)
-		waitForState(t, svc, StateStarted, 2*time.Second)
+		mustState(t, svc, StateStarted, 2*time.Second)
 		if got := waitForState(t, svc, StateStopped, 3*time.Second); got != StateStopped {
 			t.Fatalf("still %v after runtime-max-sec", got)
 		}

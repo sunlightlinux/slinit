@@ -103,7 +103,7 @@ func TestMonoSlowJobNoLoop(t *testing.T) {
 	m := NewMonoStarter(set, logger)
 	defer endMono(t, set, m, s)
 	set.StartService(s)
-	waitState(t, s, StateStarted, 3*time.Second)
+	mustState(t, s, StateStarted, 3*time.Second)
 	m.Add(s)
 	time.Sleep(2 * time.Second)
 	got := make(chan int)
@@ -125,7 +125,7 @@ func TestMonoBootSecNotAgainOnReload(t *testing.T) {
 	m.Add(s)
 	waitRuns(t, runs, 1, 2*time.Second)
 	set.StopService(s)
-	waitState(t, s, StateStopped, 3*time.Second)
+	mustState(t, s, StateStopped, 3*time.Second)
 	m.Remove("boot-reload")
 	m.Add(s)
 	time.Sleep(700 * time.Millisecond)
@@ -172,7 +172,7 @@ func TestMonoUnitActiveWaitsForStop(t *testing.T) {
 	m := NewMonoStarter(set, logger)
 	defer endMono(t, set, m, s)
 	set.StartService(s)
-	waitState(t, s, StateStarted, 3*time.Second)
+	mustState(t, s, StateStarted, 3*time.Second)
 	m.Add(s)
 	time.Sleep(500 * time.Millisecond)
 	fires := func() int {
@@ -183,10 +183,12 @@ func TestMonoUnitActiveWaitsForStop(t *testing.T) {
 	if n := fires(); n != 0 {
 		t.Fatalf("%d elapses while the service ran", n)
 	}
+	// It is due at once, so STOPPED may last too short a time to be seen:
+	// look for the new process.
+	first := lockedPID(set, s)
 	set.StopService(s)
-	waitState(t, s, StateStopped, 3*time.Second)
-	if got := waitState(t, s, StateStarted, 3*time.Second); got != StateStarted {
-		t.Errorf("not started again after its stop: %v", got)
+	if waitForNewPID(set, s, first, 3*time.Second) == 0 {
+		t.Errorf("not started again after its stop: %v", s.State())
 	}
 }
 

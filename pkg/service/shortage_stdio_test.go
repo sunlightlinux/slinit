@@ -48,7 +48,7 @@ func TestConsumerWithoutItsPipe(t *testing.T) {
 			if st := svc.State(); st != StateStopped || !svc.Record().DidStartFail() {
 				t.Errorf("state = %v, want STOPPED by a failed start", st)
 				set.StopService(svc)
-				waitState(t, svc, StateStopped, 20*time.Second)
+				mustState(t, svc, StateStopped, 20*time.Second)
 			}
 			newPipe = real
 			if name != "process" {

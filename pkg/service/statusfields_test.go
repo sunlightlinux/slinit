@@ -26,6 +26,14 @@ func waitState(t *testing.T, svc Service, want ServiceState, within time.Duratio
 	return got
 }
 
+// mustState is waitState for a test that means nothing in another state.
+func mustState(t *testing.T, svc Service, want ServiceState, within time.Duration) {
+	t.Helper()
+	if got := waitState(t, svc, want, within); got != want {
+		t.Fatalf("%s: state %v, want %v within %v", svc.Name(), got, want, within)
+	}
+}
+
 func newScripted(t *testing.T, set *ServiceSet, name string, start, stop []string) *ScriptedService {
 	t.Helper()
 	svc := NewScriptedService(set, name)

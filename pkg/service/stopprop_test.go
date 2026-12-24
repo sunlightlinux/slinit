@@ -116,9 +116,9 @@ func TestPropagatesStopNotForAFailedStart(t *testing.T) {
 	x.SetStopPropagation([]string{"y"}, nil)
 	defer set.StopService(y)
 	set.StartService(y)
-	waitState(t, y, StateStarted, 3*time.Second)
+	mustState(t, y, StateStarted, 3*time.Second)
 	set.StartService(x)
-	waitState(t, x, StateStopped, 3*time.Second)
+	mustState(t, x, StateStopped, 3*time.Second)
 	wantStillUp(t, "x failed to start", y)
 }
 
@@ -130,8 +130,8 @@ func TestPropagatesStopLoop(t *testing.T) {
 	b.SetStopPropagation([]string{"a"}, nil)
 	set.StartService(a)
 	set.StartService(b)
-	waitState(t, a, StateStarted, 3*time.Second)
-	waitState(t, b, StateStarted, 3*time.Second)
+	mustState(t, a, StateStarted, 3*time.Second)
+	mustState(t, b, StateStarted, 3*time.Second)
 	set.StopService(a)
 	wantStopped(t, "a stopped", a, b)
 }
@@ -160,7 +160,7 @@ func TestPropagatesStopOnAStopOfAStartingService(t *testing.T) {
 	}
 	defer set.StopService(d)
 	set.StartService(y)
-	waitState(t, y, StateStarted, 3*time.Second)
+	mustState(t, y, StateStarted, 3*time.Second)
 	set.StartService(x)
 	time.Sleep(100 * time.Millisecond)
 	if st := x.State(); st != StateStarting {
@@ -186,12 +186,12 @@ func TestPropagatesStopNotOnATimerRerun(t *testing.T) {
 	defer set.StopService(job)
 	set.StartService(y)
 	set.StartService(job)
-	waitState(t, y, StateStarted, 3*time.Second)
-	waitState(t, job, StateStarted, 3*time.Second)
+	mustState(t, y, StateStarted, 3*time.Second)
+	mustState(t, job, StateStarted, 3*time.Second)
 	if !set.calendarFire(job) {
 		t.Fatal("calendarFire ran nothing")
 	}
-	waitState(t, job, StateStarted, 3*time.Second)
+	mustState(t, job, StateStarted, 3*time.Second)
 	wantStillUp(t, "the timer ran job again", y)
 }
 
@@ -207,8 +207,8 @@ func TestPropagatesStopNotForADependencysStop(t *testing.T) {
 	defer set.StopService(y)
 	set.StartService(y)
 	set.StartService(x)
-	waitState(t, x, StateStarted, 3*time.Second)
-	waitState(t, y, StateStarted, 3*time.Second)
+	mustState(t, x, StateStarted, 3*time.Second)
+	mustState(t, y, StateStarted, 3*time.Second)
 	set.StopService(d)
 	wantStopped(t, "d stopped", d, x)
 	wantStillUp(t, "x stopped for its dependency", y)
@@ -236,7 +236,7 @@ func TestPropagatesStopNotForADependencysCrash(t *testing.T) {
 	defer set.StopService(x)
 	set.StartService(y)
 	set.StartService(x)
-	waitState(t, x, StateStarted, 3*time.Second)
+	mustState(t, x, StateStarted, 3*time.Second)
 	pid := x.PID()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) && (x.PID() == pid || x.State() != StateStarted) {
@@ -262,14 +262,14 @@ func TestPropagatesStopOnARestartAskedFor(t *testing.T) {
 	defer set.StopService(w)
 	set.StartService(y)
 	set.StartService(x)
-	waitState(t, x, StateStarted, 3*time.Second)
-	waitState(t, w, StateStarted, 3*time.Second)
-	waitState(t, y, StateStarted, 3*time.Second)
+	mustState(t, x, StateStarted, 3*time.Second)
+	mustState(t, w, StateStarted, 3*time.Second)
+	mustState(t, y, StateStarted, 3*time.Second)
 	set.MarkRestartingService(x)
 	set.StopService(x)
 	wantStopped(t, "x restarted", y)
 	set.StartService(x)
-	waitState(t, x, StateStarted, 3*time.Second)
+	mustState(t, x, StateStarted, 3*time.Second)
 	wantStillUp(t, "x restarted", w)
 	if st := y.State(); st != StateStopped {
 		t.Errorf("y %v after x's restart, want left STOPPED", st)
@@ -284,7 +284,7 @@ func TestPropagatesStopChain(t *testing.T) {
 	c.SetStopPropagation(nil, []string{"b"})
 	for _, s := range []Service{a, b, c} {
 		set.StartService(s)
-		waitState(t, s, StateStarted, 3*time.Second)
+		mustState(t, s, StateStarted, 3*time.Second)
 	}
 	set.StopService(a)
 	wantStopped(t, "a stopped", a, b, c)
@@ -303,8 +303,8 @@ func TestPropagatesStopOnce(t *testing.T) {
 	defer set.StopService(y)
 	set.StartService(y)
 	set.StartService(x)
-	waitState(t, x, StateStarted, 3*time.Second)
-	waitState(t, y, StateStarted, 3*time.Second)
+	mustState(t, x, StateStarted, 3*time.Second)
+	mustState(t, y, StateStarted, 3*time.Second)
 	time.Sleep(200 * time.Millisecond) // the trap is set
 	set.StopService(x)
 	wantStopped(t, "x asked to stop", y)
@@ -312,7 +312,7 @@ func TestPropagatesStopOnce(t *testing.T) {
 		t.Fatalf("x %v, want still STOPPING", st)
 	}
 	set.StartService(y)
-	waitState(t, x, StateStopped, 3*time.Second)
+	mustState(t, x, StateStopped, 3*time.Second)
 	wantStillUp(t, "y started while x was stopping", y)
 }
 
@@ -323,7 +323,7 @@ func TestPropagatesStopFromAStoppedService(t *testing.T) {
 	x, y := sleeper(set, "x"), sleeper(set, "y")
 	x.SetStopPropagation([]string{"y"}, nil)
 	set.StartService(y)
-	waitState(t, y, StateStarted, 3*time.Second)
+	mustState(t, y, StateStarted, 3*time.Second)
 	set.StopService(x)
 	wantStopped(t, "x, stopped, asked to stop", y)
 }
@@ -342,12 +342,12 @@ func TestPropagatesStopSparesAHardDependentOnARestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		set.StartService(m)
-		waitState(t, m, StateStarted, 3*time.Second)
+		mustState(t, m, StateStarted, 3*time.Second)
 		set.MarkRestartingService(x)
 		set.StopService(x)
-		waitState(t, x, StateStopped, 3*time.Second)
+		mustState(t, x, StateStopped, 3*time.Second)
 		set.StartService(x)
-		waitState(t, x, StateStarted, 3*time.Second)
+		mustState(t, x, StateStarted, 3*time.Second)
 		time.Sleep(300 * time.Millisecond)
 		end[named] = m.State()
 		set.StopService(m)
@@ -367,7 +367,7 @@ func TestStopPropagatedFromAnAlias(t *testing.T) {
 	t.Cleanup(func() { set.StopService(x); set.StopService(z) })
 	for _, s := range []Service{x, z} {
 		set.StartService(s)
-		waitState(t, s, StateStarted, 3*time.Second)
+		mustState(t, s, StateStarted, 3*time.Second)
 	}
 	set.StopService(x)
 	wantStopped(t, "x stopped, named by its alias", z)

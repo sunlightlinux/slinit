@@ -34,7 +34,7 @@ func TestWrapperLoggerChildStalledKeepsRestartAndQueueMu(t *testing.T) {
 	// sleep 1000 running past the test, one pair per run.
 	t.Cleanup(func() {
 		set.StopService(svc)
-		waitState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 	})
 	if got := waitState(t, svc, StateStarted, 5*time.Second); got != StateStarted {
 		t.Fatalf("service did not start: %v", got)

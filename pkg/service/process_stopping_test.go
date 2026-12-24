@@ -34,8 +34,8 @@ func TestCrashWithSlowHardDependentRestartsThroughStopped(t *testing.T) {
 	set.AddService(b)
 	defer func() {
 		set.StopAllServices(ShutdownHalt)
-		waitState(t, b, StateStopped, 5*time.Second)
-		waitState(t, a, StateStopped, 5*time.Second)
+		mustState(t, b, StateStopped, 5*time.Second)
+		mustState(t, a, StateStopped, 5*time.Second)
 	}()
 
 	set.StartService(a)
@@ -107,8 +107,8 @@ func TestBgDaemonCrashWithSlowHardDependentRestartsThroughStopped(t *testing.T) 
 	set.AddService(b)
 	defer func() {
 		set.StopAllServices(ShutdownHalt)
-		waitState(t, b, StateStopped, 5*time.Second)
-		waitState(t, a, StateStopped, 5*time.Second)
+		mustState(t, b, StateStopped, 5*time.Second)
+		mustState(t, a, StateStopped, 5*time.Second)
 	}()
 
 	set.StartService(a)
@@ -230,7 +230,7 @@ func TestBgStopCommandOutlivesDaemon(t *testing.T) {
 	set.AddService(a)
 	defer func() {
 		set.StopAllServices(ShutdownHalt)
-		waitState(t, a, StateStopped, 5*time.Second)
+		mustState(t, a, StateStopped, 5*time.Second)
 	}()
 
 	set.StartService(a)

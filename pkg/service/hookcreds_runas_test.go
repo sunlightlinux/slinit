@@ -97,6 +97,6 @@ func TestExecConditionHonoursRunAs(t *testing.T) {
 			t.Errorf("%s: the one with + ran as %q", name, b)
 		}
 		set.StopService(svc)
-		waitState(t, svc, StateStopped, 20*time.Second)
+		mustState(t, svc, StateStopped, 20*time.Second)
 	}
 }

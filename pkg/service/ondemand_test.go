@@ -27,7 +27,7 @@ func newOnDemand(t *testing.T, set *ServiceSet, name, addr string, cmd []string)
 func stopAndWait(t *testing.T, set *ServiceSet, svc Service) {
 	t.Helper()
 	set.StopService(svc)
-	waitState(t, svc, StateStopped, 5*time.Second)
+	mustState(t, svc, StateStopped, 5*time.Second)
 }
 
 // Starting an on-demand service opens the socket and reports STARTED,
@@ -230,7 +230,7 @@ func TestOnDemandTriggerLimitStopsLaunchLoop(t *testing.T) {
 		[]string{"/bin/sh", "-c", "echo x >> " + count + "; exit 1"})
 	defer func() {
 		set.StopService(svc)
-		waitState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 	}()
 
 	set.StartService(svc)

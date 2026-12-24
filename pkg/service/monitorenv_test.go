@@ -67,7 +67,7 @@ func TestMonitorEnvOfHandlers(t *testing.T) {
 				t.Errorf("MONITOR_ variables of the handler:\n%q\nwant\n%q", got, want)
 			}
 
-			waitState(t, handler, StateStarted, 5*time.Second)
+			mustState(t, handler, StateStarted, 5*time.Second)
 			set.StopService(handler)
 			mustReachState(t, handler, StateStopped)
 			if err := os.Remove(out); err != nil {

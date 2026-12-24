@@ -215,5 +215,5 @@ func TestInternalServiceRunsCron(t *testing.T) {
 	}
 	waitFires(t, f, n+1)
 	set.StopService(s)
-	waitState(t, s, StateStopped, 3*time.Second)
+	mustState(t, s, StateStopped, 3*time.Second)
 }

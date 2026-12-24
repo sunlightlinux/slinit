@@ -239,7 +239,7 @@ func TestDepAudit_RestartAfterSoftDepStoppedProcess(t *testing.T) {
 	set.AddService(w)
 	set.AddService(b)
 	b.AddDep(w, DepWaitsFor)
-	t.Cleanup(func() { set.StopService(b); waitState(t, b, StateStopped, 3*time.Second) })
+	t.Cleanup(func() { set.StopService(b); mustState(t, b, StateStopped, 3*time.Second) })
 	set.StartService(b)
 	p := waitForNewPID(set, b, 0, 2*time.Second)
 	set.StopService(w)

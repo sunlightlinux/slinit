@@ -405,7 +405,7 @@ func TestSocketSetEnvironmentPublishes(t *testing.T) {
 	t.Cleanup(func() {
 		set.StopService(client)
 		set.StopService(bus)
-		waitState(t, bus, StateStopped, 3*time.Second)
+		mustState(t, bus, StateStopped, 3*time.Second)
 	})
 	set.StartService(client)
 	deadline := time.Now().Add(5 * time.Second)
@@ -441,7 +441,7 @@ func TestSocketSetEnvironmentOncePerOpening(t *testing.T) {
 	bus.Record().SetSocketPaths([]string{sock})
 	bus.Record().SetSocketOptions(SocketOptions{SetEnvironment: []string{"SLINIT_TEST_ONCE=1"}})
 	set.AddService(bus)
-	t.Cleanup(func() { set.StopService(bus); waitState(t, bus, StateStopped, 3*time.Second) })
+	t.Cleanup(func() { set.StopService(bus); mustState(t, bus, StateStopped, 3*time.Second) })
 	set.StartService(bus)
 	if got := waitState(t, bus, StateStarted, 3*time.Second); got != StateStarted {
 		t.Fatalf("bus %v", got)

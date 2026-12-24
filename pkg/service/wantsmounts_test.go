@@ -93,6 +93,6 @@ func TestWantsMountsForWarnsAfterExecCondition(t *testing.T) {
 			t.Errorf("%s: no warning after the exec-condition: %q", typ, warns)
 		}
 		set.StopService(s)
-		waitState(t, s, StateStopped, 20*time.Second)
+		mustState(t, s, StateStopped, 20*time.Second)
 	}
 }

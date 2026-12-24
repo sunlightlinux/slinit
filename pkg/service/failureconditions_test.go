@@ -150,7 +150,7 @@ func TestDependencyFailsIsTransitive(t *testing.T) {
 	top.Record().SetFailureConditions(optIn)
 
 	set.StartService(top)
-	waitForState(t, top, StateStarted, 5*time.Second)
+	mustState(t, top, StateStarted, 5*time.Second)
 	if got := waitForState(t, top, StateStopped, 5*time.Second); got != StateStopped {
 		t.Fatalf("top did not stop: %v", got)
 	}
@@ -189,7 +189,7 @@ func TestFailureConditionsDriveStoppedAction(t *testing.T) {
 			svc.Record().SetSuccessAction(ActionPoweroff)
 
 			set.StartService(svc)
-			waitForState(t, svc, StateStarted, 5*time.Second)
+			mustState(t, svc, StateStarted, 5*time.Second)
 			mustReachState(t, svc, StateStopped)
 			time.Sleep(100 * time.Millisecond)
 			if got := SystemAction(got.Load()); got != c.want {
@@ -213,7 +213,7 @@ func TestIsFailedAfterRequestedStop(t *testing.T) {
 	p.SetCommand([]string{"/bin/sleep", "30"})
 	set.AddService(p)
 	set.StartService(p)
-	waitForState(t, p, StateStarted, 5*time.Second)
+	mustState(t, p, StateStarted, 5*time.Second)
 	set.StopService(p)
 	mustReachState(t, p, StateStopped)
 

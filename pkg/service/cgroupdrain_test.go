@@ -519,7 +519,7 @@ func TestHealthCheckGoesOnAfterAStopTakenBack(t *testing.T) {
 	t.Cleanup(func() {
 		letGo()
 		set.StopService(dependent)
-		waitState(t, dependent, StateStopped, 5*time.Second)
+		mustState(t, dependent, StateStopped, 5*time.Second)
 	})
 
 	set.StopService(svc) // which waits for the dependent

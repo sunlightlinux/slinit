@@ -22,12 +22,12 @@ func TestScriptedOutputToJournal(t *testing.T) {
 	svc.SetLogType(LogToJournal)
 	set.AddService(svc)
 	set.StartService(svc)
-	waitForState(t, svc, StateStarted, 5*time.Second)
+	mustState(t, svc, StateStarted, 5*time.Second)
 	if got := journalMsgs(t, events, "jscr", 2); len(got) != 2 || !strings.HasPrefix(got[0], "up ") || got[1] != "warn" {
 		t.Fatalf("journal holds %q after the start, want the start command's two lines", got)
 	}
 	set.StopService(svc)
-	waitForState(t, svc, StateStopped, 5*time.Second)
+	mustState(t, svc, StateStopped, 5*time.Second)
 	if got := journalMsgs(t, events, "jscr", 3); len(got) != 3 || !strings.HasPrefix(got[2], "down ") {
 		t.Fatalf("journal holds %q after the stop, want the stop command's line last", got)
 	}
@@ -56,7 +56,7 @@ func TestScriptedJournalFiltersAndLogfile(t *testing.T) {
 	svc.SetJournalOutput(LogRotatorConfig{LogLevelMax: 6, DefaultLevel: -1, ExtraFields: map[string]string{"SITE": "lab"}})
 	set.AddService(svc)
 	set.StartService(svc)
-	waitForState(t, svc, StateStarted, 5*time.Second)
+	mustState(t, svc, StateStarted, 5*time.Second)
 	if got := journalMsgs(t, events, "jfil", 1); len(got) != 1 || got[0] != "careful" {
 		t.Fatalf("journal holds %q, want [careful]: log-level-max = 6 drops the debug line", got)
 	}
@@ -96,7 +96,7 @@ func TestScriptedJournalStartFailure(t *testing.T) {
 	const tries = 20
 	for range tries {
 		set.StartService(svc)
-		waitForState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 		if !svc.Record().startFailed {
 			t.Fatal("the start did not fail")
 		}
@@ -122,9 +122,9 @@ func TestBGProcessOutputToJournal(t *testing.T) {
 	set.StartService(svc)
 	defer func() {
 		set.StopService(svc)
-		waitForState(t, svc, StateStopped, 10*time.Second)
+		mustState(t, svc, StateStopped, 10*time.Second)
 	}()
-	waitForState(t, svc, StateStarted, 5*time.Second)
+	mustState(t, svc, StateStarted, 5*time.Second)
 	if err := os.WriteFile(goOn, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

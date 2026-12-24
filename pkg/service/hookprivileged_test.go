@@ -38,7 +38,7 @@ func TestStartHooksHonourRunAs(t *testing.T) {
 			}
 		}
 		set.StopService(s)
-		waitState(t, s, StateStopped, 5*time.Second)
+		mustState(t, s, StateStopped, 5*time.Second)
 	}
 }
 
@@ -138,7 +138,7 @@ func TestPrivilegedHooksRunAsRoot(t *testing.T) {
 	rl.SetReloadPostCommand(reportUIDOK(dir, "reload-post"))
 	set.AddService(rl)
 	set.StartService(rl)
-	waitState(t, rl, StateStarted, 3*time.Second)
+	mustState(t, rl, StateStarted, 3*time.Second)
 	if out, err := set.ReloadSignal(rl); out != ReloadDone {
 		t.Errorf("reload: %v %v", out, err)
 	}

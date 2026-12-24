@@ -57,7 +57,7 @@ func TestRunAsDeferredResolvesAtStart(t *testing.T) {
 	set.AddService(svc)
 	defer func() {
 		set.StopService(svc)
-		waitState(t, svc, StateStopped, 5*time.Second)
+		mustState(t, svc, StateStopped, 5*time.Second)
 	}()
 
 	set.StartService(svc)

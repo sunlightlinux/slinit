@@ -158,7 +158,7 @@ func realCgroupTop(t *testing.T) string {
 func cleanCgroup(t *testing.T, set *ServiceSet, svc Service, cg string) {
 	t.Helper()
 	set.ForceStopService(svc)
-	waitForState(t, svc, StateStopped, 5*time.Second)
+	mustState(t, svc, StateStopped, 5*time.Second)
 	_ = process.KillCgroup(cg, 9)
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		err := process.RemoveCgroupTree(cg)

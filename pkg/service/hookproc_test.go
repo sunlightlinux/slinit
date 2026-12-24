@@ -212,7 +212,7 @@ func TestEnvGeneratorRunsOncePerStart(t *testing.T) {
 			t.Fatalf("cycle %d: state %v, want STARTED", cycle, st)
 		}
 		set.StopService(s)
-		waitState(t, s, StateStopped, 5*time.Second)
+		mustState(t, s, StateStopped, 5*time.Second)
 		if n := runs(); n != cycle {
 			t.Fatalf("after %d start(s) with ready-check polls and hooks the env-generator ran %d times, want %d",
 				cycle, n, cycle)
@@ -258,7 +258,7 @@ func TestReadyCheckAttemptNotCutAtHookTimeout(t *testing.T) {
 		t.Errorf("state %v: a 1s ready-check was cut at a 200ms hook-timeout", st)
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 5*time.Second)
+	mustState(t, s, StateStopped, 5*time.Second)
 }
 
 // The case from the report, at the defaults: a 6s check (past the 5s
@@ -278,7 +278,7 @@ func TestReadyCheckSlowerThanDefaultHookTimeoutPasses(t *testing.T) {
 		t.Errorf("state %v: a 6s ready-check with start-timeout 20s did not pass", st)
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 5*time.Second)
+	mustState(t, s, StateStopped, 5*time.Second)
 }
 
 // An attempt that hangs is still bounded: by the start-timeout, with
@@ -299,7 +299,7 @@ func TestReadyCheckAttemptBoundedByStartTimeout(t *testing.T) {
 		t.Errorf("the hung ready-check attempt (pid %d) outlived the start-timeout", pid)
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 5*time.Second)
+	mustState(t, s, StateStopped, 5*time.Second)
 }
 
 // post-start-command ran in a goroutine nothing could end short of
@@ -314,7 +314,7 @@ func TestPostStartCommandEndsWithTheService(t *testing.T) {
 	s.SetCommand([]string{"/bin/sleep", "30"})
 	set.AddService(s)
 	set.StartService(s)
-	waitState(t, s, StateStarted, 3*time.Second)
+	mustState(t, s, StateStarted, 3*time.Second)
 	pid := pidFromFile(t, pidFile)
 	set.StopService(s)
 	if st := waitState(t, s, StateStopped, 5*time.Second); st != StateStopped {
@@ -374,6 +374,6 @@ func TestReadyCheckHungAttemptIsRetried(t *testing.T) {
 			t.Errorf("start-timeout %v: state %v after a hung first attempt, want STARTED", st, got)
 		}
 		set.StopService(s)
-		waitState(t, s, StateStopped, 5*time.Second)
+		mustState(t, s, StateStopped, 5*time.Second)
 	}
 }

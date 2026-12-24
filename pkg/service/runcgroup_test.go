@@ -49,7 +49,7 @@ func TestReloadedCgroupIsForTheNextStart(t *testing.T) {
 			set.StartService(svc)
 			defer func() {
 				set.StopService(svc)
-				waitState(t, svc, StateStopped, 10*time.Second)
+				mustState(t, svc, StateStopped, 10*time.Second)
 			}()
 			mustReachState(t, svc, StateStarted)
 

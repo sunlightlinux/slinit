@@ -348,7 +348,7 @@ func TestStartAfterFailedPreStartSeesNewEnv(t *testing.T) {
 	s.SetCommand([]string{"/bin/sh", "-c", `echo "$SLINIT_HOOKTEST_V" > ` + out + "; exec sleep 30"})
 	set.AddService(s)
 	set.StartService(s)
-	waitState(t, s, StateStopped, 5*time.Second)
+	mustState(t, s, StateStopped, 5*time.Second)
 	s.SetEnvVar("SLINIT_HOOKTEST_V", "2")
 	s.SetPreStartCommand(nil)
 	set.StartService(s)
@@ -356,7 +356,7 @@ func TestStartAfterFailedPreStartSeesNewEnv(t *testing.T) {
 		t.Errorf("the process saw %q after a failed pre-start; want 2", got)
 	}
 	set.StopService(s)
-	waitState(t, s, StateStopped, 5*time.Second)
+	mustState(t, s, StateStopped, 5*time.Second)
 }
 
 // An exec-condition ran the env-generator for its own environment and
@@ -387,7 +387,7 @@ func TestExecConditionSharesTheStartEnv(t *testing.T) {
 			t.Errorf("pre-start %v: env-generator ran %d times for a start with an exec-condition, want 1", preStart, n)
 		}
 		set.StopService(s)
-		waitState(t, s, StateStopped, 5*time.Second)
+		mustState(t, s, StateStopped, 5*time.Second)
 	}
 }
 
