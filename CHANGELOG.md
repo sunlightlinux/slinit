@@ -120,6 +120,16 @@ verified with `git tag -v`.
   when they were ignored at its start, as under `nohup` or `&` in a script.
   Before, the command got their default action and died of them.
 
+- A service that starts without its terminal, cgroup, limits or priority
+  says so in the log. With a **tty-path** or console that could not be
+  opened it ran on slinit's own input and output and nothing said why; a
+  cgroup that could not be prepared, or a resource limit, `nice` or
+  scheduling setting the kernel refused, was named only on slinit's
+  standard error, which a `--log-file` instance does not keep. The service
+  still starts, as before. The same warning is logged once an hour for a
+  service that keeps restarting, and again after a start or restart that
+  was asked for.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

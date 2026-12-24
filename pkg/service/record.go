@@ -288,6 +288,9 @@ type ServiceRecord struct {
 	inAutoRestart bool
 	inUserRestart bool
 
+	// notApplied: when each warning of warnNotApplied was last logged.
+	notApplied map[string]time.Time
+
 	// Loading
 	isLoading bool
 
@@ -4568,6 +4571,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.KeyringMode = sr.keyringMode
 	params.RunnerPath = sr.services.RunnerPath()
 	params.Warn = func(msg string) { logWarn(sr.services.logger, "Service '%s': %s", sr.serviceName, msg) }
+	params.NotApplied = sr.warnNotApplied
 	params.Info = func(msg string) { sr.services.logger.Info("Service '%s': %s", sr.serviceName, msg) }
 	params.InetdPath = sr.services.InetdPath()
 	params.SocketAccept = sr.socketAccept
@@ -4715,6 +4719,7 @@ func (sr *ServiceRecord) startWith(env []string) {
 	if sr.pinnedStopped {
 		return
 	}
+	sr.notApplied = nil
 
 	// Explicit start clears the 'down' marker
 	if sr.markedDown {

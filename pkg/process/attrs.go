@@ -107,7 +107,11 @@ func applyNice(pid, nice int) error {
 
 func applyOOMScoreAdj(pid, adj int) error {
 	path := "/proc/" + strconv.Itoa(pid) + "/oom_score_adj"
-	return os.WriteFile(path, strconv.AppendInt(nil, int64(adj), 10), 0200)
+	err := os.WriteFile(path, strconv.AppendInt(nil, int64(adj), 10), 0200)
+	if errors.Is(err, os.ErrNotExist) {
+		return syscall.ESRCH // the process is gone
+	}
+	return err
 }
 
 // applyRlimits sets every limit, also after one the kernel refuses, and

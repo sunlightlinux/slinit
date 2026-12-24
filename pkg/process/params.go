@@ -111,6 +111,10 @@ type ExecParams struct {
 	// missing), so they reach the service's log; nil prints them on
 	// slinit's stderr, which a --log-file instance does not keep.
 	Warn func(msg string)
+	// NotApplied, when set, receives in place of Warn what every start of
+	// the service would report again: a terminal that cannot be opened, a
+	// cgroup, limit or priority that could not be set.
+	NotApplied func(msg string)
 	// Info, when set, receives what the start did that needs no
 	// attention but explains what an operator may find: a directory
 	// inside a service directory that a re-own left alone.

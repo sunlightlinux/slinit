@@ -704,6 +704,7 @@ func (ss *ServiceSet) RestartService(svc Service) (gen uint64, ok bool) {
 	gen = r.startGen.Load()
 	// What a start by request does besides starting (Start, StartOnce).
 	r.onceRun = false
+	r.notApplied = nil
 	r.tellNext(nil) // the new run is this request's
 	if st == StateStopped {
 		r.backoffRestarts = 0

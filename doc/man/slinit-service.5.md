@@ -3466,7 +3466,10 @@ kernel stacks filters and takes the most restrictive result.
 :   Absolute cgroup v2 directory the service is moved into before
     exec; it must lie under */sys/fs/cgroup* and is created if
     missing. A path outside it is not rejected at load: the start
-    logs a warning and the service runs without the cgroup. When
+    logs a warning and the service runs without the cgroup, as it does
+    when the cgroup cannot be created or a value written to it. The
+    warning is in slinit's log since 4.24.0, before only on its standard
+    error; a service that keeps restarting logs it once an hour. When
     neither **cgroup** nor **slice** is set, the daemon's
     **\--cgroup-path** is used. That cgroup is shared by every service
     without one of its own, and so are the values written to it: a
@@ -5762,7 +5765,7 @@ tty on fds 0-2. The tty becomes its controlling terminal only with
 **options**=*unmask-intr*; otherwise the child is shielded from
 keyboard signals. If the tty cannot be opened (including an
 unresolvable **@console**), the service starts with the daemon's own
-stdio instead of failing. Wins
+stdio instead of failing, and the log says so (since 4.24.0). Wins
 over **options**=*runs-on-console* / *starts-on-console* when both
 are set — a getty configures a specific tty and doesn't want
 `/dev/console` instead.

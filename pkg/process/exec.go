@@ -41,6 +41,22 @@ func bytesReader(b []byte) io.Reader { return bytes.NewReader(b) }
 // gap between a reap and its Route call.
 var waitStatusGrace = 5 * time.Second
 
+// consoleDevice is what options = runs-on-console opens; a variable for
+// the tests.
+var consoleDevice = "/dev/console"
+
+// notApplied reports what a start that goes ahead does without.
+func notApplied(params *ExecParams, msg string) {
+	switch {
+	case params.NotApplied != nil:
+		params.NotApplied(msg)
+	case params.Warn != nil:
+		params.Warn(msg)
+	default:
+		fmt.Fprintf(os.Stderr, "slinit: %s: %s\n", params.ServiceName, msg)
+	}
+}
+
 func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	if len(params.Command) == 0 {
 		return 0, nil, &ExecError{Stage: StageDoExec, Err: os.ErrInvalid}
@@ -444,9 +460,14 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		if params.TTYPath != "" {
 			consoleFd, err = setupTTY(params)
 		} else {
-			consoleFd, err = os.OpenFile("/dev/console", os.O_RDWR, 0)
+			consoleFd, err = os.OpenFile(consoleDevice, os.O_RDWR, 0)
 		}
 		if err != nil {
+			what := "tty-path"
+			if params.TTYPath == "" {
+				what = "the console"
+			}
+			notApplied(&params, fmt.Sprintf("%s cannot be used: %v; the service runs on slinit's own input and output instead", what, err))
 			// Fallback to inherited stdin/stdout/stderr
 			cmd.Stdin = os.Stdin
 			cmd.Stdout = os.Stdout
@@ -933,9 +954,13 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	watch := newExitWatch(cmd.Process, pidfd)
 
 	// These are best-effort: failures are logged but don't prevent startup.
-	if errs := applyPostForkAttrs(pid, params, cgroupFD != nil || outside); len(errs) > 0 {
-		for _, err := range errs {
-			fmt.Fprintf(os.Stderr, "slinit: pid %d: post-fork attr warning: %v\n", pid, err)
+	// A cgroup PrepareCgroupForFD could not prepare is among them: it is
+	// tried again there.
+	var missed []string
+	for _, err := range applyPostForkAttrs(pid, params, cgroupFD != nil || outside) {
+		// A child that is already gone has nothing to be set on.
+		if !errors.Is(err, syscall.ESRCH) {
+			missed = append(missed, err.Error())
 		}
 	}
 	if outside {
@@ -958,9 +983,12 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		}
 	} else if cgroupFD != nil && moveAfterFork(params) {
 		sp := params.SpawnCgroupPath()
-		if err := applyCgroup(pid, sp); err != nil {
-			fmt.Fprintf(os.Stderr, "slinit: pid %d: post-fork attr warning: cgroup(%s): %v\n", pid, sp, err)
+		if err := applyCgroup(pid, sp); err != nil && !errors.Is(err, syscall.ESRCH) {
+			missed = append(missed, fmt.Sprintf("cgroup(%s): %v", sp, err))
 		}
+	}
+	if len(missed) > 0 {
+		notApplied(&params, "started without what could not be set: "+strings.Join(missed, "; "))
 	}
 	// Open the start gate: the runner may go on to exec the service.
 	if gateW != nil {
