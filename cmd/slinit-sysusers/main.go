@@ -879,6 +879,11 @@ func applyMembership(e entry) error {
 	if e.arg == "" {
 		return fmt.Errorf("m: missing group name")
 	}
+	// gpasswd writes the files again for a member too, which fails at
+	// every boot where /etc is read-only.
+	if isMember(e.name, e.arg) {
+		return nil
+	}
 	if _, err := lookPath("gpasswd"); err != nil {
 		return fmt.Errorf("gpasswd(8) not in PATH — shadow-utils required")
 	}
@@ -1010,6 +1015,17 @@ func groupGID(name string) string {
 		}
 	}
 	return ""
+}
+
+// isMember reports whether the group file lists user in group.
+func isMember(user, group string) bool {
+	b, _ := readFile(groupFile)
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Split(l, ":"); len(f) > 3 && f[0] == group {
+			return slices.Contains(strings.Split(strings.TrimSpace(f[3]), ","), user)
+		}
+	}
+	return false
 }
 
 // groupNameForGID is the name of the group with GID gid, from the group

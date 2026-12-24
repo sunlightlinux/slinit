@@ -95,7 +95,9 @@ Directives:
     already has is not used, as for **u** (since 4.18.0).
 
 **m** *user* *group*
-:   Add *user* to supplementary group *group* (**gpasswd -a**).
+:   Add *user* to supplementary group *group* (**gpasswd -a**), unless the
+    group file lists it already (since 4.24.0; before, **gpasswd** ran each
+    time, and failed where */etc* is read-only).
     If no **u** line declares *user*, it is created as with
     **u** *user* **-**; if no **g** or **u** line declares *group*,
     it is created as with **g** *group* **-** (as with

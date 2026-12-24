@@ -872,3 +872,29 @@ func TestBadIDKeepsTheRest(t *testing.T) {
 		t.Errorf("cmds=%q", cmds)
 	}
 }
+
+// A membership that is there runs no gpasswd: it writes the files anew also
+// then, and so failed at every boot on a read-only /etc.
+func TestMembershipAlreadyThere(t *testing.T) {
+	oldG, oldL, oldR := groupFile, lookPath, runCmd
+	t.Cleanup(func() { groupFile, lookPath, runCmd = oldG, oldL, oldR })
+	groupFile = filepath.Join(t.TempDir(), "group")
+	if err := os.WriteFile(groupFile, []byte("a:x:1:\naudio:x:2:mpd,alice\nsvc\nlast:x:3:bob\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	lookPath = func(string) (string, error) { return "/fake", nil }
+	for _, c := range []struct {
+		user, group string
+		run         bool
+	}{{"mpd", "audio", false}, {"alice", "audio", false}, {"bob", "last", false},
+		{"ali", "audio", true}, {"mpd", "a", true}, {"mpd", "svc", true}, {"mpd", "none", true}} {
+		ran := false
+		runCmd = func(string, ...string) error { ran = true; return nil }
+		if err := applyMembership(entry{kind: "m", name: c.user, arg: c.group}); err != nil {
+			t.Error(err)
+		}
+		if ran != c.run {
+			t.Errorf("%s in %s: gpasswd run: %v, want %v", c.user, c.group, ran, c.run)
+		}
+	}
+}

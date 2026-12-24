@@ -355,6 +355,10 @@ verified with `git tag -v`.
   it now ends the launch; in the init's first 5 seconds it is held until the
   init handles it.
 
+- `slinit-sysusers` leaves a user who is in the group of an **m** line alone.
+  It ran `gpasswd` for each at every boot, which writes the files anew and
+  failed on a system whose */etc* is read-only.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
