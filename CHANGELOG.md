@@ -83,6 +83,9 @@ verified with `git tag -v`.
 - `slinit-cat` logs a command whose file name has a blank under that name
   with `_` for the blank. Before, such messages had no identifier.
 
+- `slinit-cgtop` orders cgroups with equal values by path. Before, the idle
+  ones changed places at every refresh.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -14,13 +14,14 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"flag"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -348,16 +349,21 @@ func currCPUCores() []int {
 }
 
 func sortRows(rows []row, sortBy string) {
-	switch sortBy {
-	case "path":
-		sort.Slice(rows, func(i, j int) bool { return rows[i].path < rows[j].path })
-	case "tasks":
-		sort.Slice(rows, func(i, j int) bool { return rows[i].tasks > rows[j].tasks })
-	case "mem", "memory":
-		sort.Slice(rows, func(i, j int) bool { return rows[i].mem > rows[j].mem })
-	default: // cpu (default)
-		sort.Slice(rows, func(i, j int) bool { return rows[i].cpuPct > rows[j].cpuPct })
-	}
+	// The rows come from a map: without the path to decide a tie, the
+	// many cgroups at 0% changed places at every refresh.
+	slices.SortFunc(rows, func(a, b row) int {
+		var c int
+		switch sortBy {
+		case "path":
+		case "tasks":
+			c = cmp.Compare(b.tasks, a.tasks)
+		case "mem", "memory":
+			c = cmp.Compare(b.mem, a.mem)
+		default: // cpu (default)
+			c = cmp.Compare(b.cpuPct, a.cpuPct)
+		}
+		return cmp.Or(c, cmp.Compare(a.path, b.path))
+	})
 }
 
 func clearScreen() {

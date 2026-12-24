@@ -236,3 +236,26 @@ func TestPrintRowsEscapesNames(t *testing.T) {
 		t.Errorf("truncation split a rune:\n%q", out)
 	}
 }
+
+// TestSortTiesAreByPath: most cgroups are at 0% CPU, and they came out in
+// a different order at every refresh, the rows of the screen jumping.
+func TestSortTiesAreByPath(t *testing.T) {
+	for _, by := range []string{"cpu", "mem", "tasks", "path"} {
+		for try := 0; try < 20; try++ {
+			curr := map[string]sample{}
+			for _, p := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+				curr[p] = sample{path: p, tasks: 1}
+			}
+			rows := diff(curr, curr, time.Second, false)
+			sortRows(rows, by)
+			var got []string
+			for _, r := range rows {
+				got = append(got, r.path)
+			}
+			if j := strings.Join(got, ""); j != "abcdefgh" {
+				t.Errorf("--sort=%s: equal rows in the order %s", by, j)
+				break
+			}
+		}
+	}
+}
