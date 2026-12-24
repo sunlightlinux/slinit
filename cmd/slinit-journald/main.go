@@ -310,13 +310,30 @@ func vacuumOptions(files int, size int64, age time.Duration, keepFree int64, suf
 // the volatile one gets caps scaled to its filesystem, as systemd's
 // RuntimeMaxUse= and RuntimeKeepFree= are.
 func (f sinkFactory) vacuumHook(dir string) func(string, string) {
-	opts := f.vacuum
-	if dir == f.volatileDir {
-		opts = journald.RuntimeVacuumOptions(dir, opts)
-	}
-	return journald.VacuumingHook(dir, opts, func(err error) {
+	return journald.VacuumingHook(dir, f.vacuumOptions(dir), func(err error) {
 		fmt.Fprintf(vacuumErrors, "slinit-journald: WARN cannot prune the journal in %s: %v\n", dir, err)
 	})
+}
+
+func (f sinkFactory) vacuumOptions(dir string) journald.VacuumOptions {
+	if dir == f.volatileDir {
+		return journald.RuntimeVacuumOptions(dir, f.vacuum)
+	}
+	return f.vacuum
+}
+
+// fullHook prunes dir when a write finds the disk full. Something else may
+// have filled it, and take what the prune frees, so the rotated files keep
+// what they had at the start; start is called with the current file then.
+func (f sinkFactory) fullHook(dir string) (hook func(string) bool, start func(string)) {
+	opts := f.vacuumOptions(dir)
+	return func(current string) bool {
+			// An error is for vacuumHook to report: this runs every second.
+			n, _ := journald.Vacuum(dir, opts, current)
+			return n > 0
+		}, func(current string) {
+			opts.MinUse = journald.MinUse(dir, opts.Suffixes, current)
+		}
 }
 
 // maxFileSize is the size a file in dir is rotated at. Only rotated files
@@ -357,8 +374,11 @@ func (f sinkFactory) jsonl(target string) (journald.Sink, string, error) {
 		opts := f.fileOpts
 		opts.MaxSize = f.maxFileSize(dir)
 		opts.RotatedHook = journald.ChainHooks(hooks...)
+		full, start := f.fullHook(dir)
+		opts.FullHook = full
 		s, err := journald.NewFileSinkWithOptions(dir, opts)
 		if err == nil {
+			start(s.CurrentPath())
 			vacuum("", s.CurrentPath()) // see binary
 		}
 		return s, err
@@ -375,6 +395,7 @@ func (f sinkFactory) jsonl(target string) (journald.Sink, string, error) {
 func (f sinkFactory) binary(target string) (journald.Sink, string, error) {
 	bs, actualDir, degraded := journald.OpenWithFallback(target, f.volatileDir, func(dir string) (*journald.BinarySink, error) {
 		vacuum := f.vacuumHook(dir)
+		full, start := f.fullHook(dir)
 		s, err := journald.NewBinarySink(journald.BinarySinkOptions{
 			Dir:         dir,
 			FsyncEvery:  f.fileOpts.FsyncEvery,
@@ -385,8 +406,10 @@ func (f sinkFactory) binary(target string) (journald.Sink, string, error) {
 			BootID:      journal.BootID(),
 			MachineID:   journal.MachineID(),
 			RotatedHook: vacuum,
+			FullHook:    full,
 		})
 		if err == nil {
+			start(s.CurrentPath())
 			// The limits are applied here as well as after a rotation, as
 			// systemd-journald applies them at its start. A machine that
 			// is turned off every day starts a new file each day and never

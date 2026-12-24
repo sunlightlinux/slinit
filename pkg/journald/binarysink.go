@@ -46,6 +46,7 @@ type BinarySink struct {
 	// automatic rotation, after one failed) may run.
 	closed  bool
 	retryAt time.Time
+	full    fullPruner
 
 	written   atomic.Uint64
 	flushes   atomic.Uint64
@@ -75,6 +76,10 @@ type BinarySinkOptions struct {
 	// RotatedHook fires after a successful rotation. Same wiring as
 	// FileSink's RotatedHook.
 	RotatedHook func(rotatedPath, currentPath string)
+	// FullHook is called when a write finds the disk full, at most once
+	// a second: it prunes rotated files and reports whether it removed
+	// any. The write is then tried again.
+	FullHook func(currentPath string) bool
 }
 
 // NewBinarySink opens (or creates) the daily binary journal file
@@ -106,6 +111,7 @@ func NewBinarySink(opts BinarySinkOptions) (*BinarySink, error) {
 		bootID:      opts.BootID,
 		machineID:   opts.MachineID,
 		rotatedHook: opts.RotatedHook,
+		full:        fullPruner{hook: opts.FullHook},
 	}
 	if err := s.openCurrent(); err != nil {
 		return nil, err
@@ -147,6 +153,8 @@ func (s *BinarySink) Handle(evt *journal.Event) error {
 	}
 	_, err := s.w.Append(evt)
 	if err != nil && damagedFile(err) && s.replaceDamagedLocked(err) {
+		_, err = s.w.Append(evt)
+	} else if err != nil && s.full.prune(err, s.curPath) {
 		_, err = s.w.Append(evt)
 	}
 	if err != nil {
@@ -285,7 +293,17 @@ func (s *BinarySink) reopenLocked() error {
 		return fmt.Errorf("journald: binary sink has no file, retrying")
 	}
 	s.retryAt = now.Add(reopenInterval)
-	return s.openCurrent()
+	return s.openOrPrune()
+}
+
+// openOrPrune is openCurrent that makes room on a full disk. Caller holds
+// s.mu.
+func (s *BinarySink) openOrPrune() error {
+	err := s.openCurrent()
+	if err != nil && s.full.prune(err, s.curPath) {
+		err = s.openCurrent()
+	}
+	return err
 }
 
 // noJournalHeader reports whether NewWriter failed because the file at
@@ -364,7 +382,7 @@ func (s *BinarySink) rotateLocked() error {
 	if rotErr == nil && closeErr != nil {
 		rotErr = closeErr
 	}
-	if err := s.openCurrent(); err != nil {
+	if err := s.openOrPrune(); err != nil {
 		s.retryAt = time.Now().Add(reopenInterval)
 		return err
 	}

@@ -319,6 +319,13 @@ verified with `git tag -v`.
   the seal after it was to be written. It is now stored once, and the seal
   is written when there is room.
 
+- `slinit-journald` applies its limits, such as `-vacuum-keep-free`, when the
+  disk is full, as systemd-journald does. It did so only after a rotation
+  that worked, so a journal with no room for a new file, or for the next
+  event, stored nothing more beside old files it was to prune. When
+  something else fills the disk, the old files keep about the space they had
+  when the daemon started.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

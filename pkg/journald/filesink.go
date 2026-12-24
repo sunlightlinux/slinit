@@ -103,6 +103,7 @@ type FileSink struct {
 	// (or the next automatic rotation, after one failed) may run.
 	closed  bool
 	retryAt time.Time
+	full    fullPruner
 
 	unflushed int
 	written   atomic.Uint64
@@ -131,6 +132,10 @@ type FileSinkOptions struct {
 	// (that would deadlock — the hook fires with the sink's
 	// internal mutex held).
 	RotatedHook func(rotatedPath, currentPath string)
+	// FullHook is called when a write finds the disk full, at most once
+	// a second: it prunes rotated files and reports whether it removed
+	// any, so that the events after the ones just lost find room.
+	FullHook func(currentPath string) bool
 }
 
 // NewFileSink opens (creating if needed) a JSONL file under dir named
@@ -167,6 +172,7 @@ func NewFileSinkWithOptions(dir string, opts FileSinkOptions) (*FileSink, error)
 		maxSize:     opts.MaxSize,
 		maxAge:      opts.MaxAge,
 		rotatedHook: opts.RotatedHook,
+		full:        fullPruner{hook: opts.FullHook},
 		now:         time.Now,
 		fsync:       (*os.File).Sync,
 	}
@@ -224,6 +230,7 @@ func (s *FileSink) Handle(evt *journal.Event) error {
 		// bufio's error is sticky: without the discard every later
 		// event failed too, long after space came back.
 		s.discardLocked()
+		s.full.prune(err, s.curPath)
 		s.writeErrs.Add(1)
 		return err
 	}
@@ -527,10 +534,12 @@ func (s *FileSink) flushLocked() error {
 	}
 	if err := s.bw.Flush(); err != nil {
 		s.discardLocked()
+		s.full.prune(err, s.curPath)
 		return err
 	}
 	if err := s.fsync(s.f); err != nil {
 		s.discardLocked()
+		s.full.prune(err, s.curPath)
 		return err
 	}
 	s.durable = s.totalWritten

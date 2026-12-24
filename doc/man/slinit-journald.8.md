@@ -90,7 +90,11 @@ a journal that cannot be read, the whole backlog is written again.
     (default 24h). Set 0 to disable age-based rotation.
 
 The three limits below are applied when the daemon starts (since 4.22.0)
-and after each rotation. The file being written is never pruned.
+and after each rotation, and since 4.24.0 also, at most once a second, when
+a write finds the disk full. The file being written is never pruned. On a
+full disk, keeping space free leaves the rotated files about what they took
+when the daemon started, and at least 2% of the file system (1 to 16 MiB): what
+fills the disk may be something else.
 
 **-vacuum-size** *BYTES*
 :   Prune the oldest rotated files until the

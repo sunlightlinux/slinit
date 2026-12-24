@@ -44,6 +44,9 @@ type VacuumOptions struct {
 	// KeepFree, when positive, prunes further (oldest first) until the
 	// filesystem holding dir has at least this many bytes available.
 	KeepFree int64
+	// MinUse is what KeepFree leaves the rotated files: it removes none
+	// once they take no more than that, whatever else fills the disk.
+	MinUse int64
 }
 
 // Bounds systemd puts on the caps it derives from a filesystem's size
@@ -237,7 +240,7 @@ func Vacuum(dir string, opts VacuumOptions, excludePaths ...string) (removed int
 				if candidates[i].path == "" {
 					continue
 				}
-				if avail+(before-totalSize) >= opts.KeepFree {
+				if avail+(before-totalSize) >= opts.KeepFree || totalSize <= opts.MinUse {
 					break
 				}
 				deleteOne(i)
