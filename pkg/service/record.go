@@ -2999,6 +2999,20 @@ func (sr *ServiceRecord) IsFundamentallyStopped() bool {
 		(sr.state.Load() == StateStarting && sr.waitingForDeps)
 }
 
+// stopsWhileUp reports whether the service, up still though it was
+// STARTING again (a start took its stop back), is being stopped: what it
+// depends on waits for it. IsFundamentallyStopped takes it for one that has
+// not come up. Only when its stop is under way or queued: one that goes on
+// waits for that dependency itself, and the two would wait for each other.
+// Caller holds queueMu.
+func (sr *ServiceRecord) stopsWhileUp() bool {
+	if !sr.runUp {
+		return false
+	}
+	st := sr.state.Load()
+	return st == StateStopping || st == StateStarting && (sr.propStop || sr.propFailure)
+}
+
 // CanInterruptStop returns true if a STOPPING service can immediately go back to STARTED.
 //
 // Not while a state hook runs (statehook.go): the start would begin a
@@ -4692,14 +4706,9 @@ func (sr *ServiceRecord) stopCheckDependents() bool {
 		// WaitingOn still means restarting: the flag is cleared when we
 		// stop and is only set again if the dependent tries to come back
 		// up, so such a dependent counts as stopped for this decision.
-		// Not one that took a stop back, and so is up still, once its
-		// start has failed: it stops, and waits for nothing of ours.
-		// While it is STARTING it waits for us, and to wait for it
-		// would hold both for good.
+		// Not one that is up still and stops itself (stopsWhileUp).
 		dr := dept.From.Record()
-		st := dr.state.Load()
-		failing := dr.runUp && (st == StateStopping || dr.propFailure)
-		if dept.IsHard() && (!dept.WaitingOn || failing) && st != StateStopped {
+		if dept.IsHard() && (!dept.WaitingOn || dr.stopsWhileUp()) && dr.state.Load() != StateStopped {
 			return false
 		}
 	}
@@ -4793,6 +4802,9 @@ func (sr *ServiceRecord) stopDependents(forRestart bool, restartDeps bool) bool 
 					depFrom.propStop = true
 					sr.services.AddPropQueue(dept.From)
 				}
+			}
+			if depFrom.stopsWhileUp() {
+				allStopped = false
 			}
 		} else if !forRestart {
 			// Soft dependency: break the link
