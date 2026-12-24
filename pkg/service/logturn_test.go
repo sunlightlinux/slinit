@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // turnRun is one run of a service as its rotators see it: w is the
@@ -79,6 +81,21 @@ func readFileString(t *testing.T, path string) string {
 
 func lineOf(b byte, n int) []byte { return append(bytes.Repeat([]byte{b}, n-1), '\n') }
 
+// pipeRoom is what an empty pipe takes for certain in small writes: 64 KiB
+// as a rule, one page for a user with many pipes (fs.pipe-user-pages-soft).
+func pipeRoom(t *testing.T, w *os.File) int {
+	t.Helper()
+	size := 0
+	c, err := w.SyscallConn()
+	if err == nil {
+		c.Control(func(fd uintptr) { size, err = unix.FcntlInt(fd, unix.F_GETPIPE_SZ, 0) })
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return size - size/16 // a write is not split over two pages
+}
+
 // A write to the log-file that takes its time, or never returns: the
 // rotator is retired at once, the next run's output waits, and in the end
 // the file has every line of both, in order, from one writer at a time.
@@ -99,8 +116,9 @@ func TestRetiredRotatorWritesWhatThePipeHolds(t *testing.T) {
 	line := lineOf('a', 100)
 	first.w.Write(line)
 	<-writing // the reader is in the write, with the rotator's lock
-	for range 600 {
-		first.w.Write(line) // 60000 bytes: the pipe has room for them
+	n := min(600, pipeRoom(t, first.w)/len(line))
+	for range n {
+		first.w.Write(line)
 	}
 	first.w.Close()
 	if el, ok := runWithin(2*time.Second, func() { svc.retireRotator(&svc.logRotator) }); !ok {
@@ -120,7 +138,7 @@ func TestRetiredRotatorWritesWhatThePipeHolds(t *testing.T) {
 	close(release)
 	waitDone(t, "the first reader", first.done)
 	waitDone(t, "the second reader", second.done)
-	want := strings.Repeat(string(line), 601) + string(lineOf('b', 100))
+	want := strings.Repeat(string(line), n+1) + string(lineOf('b', 100))
 	if got := readFileString(t, path); got != want {
 		t.Errorf("the log-file has %d bytes, want %d in the order they were written", len(got), len(want))
 	}
