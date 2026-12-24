@@ -327,8 +327,15 @@ jobs:
       - name: The shipped udev rules under eudev
         run: tests/udev/eudev.sh
 
+  # Three machines: pkg/service sleeps for most of its ten minutes, and the
+  # tests of cmd/slinit boot it in namespaces of their own. A machine that is
+  # lost ("lost communication with the server", with no log) names its group.
   unit:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [slinit, service, rest]
     steps:
       - uses: actions/checkout@v7
 
@@ -337,9 +344,11 @@ jobs:
           go-version-file: go.mod
 
       - name: go vet
+        if: matrix.group == 'rest'
         run: go vet ./...
 
       - name: go vet for arm64 and riscv64
+        if: matrix.group == 'rest'
         # Type-checks every package and test there; nothing is run.
         run: |
           for arch in arm64 riscv64; do
@@ -372,7 +381,13 @@ jobs:
         # deadlocks rather than failing, and a hung test that burns the
         # whole runner budget tells you much less than a stack dump. It is for
         # one package: pkg/service alone takes ten minutes, mostly asleep.
-        run: go test -race -count=1 -timeout 20m ./...
+        run: |
+          case ${{ matrix.group }} in
+            slinit) set -- ./cmd/slinit ;;
+            service) set -- ./pkg/service ;;
+            rest) set -- $(go list ./... | grep -vE '/(cmd/slinit|pkg/service)$') ;;
+          esac
+          go test -race -count=1 -timeout 20m "$@"
 
   # tests/container/run.sh: slinit as PID 1 of a real container. A
   # runner has what the suite needs (a container runtime and Go), unlike
