@@ -546,3 +546,23 @@ func TestContainerSessionKeyring(t *testing.T) {
 		t.Error("the launcher's session keyring reached the container")
 	}
 }
+
+// The entries of /proc are covered whatever the image does to /dev: with
+// /tmp or /run a link to it, the tmpfs mounted there hid /dev/null, which
+// was then taken for a /proc entry the kernel does not have.
+func TestProcMaskedWithLinkedDev(t *testing.T) {
+	for _, d := range []string{"tmp", "run"} {
+		out, code := runInUserns(t, t.TempDir(), `mkdir -p "$DIR/machines" "$ROOTFS/proc"
+ln -s /dev "$ROOTFS/`+d+`"
+exec "$NSPAWN" --name lk --boot "$ROOTFS" --machine-dir "$DIR/machines" --init /bin/sh -- -c '
+for f in kcore keys kallsyms sysrq-trigger timer_list; do [ -e /proc/$f ] && echo SEEN; [ -c /proc/$f ] || echo "UNMASKED $f"; done' </dev/null
+`)
+		t.Logf("exit=%d output:\n%s", code, out)
+		if !strings.Contains(out, "SEEN") {
+			t.Errorf("/%s: the container did not run, or has no /proc", d)
+		}
+		if strings.Contains(out, "UNMASKED") {
+			t.Errorf("/%s linked to /dev: a /proc entry is not covered", d)
+		}
+	}
+}
