@@ -426,7 +426,9 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     an error. An entry written by an older slinit, which recorded no
     start time, is used while its PID is alive (**legacy** in
     **slinit-machinectl list**); restarting the container re-registers
-    it with one. Ignored, with a warning, when **--file**, **--directory**,
+    it with one. A container whose init does not answer within 10 seconds,
+    as it is stopped or frozen, is an error (since 4.24.0). Ignored, with
+    a warning, when **--file**, **--directory**,
     **--root** or **--image** is also given.
 
 ## Maintenance (short-circuit — talks to slinit-journald)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/machine"
 )
 
@@ -64,5 +66,68 @@ func TestLookupMachineAccepts(t *testing.T) {
 	}
 	if _, err := lookupMachine("nope"); err == nil || !strings.Contains(err.Error(), "no such machine") {
 		t.Errorf("lookupMachine(unknown) = %v", err)
+	}
+}
+
+// The kernel takes connections for a container whose init is stopped, and
+// no reply ever comes: -M waited for ever.
+func TestMachineInitThatDoesNotAnswer(t *testing.T) {
+	defer func(d time.Duration) { machineAnswerTimeout = d }(machineAnswerTimeout)
+	machineAnswerTimeout = 50 * time.Millisecond
+	sock := filepath.Join(t.TempDir(), "s")
+	l, err := net.Listen("unix", sock) // nothing accepts
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	done := make(chan error, 1)
+	go func() {
+		_, err := selectEvents(options{machineTarget: "web", socketPath: sock})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "-M web: the container's init did not answer") {
+			t.Error(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("still waiting")
+	}
+}
+
+// Once the init has answered there is no time limit: the next entry a
+// --follow waits for may be long in coming.
+func TestMachineNoLimitAfterTheAnswer(t *testing.T) {
+	defer func(d time.Duration) { machineAnswerTimeout = d }(machineAnswerTimeout)
+	machineAnswerTimeout = 2 * time.Second
+	sock := filepath.Join(t.TempDir(), "s")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	limit := time.Now().Add(machineAnswerTimeout + 200*time.Millisecond)
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		control.ReadPacket(c)
+		control.WritePacket(c, control.RplyCPVersion, []byte{1, 0, 1, 0})
+		control.ReadPacket(c)
+		time.Sleep(time.Until(limit)) // the time limit itself is under test
+		control.WritePacket(c, control.RplyJournalDone, nil)
+	}()
+	conn, err := dialControl(options{machineTarget: "web"}, sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := control.WritePacket(conn, control.CmdJournalQuery, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := collectStream(conn); err != nil {
+		t.Error(err)
 	}
 }

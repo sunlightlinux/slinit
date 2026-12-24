@@ -1856,9 +1856,9 @@ func runQuery(opts options) error {
 	}
 
 	sockPath := resolveSocketPath(opts)
-	conn, err := net.Dial("unix", sockPath)
+	conn, err := dialControl(opts, sockPath)
 	if err != nil {
-		return fmt.Errorf("dial %s: %w", sockPath, err)
+		return err
 	}
 	defer conn.Close()
 
@@ -3430,9 +3430,9 @@ func selectEvents(opts options) ([]entryRef, error) {
 	}
 	if opts.directory == "" {
 		sockPath := resolveSocketPath(opts)
-		conn, err := net.Dial("unix", sockPath)
+		conn, err := dialControl(opts, sockPath)
 		if err != nil {
-			return nil, fmt.Errorf("dial %s: %w", sockPath, err)
+			return nil, err
 		}
 		defer conn.Close()
 		if opts.bootSet {
@@ -5645,6 +5645,40 @@ func lookupMachine(name string) (*machine.Machine, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+// machineAnswerTimeout is how long a container's init may take to answer
+// the first request. Tests shorten it.
+var machineAnswerTimeout = 10 * time.Second
+
+// dialControl connects to the control socket at sockPath. With -M it also
+// waits for a first answer: the kernel accepts a connection to an init that
+// is stopped or frozen, and the query then waited for ever. Only that answer
+// has a time limit, as a --follow may rightly be silent for long.
+func dialControl(opts options, sockPath string) (net.Conn, error) {
+	conn, err := net.Dial("unix", sockPath)
+	if err != nil {
+		return nil, fmt.Errorf("dial %s: %w", sockPath, err)
+	}
+	if opts.machineTarget == "" {
+		return conn, nil
+	}
+	_ = conn.SetDeadline(time.Now().Add(machineAnswerTimeout))
+	if err = control.WritePacket(conn, control.CmdQueryVersion, nil); err == nil {
+		_, _, err = control.ReadPacket(conn)
+	}
+	if err == nil {
+		err = conn.SetDeadline(time.Time{})
+	}
+	if err != nil {
+		conn.Close()
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return nil, fmt.Errorf("-M %s: the container's init did not answer within %v (is it stopped or frozen?)",
+				opts.machineTarget, machineAnswerTimeout)
+		}
+		return nil, fmt.Errorf("-M %s: control socket: %w", opts.machineTarget, err)
+	}
+	return conn, nil
 }
 
 // checkMachine succeeds only when m's PID is still the registered

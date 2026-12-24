@@ -444,6 +444,9 @@ verified with `git tag -v`.
   middle of an entry up to that entry, and says that the file was not
   closed. It failed with "claims size past file end", as for a damaged one.
 
+- `slinit-journalctl -M` gives up with an error after 10 seconds when the
+  container's init is stopped or frozen. It waited for ever.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
