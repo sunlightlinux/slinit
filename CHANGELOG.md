@@ -172,6 +172,9 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- The number 1 is never taken for a service's process group: a signal to
+  that group is one to every process there is.
+
 - `temporary-filesystem` (`TemporaryFileSystem=`): of `noatime`, `relatime`
   and `strictatime` the last one named wins, as with mount(8). Before, a
   `strictatime` anywhere in the list beat the two others.
