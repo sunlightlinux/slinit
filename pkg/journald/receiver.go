@@ -409,7 +409,37 @@ func stampUntrusted(evt *journal.Event) {
 // simply by exiting right after emitting: a local user could then
 // stamp any _comm/_exe they liked onto a log line. Clearing up front
 // turns a forgeable field into a missing one.
+//
+// PID 1 sends most events, the output of all services, and its number is
+// never another's: what was read of it holds for initSnapshotAge. A soft
+// reboot can change it, seldom.
 func snapshotProc(evt *journal.Event) {
+	if evt.Pid != 1 {
+		readProc(evt)
+		return
+	}
+	now := time.Now()
+	s := initSnapshot.Load()
+	if s == nil || now.Sub(s.at) >= initSnapshotAge {
+		readProc(evt)
+		initSnapshot.Store(&procSnapshot{now, evt.Comm, evt.Exe, evt.Cmdline})
+		return
+	}
+	evt.Comm, evt.Exe, evt.Cmdline = s.comm, s.exe, s.cmdline
+}
+
+// procSnapshot is what readProc read at a time.
+type procSnapshot struct {
+	at                 time.Time
+	comm, exe, cmdline string
+}
+
+const initSnapshotAge = time.Second
+
+var initSnapshot atomic.Pointer[procSnapshot]
+
+// readProc is snapshotProc without what is remembered. Tests replace it.
+var readProc = func(evt *journal.Event) {
 	evt.Comm, evt.Exe, evt.Cmdline = "", "", ""
 
 	pidStr := fmt.Sprintf("%d", evt.Pid)
