@@ -330,6 +330,10 @@ verified with `git tag -v`.
   when a write is refused, as by a full disk, and with their number in the
   journal once it takes events again. Only the message at its stop did.
 
+- `slinit-journald -max-size 0` and `-max-age 0` were documented to disable
+  the rotation. They mean the default; a negative value disables it. The
+  manual and `-help` now say so.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

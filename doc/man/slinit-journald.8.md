@@ -83,11 +83,13 @@ a journal that cannot be read, the whole backlog is written again.
 
 **-max-size** *BYTES*
 :   Rotate the current file when it exceeds *BYTES* (default
-    128 MiB). Set 0 to disable size-based rotation.
+    128 MiB). 0 means the default too; a negative value disables
+    size-based rotation, but not in the volatile directory.
 
 **-max-age** *DURATION*
 :   Rotate the current file when it's older than *DURATION*
-    (default 24h). Set 0 to disable age-based rotation.
+    (default 24h). 0 means the default too; a negative value disables
+    age-based rotation.
 
 The three limits below are applied when the daemon starts (since 4.22.0)
 and after each rotation, and since 4.24.0 also, at most once a second, when
