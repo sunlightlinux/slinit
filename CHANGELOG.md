@@ -359,6 +359,11 @@ verified with `git tag -v`.
   It ran `gpasswd` for each at every boot, which writes the files anew and
   failed on a system whose */etc* is read-only.
 
+- A container started with `slinit-nspawn` under the name of one that is just
+  ending always keeps its registry entry. The launcher of the old one could
+  remove the new entry, and `slinit-machinectl` and `slinit-journalctl -M` did
+  not know the container.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

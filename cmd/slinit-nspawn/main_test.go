@@ -226,7 +226,7 @@ func TestUnregisterOwn(t *testing.T) {
 		if err := machine.Register(machine.Machine{Name: "web", PID: 4343, StartTime: 7}); err != nil {
 			t.Fatal(err)
 		}
-		if err := unregisterOwn("web", tc.pid, tc.st); err != nil {
+		if err := machine.UnregisterOwn("web", tc.pid, tc.st); err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 		}
 		m, err := machine.Lookup("web")
@@ -237,7 +237,7 @@ func TestUnregisterOwn(t *testing.T) {
 			t.Errorf("%s: entry removed: %v, want %v", tc.name, gone, tc.gone)
 		}
 	}
-	if err := unregisterOwn("web", 4343, 7); err != nil {
+	if err := machine.UnregisterOwn("web", 4343, 7); err != nil {
 		t.Errorf("no entry: %v", err)
 	}
 }
