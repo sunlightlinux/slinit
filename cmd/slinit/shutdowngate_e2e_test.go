@@ -97,12 +97,7 @@ exec "$B/slinit" -d "$D/sd" -p "$D/sock" --syslog-socket "" --no-watchdog --catc
 	sock := filepath.Join(dir, "sock")
 	cal := filepath.Join(dir, "cal")
 	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if b, _ := os.ReadFile(cal); strings.Contains(string(b), "entering rescue menu") {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	waitCatchAll(t, cal, "entering rescue menu", deadline)
 	time.Sleep(500 * time.Millisecond) // into the menu's wait
 	out, err := exec.Command(filepath.Join(nsBinDir(t), "slinitctl"), "-p", sock, "poweroff").CombinedOutput()
 	if err != nil {
@@ -160,12 +155,7 @@ exec "$B/slinit" -d "$D/sd" -p "$D/sock" --syslog-socket "" --no-watchdog --catc
 	sock := filepath.Join(dir, "sock")
 	cal := filepath.Join(dir, "cal")
 	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if b, _ := os.ReadFile(cal); strings.Contains(string(b), "Boot failure detected") {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	waitCatchAll(t, cal, "Boot failure detected", deadline)
 	time.Sleep(500 * time.Millisecond) // into the menu's wait
 	out, err := exec.Command(filepath.Join(nsBinDir(t), "slinitctl"), "-p", sock, "poweroff").CombinedOutput()
 	if err != nil {
@@ -179,5 +169,20 @@ exec "$B/slinit" -d "$D/sd" -p "$D/sock" --syslog-socket "" --no-watchdog --catc
 	ws, _ := r.cmd.ProcessState.Sys().(syscall.WaitStatus)
 	if !ws.Signaled() || ws.Signal() != syscall.SIGINT {
 		t.Errorf("namespace ended with %v, want SIGINT (poweroff)\ncatch-all log:\n%s", r.cmd.ProcessState, log)
+	}
+}
+
+// waitCatchAll waits for the catch-all log at path to hold want.
+func waitCatchAll(t *testing.T, path, want string, deadline time.Time) {
+	t.Helper()
+	for {
+		b, _ := os.ReadFile(path)
+		if strings.Contains(string(b), want) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%q never logged\ncatch-all log:\n%s", want, b)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
