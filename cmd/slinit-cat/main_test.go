@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"net"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -150,5 +152,39 @@ func TestLogGoneDropsLines(t *testing.T) {
 	}
 	if l.dropped != 2 {
 		t.Errorf("dropped %d, want 2", l.dropped)
+	}
+}
+
+// Set in the test binary's environment, it makes the binary slinit-cat,
+// logging to the socket it names.
+const catSocketEnv = "SLINIT_CAT_TEST_SOCKET"
+
+func TestMain(m *testing.M) {
+	if sock := os.Getenv(catSocketEnv); sock != "" {
+		syslogSocket = sock
+		os.Exit(run(os.Args, os.Stdin, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
+
+// TestIgnoredSignalsStayIgnored: a signal ignored when slinit-cat starts,
+// as nohup leaves SIGHUP and a script's "cmd &" leaves SIGINT, has to be
+// ignored in the command too, as under systemd-cat. Asking to be told of
+// it gave the command the default action, and it died of the signal.
+func TestIgnoredSignalsStayIgnored(t *testing.T) {
+	got := listen(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", `trap '' HUP INT; exec "$0" "$@"`, self,
+		"-t", "job", "/bin/sh", "-c", "kill -HUP $$; kill -INT $$; echo survived")
+	cmd.Env = append(os.Environ(), catSocketEnv+"="+syslogSocket)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("slinit-cat: %v: %s", err, out)
+	}
+	evs := got()
+	if len(evs) != 1 || evs[0].Msg != "survived" {
+		t.Errorf("logged %d messages %v, want \"survived\"", len(evs), evs)
 	}
 }

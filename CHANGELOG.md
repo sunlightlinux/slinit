@@ -76,6 +76,10 @@ verified with `git tag -v`.
   `slinit-supports runs-on-console` answered No, and only
   `option:runs-on-console` was known.
 
+- `slinit-cat COMMAND` leaves SIGHUP and SIGINT ignored in the command when
+  they were ignored at its start, as under `nohup` or `&` in a script.
+  Before, the command got their default action and died of them.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

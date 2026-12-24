@@ -296,7 +296,16 @@ func (w *lineWriter) send(line []byte) {
 // from the terminal, which sent it to the command too.
 func runCommand(cmd *exec.Cmd, stderr io.Writer) int {
 	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	// A SIGHUP or SIGINT ignored at our start (nohup, a script's
+	// "cmd &") is the command's to ignore too: Notify would take it over,
+	// and a signal that is handled has the default action after exec.
+	forward := []os.Signal{syscall.SIGTERM}
+	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGHUP} {
+		if !signal.Ignored(s) {
+			forward = append(forward, s)
+		}
+	}
+	signal.Notify(sigs, forward...)
 	defer signal.Stop(sigs)
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(stderr, "slinit-cat: cannot run %s: %v\n", cmd.Args[0], err)
