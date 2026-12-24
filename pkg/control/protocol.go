@@ -68,7 +68,8 @@ const (
 )
 
 // Command codes (client → server).
-// Numbers 0–28 match dinit's cp_cmd enum for wire compatibility.
+// Numbers 0–30 match dinit's cp_cmd enum (29 and 30 are its V7
+// enable and remove-dependency commands, below).
 const (
 	CmdQueryVersion       uint8 = 0
 	CmdFindService        uint8 = 1
