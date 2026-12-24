@@ -57,6 +57,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -244,15 +245,12 @@ func runParent(p childPayload) error {
 		"_SLINIT_NSPAWN_ROOTFS="+p.Rootfs,
 		"_SLINIT_NSPAWN_INIT="+p.Init,
 		"_SLINIT_NSPAWN_HOSTNAME="+p.Hostname,
-		"_SLINIT_NSPAWN_INIT_ARGS="+strings.Join(p.InitArgs, "\x1f"),
 	)
 	if p.PrivateNet {
 		cmd.Env = append(cmd.Env, "_SLINIT_NSPAWN_PRIVATE_NET=1")
 	}
-	// One variable each, so a value may hold any byte but NUL.
-	for i, a := range p.SetEnv {
-		cmd.Env = append(cmd.Env, fmt.Sprintf("%sSETENV_%d=%s", payloadPrefix, i, a))
-	}
+	cmd.Env = append(cmd.Env, listPayload("SETENV", p.SetEnv)...)
+	cmd.Env = append(cmd.Env, listPayload("ARG", p.InitArgs)...)
 
 	// CLONE_NEWCGROUP as systemd-nspawn: the container sees its own
 	// cgroup as the root, not the host's hierarchy and its place in it.
@@ -385,6 +383,7 @@ func runParent(p childPayload) error {
 	}()
 	stopped := make(chan syscall.Signal, 1) // before there was an init
 	done := make(chan struct{})
+	var holding sync.Map // the signals held; one of a kind is enough, as for the kernel
 	go func() {
 		for {
 			select {
@@ -397,15 +396,29 @@ func runParent(p childPayload) error {
 				case <-initRuns:
 					// Send to the child directly. Inside the container's
 					// PID namespace it appears as PID 1, so init handles
-					// it via its own signal wiring, once it is there.
-					for time.Since(initStart) < signalGrace && !takesSignal(childPid, sig) {
-						select {
-						case <-done:
-							return
-						case <-time.After(5 * time.Millisecond):
-						}
+					// it via its own signal wiring, once it is there. One
+					// that is held does not hold up those behind it.
+					held := func() bool {
+						return time.Since(initStart) < signalGrace && !takesSignal(childPid, sig)
 					}
-					_ = cmd.Process.Signal(sig)
+					if !held() {
+						_ = cmd.Process.Signal(sig)
+						continue
+					}
+					if _, on := holding.LoadOrStore(sig, true); on {
+						continue
+					}
+					go func() {
+						defer holding.Delete(sig)
+						for held() {
+							select {
+							case <-done:
+								return
+							case <-time.After(5 * time.Millisecond):
+							}
+						}
+						_ = cmd.Process.Signal(sig)
+					}()
 				default:
 					// The child setting the container up is the PID 1 of
 					// its namespace, for which the kernel drops a signal
@@ -515,17 +528,9 @@ func childMain() error {
 	rootfs := os.Getenv("_SLINIT_NSPAWN_ROOTFS")
 	initBin := os.Getenv("_SLINIT_NSPAWN_INIT")
 	hostname := os.Getenv("_SLINIT_NSPAWN_HOSTNAME")
-	rawArgs := os.Getenv("_SLINIT_NSPAWN_INIT_ARGS")
 	privateNet := os.Getenv("_SLINIT_NSPAWN_PRIVATE_NET") != ""
 	pty := os.Getenv("_SLINIT_NSPAWN_PTY") != ""
-	var setenv []string
-	for i := 0; ; i++ {
-		a, ok := os.LookupEnv(fmt.Sprintf("%sSETENV_%d", payloadPrefix, i))
-		if !ok {
-			break
-		}
-		setenv = append(setenv, a)
-	}
+	setenv, initArgs := payloadList("SETENV"), payloadList("ARG")
 	// The payload is read: drop it, so that nothing below, and no
 	// slinit-nspawn started inside the container, takes it for its own.
 	for _, kv := range os.Environ() {
@@ -534,12 +539,6 @@ func childMain() error {
 		}
 	}
 	initEnv := containerEnv(os.LookupEnv, isTerminal(0), setenv)
-	var initArgs []string
-	if rawArgs != "" {
-		// US (0x1f) separator — envs are C strings so NUL is unusable,
-		// and 0x1f can't collide with a normal command-line arg.
-		initArgs = strings.Split(rawArgs, "\x1f")
-	}
 	_ = name
 
 	// The bounding and inheritable sets are per thread: the thread that
@@ -757,6 +756,27 @@ func withoutPayload(env []string) []string {
 	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
 		return strings.HasPrefix(kv, payloadPrefix)
 	})
+}
+
+// listPayload is list for the child's environment: a variable for each, so
+// that one may be empty or hold any byte but NUL.
+func listPayload(kind string, list []string) []string {
+	env := make([]string, len(list))
+	for i, a := range list {
+		env[i] = fmt.Sprintf("%s%s_%d=%s", payloadPrefix, kind, i, a)
+	}
+	return env
+}
+
+// payloadList is the child's side of listPayload.
+func payloadList(kind string) (list []string) {
+	for {
+		a, ok := os.LookupEnv(fmt.Sprintf("%s%s_%d", payloadPrefix, kind, len(list)))
+		if !ok {
+			return list
+		}
+		list = append(list, a)
+	}
 }
 
 // setenvFlag collects --setenv NAME[=VALUE] assignments, as

@@ -154,3 +154,25 @@ while read -r _ _ _ _ mp opts _; do echo "MNT $mp $opts"; done </proc/self/mount
 		}
 	}
 }
+
+// A signal the init does not catch yet waits for its handler, and one that
+// waits does not hold up another the init does catch.
+func TestStopWaitsForHandler(t *testing.T) {
+	out, code := runInUserns(t, t.TempDir(), `mkdir -p "$DIR/machines"
+run() { # NAME INIT SIGNALS
+	"$NSPAWN" --name "$1" --boot "$ROOTFS" --machine-dir "$DIR/machines" --init /bin/sh -- -c "$2" </dev/null &
+	P=$!
+	until [ -e "$ROOTFS/$1" ]; do kill -0 $P || break; sleep 0.01; done
+	for s in $3; do kill -$s $P; sleep 0.1; done
+	wait $P; echo "$1 $?"
+}
+run late ': >/late; sleep 0.5; trap "exit 7" TERM; sleep 3 & wait; exit 9' TERM
+run behind 'trap "exit 5" INT; : >/behind; sleep 3 & wait; exit 9' "TERM INT"
+`)
+	t.Logf("exit=%d output:\n%s", code, out)
+	for _, want := range []string{"late 7", "behind 5"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+}
