@@ -703,6 +703,12 @@ verified with `git tag -v`.
   after a rotation, every event was refused until the next one by age, up
   to a day later. The empty file is removed. At most once a minute.
 
+- **With many services writing more than `slinit-journald` takes, starting
+  or stopping a service waits less for the journal.** The time limit of a
+  send was renewed by each one that came after it, so a state change could
+  wait 0.3 s for its place. Also, an event sent in the moment the daemon
+  went away is sent again to the new one.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

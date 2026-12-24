@@ -93,6 +93,12 @@ type Emitter struct {
 	// one line is before it, and the lines have their turns in order.
 	linesMu sync.Mutex
 
+	// waiting holds one token while a send waits for room in the listener's
+	// queue. The deadline of a write is the connection's: each send that
+	// found the queue full set it anew for the one already waiting, and with
+	// many of them that one waited for many times emitSendTimeout.
+	waiting chan struct{}
+
 	// missed counts the events that did not get through to a listener that
 	// is there, until it is told (noteMissed), be it the next daemon: the ring
 	// may not have kept them all for that one. notedAt is when (UnixNano)
@@ -127,6 +133,7 @@ func NewEmitter(buf *EventBuffer, socketPath string) *Emitter {
 		buffer:     buf,
 		socketPath: socketPath,
 		subs:       make(map[*subscription]struct{}),
+		waiting:    make(chan struct{}, 1),
 		pid:        os.Getpid(),
 		uid:        os.Getuid(),
 		gid:        os.Getgid(),
@@ -442,6 +449,7 @@ func (e *Emitter) deliver(evt *Event, now time.Time) error {
 // first and closed it (resetConn).
 func listenerGone(err error) bool {
 	return errors.Is(err, net.ErrClosed) || errors.Is(err, unix.ECONNREFUSED) || errors.Is(err, unix.ENOTCONN) ||
+		errors.Is(err, unix.ECONNRESET) || // closed with events it had not read
 		errors.Is(err, unix.ENOENT) || errors.Is(err, unix.EPIPE)
 }
 
@@ -476,14 +484,9 @@ func (e *Emitter) send(conn *net.UnixConn, evt *Event) (err error) {
 			deadline = end
 		}
 	}
-	if !deadline.After(now) {
-		err = sendNoWait(conn, data)
-	} else {
-		// SetWriteDeadline so a stuck listener can't block emit-side
-		// callers indefinitely. 10ms is generous for a local Unix
-		// socket write.
-		_ = conn.SetWriteDeadline(deadline)
-		_, err = conn.Write(data)
+	err = sendNoWait(conn, data)
+	if errors.Is(err, unix.EAGAIN) && deadline.After(now) {
+		err = e.sendBy(conn, data, deadline)
 		if errors.Is(err, os.ErrDeadlineExceeded) {
 			e.stalledSince.CompareAndSwap(0, now.UnixNano())
 		}
@@ -491,6 +494,22 @@ func (e *Emitter) send(conn *net.UnixConn, evt *Event) (err error) {
 	if err == nil {
 		e.stalledSince.Store(0)
 	}
+	return err
+}
+
+// sendBy waits for room in the listener's queue until deadline, so a stuck
+// listener can't block emit-side callers indefinitely.
+func (e *Emitter) sendBy(conn *net.UnixConn, data []byte, deadline time.Time) error {
+	t := time.NewTimer(time.Until(deadline))
+	defer t.Stop()
+	select {
+	case e.waiting <- struct{}{}:
+		defer func() { <-e.waiting }()
+	case <-t.C:
+		return os.ErrDeadlineExceeded
+	}
+	_ = conn.SetWriteDeadline(deadline)
+	_, err := conn.Write(data)
 	return err
 }
 
