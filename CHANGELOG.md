@@ -165,6 +165,11 @@ verified with `git tag -v`.
   confinement. slinit runs these hooks as the service's user but outside
   its sandbox, and nothing said so.
 
+- `slinit-systemd-convert -verbose` names the services that a target the
+  unit pulls in would start, as the host key services of
+  `sshd-keygen.target` for `sshd.service`. slinit has no targets and does
+  not start them; that was not said.
+
 ### Fixed
 
 - `temporary-filesystem` (`TemporaryFileSystem=`): of `noatime`, `relatime`

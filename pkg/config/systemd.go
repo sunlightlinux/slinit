@@ -57,7 +57,11 @@ type SystemdWarning struct {
 }
 
 type SystemdConfig struct {
-	svcName  string
+	svcName string
+	// pullsTargets are the targets Wants=, Requires= and BindsTo= name
+	// (noteTargetsStart).
+	pullsTargets []string
+
 	unitPath string
 
 	// scope is the manager the unit is translated for; nil is the
@@ -1173,6 +1177,7 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 		cfg.argv0 = ""
 	}
 	warns = append(warns, applyStopSignal(cfg)...)
+	warns = append(warns, noteTargetsStart(cfg)...)
 	warns = append(warns, dropAliasRefs(cfg)...)
 	warns = append(warns, finishPulledInBefore(cfg)...)
 	defaultToJournal(cfg)
@@ -1404,6 +1409,7 @@ func applyUnitKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		// RequiresOverridable= is obsolete; systemd reads it as Requires=.
 		deps, targets, self := splitUnitRefs(val, cfg.svcName)
 		cfg.depends = append(cfg.depends, deps...)
+		cfg.pullsTargets = appendTargets(cfg.pullsTargets, targets)
 		noteSocketOwners(cfg, val)
 		warns = append(warns, noteDroppedTargets(key, targets, self)...)
 	case "Requisite", "RequisiteOverridable":
@@ -1432,6 +1438,7 @@ func applyUnitKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	case "Wants":
 		deps, targets, self := splitUnitRefs(val, cfg.svcName)
 		cfg.waitsFor = append(cfg.waitsFor, deps...)
+		cfg.pullsTargets = appendTargets(cfg.pullsTargets, targets)
 		warns = append(warns, noteDroppedTargets(key, targets, self)...)
 	case "Conflicts", "OnFailure", "OnSuccess", "Upholds",
 		"PropagatesReloadTo", "PropagateReloadTo", "ReloadPropagatedFrom", "PropagateReloadFrom",
