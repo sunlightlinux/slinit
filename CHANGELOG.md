@@ -436,6 +436,10 @@ verified with `git tag -v`.
   after a failed read from its admin socket, as after a moment without
   memory. It took none until it was restarted.
 
+- `slinit-journald` starts a new file, at most once a minute, when the
+  current one gives an I/O error, as systemd-journald does. A bad place in
+  the file that every event needs refused them all until the next rotation.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

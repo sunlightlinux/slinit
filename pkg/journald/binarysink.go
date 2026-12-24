@@ -47,6 +47,10 @@ type BinarySink struct {
 	closed  bool
 	retryAt time.Time
 	full    fullPruner
+	// ioRetryAt is when an I/O error may next have the file rotated.
+	ioRetryAt time.Time
+	// appendTo is (*journalbin.Writer).Append; tests replace it to fail.
+	appendTo func(*journalbin.Writer, *journal.Event) (uint64, error)
 
 	written   atomic.Uint64
 	flushes   atomic.Uint64
@@ -112,6 +116,7 @@ func NewBinarySink(opts BinarySinkOptions) (*BinarySink, error) {
 		machineID:   opts.MachineID,
 		rotatedHook: opts.RotatedHook,
 		full:        fullPruner{hook: opts.FullHook},
+		appendTo:    (*journalbin.Writer).Append,
 	}
 	if err := s.openCurrent(); err != nil {
 		return nil, err
@@ -151,11 +156,10 @@ func (s *BinarySink) Handle(evt *journal.Event) error {
 			return err
 		}
 	}
-	_, err := s.w.Append(evt)
-	if err != nil && damagedFile(err) && s.replaceDamagedLocked(err) {
-		_, err = s.w.Append(evt)
-	} else if err != nil && s.full.prune(err, s.curPath) {
-		_, err = s.w.Append(evt)
+	_, err := s.appendTo(s.w, evt)
+	if err != nil && (damagedFile(err) && s.replaceDamagedLocked(err) ||
+		s.replaceUnwritableLocked(err) || s.full.prune(err, s.curPath)) {
+		_, err = s.appendTo(s.w, evt)
 	}
 	if err != nil {
 		s.writeErrs.Add(1)
@@ -209,6 +213,32 @@ func (s *BinarySink) replaceDamagedLocked(cause error) bool {
 		return false
 	}
 	fmt.Fprintf(os.Stderr, "slinit-journald: %s is damaged (%v); rotated it and started a new file\n", path, cause)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-journald: rotating %s: %v\n", path, err)
+	}
+	return true
+}
+
+// ioRotateInterval is how often at most an I/O error has the file rotated:
+// on a disk that fails for good each rotation is one more file, and the
+// limit on their number would remove the good ones.
+const ioRotateInterval = time.Minute
+
+// replaceUnwritableLocked starts a new file when the current one gives an
+// I/O error, as systemd-journald does: a bad place in it, read or written
+// by every append, refused all events until the next rotation. It reports
+// whether there is a new file. Caller holds s.mu with s.w set.
+func (s *BinarySink) replaceUnwritableLocked(cause error) bool {
+	if !errors.Is(cause, syscall.EIO) || time.Now().Before(s.ioRetryAt) {
+		return false
+	}
+	s.ioRetryAt = time.Now().Add(ioRotateInterval)
+	path := s.curPath
+	err := s.rotateLocked()
+	if s.w == nil {
+		return false
+	}
+	fmt.Fprintf(os.Stderr, "slinit-journald: %s: %v; rotated it and started a new file\n", path, cause)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-journald: rotating %s: %v\n", path, err)
 	}
