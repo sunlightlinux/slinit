@@ -173,6 +173,13 @@ verified with `git tag -v`.
   service's own `PATH` starts. It failed as not found, where the same
   service without `run-as` started.
 
+- `slinit-systemd-convert` says when a file it writes cannot start where the
+  cgroup tree is not writable, as in many containers: a unit with
+  `Delegate=` that gets `slice = system.slice` for another setting
+  (`ExitType=cgroup`, `Type=forking` without `PIDFile=`, a resource limit).
+  The file fails to start there, where the unit loaded directly starts
+  without the delegation; nothing told the two apart.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

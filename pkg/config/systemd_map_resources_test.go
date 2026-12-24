@@ -486,6 +486,31 @@ func TestSystemdDelegateGetsACgroup(t *testing.T) {
 			t.Errorf("%q: advice to add the slice printed = %v, want %v: %v", tc.lines, noted, tc.noted, warns)
 		}
 	}
+	// A slice the converter wrote for something else is fatal with
+	// Delegate= in the file, and the note says so; the unit's own slice and
+	// a filter's are meant to be.
+	const fatal = "in a converted file the start fails"
+	for lines, want := range map[string]bool{
+		"ExitType=cgroup\nDelegate=yes\n":                    true,
+		"Delegate=cpu\nExitType=cgroup\n":                    true,
+		"Delegate=yes\nMemoryMax=1G\n":                       true,
+		"ExitType=cgroup\n":                                  false,
+		"ExitType=cgroup\nDelegate=no\n":                     false,
+		"ExitType=cgroup\nDelegate=yes\nSlice=own.slice\n":   false,
+		"ExitType=cgroup\nDelegate=yes\nIPAddressDeny=any\n": false,
+		"MemoryMax=1G\nDelegate=yes\nSlice=own.slice\n":      false,
+	} {
+		_, warns := convertWarns(t, "[Service]\nExecStart=/bin/true\n"+lines)
+		if got := slices.ContainsFunc(warns, func(w SystemdWarning) bool {
+			return w.Level == "NOTE" && strings.Contains(w.Msg, fatal)
+		}); got != want {
+			t.Errorf("%q: the fatal slice noted = %v, want %v: %v", lines, got, want, warns)
+		}
+	}
+	if _, warns, err := SystemdProperties([]string{"Delegate=yes", "MemoryMax=1G"}); err != nil ||
+		slices.ContainsFunc(warns, func(w SystemdWarning) bool { return strings.Contains(w.Msg, fatal) }) {
+		t.Errorf("properties: %v %v; want no note about a file", warns, err)
+	}
 	// A property mapped on its own makes no unit, no slice and no advice.
 	lines, warns, err := SystemdProperties([]string{"Delegate=yes"})
 	if err != nil {

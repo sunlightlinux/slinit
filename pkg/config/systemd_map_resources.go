@@ -338,12 +338,16 @@ func lifetimeSlice(cfg *SystemdConfig) []SystemdWarning {
 // `delegate` alone and the note says what to add. It runs after the
 // other finishers: a slice a device, IP or bind filter needs is theirs,
 // and stays fatal.
+//
+// A slice that resource settings, ExitType=cgroup or the search for a
+// main process brought stays in the file, where it is as fatal: the note
+// says that instead, and what to take out.
 func delegateSlice(cfg *SystemdConfig) []SystemdWarning {
-	delegated := false
+	delegated, slice := false, ""
 	for _, kv := range cfg.mapped {
 		switch kv.key {
 		case "slice", "cgroup":
-			return nil
+			slice = kv.value
 		case "delegate":
 			// The last line counts; anything but a false boolean
 			// delegates (yes, or a list of controllers).
@@ -353,6 +357,12 @@ func delegateSlice(cfg *SystemdConfig) []SystemdWarning {
 	}
 	if !delegated {
 		return nil
+	}
+	if slice != "" {
+		if cfg.properties || cfg.res == nil || !cfg.res.sliceImplied {
+			return nil // no unit, or the unit's own, or a filter's
+		}
+		return []SystemdWarning{{"NOTE", delegateFatalNote(slice)}}
 	}
 	cfg.delegateSlice = defaultSlice(cfg)
 	resState(cfg).sliceImplied = true
@@ -364,6 +374,12 @@ func delegateSliceNote(slice string) string {
 		"cgroup=. Loaded directly, the unit gets slice = " + slice + " (where systemd puts it) when that cgroup can be " +
 		"made; a converted file keeps `delegate` alone, which delegates nothing: add `slice = " + slice +
 		"` where the cgroup tree is writable (a slice that cannot be made fails the start)"
+}
+
+func delegateFatalNote(slice string) string {
+	return "Delegate= with slice = " + slice + ": in a converted file the start fails where the cgroup cannot be " +
+		"delegated (a container whose cgroup tree is not writable); take `delegate` out of the file there. " +
+		"Loaded directly, the unit starts without the delegation"
 }
 
 func impliedSliceNote(slice string) string {

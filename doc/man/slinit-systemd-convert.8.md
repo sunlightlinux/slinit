@@ -454,7 +454,10 @@ daemon's shared **\--cgroup-path**, or nowhere). Loaded directly, such
 a unit's **Delegate=** on that added cgroup is best-effort: where the
 cgroup file system is read-only it is warned about and the service
 starts without it; in the converter's output the **slice** is written
-into the file, and is then the service's own, as any **slice** is.
+into the file, and is then the service's own, as any **slice** is: with
+**Delegate=** its start fails where the cgroup cannot be delegated, also
+when the slice comes from **ExitType=cgroup** or **Type=forking** without
+**PIDFile**, and a note says so (since 4.24.0).
 
 A unit with **Delegate=** (*yes* or a list of controllers) and neither
 **Slice=** nor a resource setting has, in slinit, no cgroup to delegate:
