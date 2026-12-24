@@ -451,6 +451,11 @@ verified with `git tag -v`.
   state change of a service no longer waits behind all their lines to be
   logged, which held up `slinit` for up to a second at a time.
 
+- `slinit-journald` uses less than half the CPU for each event of a
+  service's output: it no longer reads the fields that most entries share
+  back from the journal file, nor PID 1's `/proc` files for every event. With
+  many services logging it now keeps up with 50 000 lines a second.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

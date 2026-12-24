@@ -60,6 +60,9 @@ type Writer struct {
 	// this Writer has the file open; re-reading it cost every field of
 	// every Append a pread.
 	dataBuckets int
+	// known and knownOld say where DATA objects are that entries had again
+	// (see remember), without reading the hash table and chain for them.
+	known, knownOld map[string]knownData
 	// forceNewArray flips to true after a TAG is written; the next
 	// Append then allocates a fresh entry-array (linked to the
 	// current tail) instead of patching a slot in the sealed array.
@@ -679,6 +682,32 @@ func (w *Writer) finishLocked() error {
 	return sealErr
 }
 
+// knownData is where a DATA object is, and its hash.
+type knownData struct{ off, hash uint64 }
+
+const (
+	// maxKnown is how many DATA objects one generation of the known ones
+	// has: a few for each of a hundred services.
+	maxKnown = 1024
+	// maxKnownPayload is the longest payload kept for it.
+	maxKnownPayload = 512
+)
+
+// remember notes where the DATA object with payload is. Only one that was
+// looked for again is noted: the unit, the command and the like that most
+// entries share, and not each message. A DATA object stays where it is, and
+// in the file, for as long as the Writer has the file open. Once there are
+// maxKnown the ones before them are forgotten. Caller holds w.mu.
+func (w *Writer) remember(payload []byte, d knownData) {
+	if len(payload) > maxKnownPayload {
+		return
+	}
+	if w.known == nil || len(w.known) >= maxKnown {
+		w.known, w.knownOld = make(map[string]knownData), w.known
+	}
+	w.known[string(payload)] = d
+}
+
 // findOrInsertDataLocked returns the on-disk offset of a DATA object
 // holding `payload`, appending a new object only when the payload is
 // not already present. Duplicate detection walks the bucket chain
@@ -694,6 +723,13 @@ func (w *Writer) finishLocked() error {
 //
 // Returns (offset, hash).
 func (w *Writer) findOrInsertDataLocked(payload []byte) (uint64, uint64, error) {
+	if d, ok := w.known[string(payload)]; ok {
+		return d.off, d.hash, nil
+	}
+	if d, ok := w.knownOld[string(payload)]; ok {
+		w.remember(payload, d)
+		return d.off, d.hash, nil
+	}
 	hash := Hash64(payload)
 	tableStart := w.header.DataHashTableOffset
 	n := w.dataBuckets
@@ -724,6 +760,7 @@ func (w *Writer) findOrInsertDataLocked(payload []byte) (uint64, uint64, error) 
 			return 0, 0, err
 		}
 		if curHash == hash && byteEq(curPayload, payload) {
+			w.remember(payload, knownData{cur, hash})
 			return cur, hash, nil
 		}
 		if next != 0 && next <= cur {
