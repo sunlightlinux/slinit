@@ -1464,6 +1464,10 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 			var w []SystemdWarning
 			val, w = expandSpecifiers(cfg, key, val)
 			warns = append(warns, w...)
+			if val == "" && raw != "" { // %i outside a template; not root
+				cfg.refuseForGood(key, raw, "it expands to nothing")
+				break
+			}
 			if strings.Contains(val, ":") {
 				// In run-as it would choose the group.
 				secRefuse(cfg, key, raw, fmt.Errorf("%q is no name of a user or group", val))
@@ -1482,6 +1486,10 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 			var w []SystemdWarning
 			val, w = expandSpecifiers(cfg, key, val)
 			warns = append(warns, w...)
+			if val == "" && raw != "" { // %i outside a template; not root
+				cfg.refuseForGood(key, raw, "it expands to nothing")
+				break
+			}
 			if strings.Contains(val, ":") {
 				// In run-as it would choose the group.
 				secRefuse(cfg, key, raw, fmt.Errorf("%q is no name of a user or group", val))

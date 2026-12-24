@@ -60,3 +60,22 @@ func TestSystemdRefusedLineTakenBack(t *testing.T) {
 		t.Errorf("SystemCallErrorNumber %q, want EPERM", d.SystemCallErrorNumber)
 	}
 }
+
+// A User= or Group= that expands to nothing is no name: the service does not
+// run as root for it. An empty one is no setting.
+func TestSystemdUserExpandsToNothing(t *testing.T) {
+	for lines, ok := range map[string]bool{
+		"User=%i\n":               false,
+		"User=daemon\nUser=%i\n":  false,
+		"User=daemon\nGroup=%i\n": false,
+		"User=\n":                 true,
+	} {
+		path := filepath.Join(t.TempDir(), "u.service")
+		if err := os.WriteFile(path, []byte("[Service]\nExecStart=/bin/true\n"+lines), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := SystemdUnitToServiceDescription(path, "u"); (err == nil) != ok {
+			t.Errorf("%q: %v, want loaded %t", lines, err, ok)
+		}
+	}
+}

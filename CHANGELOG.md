@@ -589,6 +589,10 @@ verified with `git tag -v`.
   `stop-command` runs when the service stops: a stop during the look-up of
   a user or group left that out.
 
+- A systemd unit whose `User=` or `Group=` expands to nothing (`User=%i` in a
+  unit that is no template) is refused, as in systemd. The service ran as
+  root.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
