@@ -417,6 +417,11 @@ verified with `git tag -v`.
 - `managed-oom` on a kernel without `cgroup.kill` (before 5.14) no longer logs
   an error for a service with threaded cgroups it has killed.
 
+- A switch-root (`slinitctl switch-root`) does not start moving the mounts
+  while a write of slinit's own hangs on a disk that does not answer. The
+  exec of the new init would have waited for it for good, with the old root
+  gone; there is a shell on the console now, as for any switch that fails.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

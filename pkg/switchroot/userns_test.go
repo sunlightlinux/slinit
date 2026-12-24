@@ -143,7 +143,7 @@ func TestDoKeepsOldRootWhenThePivotFails(t *testing.T) {
 		var execed string
 		fakeSweep(&execed)
 		pivotChrootFunc = func(string) error { return unix.EINVAL }
-		err := Do("/newroot", "", logging.New(logging.LevelError), nil)
+		err := Do("/newroot", "", logging.New(logging.LevelError), nil, nil)
 		if !errors.Is(err, unix.EINVAL) {
 			return fmt.Errorf("Do: %v, want the pivot's error", err)
 		}
@@ -196,7 +196,7 @@ func TestDoFromASharedRoot(t *testing.T) {
 		}
 		var execed string
 		fakeSweep(&execed)
-		if err := Do("/newroot", "", logging.New(logging.LevelError), nil); err == nil || !strings.Contains(err.Error(), "recorded") {
+		if err := Do("/newroot", "", logging.New(logging.LevelError), nil, nil); err == nil || !strings.Contains(err.Error(), "recorded") {
 			return fmt.Errorf("Do: %v, want it to reach the exec", err)
 		}
 		var now unix.Stat_t
@@ -221,7 +221,7 @@ func TestDoStopsWhenTheServicesAreNotStopped(t *testing.T) {
 		fakeSweep(&execed)
 		killAllFunc = func(unix.Signal, *logging.Logger) { execed = "kill" }
 		want := errors.New("a reboot came first")
-		if err := Do("/newroot", "", logging.New(logging.LevelError), func() error { return want }); !errors.Is(err, want) {
+		if err := Do("/newroot", "", logging.New(logging.LevelError), func() error { return want }, nil); !errors.Is(err, want) {
 			return fmt.Errorf("Do: %v, want %v", err, want)
 		}
 		if execed != "" {

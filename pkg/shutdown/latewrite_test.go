@@ -235,3 +235,29 @@ func TestNoExecBesideAStateWrite(t *testing.T) {
 		})
 	}
 }
+
+func TestSettleForExec(t *testing.T) {
+	shortLateWrites(t)
+	origFlush, origLimit, origUtmp := flushUtmp, stateWriteTimeout, utmpFlushTimeout
+	t.Cleanup(func() { flushUtmp, stateWriteTimeout, utmpFlushTimeout, utmpLeft = origFlush, origLimit, origUtmp, nil })
+	stateWriteTimeout, utmpFlushTimeout = 10*time.Millisecond, 10*time.Millisecond
+	flushUtmp = nil
+	if err := SettleForExec(testLogger()); err != nil {
+		t.Errorf("with nothing under way: %v", err)
+	}
+	end := statefile.Begin()
+	err := SettleForExec(testLogger())
+	end()
+	if err == nil {
+		t.Error("no error beside a write that does not end")
+	}
+	// Its thread may be there still, whatever is counted now.
+	if err := SettleForExec(testLogger()); err == nil {
+		t.Error("the write left behind is forgotten")
+	}
+	lateWriteStuck.Store(false)
+	flushUtmp = func(time.Duration) bool { return false }
+	if err := SettleForExec(testLogger()); err == nil {
+		t.Error("no error beside a utmp write that does not end")
+	}
+}

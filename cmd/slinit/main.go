@@ -2128,7 +2128,7 @@ func main() {
 				// init may not, and the exec drops the fd armed.
 				closeWatchdog(wd, logger)
 				return nil
-			})
+			}, func() error { return shutdown.SettleForExec(logger) })
 			// Still here: it failed. The client was answered long ago,
 			// so the log is the only place left to say why, and with
 			// every service stopped and every process killed the

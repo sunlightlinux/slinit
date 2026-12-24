@@ -157,13 +157,28 @@ func doChild() {
 		return errors.New("recorded")
 	}
 
-	err := Do("/newroot", "", logging.New(logging.LevelError), func() error { step("stop-services"); return nil })
+	stop := func() error { step("stop-services"); return nil }
+	// A write that does not end: nothing has moved when Do gives up.
+	stuck := errors.New("stuck")
+	err := Do("/newroot", "", logging.New(logging.LevelError), stop, func() error { return stuck })
+	if !errors.Is(err, stuck) {
+		fail("Do beside a write that does not end: %v", err)
+	}
+	if last := steps[len(steps)-1]; last != "reap" {
+		fail("Do went on to %s beside a write that does not end", last)
+	}
+	if _, err := os.Stat("/run/marker"); err != nil {
+		fail("/run was moved beside a write that does not end: %v", err)
+	}
+	steps = nil
+
+	err = Do("/newroot", "", logging.New(logging.LevelError), stop, func() error { step("settle"); return nil })
 	if err == nil || !strings.Contains(err.Error(), "exec /sbin/init: recorded") {
 		fail("Do returned %v, want the recorded exec error", err)
 	}
 
 	want := []string{"hooks:switch-root", "stop-services", "kill:terminated", "sleep",
-		"kill:killed", "reap", "pivot", "cleanup", "exec"}
+		"kill:killed", "reap", "settle", "pivot", "cleanup", "exec"}
 	if strings.Join(steps, " ") != strings.Join(want, " ") {
 		fail("steps %v, want %v", steps, want)
 	}

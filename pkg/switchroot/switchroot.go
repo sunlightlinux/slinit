@@ -218,7 +218,12 @@ func statInRoot(root, path string, st *unix.Stat_t) error {
 // after the precheck.
 //
 // An error from stopServices ends the switch with nothing touched yet.
-func Do(newroot, newinit string, logger *logging.Logger, stopServices func() error) error {
+//
+// settle, if not nil, waits for the writes PID 1 still has under way, with
+// a limit. Its error ends the switch before a mount is moved: the exec
+// waits for every thread, for good if one is in a write to a disk that does
+// not answer, and by then there is no root to go back to.
+func Do(newroot, newinit string, logger *logging.Logger, stopServices, settle func() error) error {
 	// Re-check PID 1 defensively.
 	if os.Getpid() != 1 {
 		return ErrNotPID1
@@ -259,6 +264,13 @@ func Do(newroot, newinit string, logger *logging.Logger, stopServices func() err
 	logger.Info("switch-root: signalling all processes (SIGKILL)")
 	killAllFunc(unix.SIGKILL, logger)
 	reapFunc()
+
+	// With the processes gone, which may have held a lock it waits for.
+	if settle != nil {
+		if err := settle(); err != nil {
+			return fmt.Errorf("switch-root: %w", err)
+		}
+	}
 
 	// Capture old root device before we start moving mounts — the
 	// initramfs cleanup step below needs it to identify "files that

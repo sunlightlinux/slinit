@@ -80,6 +80,20 @@ var writeClockFunc = WriteClockTimestamp
 // exec. A var for tests.
 var stateWriteTimeout = 5 * time.Second
 
+// SettleForExec waits, for a limited time, for the writes of this process
+// that are still under way, and returns an error when one does not end: an
+// execve would wait for its thread for good. For the exec of a switch-root;
+// SoftReboot and Execute do the same on their own.
+func SettleForExec(logger *logging.Logger) error {
+	flushQueuedUtmp(logger)
+	settleUtmpWrites(logger)
+	settleStateWrites(logger)
+	if lateWriteStuck.Load() {
+		return errLateWrite
+	}
+	return nil
+}
+
 // settleStateWrites looks, before an exec, for a write to one of those files
 // that is still under way (statefile.Begin), and sets lateWriteStuck for one
 // that does not end. A connection or a timer started it on a thread of its
