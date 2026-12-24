@@ -607,6 +607,10 @@ verified with `git tag -v`.
   for `slinitctl restart`. It waited for them to stop, which nothing had told
   them to, and stayed STOPPING.
 
+- A service with a `restart-delay` that requires a service which is `part-of`
+  it comes up again after a crash. The two restarted each other for ever; so
+  did services linked by `part-of` one way and `prepared-by` the other.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

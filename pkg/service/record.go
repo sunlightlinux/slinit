@@ -6362,6 +6362,9 @@ func (sr *ServiceRecord) Stopped() {
 		// part-way, and spawned once more past the restart limit.
 		for _, dep := range sr.dependsOn {
 			if !rerun && dep.DepType == DepPreparedBy && dep.To.Record().startGen.Load() == dep.toStartGen {
+				if dep.To.State() == StateStarted { // else no restart
+					sr.passPartOfWave(dep.To.Record())
+				}
 				dep.To.Record().Restart()
 			}
 		}
@@ -6934,6 +6937,7 @@ func (sr *ServiceRecord) stopDependents(forRestart bool, restartDeps bool) bool 
 							depFrom.stopReason = ReasonNormal
 						}
 					}
+					sr.passPartOfWave(depFrom)
 					depFrom.ForcedStop()
 				}
 			}
@@ -6960,6 +6964,7 @@ func (sr *ServiceRecord) stopDependents(forRestart bool, restartDeps bool) bool 
 					}
 				} else if restartDeps && dept.From.Record().state.Load() != StateStopping {
 					depFrom.stopReason = ReasonDepRestart
+					sr.passPartOfWave(depFrom)
 					depFrom.inUserRestart = true
 					depFrom.propStop = true
 					sr.services.AddPropQueue(dept.From)

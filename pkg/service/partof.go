@@ -112,3 +112,15 @@ func (ss *ServiceSet) propagatePartOfRestart(svc Service, wave bool) {
 		ss.AddPropQueue(m)
 	}
 }
+
+// passPartOfWave has a service that this one's restart restarts, not by
+// part-of but as its dependent or as what it is prepared-by, take part in
+// the wave this restart came from. This service may be part of that one:
+// its start would restart this one once more, and so on for ever. Not one
+// a pin keeps up: its next restart is another. Caller holds queueMu.
+func (sr *ServiceRecord) passPartOfWave(to *ServiceRecord) {
+	if sr.inPartOfWave && !to.IsStartPinned() {
+		to.partOfGen = sr.partOfGen
+		to.inPartOfWave = true
+	}
+}
