@@ -844,6 +844,14 @@ type ServiceRecord struct {
 	// since every record really is STOPPED.
 	restartPending bool
 
+	// A restart that failed for a shortage (shortage.go). autoStart: the
+	// start under way is an automatic restart. startError is why it failed,
+	// for those failures that may be a shortage.
+	autoStart     bool
+	startError    error
+	shortageRetry bool
+	shortageTimer *time.Timer
+
 	// startedEmitted collapses redundant Started() calls within one
 	// session so the boot console shows exactly one "[ OK ] name"
 	// per successful start, even when multiple readiness paths race
@@ -5226,7 +5234,7 @@ func (sr *ServiceRecord) abandonPendingRestart() {
 	}
 	sr.restartPending = false
 	sr.restartsOver = true
-	sr.self.CancelPendingRestart()
+	sr.cancelRestartTimer()
 	sr.wantStopped()
 	// The restart that was to restart the services part of this one is
 	// off, and this is the stop instead: it reaches them as any stop
@@ -5557,7 +5565,7 @@ func (sr *ServiceRecord) doStart() {
 			// The service is already counted active, so take over the
 			// restart rather than counting it twice: disarm the timer
 			// and fall through to initiateStart below.
-			sr.self.CancelPendingRestart()
+			sr.cancelRestartTimer()
 			if wasDesired == StateStopped && sr.nextEnv == nil {
 				// A stop for good came meanwhile, which a start pin
 				// put off: a dependent asks for another run, which
@@ -5575,6 +5583,7 @@ func (sr *ServiceRecord) doStart() {
 		}
 	}
 
+	sr.autoStart = false // somebody asked for this one
 	sr.initiateStart()
 }
 
@@ -5603,6 +5612,7 @@ func (sr *ServiceRecord) initiateStart() {
 	sr.stopUnexpected = false
 	sr.restartOnceUp = false
 	sr.startFailed = false
+	sr.startError = nil
 	sr.failedBySlinit = false
 	sr.failedBySlinitResult = ""
 	sr.startGen.Add(1)
@@ -5952,6 +5962,7 @@ func (sr *ServiceRecord) Started() {
 	// Before the return below: a smooth recovery of a bgprocess, and the
 	// next process of an on-demand service, come here with the service up.
 	sr.runIsUp()
+	sr.autoStart = false
 	// Idempotent: multiple Started() calls per session (races between
 	// ready-notification / ready-check / immediate-fallback paths, or
 	// a re-entrant auto-restart flow) collapse to one observable
@@ -6311,6 +6322,9 @@ func (sr *ServiceRecord) Stopped() {
 	// The next stop is a new failure for the restart limit.
 	sr.stopRestartAsked = false
 
+	retry := sr.shortageRetry
+	sr.shortageRetry = false
+
 	willRestart := sr.desired.Load() == StateStarted && !sr.pinnedStopped
 	if sr.desired.Load() == StateStarted && sr.pinnedStopped {
 		// A dependent asked for a start while this service was
@@ -6467,7 +6481,11 @@ func (sr *ServiceRecord) Stopped() {
 				sr.services.queueOnSuccess(sr.self)
 			}
 		}
-		if !rerun && !asked && sr.self.ScheduleRestartWithBackoff() {
+		sr.autoStart = sr.inAutoRestart && !rerun && !asked
+		if retry {
+			sr.scheduleShortageRetry()
+			sr.restartPending = true
+		} else if !rerun && !asked && sr.self.ScheduleRestartWithBackoff() {
 			sr.restartPending = true
 		} else {
 			sr.initiateStart()
@@ -6512,7 +6530,7 @@ func (sr *ServiceRecord) Stopped() {
 		sr.services.fireSystemAction(action, sr.rebootArgument, sr.actionExitStatus(failure))
 	}
 
-	if !sr.startFailed {
+	if !sr.startFailed && !(retry && willRestart) { // else it was not up
 		sr.runLogger().ServiceStopped(sr.serviceName)
 
 		// Chain to next service if applicable
@@ -6629,6 +6647,9 @@ func (sr *ServiceRecord) refuseStart(immediateStop bool) {
 
 // failedToStart handles start failure.
 func (sr *ServiceRecord) failedToStart(depFailed bool, immediateStop bool) {
+	if !depFailed && immediateStop && sr.retryAfterShortage() {
+		return
+	}
 	// A boot that failed is over too: systemd leaves MANAGER_STARTING
 	// when its job queue empties, failed jobs or not. Without this the
 	// startup-* values held for every later start, forever.

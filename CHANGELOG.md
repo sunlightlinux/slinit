@@ -681,6 +681,14 @@ verified with `git tag -v`.
   keep slinit from everything else. The one that is started more than 50
   times in a row without a pause fails, and the log names it.
 
+- A service with `restart = yes` or `on-failure` whose automatic restart fails
+  because there is no process, memory or file descriptor to be had at that
+  moment is tried again, after `restart-delay` and at least a second, for as
+  long as its restart limits allow. Before, it stayed down after the shortage
+  had passed. Starts somebody asks for, and every other failure, end as they
+  did. Compatibility: such a service is not reported as failed until its
+  restart limit is reached, and `failure-action` waits until then too.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

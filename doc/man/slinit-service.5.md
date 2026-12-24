@@ -1521,6 +1521,19 @@ error. Repeat the line for several targets.
     and a failed start is not tried again: no mode of **restart**, nor
     **restart-delay**, applies to it.
 
+    An automatic restart that fails because slinit or the system is out
+    of processes, memory or file descriptors at that moment (*EAGAIN*,
+    *ENOMEM*, *ENOBUFS*, *EMFILE*, *ENFILE*) is tried again, with *yes*
+    and *on-failure* (since 4.24.0; before, the service stayed down).
+    It counts as a restart for **restart-limit-count** and
+    **restart-max-consecutive**, and the next one comes after
+    **restart-delay** with its steps, at least a second later. With the
+    default limit of 3 restarts in 10 seconds that covers a shortage of
+    a few seconds; *restart-limit-count = 0* or a longer
+    **restart-delay** covers a longer one. A start or restart that was
+    asked for, and an automatic restart that fails for any other reason,
+    such as a missing program, is not tried again.
+
 **failure-conditions**=*condition*... (since 3.8.0)
 :   When a service that had started counts as *failed* rather than
     merely stopped. A space-separated list of:

@@ -897,18 +897,7 @@ func (s *ProcessService) fireDelayedInitiateStartLocked(t *time.Timer) {
 		s.restartDelayTimer = nil
 		return
 	}
-	if s.desired.Load() != StateStarted || s.pinnedStopped {
-		// Giving up the restart. Stopped() skipped the inactive
-		// transition because it expected this timer to restart the
-		// service, so settle it here instead — otherwise the service
-		// stays counted active while sitting in STOPPED forever.
-		s.Record().abandonPendingRestart()
-		s.services.processQueuesLocked()
-		return
-	}
-	s.restartDelayTimer = nil
-	s.Record().initiateStart()
-	s.services.processQueuesLocked()
+	s.Record().delayedRestartLocked()
 }
 
 // nextRestartDelay returns the delay to use for the next restart and advances
@@ -2410,6 +2399,7 @@ func (s *ProcessService) bringUpNamedLocked() bool {
 	if s.Record().FDStoreMax() > 0 || s.readySD {
 		path, err := s.Record().setupNotifySocket(s.effectiveRunAsUID(), s.effectiveRunAsGID())
 		if err != nil {
+			s.noteStartError(err)
 			s.services.logger.Error("Service '%s': $NOTIFY_SOCKET setup: %v", s.serviceName, err)
 			return false
 		}
@@ -2554,6 +2544,7 @@ func (s *ProcessService) bringUpSocketsLocked(paths []string, group string) bool
 	// Open activation socket before starting the process
 	wasOpen := s.socketFD != nil
 	if err := s.openSocketsAt(paths, group); err != nil {
+		s.noteStartError(err)
 		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
 		return false
 	}
@@ -2634,6 +2625,7 @@ func (s *ProcessService) preStartDoneLocked(err error, cancelled bool) {
 				return
 			}
 		case err != nil && !cancelled:
+			s.noteStartError(err)
 			s.services.logger.Error("Service '%s': pre-start-command failed: %v",
 				s.serviceName, err)
 		default:
@@ -2663,6 +2655,7 @@ func (s *ProcessService) launchLocked() bool {
 	// can no longer be BringUp's return value.
 	launchLater := func() {
 		if err := s.startProcess(); err != nil {
+			s.noteStartError(err)
 			s.services.logger.Error("Service '%s': failed to start: %v",
 				s.serviceName, err)
 			s.failedToStart(false, true)
@@ -2686,6 +2679,7 @@ func (s *ProcessService) launchLocked() bool {
 	}
 
 	if err := s.startProcess(); err != nil {
+		s.noteStartError(err)
 		s.services.logger.Error("Service '%s': failed to start: %v", s.serviceName, err)
 		return false
 	}
@@ -3948,7 +3942,7 @@ func (s *ProcessService) startProcess() error {
 		s.services.OnConsoleAcquire()
 	}
 
-	pid, exitCh, err := process.StartProcess(params)
+	pid, exitCh, err := startMain(params)
 	// The drained fd-store entries now belong to the child: close our
 	// copies, or they stay open until a GC runs their finalizers. With no
 	// child they go back, as systemd keeps them: whether they outlive the

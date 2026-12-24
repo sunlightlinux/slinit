@@ -497,6 +497,7 @@ func (s *BGProcessService) bringUpCheckedLocked() bool {
 	// Set up input pipe (consumer-of or shared-logger mux)
 	inputPipe, err := s.Record().inputPipe()
 	if err != nil {
+		s.noteStartError(err)
 		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
 		return false
 	}
@@ -530,6 +531,7 @@ func (s *BGProcessService) bringUpCheckedLocked() bool {
 		}
 	} else if s.logType == LogToPipe {
 		if err := s.EnsureOutputPipe(); err != nil {
+			s.noteStartError(err)
 			s.services.logger.Error("Service '%s': failed to create output pipe: %v",
 				s.serviceName, err)
 			return false
@@ -541,6 +543,7 @@ func (s *BGProcessService) bringUpCheckedLocked() bool {
 		// attacker-pointed path.
 		f, err := openLogFile(s.logFile, os.FileMode(s.logFilePerms))
 		if err != nil {
+			s.noteStartError(err)
 			s.services.logger.Error("Service '%s': failed to open logfile '%s': %v",
 				s.serviceName, s.logFile, err)
 			return false
@@ -552,6 +555,7 @@ func (s *BGProcessService) bringUpCheckedLocked() bool {
 	} else if s.logType == LogToJournal {
 		var err error
 		if journal, err = s.openJournalRun(s.Record(), s.logFile, s.logFilePerms, s.logFileUID, s.logFileGID, &s.pidPublished); err != nil {
+			s.noteStartError(err)
 			s.services.logger.Error("Service '%s': failed to open the journal pipe: %v",
 				s.serviceName, err)
 			return false
@@ -576,7 +580,7 @@ func (s *BGProcessService) bringUpCheckedLocked() bool {
 	s.Record().ApplyProcessAttrs(&params)
 	s.Record().ApplyStartCgroups(&params)
 
-	pid, exitCh, err := process.StartProcess(params)
+	pid, exitCh, err := startMain(params)
 	// A shared-logger producer gets a new pipe from the mux on every
 	// start, and the child has its own copy of the write end now. Ours
 	// kept the mux's reader from ever seeing EOF and stayed open until

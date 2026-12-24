@@ -141,8 +141,9 @@ or **runtime-max-sec** it restarts under **on-abort** too. A
 known: it is restarted after any end, an exit code included, and
 gets no **normal-exit** line). In slinit **restart** is for a service
 that had started: a start that fails, the first one or that of an
-automatic restart, is not tried again, where systemd applies **Restart**
-to it too. A note says so (since 4.24.0) for **Type=notify**,
+automatic restart, is not tried again (but for a restart that fails for
+want of processes, memory or file descriptors), where systemd applies
+**Restart** to it too. A note says so (since 4.24.0) for **Type=notify**,
 **notify-reload**, **forking**, **exec** and **dbus**, whose start can
 fail before the service is ready; a **Type=oneshot** gets a warning, as
 its **Restart** has no effect at all. slinit runs one

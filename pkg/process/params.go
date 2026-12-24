@@ -63,6 +63,8 @@ func (e *ExecError) Error() string {
 	return fmt.Sprintf("failed while %s: %v", e.Stage, e.Err)
 }
 
+func (e *ExecError) Unwrap() error { return e.Err }
+
 // ServiceDir is one auto-managed service directory (systemd's
 // RuntimeDirectory= family). Path is absolute and already prefixed
 // with its base (/run, /var/lib, /var/cache, /var/log, /etc). Volatile
