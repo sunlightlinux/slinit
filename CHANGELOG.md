@@ -690,6 +690,14 @@ verified with `git tag -v`.
   reached, and `start-limit-action` runs then, where such a service just
   stayed down before.
 
+- `slinit-journalctl --verify` does not fail a sealed file of which a power
+  cut lost the last entries, or left its header older than them, when those
+  entries were not sealed yet; a note says so, and how many entries past
+  the damage can still be shown but are not verified. If sealed ones are
+  among them it fails as before, and says what is missing. It now also
+  fails when the header counts more seals than there are, or when the
+  numbers of the sealed entries leave a gap.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

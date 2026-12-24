@@ -57,9 +57,13 @@ func TestVerifyFileNotClosed(t *testing.T) {
 			}
 		}
 	}
-	// Two entries the header does not know are no unfinished append.
-	if res, err := verify(states[5], states[7], len(states[7])); err == nil || !strings.Contains(err.Error(), "not closed") {
+	// Two entries the header does not know are no unfinished append: a
+	// power cut can leave them, but not hide what is sealed.
+	if res, err := verify(states[5], states[7], len(states[7])); err != nil || !res.OK() || res.EntriesAfterTail != 2 {
 		t.Errorf("a header two entries old: %+v, %v", res, err)
+	}
+	if res, err := verify(states[3], states[6], len(states[6])); err == nil || !strings.Contains(err.Error(), "1 seals and 3 entries") {
+		t.Errorf("a header from before a seal: %+v, %v", res, err)
 	}
 	// Nor does the state excuse a change of what is sealed.
 	b := append([]byte(nil), states[5]...)

@@ -3927,7 +3927,18 @@ func runVerify(opts options) error {
 		if res.NotClosed {
 			fmt.Printf("%s: note: the file was not closed (it is being written, or its "+
 				"daemon was killed)", opts.sourceFile)
-			if res.UnfinishedBytes > 0 {
+			switch {
+			case res.DamagedAt != 0:
+				fmt.Printf("; it is damaged from byte %d on, after its last seal, as a "+
+					"power cut can leave it", res.DamagedAt)
+				if res.EntriesPastDamage > 0 {
+					fmt.Printf("; %d entries past that can still be shown and are not verified",
+						res.EntriesPastDamage)
+				}
+			case res.EntriesAfterTail > 1:
+				fmt.Printf("; %d entries after its end, not sealed, are not in its header "+
+					"and are not shown, as a power cut can leave them", res.EntriesAfterTail)
+			case res.UnfinishedBytes > 0:
 				fmt.Printf("; %d bytes of an unfinished entry at its end are not part of it",
 					res.UnfinishedBytes)
 			}

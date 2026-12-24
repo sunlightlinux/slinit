@@ -541,8 +541,12 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 
     A file that was not closed, as it is still being written or its daemon
     was killed, is checked up to where its header says it ends, which is
-    where reading it stops too, and a note says so (since 4.24.0). It fails
-    when more than one entry follows that place.
+    where reading it stops too, and a note says so (since 4.24.0). After a
+    power cut the end of such a file can be missing, or its header be older
+    than its last entries; the note then says that as well, and how many
+    entries past the damage can be shown but are not verified. It fails when
+    sealed entries are among those that are lost or not shown, since that
+    looks the same as a file that was changed.
 
 **--fss-key=**\ *PATH*
 :   FSS key file for **--verify** (default */etc/slinit/journal-key*).

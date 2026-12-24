@@ -1,8 +1,10 @@
 package journalbin
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"os"
 )
 
@@ -46,9 +48,10 @@ type VerifyResult struct {
 	// MultiReader and SeekRealtime, would return them.
 	ForeignEntries int
 	// UnsealedTailBytes is how many bytes sit between the last verified
-	// TAG and the tail object. Nothing seals them — a journald killed
-	// before its closing TAG leaves such a tail — so they are
-	// reportable, not verifiable.
+	// TAG and the tail, or the file's end when that comes first: all that
+	// a reader may show and nothing seals. A journald killed before its
+	// closing TAG leaves such a tail, so they are reportable, not
+	// verifiable.
 	UnsealedTailBytes uint64
 	// NotClosed is true when the file is still being written, or its
 	// writer died: it is verified up to where its header says it ends.
@@ -56,6 +59,18 @@ type VerifyResult struct {
 	// UnfinishedBytes is how many bytes lie after that end in such a
 	// file: an entry the writer did not finish, which no reader shows.
 	UnfinishedBytes uint64
+	// EntriesAfterTail is how many whole entries are among them. More than
+	// one is what a power cut leaves when the file's end was on the disk
+	// before its header was, or a header that was put back. None of those is sealed.
+	EntriesAfterTail int
+	// DamagedAt is where such a file stops being readable before the end
+	// its header gives, after the last seal, or 0: a power cut before all
+	// of it was on the disk.
+	DamagedAt uint64
+	// EntriesPastDamage is how many entries the ENTRY_ARRAY chain names from
+	// there on. EntryOffsets returns them, so they can be shown; they are
+	// not verified, and lie in UnsealedTailBytes.
+	EntriesPastDamage int
 }
 
 // OK returns true when the file is sealed, every TAG verified cleanly,
@@ -90,10 +105,19 @@ func (v VerifyResult) OK() bool {
 // journal-verify, the tail offset and the object and entry counts
 // must then agree with what the walk found.
 //
-// A file that was not closed may have part of one entry after that tail,
-// torn wherever the writer died; the readers stop at the tail there, and so
-// does the walk. More than one entry there is no unfinished append: the
-// header is older than the file, or was edited.
+// A file that was not closed is verified up to that tail, where the readers
+// stop too. Its writer may have died part way through an entry; and after a
+// power cut each page of the file is as it was at the last sync, or newer,
+// or missing. So the header may be some entries older than the rest, or the
+// rest end before the header's tail. What is lost or left over that way and
+// was not sealed yet is only told of, since nothing could prove it. What was
+// sealed is an error: a seal after the tail, but for that of one unfinished
+// entry, a seal anywhere after damage, fewer seals than the header counts, or
+// a sealed entry that is not reached.
+//
+// A TAG says nothing of the spans before its own, so one of those could be
+// taken out whole, seal and all. The numbers of the entries are sealed with
+// them, and must follow each other.
 func Verify(path string, key *FSSKey) (VerifyResult, error) {
 	if key == nil {
 		return VerifyResult{}, fmt.Errorf("journalbin: verify needs an FSS key")
@@ -133,18 +157,54 @@ func Verify(path string, key *FSSKey) (VerifyResult, error) {
 	var pendingEntries, sealedEntries []uint64
 	walked := map[uint64]struct{}{}
 	var nObjects, nEntries uint64
-	linked := ^uint64(0) // up to where the ENTRY_ARRAY chain is followed
-	if h.State == StateOnline && h.TailObjectOffset >= HeaderSize && h.TailObjectOffset <= uint64(fileSize(f)) {
+	linked := ^uint64(0)  // up to where the ENTRY_ARRAY chain is followed
+	readable := fs        // up to where a reader may show anything
+	var lastSeqnum uint64 // of the last sealed entry
+	if h.State == StateOnline {
 		res.NotClosed = true
+		if h.TailObjectOffset < HeaderSize {
+			return res, fmt.Errorf("journalbin: verify: tail object offset %d is inside the header", h.TailObjectOffset)
+		}
 		tail := h.TailObjectOffset
 		if fs > tail {
 			res.UnfinishedBytes = fs - tail
-			if n := wholeEntries(f, tail, fs); n > 1 {
-				return res, fmt.Errorf("journalbin: verify: the file was not closed, and %d entries follow the tail object offset %d of its header",
-					n, tail)
+			n, seals, whole := wholeEntries(f, tail, fs)
+			// The seals behind an object that is not whole count too: it
+			// took one such object to have them all overlooked.
+			torn, err := findSeal(f, whole, fs)
+			if err != nil {
+				return res, err
+			}
+			// But for the seal of the one unfinished entry, itself cut off.
+			if torn != 0 && !(torn == whole && n <= 1 && seals == 0) {
+				return res, fmt.Errorf("journalbin: verify: the file was not closed, and there is a seal at %d after the end %d in its header and damage at %d: "+
+					"sealed entries are missing or damaged", torn, tail, whole)
+			}
+			if seals > 0 && n > 1 || seals > 1 {
+				return res, fmt.Errorf("journalbin: verify: the file was not closed, and %d seals and %d entries follow the end %d in its header: "+
+					"sealed entries are not shown, as the header is older than they are (after a power cut) or was changed", seals, n, tail)
+			}
+			res.EntriesAfterTail = n
+		}
+		end := min(fs, tail)
+		at, err := wholeUpTo(f, end)
+		if err != nil {
+			return res, err
+		}
+		if at < tail {
+			res.DamagedAt = at
+			seal, err := findSeal(f, at, fs)
+			if err != nil {
+				return res, err
+			}
+			if seal != 0 {
+				return res, fmt.Errorf("journalbin: verify: the file was not closed, and there is a seal at %d after damage at %d: sealed entries are missing or damaged",
+					seal, at)
 			}
 		}
-		fs, linked = tail, tail
+		// The readers follow the arrays up to the tail, past any damage.
+		readable = end
+		fs, linked = at, tail
 	}
 	for off < fs {
 		var ohBuf [ObjectHeaderSize]byte
@@ -197,6 +257,11 @@ func Verify(path string, key *FSSKey) (VerifyResult, error) {
 				return res, nil
 			}
 			res.TagsChecked++
+			for _, eo := range pendingEntries {
+				if lastSeqnum, err = sealedAfter(f, eo, lastSeqnum); err != nil {
+					return res, err
+				}
+			}
 			sealedEntries = append(sealedEntries, pendingEntries...)
 			pendingEntries = pendingEntries[:0]
 			prevTagEnd = off + AlignUp(oh.Size)
@@ -204,22 +269,29 @@ func Verify(path string, key *FSSKey) (VerifyResult, error) {
 		off += AlignUp(oh.Size)
 	}
 
+	if uint64(res.TagsChecked) < h.NTags {
+		return res, fmt.Errorf("journalbin: verify: the file has %d of the %d seals its header counts: sealed entries are missing or damaged",
+			res.TagsChecked, h.NTags)
+	}
 	// The header is not sealed; it must describe the objects found.
-	if h.TailObjectOffset != off {
+	if res.DamagedAt != 0 {
+		// It describes more than there is.
+	} else if h.TailObjectOffset != off {
 		return res, fmt.Errorf("journalbin: verify: tail object offset %d is not the end of the last object %d",
 			h.TailObjectOffset, off)
-	}
-	if h.NObjects != nObjects {
+	} else if h.NObjects != nObjects {
 		return res, fmt.Errorf("journalbin: verify: header counts %d objects, file holds %d", h.NObjects, nObjects)
-	}
-	if h.NEntries != nEntries {
+	} else if h.NEntries != nEntries {
 		return res, fmt.Errorf("journalbin: verify: header counts %d entries, file holds %d", h.NEntries, nEntries)
 	}
 
 	// Anything after the last verified TAG is sealed by nothing. Say how
 	// much rather than leaving a clean verdict to imply it was checked.
-	if off > prevTagEnd {
-		res.UnsealedTailBytes = off - prevTagEnd
+	if res.DamagedAt == 0 {
+		readable = off
+	}
+	if readable > prevTagEnd {
+		res.UnsealedTailBytes = readable - prevTagEnd
 	}
 
 	// Reconcile the two enumeration paths. A sealed ENTRY that the
@@ -230,11 +302,13 @@ func Verify(path string, key *FSSKey) (VerifyResult, error) {
 	reachable := make(map[uint64]struct{}, res.EntriesSealed)
 	if err := walkEntryOffsets(f, h.EntryArrayOffset, linked, func(eo uint64) bool {
 		reachable[eo] = struct{}{}
-		if _, ok := walked[eo]; !ok {
+		if res.DamagedAt != 0 && eo >= res.DamagedAt {
+			res.EntriesPastDamage++
+		} else if _, ok := walked[eo]; !ok {
 			res.ForeignEntries++
 		}
 		return true
-	}); err != nil {
+	}); err != nil && !res.NotClosed { // there, sealed entries it leaves out are counted below
 		// A broken array chain is itself a finding, but it is a
 		// decode failure rather than a silent omission, so it goes
 		// back as an error the caller already surfaces.
@@ -248,24 +322,97 @@ func Verify(path string, key *FSSKey) (VerifyResult, error) {
 	return res, nil
 }
 
-// wholeEntries counts the ENTRY objects in [from..to), up to the first
-// object that is not whole.
-func wholeEntries(f *os.File, from, to uint64) (n int) {
-	for off := from; off < to; {
+// wholeUpTo is where the first object before end that is not whole is, or
+// end. Where a page is missing there are zeros.
+func wholeUpTo(f *os.File, end uint64) (uint64, error) {
+	off := uint64(HeaderSize)
+	for off < end {
+		var ohBuf [ObjectHeaderSize]byte
+		if end-off < ObjectHeaderSize {
+			return off, nil
+		}
+		if _, err := f.ReadAt(ohBuf[:], int64(off)); err != nil {
+			return off, fmt.Errorf("journalbin: verify read obj hdr at %d: %w", off, err)
+		}
+		oh, err := DecodeObjectHeader(ohBuf[:])
+		if err != nil {
+			return off, err
+		}
+		if oh.Type == 0 || oh.Size < ObjectHeaderSize || oh.Size > end-off {
+			return off, nil
+		}
+		off += AlignUp(oh.Size)
+	}
+	return off, nil
+}
+
+// sealedAfter returns the number of the sealed ENTRY at off, which must be the
+// next after prev, that of the entry sealed before it. An entry whose storing
+// was once reported as failed has the same number as the one after it.
+func sealedAfter(f *os.File, off, prev uint64) (uint64, error) {
+	var b [8]byte
+	if _, err := f.ReadAt(b[:], int64(off)+ObjectHeaderSize); err != nil {
+		return 0, fmt.Errorf("journalbin: verify read entry at %d: %w", off, err)
+	}
+	seqnum := binary.LittleEndian.Uint64(b[:])
+	if seqnum != prev+1 && (seqnum != prev || prev == 0) {
+		return 0, fmt.Errorf("journalbin: verify: the sealed entry at %d has number %d and the one before it %d: sealed entries are missing",
+			off, seqnum, prev)
+	}
+	return seqnum, nil
+}
+
+// findSeal is where the first TAG object in [from..to) is, or 0. It looks at
+// every place an object can start: behind an object that is not whole there
+// is no saying where the next one begins. Bytes that only look like a TAG,
+// in a field of an entry there, are taken for one, on the side of caution.
+func findSeal(f *os.File, from, to uint64) (uint64, error) {
+	var head [ObjectHeaderSize]byte
+	if err := (ObjectHeader{Type: ObjectTag, Size: tagObjectSize}).EncodeInto(head[:]); err != nil {
+		return 0, err
+	}
+	buf := make([]byte, 1<<20)
+	for off := AlignUp(from); off < to && to-off >= ObjectHeaderSize; {
+		n, err := f.ReadAt(buf[:min(uint64(len(buf)), to-off)], int64(off))
+		if err != nil && err != io.EOF {
+			return 0, fmt.Errorf("journalbin: verify read at %d: %w", off, err)
+		}
+		if n < ObjectHeaderSize {
+			break
+		}
+		at := 0
+		for ; at+ObjectHeaderSize <= n; at += Alignment {
+			if bytes.Equal(buf[at:at+ObjectHeaderSize], head[:]) {
+				return off + uint64(at), nil
+			}
+		}
+		off += uint64(at)
+	}
+	return 0, nil
+}
+
+// wholeEntries counts the ENTRY and TAG objects in [from..to), up to the
+// first object that is not whole, which is at end.
+func wholeEntries(f *os.File, from, to uint64) (n, seals int, end uint64) {
+	off := from
+	for off < to {
 		var ohBuf [ObjectHeaderSize]byte
 		if _, err := f.ReadAt(ohBuf[:], int64(off)); err != nil {
 			break
 		}
 		oh, err := DecodeObjectHeader(ohBuf[:])
-		if err != nil || oh.Size < ObjectHeaderSize || oh.Size > to-off {
+		if err != nil || oh.Type == 0 || oh.Size < ObjectHeaderSize || oh.Size > to-off {
 			break
 		}
-		if oh.Type == ObjectEntry {
+		switch oh.Type {
+		case ObjectEntry:
 			n++
+		case ObjectTag:
+			seals++
 		}
 		off += AlignUp(oh.Size)
 	}
-	return n
+	return n, seals, off
 }
 
 // collectHMACInput reads objects in [from..to) and returns the
