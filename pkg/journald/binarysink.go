@@ -222,7 +222,7 @@ func (s *BinarySink) replaceDamagedLocked(cause error) bool {
 // ioRotateInterval is how often at most an I/O error has the file rotated:
 // on a disk that fails for good each rotation is one more file, and the
 // limit on their number would remove the good ones. A file that has stored
-// nothing is not rotated at all: another one would do no better.
+// nothing is not rotated, but replaced (replaceEmptyLocked), as seldom.
 const ioRotateInterval = time.Minute
 
 // replaceUnwritableLocked starts a new file when the current one gives an
@@ -230,10 +230,13 @@ const ioRotateInterval = time.Minute
 // by every append, refused all events until the next rotation. It reports
 // whether there is a new file. Caller holds s.mu with s.w set.
 func (s *BinarySink) replaceUnwritableLocked(cause error) bool {
-	if !errors.Is(cause, syscall.EIO) || time.Now().Before(s.ioRetryAt) || s.w.Entries() == 0 {
+	if !errors.Is(cause, syscall.EIO) || time.Now().Before(s.ioRetryAt) {
 		return false
 	}
 	s.ioRetryAt = time.Now().Add(ioRotateInterval)
+	if s.w.Entries() == 0 {
+		return s.replaceEmptyLocked(cause)
+	}
 	path := s.curPath
 	err := s.rotateLocked()
 	if s.w == nil {
@@ -243,6 +246,28 @@ func (s *BinarySink) replaceUnwritableLocked(cause error) bool {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-journald: rotating %s: %v\n", path, err)
 	}
+	return true
+}
+
+// replaceEmptyLocked starts a new file in the place of the current one, which
+// holds no entries, and removes that. The bad place may be in this file only,
+// as when the one before was rotated away for another; every event was then
+// refused until the age limit. The old file is there until the new one has
+// blocks of its own. Without a new one it goes on as before. It reports
+// whether there is a new file. Caller holds s.mu with s.w set.
+func (s *BinarySink) replaceEmptyLocked(cause error) bool {
+	path, old := s.curPath, s.w
+	aside := fmt.Sprintf("%s.%d.corrupt", path, time.Now().UnixNano())
+	if os.Rename(path, aside) != nil {
+		return false
+	}
+	if err := s.openCurrent(); err != nil {
+		_ = os.Rename(aside, path)
+		return false
+	}
+	_ = old.Close()
+	_ = os.Remove(aside)
+	fmt.Fprintf(os.Stderr, "slinit-journald: %s: %v; it held no entries, started a new file\n", path, cause)
 	return true
 }
 

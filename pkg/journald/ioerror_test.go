@@ -2,6 +2,9 @@ package journald
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -63,5 +66,77 @@ func TestBinarySinkRotatesOnIOError(t *testing.T) {
 	s.Close()
 	if n := countBinaryEntries(t, dir); n != 5 {
 		t.Errorf("%d entries, want 5", n)
+	}
+}
+
+// The bad place is in a file that has stored nothing yet, and only there.
+func TestBinarySinkReplacesEmptyFileOnIOError(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewBinarySink(BinarySinkOptions{Dir: dir, MaxSize: 1 << 18})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	files := func() []string {
+		t.Helper()
+		l, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, e := range l {
+			names = append(names, e.Name())
+		}
+		return names
+	}
+	before := files()
+	bad := s.w
+	s.appendTo = func(w *journalbin.Writer, e *journal.Event) (uint64, error) {
+		if w == bad {
+			return 0, fmt.Errorf("write entry: %w", syscall.EIO)
+		}
+		return w.Append(e)
+	}
+	for i := range 3 {
+		if err := s.Handle(journalEvent(i, "")); err != nil {
+			t.Fatalf("event %d: %v", i, err)
+		}
+	}
+	if n := s.Rotations(); n != 0 {
+		t.Errorf("%d rotations of a file with nothing in it", n)
+	}
+	if after := files(); !slices.Equal(after, before) {
+		t.Errorf("files %q, want %q as before", after, before)
+	}
+	s.Close()
+	if n := countBinaryEntries(t, dir); n != 3 {
+		t.Errorf("%d entries, want 3", n)
+	}
+}
+
+// If there can be no new file, the old one stays in its place and in use.
+func TestBinarySinkKeepsEmptyFileWithoutANewOne(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewBinarySink(BinarySinkOptions{Dir: dir, MaxSize: 1 << 18})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	good := s.appendTo
+	s.appendTo = func(*journalbin.Writer, *journal.Event) (uint64, error) { return 0, syscall.EIO }
+	s.dir = filepath.Join(dir, "gone") // where the new file would be
+	if s.Handle(journalEvent(0, "")) == nil {
+		t.Fatal("stored in a file that cannot be written")
+	}
+	s.dir, s.appendTo = dir, good
+	if s.w == nil {
+		t.Fatal("no writer is left")
+	}
+	if err := s.Handle(journalEvent(1, "")); err != nil {
+		t.Errorf("once the file can be written: %v", err)
+	}
+	s.Close()
+	if n := countBinaryEntries(t, dir); n != 1 {
+		t.Errorf("%d entries, want 1", n)
 	}
 }

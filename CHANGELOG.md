@@ -698,6 +698,11 @@ verified with `git tag -v`.
   fails when the header counts more seals than there are, or when the
   numbers of the sealed entries leave a gap.
 
+- **`slinit-journald` starts another file when an empty one gives an I/O
+  error.** With a bad place in a file that held no entries yet, as right
+  after a rotation, every event was refused until the next one by age, up
+  to a day later. The empty file is removed. At most once a minute.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
