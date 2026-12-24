@@ -97,7 +97,10 @@ func (p *PinStore) Set(name, intent string) error {
 	// name, and Load used to skip that service's pin.
 	path := filepath.Join(p.dir, name)
 	tmp := filepath.Join(p.dir, "."+name+".tmp")
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+	// One left by a crash, or anything else at that name, goes first: a
+	// link there was written through, and opening a FIFO waits for good.
+	_ = os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
 		return fmt.Errorf("persist: write %s: %w", tmp, err)
 	}
@@ -141,8 +144,17 @@ func (p *PinStore) Clear(name string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	err := os.Remove(filepath.Join(p.dir, name))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
 		return fmt.Errorf("persist: remove %s: %w", name, err)
+	}
+	// Without it a power cut soon after an unpin brings the pin back.
+	// Best effort, as after Set's rename.
+	if d, err := os.Open(p.dir); err == nil {
+		_ = syncFile(d)
+		d.Close()
 	}
 	return nil
 }

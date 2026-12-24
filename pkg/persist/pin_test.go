@@ -245,3 +245,73 @@ func TestLoadSkipsFifoAndSymlink(t *testing.T) {
 		t.Fatal("Load blocked on a FIFO in the intent directory")
 	}
 }
+
+// An unpin must be durable as a pin is: without the fsync of the directory
+// a power cut brings the file, and the pin, back.
+func TestPinStoreClearSyncsTheDirectory(t *testing.T) {
+	dir := t.TempDir()
+	p := NewPinStore(dir)
+	if err := p.Set("db", IntentPinnedStopped); err != nil {
+		t.Fatal(err)
+	}
+	var synced []string
+	orig := syncFile
+	syncFile = func(f *os.File) error {
+		if _, err := os.Lstat(filepath.Join(dir, "db")); !os.IsNotExist(err) {
+			t.Errorf("synced before the removal: %v", err)
+		}
+		synced = append(synced, f.Name())
+		return orig(f)
+	}
+	t.Cleanup(func() { syncFile = orig })
+	if err := p.Clear("db"); err != nil {
+		t.Fatal(err)
+	}
+	if len(synced) != 1 || synced[0] != dir {
+		t.Errorf("synced %q, want the directory %s", synced, dir)
+	}
+	// Nothing removed, nothing to sync.
+	if err := p.Clear("db"); err != nil || len(synced) != 1 {
+		t.Errorf("Clear of no pin: %v, synced %q", err, synced)
+	}
+}
+
+// What is at the temporary name is replaced, not opened: a FIFO there held
+// the client's request for good, and a link was written through.
+func TestPinStoreSetReplacesWhatIsAtTheTempName(t *testing.T) {
+	dir := t.TempDir()
+	p := NewPinStore(dir)
+	tmp := filepath.Join(dir, ".db.tmp")
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, plant := range map[string]func() error{
+		"link": func() error { return os.Symlink(victim, tmp) },
+		"fifo": func() error { return syscall.Mkfifo(tmp, 0o600) },
+		"file": func() error { return os.WriteFile(tmp, []byte("pinned-started, cut sh"), 0o644) },
+	} {
+		if err := plant(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- p.Set("db", IntentPinnedStopped) }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("%s: Set: %v", name, err)
+			}
+		case <-time.After(10 * time.Second):
+			if f, err := os.OpenFile(tmp, os.O_RDWR, 0); err == nil {
+				f.Close() // lets the open finish
+			}
+			t.Fatalf("%s: Set does not return", name)
+		}
+		if got, err := p.Load(); err != nil || got["db"] != IntentPinnedStopped {
+			t.Errorf("%s: Load = %v, %v", name, got, err)
+		}
+		if b, _ := os.ReadFile(victim); string(b) != "keep" {
+			t.Fatalf("%s: written through the link: %q", name, b)
+		}
+	}
+}
