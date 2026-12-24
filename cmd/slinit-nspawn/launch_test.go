@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -77,5 +78,44 @@ exec setpriv --regid 5 --groups 6,7 "$NSPAWN" --name gr --boot "$ROOTFS" --machi
 	}
 	if strings.Contains(out, "6 7") {
 		t.Errorf("the launcher's groups are in the container:\n%s", out)
+	}
+}
+
+// A stop that comes while the container is being set up, or before its init
+// has its handlers, stops it. The kernel drops a signal the PID 1 of a
+// namespace does not catch, and the container came up and stayed.
+func TestStopRightAfterStart(t *testing.T) {
+	dir := t.TempDir()
+	out, code := runInUserns(t, dir, `mkdir -p "$DIR/machines"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+	"$NSPAWN" --name "s$i" --boot "$ROOTFS" --machine-dir "$DIR/machines" --init /bin/sh -- -c 'trap "exit 7" TERM; sleep 3 & wait; exit 9' </dev/null &
+	P=$!
+	until [ -e "$DIR/machines/s$i" ]; do kill -0 $P || break; done
+	kill -TERM $P; wait $P; echo "EXIT $?"
+done
+ls "$DIR/machines" | sed 's/^/LEFT /'
+`)
+	t.Logf("exit=%d output:\n%s", code, out)
+	if n := strings.Count(out, "EXIT 143") + strings.Count(out, "EXIT 7"); n != 12 {
+		t.Errorf("%d of 12 containers were stopped", n)
+	}
+	if strings.Contains(out, "LEFT") {
+		t.Error("a registry entry was left")
+	}
+}
+
+func TestStatusTakes(t *testing.T) {
+	const none = "SigPnd:\t0000000000004000\nShdPnd:\t0000000000004000\nSigBlk:\t0000000000000000\nSigIgn:\t0000000000000000\nSigCgt:\t0000000000000000\n"
+	for status, want := range map[string]bool{
+		none: false,
+		"":   true, // cannot be told
+		strings.Replace(none, "SigCgt:\t0000000000000000", "SigCgt:\t0000000000004000", 1): true,
+		strings.Replace(none, "SigCgt:\t0000000000000000", "SigCgt:\t0000000000000002", 1): false,
+		strings.Replace(none, "SigBlk:\t0000000000000000", "SigBlk:\t0000000000004000", 1): true,
+		strings.Replace(none, "SigIgn:\t0000000000000000", "SigIgn:\t0000000000004000", 1): true,
+	} {
+		if got := statusTakes(status, syscall.SIGTERM); got != want {
+			t.Errorf("%v for\n%s", got, status)
+		}
 	}
 }

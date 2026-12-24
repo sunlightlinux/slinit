@@ -55,8 +55,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -300,6 +302,32 @@ func runParent(p childPayload) error {
 		cmd.SysProcAttr.Foreground = true
 		cmd.SysProcAttr.Ctty = 0 // a descriptor of this process, for Foreground
 	}
+	// The child's end closes with the exec of the container's init: until
+	// then there is no init that a signal could ask to stop.
+	execR, execW, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer execR.Close()
+	cmd.ExtraFiles = append(cmd.ExtraFiles, execW)
+
+	// Signal proxy: forward SIGTERM/SIGINT to the child's PID 1, and
+	// SIGHUP, the terminal going away, as SIGTERM: for an init SIGHUP
+	// means reload, and the launcher must stay to see the container
+	// exit and remove its registry entry. Before Start, so that a stop
+	// that comes at once finds the launcher ready for it.
+	//
+	// Under nohup SIGHUP arrives ignored and must stay so: Notify would
+	// install a handler and the logout would stop the container nohup
+	// was meant to keep. The ignored state is inherited from the exec,
+	// so check it before touching the signal.
+	proxied := []os.Signal{syscall.SIGTERM, syscall.SIGINT}
+	if !signal.Ignored(syscall.SIGHUP) {
+		proxied = append(proxied, syscall.SIGHUP)
+	}
+	sigCh := make(chan os.Signal, 4)
+	signal.Notify(sigCh, proxied...)
+
 	// The parent death signal fires when the thread that forked the
 	// child exits, not the process. Go ends a thread only when a
 	// goroutine locked to it returns; held by this goroutine until
@@ -309,6 +337,7 @@ func runParent(p childPayload) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("clone into namespaces: %w", err)
 	}
+	execW.Close() // the child's copy alone keeps it open
 	childPid := cmd.Process.Pid
 	if con != nil {
 		con.peer.Close() // the child's copy alone keeps the socket open
@@ -347,21 +376,14 @@ func runParent(p childPayload) error {
 		}
 	}()
 
-	// Signal proxy: forward SIGTERM/SIGINT to the child's PID 1, and
-	// SIGHUP, the terminal going away, as SIGTERM: for an init SIGHUP
-	// means reload, and the launcher must stay to see the container
-	// exit and remove its registry entry.
-	//
-	// Under nohup SIGHUP arrives ignored and must stay so: Notify would
-	// install a handler and the logout would stop the container nohup
-	// was meant to keep. The ignored state is inherited from the exec,
-	// so check it before touching the signal.
-	proxied := []os.Signal{syscall.SIGTERM, syscall.SIGINT}
-	if !signal.Ignored(syscall.SIGHUP) {
-		proxied = append(proxied, syscall.SIGHUP)
-	}
-	sigCh := make(chan os.Signal, 4)
-	signal.Notify(sigCh, proxied...)
+	var initStart time.Time // to be read once initRuns is closed
+	initRuns := make(chan struct{})
+	go func() {
+		_, _ = execR.Read(make([]byte, 1)) // nothing is written: the end
+		initStart = time.Now()
+		close(initRuns)
+	}()
+	stopped := make(chan syscall.Signal, 1) // before there was an init
 	done := make(chan struct{})
 	go func() {
 		for {
@@ -370,10 +392,31 @@ func runParent(p childPayload) error {
 				if s == syscall.SIGHUP {
 					s = syscall.SIGTERM
 				}
-				// Send to the child directly. Inside the container's
-				// PID namespace it appears as PID 1, so init handles
-				// it via its own signal wiring.
-				_ = syscall.Kill(childPid, s.(syscall.Signal))
+				sig := s.(syscall.Signal)
+				select {
+				case <-initRuns:
+					// Send to the child directly. Inside the container's
+					// PID namespace it appears as PID 1, so init handles
+					// it via its own signal wiring, once it is there.
+					for time.Since(initStart) < signalGrace && !takesSignal(childPid, sig) {
+						select {
+						case <-done:
+							return
+						case <-time.After(5 * time.Millisecond):
+						}
+					}
+					_ = cmd.Process.Signal(sig)
+				default:
+					// The child setting the container up is the PID 1 of
+					// its namespace, for which the kernel drops a signal
+					// without a handler; the container then came up as if
+					// it had not been asked to stop.
+					select {
+					case stopped <- sig:
+					default:
+					}
+					_ = cmd.Process.Kill()
+				}
 			case <-done:
 				return
 			}
@@ -389,6 +432,11 @@ func runParent(p childPayload) error {
 	}
 	close(done)
 	signal.Stop(sigCh)
+	select {
+	case sig := <-stopped:
+		return exitStatus(128 + int(sig))
+	default:
+	}
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			if code := exitCode(ee); code != 0 {
@@ -399,6 +447,38 @@ func runParent(p childPayload) error {
 		return fmt.Errorf("wait: %w", err)
 	}
 	return nil
+}
+
+// signalGrace is the time after its start in which a signal to stop waits
+// for an init that does not catch it yet: the kernel would drop it, as it
+// does for the PID 1 of a namespace. An init that never catches it gets it
+// after that, to no effect.
+const signalGrace = 5 * time.Second
+
+// takesSignal reports whether pid catches, blocks (as for a signalfd) or
+// ignores sig; also when that cannot be read.
+func takesSignal(pid int, sig syscall.Signal) bool {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	if err != nil {
+		return true
+	}
+	return statusTakes(string(b), sig)
+}
+
+func statusTakes(status string, sig syscall.Signal) bool {
+	known := false
+	for l := range strings.Lines(status) {
+		k, v, _ := strings.Cut(l, ":")
+		switch k {
+		case "SigBlk", "SigIgn", "SigCgt":
+			set, err := strconv.ParseUint(strings.TrimSpace(v), 16, 64)
+			if err != nil || set&(1<<(sig-1)) != 0 {
+				return true
+			}
+			known = true
+		}
+	}
+	return !known
 }
 
 // rootCredential makes the container's init plain root, as

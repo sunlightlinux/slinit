@@ -347,6 +347,14 @@ verified with `git tag -v`.
 - `slinit-tmpfiles --clean` and `--remove` are faster with many lines that
   hold a glob: 100000 files and 180 such lines took 3 s, now 0.3 s.
 
+- **slinit-nspawn: a stop right after the start is no longer lost.** The
+  kernel drops a signal that the first process of a container does not
+  handle yet. A SIGTERM in the first milliseconds, before the container's
+  init had its handlers, went that way, one in three in a test, and the
+  container ran on until the service's stop timeout. Before there is an init
+  it now ends the launch; in the init's first 5 seconds it is held until the
+  init handles it.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

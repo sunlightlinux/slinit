@@ -29,7 +29,11 @@ slinit-nspawn - launch a slinit container in a new set of Linux namespaces
 4. Stays in the foreground: SIGTERM and SIGINT are forwarded to the
    container's init, and SIGHUP, the terminal going away, is forwarded
    as SIGTERM (since 4.0.3; it killed **slinit-nspawn** and left the
-   container running). When the container exits **slinit-nspawn**
+   container running). One that comes before there is an init ends the
+   launch, with status 128 plus the signal number, and in the init's
+   first 5 seconds it waits until the init handles it: the kernel drops
+   a signal the PID 1 of a namespace has no handler for (since 4.24.0).
+   When the container exits **slinit-nspawn**
    removes the registry entry and exits with the container's status.
    If **slinit-nspawn** itself dies, the container's init is killed
    with it (since 4.0.3), as **systemd-nspawn**(1) does with
