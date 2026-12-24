@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -208,5 +209,44 @@ func TestBusPropsEmit(t *testing.T) {
 	}
 	if kinds["Moves"] != "true" || kinds["Gone"] != "invalidates" || kinds["Fixed"] != "const" {
 		t.Errorf("EmitsChangedSignal %v", kinds)
+	}
+}
+
+// A list handed out before a write, to a client's Get or to a signal
+// still in the queue, keeps what it held.
+func TestBusPropsListsAreNotOverwritten(t *testing.T) {
+	m := emitTestManager(t, &sink{})
+	list := func(ids ...string) []SessionRef {
+		out := []SessionRef{}
+		for _, id := range ids {
+			out = append(out, SessionRef{ID: id, Path: sessionPath(id)})
+		}
+		return out
+	}
+	props, err := m.exportProps("/o", prop.Map{"a.b": {"Sessions": {Value: list("c1", "c2"), Emit: prop.EmitTrue}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := list("c1", "c2")
+	for i, write := range []func(string, string, any){props.SetMust, props.setIfChanged} {
+		one, derr := props.Get("a.b", "Sessions")
+		if derr != nil {
+			t.Fatal(derr)
+		}
+		all, derr := props.GetAll("a.b")
+		if derr != nil {
+			t.Fatal(derr)
+		}
+		next := list(fmt.Sprintf("c%d", 3+i), "c9")
+		write("a.b", "Sessions", next)
+		for how, v := range map[string]any{"Get": one.Value(), "GetAll": all["Sessions"].Value()} {
+			if !reflect.DeepEqual(v, want) {
+				t.Errorf("write %d: what %s returned before became %v, want %v", i, how, v, want)
+			}
+		}
+		if got := props.GetMust("a.b", "Sessions"); !reflect.DeepEqual(got, next) {
+			t.Errorf("write %d: Sessions = %v, want %v", i, got, next)
+		}
+		want = next
 	}
 }

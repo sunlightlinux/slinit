@@ -359,8 +359,21 @@ type busProps struct {
 	emits map[string]map[string]prop.EmitType
 
 	// mu makes a write and its signal one step, so two writers of a
-	// property queue their signals in the order the values were set.
-	mu sync.Mutex
+	// property queue their signals in the order the values were set, and
+	// keeps readers from what store does in between.
+	mu sync.RWMutex
+}
+
+// store is prop.Properties.SetMust, with a list put in an array of its
+// own. godbus writes one that is no longer than the last into the same
+// array, which the values it has handed out share, and those are encoded
+// later: a signal in the queue, an answer to Get. Called with b.mu held,
+// which readers wait for: the list is empty for a moment.
+func (b *busProps) store(iface, name string, v any) {
+	if t := reflect.TypeOf(v); t.Kind() == reflect.Slice {
+		b.props.SetMust(iface, name, reflect.MakeSlice(t, 0, 0).Interface())
+	}
+	b.props.SetMust(iface, name, v)
 }
 
 // exportProps is prop.Export with the signals queued.
@@ -407,7 +420,7 @@ func (b *busProps) changed(iface, name string) {
 func (b *busProps) SetMust(iface, name string, v any) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.props.SetMust(iface, name, v)
+	b.store(iface, name, v)
 	b.changed(iface, name)
 }
 
@@ -419,19 +432,27 @@ func (b *busProps) setIfChanged(iface, name string, v any) {
 	if reflect.DeepEqual(b.props.GetMust(iface, name), v) {
 		return
 	}
-	b.props.SetMust(iface, name, v)
+	b.store(iface, name, v)
 	b.changed(iface, name)
 }
 
 // GetMust is prop.Properties.GetMust.
-func (b *busProps) GetMust(iface, name string) any { return b.props.GetMust(iface, name) }
+func (b *busProps) GetMust(iface, name string) any {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.props.GetMust(iface, name)
+}
 
 // Get, GetAll and Set are the org.freedesktop.DBus.Properties methods.
 func (b *busProps) Get(iface, name string) (dbus.Variant, *dbus.Error) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
 	return b.props.Get(iface, name)
 }
 
 func (b *busProps) GetAll(iface string) (map[string]dbus.Variant, *dbus.Error) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
 	return b.props.GetAll(iface)
 }
 

@@ -653,6 +653,11 @@ verified with `git tag -v`.
   with the same text. *slinit-hostnamed*, *slinit-localed*,
   *slinit-timedated* and *slinit-systemd1-env* do the same.
 
+- **slinit-logind: the list of sessions in a user's or a seat's properties
+  is no longer overwritten while it is being sent.** When sessions came
+  and went quickly, a *PropertiesChanged* signal or the answer to *Get* and
+  *GetAll* could carry a mix of the old and the new *Sessions*.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
