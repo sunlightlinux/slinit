@@ -1984,6 +1984,12 @@ func (s *BGProcessService) handleTimerExpired(timer *time.Timer) {
 
 	switch purpose {
 	case bgTimerStartTimeout:
+		if s.state.Load() == StateStopping {
+			// Of a smooth recovery: see ProcessService.handleTimerExpired.
+			// The launcher ends with the stop, also where a start is
+			// asked for meanwhile (stopHasProcess).
+			return
+		}
 		pid := s.launcherPID
 		if pid <= 0 {
 			pid = s.daemonPID

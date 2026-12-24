@@ -2357,6 +2357,12 @@ func (s *ProcessService) BringUp() bool {
 			s.serviceName, s.pid)
 		s.Started()
 		s.startHealthCheckIfConfigured() // it may have ended at its limit meanwhile
+		if s.readyCh != nil && s.timerPurpose == timerNone && s.startTimeout > 0 {
+			// The process is not ready yet, and its start-timeout went off
+			// in the stop, where it says nothing (handleTimerExpired).
+			// Without one, a process that never is stayed for good.
+			s.armTimer(s.startTimeout, timerStartTimeout)
+		}
 		return true
 	}
 
@@ -5054,6 +5060,14 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 
 	switch purpose {
 	case timerStartTimeout:
+		if s.state.Load() == StateStopping {
+			// Of a smooth recovery, whose process was not ready when the
+			// stop came: that goes on by its own rules. This one ended it
+			// as a start that timed out, under the dependents or the
+			// pre-stop-hook, and a restart as a plain stop. A start that
+			// takes the stop back arms it again (BringUp).
+			return
+		}
 		if s.execPending { // it never got to run
 			s.execPending, s.readyCh = false, nil
 		}

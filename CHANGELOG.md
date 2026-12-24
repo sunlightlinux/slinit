@@ -734,6 +734,12 @@ verified with `git tag -v`.
   first process was killed was listed until the daemon was restarted. The
   watch is tried again every five seconds.
 
+- A stop or a restart that came while the new process of a `smooth-recovery`
+  was not ready yet could be cut short by that process's `start-timeout`. It
+  got SIGINT while services that depend on it, or its `pre-stop-hook`, were
+  still at work, the stop was reported as a failed start, and a restart did
+  not start the service again.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
