@@ -173,7 +173,11 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     short form.
 
 **-t**, **--identifier=**\ *IDENT*
-:   Include events whose SYSLOG_IDENTIFIER matches. Repeatable. For a
+:   Include events whose SYSLOG_IDENTIFIER matches. Repeatable. *IDENT*
+    may be a shell pattern, as in **journalctl** of systemd 263 (since
+    4.24.0): **-t 'ssh\*'**; a wildcard matches a */* too, so
+    **'postfix\*'** takes *postfix/smtpd*. An event that has no
+    SYSLOG_IDENTIFIER goes by its unit, then its command name. For a
     message sent to */dev/log* (see **\--syslog-socket** in
     **slinit**(8)) it is the word before the colon, as in
     `sudo[123]:`; that word is the sender's own claim, so check
@@ -183,7 +187,8 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     **SLINIT_LOG_LEVEL**; since 4.17.1).
 
 **-T**, **--exclude-identifier=**\ *IDENT*
-:   Drop events whose SYSLOG_IDENTIFIER matches. Repeatable.
+:   Drop events whose SYSLOG_IDENTIFIER matches; patterns as for **-t**.
+    Repeatable.
 
 **-g**, **--grep=**\ *PATTERN*
 :   Match MESSAGE against an RE2 regex. Case-insensitive by default

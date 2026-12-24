@@ -1006,6 +1006,10 @@ func parseArgs(args []string) (options, error) {
 	if err := units.CompileUnits(); err != nil {
 		return opts, fmt.Errorf("-u: %w", err)
 	}
+	idents := journal.QueryFilter{Identifiers: opts.identifiers, ExcludeIdentifiers: opts.excludeIdentifiers}
+	if err := idents.CompileIdentifiers(); err != nil {
+		return opts, fmt.Errorf("-t or -T: %w", err)
+	}
 	if opts.since != 0 && opts.until != 0 && opts.since > opts.until {
 		return opts, errors.New("--since= must be before --until=")
 	}
@@ -2035,6 +2039,9 @@ func loadFileEvents(opts options) ([]*journal.Event, error) {
 	if cerr := filter.CompileUnits(); cerr != nil {
 		return nil, cerr
 	}
+	if cerr := filter.CompileIdentifiers(); cerr != nil {
+		return nil, cerr
+	}
 	var events []*journal.Event
 	for _, e := range all {
 		if filter.Match(e) {
@@ -2383,6 +2390,9 @@ func selectFromSet(set *fileSet, opts options) ([]entryRef, error) {
 		return nil, err
 	}
 	if err := filter.CompileUnits(); err != nil {
+		return nil, err
+	}
+	if err := filter.CompileIdentifiers(); err != nil {
 		return nil, err
 	}
 	tails := map[string]*entryTail{}
@@ -4574,6 +4584,7 @@ func clientSideFilter(events []*journal.Event, req control.JournalQueryRequest) 
 	_ = filter.CompileGrep()    // validated by the daemon; on error Match compiles per event and matches nothing
 	_ = filter.CompileMatches() // checked by parseArgs
 	_ = filter.CompileUnits()   // checked by parseArgs
+	_ = filter.CompileIdentifiers()
 	kept := events[:0]
 	for _, e := range events {
 		if filter.Match(e) {

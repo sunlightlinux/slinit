@@ -169,12 +169,14 @@ type QueryFilter struct {
 	// against Event.SyslogIdentifier with a fallback to Unit / Comm
 	// via identOf-equivalent resolution, matching systemd's -t
 	// semantics of "match the identifier the operator sees in short
-	// output".
+	// output". A value may be a shell pattern (identglob.go).
 	Identifiers []string
 	// ExcludeIdentifiers is the systemd `-T IDENT` inverse of
 	// Identifiers — any event whose resolved identifier is in this
 	// set is dropped. Applied after Identifiers include-filter.
 	ExcludeIdentifiers []string
+	// idents and notIdents are the two prepared by CompileIdentifiers.
+	idents, notIdents *identSet
 	// GrepPattern, if non-empty, is an RE2-compatible regex the event
 	// Msg must match (systemd `-g PATTERN`). Compiled at filter build
 	// time, so callers pay the compile cost once per query.
@@ -277,26 +279,8 @@ func (q QueryFilter) Match(e *Event) bool {
 			return false
 		}
 	}
-	if len(q.Identifiers) > 0 {
-		ident := ResolveIdentifier(e)
-		ok := false
-		for _, id := range q.Identifiers {
-			if ident == id {
-				ok = true
-				break
-			}
-		}
-		if !ok {
-			return false
-		}
-	}
-	if len(q.ExcludeIdentifiers) > 0 {
-		ident := ResolveIdentifier(e)
-		for _, id := range q.ExcludeIdentifiers {
-			if ident == id {
-				return false
-			}
-		}
+	if !q.matchIdentifier(e) {
+		return false
 	}
 	if q.GrepPattern != "" {
 		if q.grepRE != nil {

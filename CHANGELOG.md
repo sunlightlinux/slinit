@@ -129,6 +129,10 @@ verified with `git tag -v`.
   come, take such a file away again, and read every value back after the
   write, so that a value the kernel took but changed is an error.
 
+- `slinit-journalctl -t` and `-T` take shell patterns, as journalctl does
+  since systemd 263: `-t 'ssh*'`. A name with `*`, `?` or `[` in it was
+  compared as it stands and matched nothing.
+
 ### Fixed
 
 - `temporary-filesystem` (`TemporaryFileSystem=`): of `noatime`, `relatime`

@@ -207,6 +207,9 @@ func (c *Connection) handleJournalQuery(payload []byte) error {
 	if err := filter.CompileUnits(); err != nil {
 		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad unit: %v", err)))
 	}
+	if err := filter.CompileIdentifiers(); err != nil {
+		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad identifier: %v", err)))
+	}
 	// Before the ring is read: this may be slinit-journald, which has just
 	// bound its socket.
 	journal.GlobalExpectListener()
@@ -266,6 +269,9 @@ func (c *Connection) handleJournalSubscribe(payload []byte) error {
 	}
 	if err := filter.CompileUnits(); err != nil {
 		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad unit: %v", err)))
+	}
+	if err := filter.CompileIdentifiers(); err != nil {
+		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad identifier: %v", err)))
 	}
 
 	// Clear the read deadline set by (*Connection).serve. The
