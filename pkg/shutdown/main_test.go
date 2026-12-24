@@ -33,8 +33,10 @@ func TestMain(m *testing.M) {
 	// Temporary directories may be on a nosuid /tmp; the filesystem
 	// checks have tests of their own (realFsStat).
 	fsStat = func(string) (unix.Statfs_t, error) { return unix.Statfs_t{}, nil }
-	isolateFromHost()
-	os.Exit(m.Run())
+	tmp := isolateFromHost()
+	code := m.Run()
+	os.RemoveAll(tmp)
+	os.Exit(code)
 }
 
 // productionShutdownHookPaths is the list the package ships with, for
@@ -53,12 +55,17 @@ var testConsole struct {
 // mutation of the code under test, then meets the fake and not the host.
 // A test that needs the real thing (the namespace tests) sets it itself.
 // What the seams cannot cover is refused in the code for anything but
-// PID 1: kill(-1), mount, umount and swapoff.
-func isolateFromHost() {
-	tmp, err := os.MkdirTemp("", "slinit-shutdown-test")
+// PID 1: kill(-1), mount, umount and swapoff. It returns the directory
+// that holds the fakes.
+func isolateFromHost() string {
+	// A copy of this binary that a test starts, and may kill, makes its
+	// directory in this one's, which removes it.
+	const parent = "SLINIT_SHUTDOWN_TEST_DIR"
+	tmp, err := os.MkdirTemp(os.Getenv(parent), "slinit-shutdown-test")
 	if err != nil {
 		panic(err)
 	}
+	os.Setenv(parent, tmp)
 
 	// The processes of this machine: none to be seen.
 	procRoot = filepath.Join(tmp, "proc")
@@ -122,6 +129,7 @@ func isolateFromHost() {
 	sleepHookPaths = nil
 	powerHookPaths = nil
 	powerStatusPaths = nil
+	return tmp
 }
 
 // resetCrashState lets one test process run the crash path again.
