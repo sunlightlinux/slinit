@@ -432,6 +432,7 @@ installed for any service that uses these directives.
 | `ipc-namespace-path` | path | Join an existing IPC namespace |
 | `namespace-net` | bool | Own network namespace, with its loopback interface up (since 4.15.0) |
 | `namespace-mount` | bool | Own mount namespace; its mounts no longer propagate to the host (since 4.15.0) |
+| `private-users` | `yes` \| `no` \| `self` \| `identity` | Own user namespace that maps IDs to themselves: root and the service's own user and groups (`self`, or `yes`), or the IDs 0 to 65535 (`identity`); the service's capabilities hold only inside it (since 4.21.0) |
 
 A service that may run only programs under `/usr` (nothing it could
 write to — `/var`, `/tmp`, `/home` — is executable), kept to a VPN's

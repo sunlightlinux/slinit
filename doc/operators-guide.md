@@ -206,11 +206,13 @@ the notes. The common ones:
   `OnActiveSec=` and `OnUnitInactiveSec=` of a timer, a path unit's
   `MakeDirectory=`, and every `EnvironmentFile=` of a service are carried
   too.
-- **`Accept=yes` socket: the connection is on stdin, not fd 3.** The
-  conversion (and the loader) warns when the template does not say
-  `StandardInput=socket`, since systemd also passes the connection as
-  descriptor 3 and slinit does not; `slinit-inetd` hands it to the
-  program on stdin and stdout only.
+- **`Accept=yes` socket: the connection is descriptor 3, as under
+  systemd** (since 4.18.0). The conversion (and the loader) writes
+  `socket-accept-fds = listen-fds`, and `slinit-inetd` hands each
+  instance its connection as fd 3 with `LISTEN_FDS=1`. A template with
+  a stream on the socket (`StandardInput=socket`, as for `sshd -i`)
+  gets it on stdin, stdout and stderr instead, with no `LISTEN_FDS`,
+  as systemd passes it then.
 
 How the relations between units carry over:
 

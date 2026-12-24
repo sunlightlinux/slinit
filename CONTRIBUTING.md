@@ -58,8 +58,8 @@ go test ./...
 
 ### Testing
 
-- **Unit tests**: `go test ./...` (~6350 tests across 139 Go dirs, 1269 _test.go files)
-- **Functional tests**: `./tests/functional/run-tests.sh` (392 QEMU-based cases). `SLINIT_NO_KVM=1` forces software emulation, which is how CI runs them — reach for it when a case passes here and fails on the runner.
+- **Unit tests**: `go test ./...` (~7270 tests across 146 Go dirs, 1517 _test.go files)
+- **Functional tests**: `./tests/functional/run-tests.sh` (443 QEMU-based cases). `SLINIT_NO_KVM=1` forces software emulation, which is how CI runs them — reach for it when a case passes here and fails on the runner.
 - **Acceptance tests**: `./tests/acceptance/ssh/run.sh` (218 SSH-driven cases against a live VM)
 - **Performance harnesses**: `./tests/performance/ssh/run.sh` (93 SSH-driven perf cases) + `./tests/performance/demo/{cold-boot,minimal-boot,fork-exec-throughput,pid1-footprint,softreboot-cycle}.sh` (QEMU boot benchmarks) + `./tests/performance/runtime/` (Go microbenchmarks)
 - **Fuzz targets**: 58 repo-wide — 29 under `tests/fuzz` (`go test -fuzz=FuzzConfigParse ./tests/fuzz`), 29 beside the code they exercise (`go test -fuzz=FuzzStateMachine ./pkg/service`, the runit, openrc, sysvinit and immortal converters, the sysusers/tmpfiles/killall5 parsers, `pkg/timedate`, `pkg/hostname`, `pkg/journal`, `pkg/process`, `pkg/config`, the `pkg/control` server and its shutdown-time parser, the PID-1 kernel command-line scan in `cmd/slinit`, journalctl's rendering of sender-chosen fields). CI fuzzes each package listed in `.github/workflows/tests.yml`; `go test ./tools/stats` fails if one with a target is missing. `grep -rl '^func Fuzz' --include='*_test.go' .` finds them all
@@ -112,23 +112,32 @@ go test ./...
   (`go test ./tools/stats` fails without them).
 - `pkg/` - Core packages: `autofs`, `bootmode`, `bpfbind`, `bpfdev`,
   `bpfip`, `catalog`, `checkpath`, `config`, `control`, `coredump`,
-  `dbusservice`, `dinitwire`, `dissect`, `ebpf`, `einfo`, `eventloop`,
+  `dbusservice`, `dinitwire`, `dissect`, `ebpf`, `einfo`, `envfile`, `eventloop`,
   `features`, `fstab`, `getopt`, `hooks`, `hostname`, `journal`,
   `journalbin`, `journald`, `locale`, `logging`, `machine`, `metrics`,
   `mounts`, `mountwatch`, `network`, `pathwatch`, `persist`,
-  `platform`, `polkit`, `power`, `process`, `recovery`, `rng`, `rusage`,
-  `seccomp`, `secscore`, `service`, `shutdown`, `snapshot`, `svcdirwatch`,
-  `switchroot`, `timedate`, `unitname`, `utmp`, `watchdog` (51 total; run
+  `platform`, `polkit`, `posixglob`, `power`, `process`, `recovery`, `rng`, `rusage`,
+  `sdtime`, `seccomp`, `secscore`, `service`, `shutdown`, `snapshot`, `svcdirwatch`,
+  `switchroot`, `timedate`, `unitname`, `utmp`, `watchdog` (54 total; run
   `ls pkg/` for the live list).
 - `internal/` - `util` (path and parsing utilities), `atomicfile`
   (whole-file writes into place), `safepath` (directory resolution for
   privileged callers), `dirtrust` (which symlink on a service
   directory's path PID 1 and slinit-runner follow), `completion` (the shell completions of the
-  companion tools, made from their `--help`), and test helpers: `dbustest` (a private
+  companion tools, made from their `--help`), `confdir` (`--replace` and
+  `--cat-config` of slinit-tmpfiles and slinit-sysusers), `crashguard`
+  (how code in PID 1 starts a goroutine or a timer callback, and what a
+  panic in one does), `ipcclean` (the IPC objects a user leaves behind,
+  for `remove-ipc` and slinit-logind's `RemoveIPC=`), `killsweep` (the
+  signal to every process before the machine goes down or switch-root
+  leaves the initramfs), `lateexec` (the exec of a service under
+  resource limits the Go runtime cannot live under), `nss` (user and
+  group look-ups that can be given up on), `unixsock` (what slinit's own
+  AF_UNIX listeners share), and test helpers: `dbustest` (a private
   dbus-daemon), `iouringtest`, `nstest` (a test re-run as root of a user
   namespace), `reftree` (finds upstream source trees to check against)
 - `completions/` - Shell completions (bash, zsh, fish): `slinitctl`'s from its command table, the other tools' from their `--help` (`internal/completion`; `UPDATE_COMPLETIONS=1 go test ./cmd/TOOL` regenerates)
-- `tests/functional/` - QEMU integration tests (392 cases)
+- `tests/functional/` - QEMU integration tests (443 cases)
 - `tests/acceptance/ssh/` - SSH-driven live-VM cases (218)
 - `tests/performance/` - performance harnesses (93 SSH + 5 QEMU harnesses + runtime microbenchmarks)
 - `tests/fuzz/` - Fuzz targets (29; 29 more beside the code)

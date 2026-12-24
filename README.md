@@ -137,18 +137,19 @@ summarises them by topic.
 | Area | Capabilities |
 |---|---|
 | **Service types** | `process`, `scripted`, `bgprocess`, `internal`, `triggered` |
-| **Dependencies** | 6 kinds — `depends-on`, `waits-for`, `depends-ms`, `before`, `after`, `prepared-by`; two-phase transitions; cycle and depth checks. Relations by name that add no dependency: `part-of`, `conflicts`, `on-failure`, `on-success`, `upholds`, reload and stop propagation |
+| **Dependencies** | 7 kinds — `depends-on`, `waits-for`, `wants`, `depends-ms`, `before`, `after`, `prepared-by`; two-phase transitions; cycle and depth checks. Relations by name that add no dependency: `part-of`, `conflicts`, `on-failure`, `on-success`, `upholds`, reload and stop propagation |
 | **Lifecycle** | SIGTERM with per-service timeout then SIGKILL, restart policies with rate limiting and smooth recovery, `normal-exit` and `success-exit-status` codes, pause/continue, pinning |
 | **Activation** | explicit, dependency-driven, socket activation (`LISTEN_FDS` with `LISTEN_FDNAMES`, Unix stream, datagram, sequenced-packet and abstract sockets, FIFOs, netlink, special files, TCP/UDP, `SO_REUSEPORT`, socket options and symlinks, `slinitctl list-sockets`), path activation via inotify, calendar and monotonic timers (several calendars per service, relative `start-on-active-sec` and `start-on-unit-inactive-sec`) that follow wall-clock steps and time zone changes (`slinitctl list-timers`), on-demand (lazy) socket activation |
 | **Readiness** | `pipefd`/`pipevar` protocol, `ready-check-command` polling, D-Bus name readiness, `sd_notify` (with `MAINPID=` and `NOTIFYACCESS=`, senders authenticated by pidfd) |
-| **Isolation & hardening** | filesystem sandbox (`private-tmp`, `private-devices`, `protect-system`, bind/read-only/inaccessible/no-exec paths), joining an existing network or IPC namespace, seccomp with systemd's syscall groups, the `restrict-*` and `protect-*` clusters, eBPF device and IP filters on the service's cgroup, AppArmor/SELinux/SMACK transitions, capabilities, securebits — all fail-closed |
+| **Isolation & hardening** | filesystem sandbox (`private-tmp`, `private-devices`, `protect-system`, bind/read-only/inaccessible/no-exec paths), joining an existing network or IPC namespace, a user namespace of the service's own (`private-users`), seccomp with systemd's syscall groups, the `restrict-*` and `protect-*` clusters, eBPF device and IP filters on the service's cgroup, AppArmor/SELinux/SMACK transitions, capabilities, securebits — all fail-closed |
 | **Resources** | cgroup v2 limits and weights (per-device io limits included, the device resolved at start), changed live with `slinitctl set-property`, slices and delegation, nice, ioprio, oom-score-adj, rlimits, CPU affinity, real-time scheduling per service (`sched-policy` fifo, rr or deadline, with `sched-priority`), PSI pressure watches, systemd-oomd's per-service kills on memory pressure or swap (`managed-oom-*`) |
 | **Logging** | in-memory buffers, files with rotation/filtering/processors, consumer pipes, catch-all early-boot logger, `/dev/log` served into the journal for syslog(3) clients, a full journal pipeline (`slinit-journalctl`: all 28 short and 70/72 long options of systemd v262's, FSS-sealed binary format, namespaces, message catalog) |
 | **Control** | binary protocol over a Unix socket, goroutine per connection, push notifications for state and environment changes, runtime env and dependency edits, `--json` for `list` and `status`, Prometheus metrics endpoint |
 | **PID 1 duties** | console setup, Ctrl+Alt+Del, child subreaper and orphan reaping, four degrees of shutdown haste, soft-reboot, kexec, `switch-root`, hardware watchdog, UPS power events, boot-failure recovery with an interactive rescue prompt |
 
 systemd `.service` units load directly, with their drop-ins and their
-`.socket`, `.timer` and `.path` units; every one of the 437 directives systemd defines for
+`.socket`, `.timer` and `.path` units, and an instance of a template
+(`getty@tty2` from `getty@.service`); every one of the 437 directives systemd defines for
 them is either read or reported with the reason slinit does without
 it, and a test fails the build on one that is neither. A user
 instance (`slinit -u`) reads the systemd user units packages ship
@@ -274,6 +275,7 @@ slinitctl start|stop|restart myservice
 slinitctl wake|release myservice         # start for dependents only / drop explicit activation
 slinitctl once myservice                 # start with restart=never (until reload)
 slinitctl signal HUP myservice
+slinitctl signal --kill-whom=main HUP myservice   # the main process alone, not its process group
 slinitctl pause|continue myservice       # SIGSTOP / SIGCONT
 slinitctl run -- /usr/bin/thing          # transient service (systemd-run analogue)
 slinitctl run -p MemoryMax=500M -p NoExecPaths=/ -- /usr/bin/thing   # systemd-run's properties work
@@ -385,8 +387,8 @@ it escalates the shutdown instead.
 ## Testing
 
 ```bash
-go test ./...                             # ~6850 unit tests and 43 benchmarks
-./tests/functional/run-tests.sh           # 419 cases, each in its own QEMU VM
+go test ./...                             # ~7270 unit tests and 43 benchmarks
+./tests/functional/run-tests.sh           # 443 cases, each in its own QEMU VM
 ./tests/functional/selftest.sh            # checks the harness can still fail a case
 ./tests/container/run.sh                  # 37 cases with slinit as a container's PID 1
 ./tests/udev/eudev.sh                     # the udev rules under Void's eudev, in a container
@@ -406,8 +408,8 @@ ACCEPTANCE_HOST=... ACCEPTANCE_PORT=... ACCEPTANCE_USER=root \
 they exercise, so `./tests/fuzz` alone does not reach them —
 `grep -rl '^func Fuzz' --include='*_test.go' .` finds every one. CI runs
 the unit, functional, fuzz, performance and container suites (the last
-under Docker and rootless Podman) plus a nightly container soak; the SSH
-and k8s tiers run downstream against real targets.
+under Docker and rootless Podman) and the udev rules check, plus a nightly
+container soak; the SSH and k8s tiers run downstream against real targets.
 
 A functional run reports passes, skips and failures separately: around
 one case in ten skips for want of cgroup v2, `chrt`, a machine-id, a TPM

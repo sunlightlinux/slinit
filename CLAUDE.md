@@ -106,10 +106,10 @@ For multi-step tasks, state a brief plan:
 **Verification commands in slinit:**
 - `go build ./...` — full build, catches typos fast.
 - `go vet ./...` — catches misuse before tests.
-- `go test ./...` — ~6350 unit tests across the Go tree (54 pkg/ + cmd/ + tests + tools).
+- `go test ./...` — ~7270 unit tests across the Go tree (54 pkg/ + cmd/ + tests + tools).
 - `go test -race ./pkg/service/... ./pkg/control/...` — concurrency sanity
   check for the state machine & control server.
-- `./tests/functional/run-tests.sh` — 392 QEMU-based integration tests
+- `./tests/functional/run-tests.sh` — 443 QEMU-based integration tests
   (requires `qemu-system-x86_64`).
 - `./tests/acceptance/ssh/run.sh` — 218 SSH-driven cases against a live VM.
 - `./tests/performance/ssh/run.sh` — 93 SSH-driven perf cases (comprehensive
@@ -163,7 +163,7 @@ Strong success criteria let you loop independently. Weak criteria
   restricted to list-valued settings.
 
 ### Key files (first places to look)
-- `pkg/service/record.go` — state machine (~5900 LOC; `ExecuteTransition`
+- `pkg/service/record.go` — state machine (~7000 LOC; `ExecuteTransition`
   is the entry point to the transition half).
 - `pkg/service/types.go` — all enum types. When adding a new state or
   flag, this is where it goes.
