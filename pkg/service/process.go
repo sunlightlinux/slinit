@@ -4342,8 +4342,10 @@ func (s *ProcessService) handleReadyNotification(ready bool) {
 		if s.onDemandListening() {
 			// An on-demand launch: the service has been STARTED since
 			// its sockets opened. Readiness only gates the extras; a
-			// failed launch is handled when the process exits.
-			if ready {
+			// failed launch is handled when the process exits. So is one
+			// that was told to go, for its start-timeout say: ready now or
+			// not, it has the final kill to come.
+			if ready && s.timerPurpose != timerDemandKill {
 				s.cancelTimer()
 				s.startCronIfConfigured()
 				s.startHealthCheckIfConfigured()

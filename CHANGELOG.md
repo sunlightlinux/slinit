@@ -740,6 +740,10 @@ verified with `git tag -v`.
   still at work, the stop was reported as a failed start, and a restart did
   not start the service again.
 
+- The process of an on-demand service that overran its `start-timeout`, and
+  reported ready after the signal to go, stayed for good: its readiness
+  cancelled the final kill.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

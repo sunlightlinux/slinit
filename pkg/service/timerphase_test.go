@@ -249,3 +249,19 @@ func TestWatchdogInAStopThatWaits(t *testing.T) {
 		})
 	}
 }
+
+// The process of an on-demand service overruns start-timeout, is told to go,
+// and says it is ready instead. The timer of the final kill was the one that
+// its readiness cancelled: it stayed for as long as it liked.
+func TestOnDemandReadyAfterItsStartTimeoutStillGoes(t *testing.T) {
+	set, _ := newTestSet()
+	sock := filepath.Join(t.TempDir(), "s")
+	svc := newOnDemand(t, set, "late", sock, []string{"/bin/sh", "-c",
+		`trap 'eval "echo ready >&$NOTIFY_FD"' INT; while :; do sleep 0.02; done`})
+	svc.SetReadyNotification(-1, "NOTIFY_FD")
+	svc.SetStartTimeout(500 * time.Millisecond)
+	svc.SetStopTimeout(500 * time.Millisecond)
+	pid := launchOnDemandFor(t, set, svc, sock)
+	waitOnDemandProcessGone(t, svc, pid, sock, "ready only after its start-timeout")
+	stopAndWait(t, set, svc)
+}
