@@ -5,6 +5,9 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -75,32 +78,70 @@ func runHookAdhoc(cmd *exec.Cmd) error {
 
 // runHook runs cmd, which is killed when ctx ends, and does not wait for
 // one that does not end then (process.ErrUnkillable). What cmd writes to is
-// then still in use.
-func runHook(ctx context.Context, cmd *exec.Cmd) error {
-	return new(leftBehind).run(ctx, hookKillGrace.Load(), func() error { return runHookAdhoc(cmd) })
+// then still in use. left is the hook's (leftHook): with too many such runs
+// there, cmd is not run, and the error is errLeftBehind.
+func runHook(ctx context.Context, left *leftBehind, cmd *exec.Cmd) error {
+	return left.run(ctx, hookKillGrace.Load(), func() error { return runHookAdhoc(cmd) })
 }
 
 // leftBehind keeps account of a command that is run again and again. While
-// a run of it is left behind there must be no other: they would pile up, one
-// for each interval.
+// limit runs of it are left behind (one, for 0) there must be no other: they
+// would pile up, one for each interval.
 type leftBehind struct {
-	ended chan struct{} // closed when the run left behind ends
+	limit int
+
+	mu   sync.Mutex
+	runs []chan struct{} // those left behind; each is closed when its run ends
 }
 
-// errLeftBehind is a run's error while an earlier one is left behind.
+// maxHooksLeft is how many runs of one hook may be left behind. Not one, as
+// of a check: the start or stop that a hook is for fails without it, and what
+// held the last run may be over while that still does not end.
+const maxHooksLeft = 8
+
+// leftHook is the account of one of the service's hooks, with the command
+// that is set for it: another one, after a reload, is not held by its runs. A
+// service that is started again and again runs its hooks as often as a check.
+func (sr *ServiceRecord) leftHook(name string, command ...string) *leftBehind {
+	key := name + "\x00" + strings.Join(command, "\x00")
+	l, _ := sr.hooksLeft.LoadOrStore(key, &leftBehind{limit: maxHooksLeft})
+	return l.(*leftBehind)
+}
+
+// hooksOfKey is the context key of withHooksOf.
+type hooksOfKey struct{}
+
+// withHooksOf has the exec-conditions evaluated with the context counted as
+// hooks of sr (leftHook).
+func withHooksOf(ctx context.Context, sr *ServiceRecord) context.Context {
+	return context.WithValue(ctx, hooksOfKey{}, sr)
+}
+
+// leftHookOf is leftHook of the service that withHooksOf put into ctx.
+func leftHookOf(ctx context.Context, name, command string) *leftBehind {
+	if sr, ok := ctx.Value(hooksOfKey{}).(*ServiceRecord); ok {
+		return sr.leftHook(name, command)
+	}
+	return new(leftBehind)
+}
+
+// errLeftBehind is the error of a run that must not be for those left behind.
 var errLeftBehind = errors.New("an earlier run was killed and does not end (stuck in the kernel?)")
 
-// stuck reports whether a run left behind has not ended yet.
+// stuck reports whether as many runs left behind as there may be have not
+// ended yet.
 func (l *leftBehind) stuck() bool {
-	if l.ended != nil {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.runs = slices.DeleteFunc(l.runs, func(ended chan struct{}) bool {
 		select {
-		case <-l.ended:
-			l.ended = nil
-		default:
+		case <-ended:
 			return true
+		default:
+			return false
 		}
-	}
-	return false
+	})
+	return len(l.runs) >= max(l.limit, 1)
 }
 
 // run is process.UntilKilled for one run, wait; errLeftBehind, without it,
@@ -115,7 +156,9 @@ func (l *leftBehind) run(ctx context.Context, grace time.Duration, wait func() e
 		return wait()
 	})
 	if errors.Is(err, process.ErrUnkillable) {
-		l.ended = ended
+		l.mu.Lock()
+		l.runs = append(l.runs, ended)
+		l.mu.Unlock()
 	}
 	return err
 }

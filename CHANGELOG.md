@@ -753,6 +753,13 @@ verified with `git tag -v`.
   stuck in the kernel: two such services took 10 s. The next start does not
   wait for it either.
 
+- A service that is started again and again while its `pre-start-command` is
+  stuck in the kernel does not leave one more run behind, with its
+  descriptors, at each attempt. With 8 runs of the same command still there
+  it is not run again: the start fails and says so. The same goes for
+  `exec-condition`, `env-generator`, `post-start-command`, `pre-stop-hook`,
+  `finish-command` and the `control-command` of a signal.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

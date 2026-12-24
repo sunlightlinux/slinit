@@ -131,10 +131,12 @@ func (sr *ServiceRecord) prepareFinishCommand(parent context.Context, argv []str
 	// systemd's SuccessExitStatus= covers ExecStopPost= too.
 	success, name, logger := sr.SuccessExit(), sr.serviceName, sr.services.logger
 
+	left := sr.leftHook("finish-command", argv...)
+
 	return func() error {
 		defer cancel()
 		logger.Info("Service '%s': running finish-command", name)
-		err := annotateHookTimeout(runHook(ctx, cmd), ctx, timeout)
+		err := annotateHookTimeout(runHook(ctx, left, cmd), ctx, timeout)
 		if err != nil && !isECHILDErr(err) && !success.CleanRun(ctx, err) {
 			// RunAdhoc registers the child with the exit router, so the
 			// PID-1 reaper claiming the zombie first no longer turns a

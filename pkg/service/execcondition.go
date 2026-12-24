@@ -54,6 +54,7 @@ func (sr *ServiceRecord) bringUpPredicatesLocked(rest func() bool) bool {
 			}
 			eval := predicateEval{limit: pathCheckTimeout}
 			return func() error {
+				ctx := withHooksOf(ctx, sr)
 				for i, p := range preds {
 					if r, ok := named[i]; ok {
 						res[i] = r

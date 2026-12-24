@@ -986,6 +986,9 @@ type ServiceRecord struct {
 	// So are those that took a look at a path that may get no answer.
 	nameAnswers map[int]predResult
 
+	// hooksLeft has the *leftBehind of each hook and command (leftHook).
+	hooksLeft sync.Map
+
 	// file-descriptor-store (systemd #14). When fdStoreMax > 0 a
 	// $NOTIFY_SOCKET is created at BringUp and the parent listens for
 	// sd_notify FDSTORE=1 messages. Stored fds are kept across

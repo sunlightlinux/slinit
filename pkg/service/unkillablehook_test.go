@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,7 +142,7 @@ func TestLeftBehindRunsAgainOnceEnded(t *testing.T) {
 	if err := l.run(ctx, time.Minute, func() error { t.Error("run beside the one left behind"); return nil }); !errors.Is(err, errLeftBehind) {
 		t.Errorf("run beside it: %v, want errLeftBehind", err)
 	}
-	ended := l.ended
+	ended := l.runs[0]
 	close(hold)
 	<-ended
 	if err := l.run(ctx, time.Minute, func() error { return nil }); err != nil {
@@ -195,6 +196,99 @@ func TestACronCommandNoKillEnds(t *testing.T) {
 	}
 	set.StopService(web)
 	awaitState(t, web, StateStopped)
+}
+
+// Started again and again, a service has some runs of a hook left behind, not
+// one more, with its descriptors, for each start.
+func TestHooksLeftBehindAreBounded(t *testing.T) {
+	stuck := []string{"/bin/sh", "stuck"}
+	for name, c := range map[string]struct {
+		set   func(s *ProcessService)
+		start ServiceState // where the start gets to
+	}{
+		"pre-start-command": {func(s *ProcessService) { s.SetPreStartCommand(stuck) }, StateStopped},
+		"env-generator":     {func(s *ProcessService) { s.SetEnvGenerator("/bin/stuck") }, StateStarted},
+		"exec-condition": {func(s *ProcessService) {
+			s.SetPredicates([]Predicate{{Kind: PredExecCondition, Param: "stuck", IsAssert: true}})
+		}, StateStopped},
+		"post-start-command": {func(s *ProcessService) { s.SetPostStartCommand(stuck) }, StateStarted},
+		"pre-stop-hook":      {func(s *ProcessService) { s.SetPreStopHook(stuck) }, StateStarted},
+		"control-command":    {func(s *ProcessService) { s.SetControlCommands(map[string][]string{"TERM": stuck}) }, StateStarted},
+		"finish-command":     {func(s *ProcessService) { s.SetFinishCommand(stuck) }, StateStarted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			started := stuckCommands(t)
+			set, _ := newTestSet()
+			web := sleeper(set, "web")
+			web.SetHookTimeout(20 * time.Millisecond)
+			web.SetStopTimeout(100 * time.Millisecond)
+			c.set(web)
+			for i := range maxHooksLeft + 2 {
+				gen := web.startGen.Load()
+				set.StartService(web)
+				waitUntil(t, "the start", func() (is bool) {
+					set.WithGraphLock(func() { is = web.startGen.Load() != gen && web.State() == c.start })
+					// Its time limit is fixed, and long: the stop ends it.
+					is = is || name == "exec-condition" && started() > i
+					return is
+				})
+				if name == "post-start-command" {
+					waitUntil(t, "the hook's end", func() bool {
+						select {
+						case <-web.postStartDone:
+							return true
+						default:
+							return false
+						}
+					})
+				}
+				set.StopService(web)
+				awaitState(t, web, StateStopped)
+			}
+			if n := started(); n != maxHooksLeft {
+				t.Errorf("%d runs beside each other, want %d", n, maxHooksLeft)
+			}
+		})
+	}
+}
+
+// What held a hook may be over while its run still does not end, and the
+// command may be another one: the hook runs again then.
+func TestAHookRunsBesideOneLeftBehind(t *testing.T) {
+	started := stuckCommands(t)
+	set, _ := newTestSet()
+	web := sleeper(set, "web")
+	web.SetHookTimeout(20 * time.Millisecond)
+	stuck := *hookRun.Load()
+	var over atomic.Bool
+	run := func(cmd *exec.Cmd) error {
+		if over.Load() {
+			return process.RunAdhoc(cmd)
+		}
+		return stuck(cmd)
+	}
+	hookRun.Store(&run)
+	web.SetPreStartCommand([]string{"/bin/sh", "-c", ": stuck"})
+	set.StartService(web)
+	awaitState(t, web, StateStopped)
+	if started() != 1 {
+		t.Fatal("setup: the hook did not run")
+	}
+	over.Store(true)
+	web.SetHookTimeout(time.Minute)
+	set.StartService(web)
+	awaitState(t, web, StateStarted)
+	set.StopService(web)
+	awaitState(t, web, StateStopped)
+
+	rec := web.Record()
+	for range maxHooksLeft {
+		l := rec.leftHook("x", "a", "b")
+		l.runs = append(l.runs, make(chan struct{}))
+	}
+	if !rec.leftHook("x", "a", "b").stuck() || rec.leftHook("x", "a").stuck() || rec.leftHook("y", "a", "b").stuck() {
+		t.Error("the account is not that of the hook and its command")
+	}
 }
 
 // Neither a stop nor a start waits, with the lock held, for a command that

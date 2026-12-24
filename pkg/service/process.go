@@ -2466,6 +2466,7 @@ func (s *ProcessService) startExecConditionLocked() {
 				if envGen {
 					s.prepareStartEnvCtx(ctx)
 				}
+				ctx := withHooksOf(ctx, s.Record())
 				for i, p := range preds {
 					if ctx.Err() != nil {
 						break
@@ -2788,7 +2789,7 @@ func (s *ProcessService) runHookCommandCtx(parent context.Context, cmd []string,
 	c.Dir = s.workingDir
 	c.Env = s.hookCmdEnv()
 	s.services.logger.Info("Service '%s': running %s", s.serviceName, label)
-	err := annotateHookTimeout(runHook(ctx, c), ctx, timeout)
+	err := annotateHookTimeout(runHook(ctx, s.leftHook(label, cmd...), c), ctx, timeout)
 	if err != nil && success.CleanRun(ctx, err) {
 		s.services.logger.Info("Service '%s': %s: %v (success-exit-status)", s.serviceName, label, err)
 		return nil
@@ -3526,7 +3527,7 @@ func (s *ProcessService) runEnvGenerator(parent context.Context) (map[string]str
 	cmd.Env = process.InheritedEnv(s.Record().withDefaultEnv(nil, s.effectiveRunAsUID(), nil), nil)
 	out := &cappedBuffer{max: envGeneratorMaxOutput}
 	cmd.Stdout = out
-	if err := annotateHookTimeout(runHook(ctx, cmd), ctx, timeout); err != nil {
+	if err := annotateHookTimeout(runHook(ctx, s.leftHook("env-generator", s.envGenerator), cmd), ctx, timeout); err != nil {
 		return nil, err
 	}
 	if out.overflow {
@@ -5419,10 +5420,12 @@ func (s *ProcessService) preparePreStopHook(parent context.Context) func() error
 		s.applyRunAs(cmd)
 	}
 
+	left := s.leftHook("pre-stop-hook", s.preStopHook...)
+
 	return func() error {
 		defer cancel()
 		s.services.logger.Info("Service '%s': running pre-stop-hook", s.serviceName)
-		err := annotateHookTimeout(runHook(ctx, cmd), ctx, timeout)
+		err := annotateHookTimeout(runHook(ctx, left, cmd), ctx, timeout)
 		if err != nil {
 			s.services.logger.Error("Service '%s': pre-stop-hook failed: %v",
 				s.serviceName, err)
@@ -5466,10 +5469,12 @@ func (s *ProcessService) prepareControlCommandCtx(parent context.Context, sigNam
 		s.applyRunAs(cmd)
 	}
 
+	left := s.leftHook("control-command-"+sigName, command...)
+
 	return func() error {
 		defer cancel()
 		s.services.logger.Info("Service '%s': running control-command-%s", s.serviceName, sigName)
-		err := annotateHookTimeout(runHook(ctx, cmd), ctx, timeout)
+		err := annotateHookTimeout(runHook(ctx, left, cmd), ctx, timeout)
 		if err != nil {
 			s.services.logger.Error("Service '%s': control-command-%s failed: %v",
 				s.serviceName, sigName, err)
