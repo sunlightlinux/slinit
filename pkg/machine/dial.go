@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -108,8 +107,9 @@ func (m *Machine) DialJournal() (net.Conn, error) {
 }
 
 // ListJournalFiles enumerates on-disk journal files (JSONL and binary)
-// visible from the host under the container's rootfs. Ordered by mtime
-// (oldest first) so callers can iterate historically. Returns nil
+// visible from the host under the container's rootfs. They come in
+// the order of JournalDirPaths, so the persistent directory's before the
+// volatile one's, and by name within a directory. Returns nil
 // (not an error) when no directory exists — a container that never
 // enabled slinit-journald has no persistent journal, and that's a
 // valid state.
@@ -122,7 +122,6 @@ func (m *Machine) DialJournal() (net.Conn, error) {
 func (m *Machine) ListJournalFiles() ([]string, error) {
 	root := m.hostRoot()
 	var files []string
-	key := map[string]string{} // each path's host spelling, which orders them
 	for _, rel := range JournalDirPaths {
 		fd, err := safepath.OpenInRoot(root, rel, unix.O_RDONLY|unix.O_DIRECTORY)
 		if err != nil {
@@ -150,14 +149,10 @@ func (m *Machine) ListJournalFiles() ([]string, error) {
 				continue
 			}
 			files = append(files, filepath.Join(dir, name))
-			key[files[len(files)-1]] = filepath.Join(root, rel, name)
 		}
 		if len(files) == n {
 			unix.Close(fd)
 		}
 	}
-	// Stable oldest-first by name — journald rotates with
-	// YYYY-MM-DD.jsonl-style filenames so lex order == chrono.
-	sort.Slice(files, func(i, j int) bool { return key[files[i]] < key[files[j]] })
 	return files, nil
 }

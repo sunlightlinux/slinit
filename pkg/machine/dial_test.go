@@ -156,3 +156,26 @@ func TestSocketInStaysInsideRoot(t *testing.T) {
 	}
 	c.Close()
 }
+
+// slinit-journalctl -M reads the directory of the first file. Ordered by
+// the whole path, run/ came before var/log/, so what was left in the
+// volatile directory hid the persistent journal.
+func TestListJournalFilesPersistentFirst(t *testing.T) {
+	root := t.TempDir()
+	for dir, name := range map[string]string{"var/log/slinit-journal": "b.jsonl", "run/slinit-journal": "a.jsonl"} {
+		p := filepath.Join(root, dir)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := (&Machine{Name: "c", PID: 42, Root: root}).ListJournalFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || filepath.Base(files[0]) != "b.jsonl" || filepath.Base(files[1]) != "a.jsonl" {
+		t.Errorf("files = %v; want the persistent directory's first", files)
+	}
+}

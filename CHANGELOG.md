@@ -86,6 +86,10 @@ verified with `git tag -v`.
 - `slinit-cgtop` orders cgroups with equal values by path. Before, the idle
   ones changed places at every refresh.
 
+- `slinit-journalctl -M`: for a container with no control socket, files left
+  in its `/run/slinit-journal` no longer hide the persistent journal in
+  `/var/log/slinit-journal`.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
