@@ -474,6 +474,9 @@ verified with `git tag -v`.
   all of them were gone through at the next one. The `restarts` of the
   heartbeat line are now counted by the second.
 
+- slinit no longer keeps the name of every systemd unit it has ever loaded, such
+  as the instances of a template, once the service is unloaded.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -168,6 +168,7 @@ type DirLoader struct {
 	// systemdLoaded names the services whose description came from a
 	// systemd unit (ordercycle.go prefers dropping their ordering edges).
 	systemdLoaded map[string]bool
+	systemdSweep  int // noteSystemd sweeps when there are more
 	// touched collects the services a LoadService call loaded, for the
 	// start-order cycle check once the whole tree is installed.
 	touched []service.Service
@@ -441,13 +442,25 @@ func (dl *DirLoader) ServiceSuffixTarget(name string) (string, bool) {
 
 // noteSystemd records whether name's description came from a systemd unit.
 // Only those are kept: an entry outlives its service, and a name of its
-// own for each run (slinitctl run) would add one for good.
+// own for each run (slinitctl run) would add one for good. Instances of a
+// unit are such names too: those of services unloaded since go when the
+// entries have doubled.
 func (dl *DirLoader) noteSystemd(name string, is bool) {
-	if is {
-		dl.systemdLoaded[name] = true
-	} else {
+	if !is {
 		delete(dl.systemdLoaded, name)
+		return
 	}
+	dl.systemdLoaded[name] = true
+	if len(dl.systemdLoaded) <= max(dl.systemdSweep, 256) {
+		return
+	}
+	for n := range dl.systemdLoaded {
+		// Another in the middle of its load is in the set already.
+		if n != name && dl.set.FindService(n, false) == nil {
+			delete(dl.systemdLoaded, n)
+		}
+	}
+	dl.systemdSweep = 2 * len(dl.systemdLoaded)
 }
 
 // maxAliasHops bounds one chain of systemd alias redirects.
