@@ -651,8 +651,14 @@ func childMain() error {
 	mounts := []m{
 		{"devpts", "/dev/pts", "devpts", unix.MS_NOSUID | unix.MS_NOEXEC, "newinstance,ptmxmode=0666,mode=620,gid=5"},
 		{"tmpfs", "/dev/shm", "tmpfs", unix.MS_NOSUID | unix.MS_NODEV | unix.MS_STRICTATIME, "mode=1777"},
-		{"tmpfs", "/run", "tmpfs", unix.MS_NOSUID | unix.MS_NODEV, "mode=755"},
-		{"tmpfs", "/tmp", "tmpfs", unix.MS_NOSUID | unix.MS_NODEV, "mode=1777"},
+		{"tmpfs", "/run", "tmpfs", unix.MS_NOSUID | unix.MS_NODEV | unix.MS_STRICTATIME, "mode=755"},
+		{"tmpfs", "/tmp", "tmpfs", unix.MS_NOSUID | unix.MS_NODEV | unix.MS_STRICTATIME, "mode=1777"},
+	}
+	// For protectProc, opened before the mounts below: an image whose /tmp
+	// is a link to /dev has them hide what is there.
+	null, err := unix.Open("/dev/null", unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open /dev/null: %w", err)
 	}
 	for _, mnt := range mounts {
 		err := unix.Mount(mnt.src, mnt.dst, mnt.fstype, mnt.flags, mnt.data)
@@ -669,7 +675,7 @@ func childMain() error {
 	}
 	attach(sys, sysErr, "/sys")
 	if attach(proc, procErr, "/proc") {
-		if err := protectProc(privateNet); err != nil {
+		if err := protectProc(privateNet, null); err != nil {
 			return err
 		}
 	}
@@ -933,11 +939,11 @@ var (
 )
 
 // protectProc makes procReadOnly read-only and covers procMasked with
-// /dev/null. With a private network namespace /proc/sys/net stays
+// /dev/null, open as null. With a private network namespace /proc/sys/net stays
 // writable, as under systemd-nspawn: its sysctls are the container's
 // own. It is bound over the /proc/sys bind, which the read-only
 // remount then leaves alone. An entry this kernel lacks is skipped.
-func protectProc(privateNet bool) error {
+func protectProc(privateNet bool, null int) error {
 	for _, p := range procReadOnly {
 		err := unix.Mount(p, p, "", unix.MS_BIND, "")
 		if err == nil && p == "/proc/sys" && privateNet {
@@ -951,8 +957,9 @@ func protectProc(privateNet bool) error {
 			return fmt.Errorf("make %s read-only: %w", p, err)
 		}
 	}
+	src := fmt.Sprintf("/proc/self/fd/%d", null)
 	for _, p := range procMasked {
-		if err := unix.Mount("/dev/null", p, "", unix.MS_BIND, ""); err != nil && err != unix.ENOENT {
+		if err := unix.Mount(src, p, "", unix.MS_BIND, ""); err != nil && err != unix.ENOENT {
 			return fmt.Errorf("mask %s: %w", p, err)
 		}
 	}

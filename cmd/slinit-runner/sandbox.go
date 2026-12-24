@@ -676,8 +676,8 @@ func mountInaccessible(target string) error {
 
 // mountPrivateTmpfs replaces target with a fresh tmpfs (mode 1777). The
 // service sees an empty /tmp that nothing else can read or write —
-// systemd's PrivateTmp= semantics. We pass nosuid/nodev to match
-// systemd's defaults; the size is left at the kernel's default
+// systemd's PrivateTmp= semantics. We pass nosuid/nodev/strictatime to match
+// systemd's TMP_MOUNT_FLAGS; the size is left at the kernel's default
 // (half of RAM) for now.
 func mountPrivateTmpfs(target string) error {
 	// target missing — nothing to shadow, treat as success.
@@ -690,7 +690,7 @@ func mountPrivateTmpfs(target string) error {
 		return nil
 	}
 	if err := mountOn("tmpfs", real, "tmpfs",
-		unix.MS_NOSUID|unix.MS_NODEV, "mode=1777"); err != nil {
+		unix.MS_NOSUID|unix.MS_NODEV|unix.MS_STRICTATIME, "mode=1777"); err != nil {
 		return fmt.Errorf("private-tmp mount %s: %w", target, err)
 	}
 	return nil

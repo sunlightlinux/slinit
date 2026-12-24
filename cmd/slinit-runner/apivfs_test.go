@@ -72,3 +72,28 @@ func TestMountAPIVFSMounts(t *testing.T) {
 		t.Errorf("/run in the jail is not empty: %v", ents)
 	}
 }
+
+// A private /tmp keeps every access time, as the host's tmp.mount and
+// systemd's private one do, with nosuid and nodev.
+func TestPrivateTmpfsFlags(t *testing.T) {
+	if !inMountNS(t, "", false) {
+		return
+	}
+	// unshare acts on this thread; keep the test on it.
+	runtime.LockOSThread()
+	dir := filepath.Join(os.Getenv("SLINIT_TEST_MOUNTNS"), "tmp")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := mountPrivateTmpfs(dir); err != nil {
+		t.Fatal(err)
+	}
+	var fs unix.Statfs_t
+	if err := unix.Statfs(dir, &fs); err != nil || fs.Type != unix.TMPFS_MAGIC {
+		t.Fatalf("no tmpfs: %v, type %x", err, fs.Type)
+	}
+	const want = unix.ST_NOSUID | unix.ST_NODEV
+	if got := fs.Flags & (want | unix.ST_NOATIME | unix.ST_RELATIME); got != want {
+		t.Errorf("mount flags %#x, want %#x", got, want)
+	}
+}

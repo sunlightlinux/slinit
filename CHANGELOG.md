@@ -68,6 +68,12 @@ verified with `git tag -v`.
   there as before, empty the setting in a drop-in
   (`RestrictNetworkInterfaces=`).
 
+- The tmpfs of `private-tmp` on */tmp* and */var/tmp*, and those of a
+  `slinit-nspawn` container on */tmp* and */run*, are mounted `strictatime`,
+  as systemd mounts them. With the kernel's default a file's access time
+  moved at most once a day, and an age rule took a file in use for one
+  nobody reads.
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,
@@ -363,6 +369,10 @@ verified with `git tag -v`.
   ending always keeps its registry entry. The launcher of the old one could
   remove the new entry, and `slinit-machinectl` and `slinit-journalctl -M` did
   not know the container.
+
+- `slinit-nspawn` covers */proc/kcore*, */proc/keys*, */proc/sysrq-trigger* and
+  the others also in a container whose image has */tmp* or */run* as a link to
+  */dev*.
 
 ## [4.23.1] — 2026-12-20
 
