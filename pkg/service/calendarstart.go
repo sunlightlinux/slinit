@@ -642,6 +642,7 @@ func (ss *ServiceSet) timerFire(s Service, what string, armed func(*ServiceRecor
 		// queues the start behind the stop. Left alone, the run was
 		// lost until the next time.
 		ss.logger.Info("Service '%s': %s fired; starting it once it has stopped", s.Name(), what)
+		r.wantNewRun()
 		r.startWith(env)
 	case st == StateStarted && scripted:
 		if r.IsStartPinned() {

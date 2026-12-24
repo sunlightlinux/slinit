@@ -242,6 +242,7 @@ func (ss *ServiceSet) runPathJobLocked(svc Service, path string) {
 			r.notePathStart(path, time.Now())
 		}
 		r.runLogger().Info("Service '%s': path activation fired (%s)", svc.Name(), path)
+		r.wantNewRun()
 		r.startWith(env)
 	}
 	ss.processQueuesLocked()

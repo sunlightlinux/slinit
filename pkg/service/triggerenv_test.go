@@ -150,16 +150,19 @@ func TestTriggerEnvOfAStartWhileStopping(t *testing.T) {
 }
 
 // A start that calls the stop off, while that waits for a dependent, goes
-// on with the process there is; a job without one is run again, for the one
-// who asks now.
+// on with the run there is; only a path or a timer, which ask for a run of
+// the job, have a scripted one run again, for the one who asks now.
 func TestTriggerEnvOfAStopCalledOff(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		start func(set *ServiceSet, s, holder Service)
-		want  []string
+		want  []string // nil: not run again
 	}{
 		{"by hand", func(set *ServiceSet, s, _ Service) { set.StartService(s) }, nil},
 		{"by another path", func(set *ServiceSet, s, _ Service) { set.StartOnPath(s, "/y", func() {}) }, []string{"PATH=/y", "UNIT=job.path"}},
+		{"by a timer", func(set *ServiceSet, s, _ Service) {
+			set.timerFire(s, "test", func(*ServiceRecord) bool { return true })
+		}, []string{"TIMER_MONOTONIC", "TIMER_REALTIME", "UNIT=job.timer"}},
 		{"by a dependent", func(set *ServiceSet, _, holder Service) { set.StartService(holder) }, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -185,6 +188,16 @@ func TestTriggerEnvOfAStopCalledOff(t *testing.T) {
 			}
 			tc.start(set, job, other)
 			set.WithGraphLock(func() { holder.Stopped(); set.processQueuesLocked() })
+			if tc.want == nil {
+				mustReachState(t, job, StateStarted)
+				if _, err := os.Stat(out); err == nil {
+					t.Error("the job was run again")
+				}
+				if job.monitorEnv.Load() == nil {
+					t.Error("the run that goes on forgot what started it")
+				}
+				return
+			}
 			if got := triggerVars(t, out); !slices.Equal(got, tc.want) {
 				t.Errorf("TRIGGER_ variables %q, want %q", got, tc.want)
 			}

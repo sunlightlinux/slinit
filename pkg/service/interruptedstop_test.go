@@ -1,0 +1,349 @@
+package service
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// dinit 5433c9e (test_interrupted_stop): a start that takes back a stop
+// still waiting for a dependent finds the service up. Its start is not
+// done a second time.
+
+// stopHeldByDependent starts s with a hard dependent, asks both to stop,
+// and returns with s STOPPING and waiting for the dependent, which has not
+// stopped. release lets the dependent go.
+func stopHeldByDependent(t *testing.T, set *ServiceSet, s Service) (release func()) {
+	t.Helper()
+	app := addTestSvcs(t, set, s.Name()+"-app")[0]
+	app.Record().AddDep(s, DepRegular)
+	set.StartService(s)
+	set.StartService(app)
+	if st := waitForState(t, s, StateStarted, 10*time.Second); st != StateStarted {
+		t.Fatalf("%s: state %v, want STARTED", s.Name(), st)
+	}
+	if st := waitForState(t, app, StateStarted, 10*time.Second); st != StateStarted {
+		t.Fatalf("%s: state %v, want STARTED", app.Name(), st)
+	}
+	app.autoStop = false
+	set.StopService(s)
+	wantState(t, s, StateStopping)
+	wantState(t, app, StateStopping)
+	return func() { stoppedNow(set, app) }
+}
+
+func linesIn(path string) int {
+	b, _ := os.ReadFile(path)
+	return strings.Count(string(b), "\n")
+}
+
+func TestInterruptedStopKeepsScriptedRun(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	ups, downs := filepath.Join(dir, "up"), filepath.Join(dir, "down")
+	s := NewScriptedService(set, "mount")
+	s.SetStartCommand([]string{"/bin/sh", "-c", "echo x >> " + ups})
+	s.SetStopCommand([]string{"/bin/sh", "-c", "echo x >> " + downs})
+	set.AddService(s)
+
+	release := stopHeldByDependent(t, set, s)
+	ev := listen(s)
+	set.StartService(s)
+	if st := waitForState(t, s, StateStarted, 10*time.Second); st != StateStarted {
+		t.Fatalf("state %v, want STARTED", st)
+	}
+	if n := linesIn(ups); n != 1 {
+		t.Errorf("start command ran %d times, want 1: the stop was taken back before it did anything", n)
+	}
+	if c, st := ev.count(EventStopCancelled), ev.count(EventStarted); c != 1 || st != 1 {
+		t.Errorf("StopCancelled events = %d, Started = %d; want one of each", c, st)
+	}
+	release()
+	wantState(t, s, StateStarted)
+
+	// The stop that follows undoes it, once.
+	set.StopService(s)
+	if st := waitForState(t, s, StateStopped, 10*time.Second); st != StateStopped {
+		t.Fatalf("state %v, want STOPPED", st)
+	}
+	if n := linesIn(downs); n != 1 {
+		t.Errorf("stop command ran %d times, want 1", n)
+	}
+	// And a new start is a new run.
+	set.StartService(s)
+	if st := waitForState(t, s, StateStarted, 10*time.Second); st != StateStarted {
+		t.Fatalf("state %v, want STARTED", st)
+	}
+	if n := linesIn(ups); n != 2 {
+		t.Errorf("start command ran %d times, want 2", n)
+	}
+	set.StopService(s)
+	waitForState(t, s, StateStopped, 10*time.Second)
+}
+
+func TestInterruptedStopKeepsBGProcessDaemon(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	pidFile, launches := filepath.Join(dir, "d.pid"), filepath.Join(dir, "launches")
+	s := NewBGProcessService(set, "daemon")
+	s.SetCommand([]string{"/bin/sh", "-c",
+		"echo x >> " + launches + "; sleep 60 >/dev/null 2>&1 & echo $! > " + pidFile})
+	s.SetPIDFile(pidFile)
+	set.AddService(s)
+
+	release := stopHeldByDependent(t, set, s)
+	pid := s.PID()
+	t.Cleanup(func() { killIfAlive(pid) })
+	set.StartService(s)
+	if st := waitForState(t, s, StateStarted, 10*time.Second); st != StateStarted {
+		t.Fatalf("state %v, want STARTED", st)
+	}
+	t.Cleanup(func() { killIfAlive(s.PID()) })
+	if n := linesIn(launches); n != 1 {
+		t.Errorf("launcher ran %d times, want 1: the first daemon still runs", n)
+	}
+	if s.PID() != pid {
+		t.Errorf("PID %d, want the daemon that was there, %d", s.PID(), pid)
+	}
+	release()
+	// It is still supervised: a stop ends it.
+	set.StopService(s)
+	if st := waitForState(t, s, StateStopped, 10*time.Second); st != StateStopped {
+		t.Fatalf("state %v, want STOPPED", st)
+	}
+	if processAlive(pid) {
+		t.Errorf("the daemon %d outlived the stop", pid)
+	}
+}
+
+// A trigger service is up until it stops, whatever its trigger does then.
+func TestInterruptedStopKeepsTriggered(t *testing.T) {
+	set, _ := newTestSet()
+	s := NewTriggeredService(set, "trig")
+	set.AddService(s)
+	s.SetTrigger(true)
+	release := stopHeldByDependent(t, set, s)
+	s.SetTrigger(false)
+	set.StartService(s)
+	wantState(t, s, StateStarted)
+	release()
+	set.StopService(s)
+	wantState(t, s, StateStopped)
+}
+
+// One whose condition was false ran nothing: a start is a start, and the
+// condition is looked at again.
+func TestInterruptedStopOfSkippedStartLooksAgain(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	ups, cond := filepath.Join(dir, "up"), filepath.Join(dir, "cond")
+	s := NewScriptedService(set, "skipped")
+	s.SetStartCommand([]string{"/bin/sh", "-c", "echo x >> " + ups})
+	s.Record().SetPredicates([]Predicate{{Kind: PredPathExists, Param: cond}})
+	set.AddService(s)
+	release := stopHeldByDependent(t, set, s)
+	if !s.WasStartSkipped() {
+		t.Fatal("the start was not skipped")
+	}
+	if err := os.WriteFile(cond, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set.StartService(s)
+	if st := waitForState(t, s, StateStarted, 10*time.Second); st != StateStarted {
+		t.Fatalf("state %v, want STARTED", st)
+	}
+	if n := linesIn(ups); n != 1 {
+		t.Errorf("start command ran %d times, want 1", n)
+	}
+	release()
+	set.StopService(s)
+	waitForState(t, s, StateStopped, 10*time.Second)
+}
+
+// The dependency of a service whose stop was taken back fails to come up
+// again: the service, still up, is brought down, not only declared so.
+func TestInterruptedStopThenDependencyFailureStopsTheProcess(t *testing.T) {
+	set, _ := newTestSet()
+	dep := addTestSvcs(t, set, "dep")[0]
+	s := NewProcessService(set, "proc")
+	s.SetCommand([]string{"/bin/sleep", "60"})
+	s.Record().AddDep(dep, DepRegular)
+	set.AddService(s)
+	release := stopHeldByDependent(t, set, s)
+	pid := s.PID()
+	t.Cleanup(func() { killIfAlive(pid) })
+	// What a dependency with a process that is gone does: start it again.
+	dep.autoStart = false
+	set.StartService(s)
+	wantState(t, dep, StateStarting)
+	wantState(t, s, StateStarting)
+	set.WithGraphLock(func() {
+		dep.failedToStart(false, false)
+		dep.downReqd = true
+		dep.Stopped()
+		set.processQueuesLocked()
+	})
+	release()
+	if st := waitForState(t, s, StateStopped, 10*time.Second); st != StateStopped {
+		t.Fatalf("state %v, want STOPPED", st)
+	}
+	if processAlive(pid) {
+		t.Errorf("STOPPED with its process %d still running", pid)
+	}
+	if !s.DidStartFail() {
+		t.Error("the start is not marked failed")
+	}
+	if n := set.CountActiveServices(); n != 0 {
+		t.Errorf("%d services counted active, want 0", n)
+	}
+}
+
+// smoothBG is a bgprocess with smooth recovery whose second launch, the
+// recovery's, runs until go exists, and whose pid file comes after the
+// launcher has ended if late. A line in launches for each launcher, the
+// pid of each daemon in pids.
+func smoothBG(t *testing.T, set *ServiceSet, late bool) (s *BGProcessService, launches, pids, goOn string) {
+	dir := t.TempDir()
+	launches, pids, goOn = filepath.Join(dir, "launches"), filepath.Join(dir, "pids"), filepath.Join(dir, "go")
+	pidFile := filepath.Join(dir, "d.pid")
+	hold := "until [ -e " + goOn + " ]; do sleep 0.02; done"
+	script := "rm -f " + pidFile + "; echo x >> " + launches + "; n=$(wc -l < " + launches + "); "
+	if late {
+		script += "( [ $n = 2 ] && " + hold + "; sleep 60 & echo $! >> " + pids + "; echo $! > " + pidFile + " ) >/dev/null 2>&1 &"
+	} else {
+		script += "[ $n = 2 ] && " + hold + "; sleep 60 >/dev/null 2>&1 & echo $! >> " + pids + "; echo $! > " + pidFile
+	}
+	s = NewBGProcessService(set, "daemon")
+	s.SetCommand([]string{"/bin/sh", "-c", script})
+	s.SetPIDFile(pidFile)
+	s.SetSmoothRecovery(true)
+	s.SetAutoRestart(RestartAlways)
+	s.SetRestartDelay(time.Millisecond)
+	set.AddService(s)
+	return s, launches, pids, goOn
+}
+
+// A stop during a smooth recovery, taken back before the recovery has a
+// daemon: no second launcher beside the first, whose daemon nobody would
+// supervise.
+func TestInterruptedStopDuringBGRecovery(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		t.Run(map[bool]string{false: "launcher", true: "pid file"}[late], func(t *testing.T) {
+			set, _ := newTestSet()
+			s, launches, pids, goOn := smoothBG(t, set, late)
+			app := addTestSvcs(t, set, "app")[0]
+			app.Record().AddDep(s, DepRegular)
+			set.StartService(s)
+			set.StartService(app)
+			waitState(t, s, StateStarted, 10*time.Second)
+			wantState(t, app, StateStarted)
+			t.Cleanup(func() {
+				os.WriteFile(goOn, nil, 0o644)
+				b, _ := os.ReadFile(pids)
+				for _, p := range strings.Fields(string(b)) {
+					if pid, err := strconv.Atoi(p); err == nil {
+						killIfAlive(pid)
+					}
+				}
+			})
+			app.autoStop = false
+			killIfAlive(s.PID())
+			waitUntil(t, "the recovery", func() bool {
+				set.queueMu.Lock()
+				defer set.queueMu.Unlock()
+				return linesIn(launches) == 2 && (late && s.recoveryPoll || !late && s.launcherPID > 0)
+			})
+			set.StopService(s)
+			wantState(t, s, StateStopping)
+			set.StartService(s)
+			if err := os.WriteFile(goOn, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			stoppedNow(set, app)
+			waitUntil(t, "the service up with a daemon", func() bool {
+				set.queueMu.Lock()
+				defer set.queueMu.Unlock()
+				return s.state.Load() == StateStarted && s.daemonPID > 0
+			})
+			set.StopService(s)
+			waitState(t, s, StateStopped, 10*time.Second)
+			b, _ := os.ReadFile(pids)
+			for _, p := range strings.Fields(string(b)) {
+				if pid, _ := strconv.Atoi(p); processAlive(pid) {
+					t.Errorf("daemon %d of %q outlived the stop", pid, b)
+				}
+			}
+		})
+	}
+}
+
+// dep <- s <- a, with their stops taken back, and dep then fails to come
+// up: s is not brought down while a, up as well, has not stopped.
+func TestInterruptedStopChainFailureKeepsOrder(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "dep", "s", "a", "top")
+	dep, s, a, top := svcs[0], svcs[1], svcs[2], svcs[3]
+	s.Record().AddDep(dep, DepRegular)
+	a.Record().AddDep(s, DepRegular)
+	top.Record().AddDep(a, DepRegular)
+	set.StartService(top)
+	for _, v := range svcs {
+		wantState(t, v, StateStarted)
+	}
+	top.autoStop, a.autoStop = false, false
+	set.StopService(top)
+	wantState(t, dep, StateStopping)
+	wantState(t, a, StateStopping)
+	dep.autoStart = false
+	set.StartService(a)
+	wantState(t, dep, StateStarting)
+	wantState(t, s, StateStarting)
+	wantState(t, a, StateStarting)
+	set.WithGraphLock(func() {
+		dep.failedToStart(false, false)
+		dep.downReqd = true
+		dep.Stopped()
+		set.processQueuesLocked()
+	})
+	stoppedNow(set, top)
+	wantState(t, a, StateStopping)
+	wantState(t, s, StateStopping) // a is up yet
+	stoppedNow(set, a)
+	wantState(t, a, StateStopped)
+	wantState(t, s, StateStopped)
+	if n := set.CountActiveServices(); n != 0 {
+		t.Errorf("%d services counted active, want 0", n)
+	}
+}
+
+// A path that starts a job whose stop waits asks for a new run. If its
+// dependency then fails, the run there was is undone all the same.
+func TestNewRunAskedThenDependencyFailureRunsStopCommand(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	downs := filepath.Join(dir, "down")
+	dep := addTestSvcs(t, set, "dep")[0]
+	s := NewScriptedService(set, "job")
+	s.SetStartCommand([]string{"/bin/true"})
+	s.SetStopCommand([]string{"/bin/sh", "-c", "echo x >> " + downs})
+	s.Record().AddDep(dep, DepRegular)
+	set.AddService(s)
+	release := stopHeldByDependent(t, set, s)
+	dep.autoStart = false
+	set.StartOnPath(s, "/y", func() {})
+	wantState(t, s, StateStarting)
+	set.WithGraphLock(func() {
+		dep.failedToStart(false, false)
+		dep.downReqd = true
+		dep.Stopped()
+		set.processQueuesLocked()
+	})
+	release()
+	waitState(t, s, StateStopped, 10*time.Second)
+	if n := linesIn(downs); n != 1 {
+		t.Errorf("stop command ran %d times, want 1", n)
+	}
+}

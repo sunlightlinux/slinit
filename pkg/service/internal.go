@@ -35,6 +35,9 @@ func NewInternalService(set *ServiceSet, name string) *InternalService {
 
 // BringUp for an internal service just marks it as started immediately.
 func (s *InternalService) BringUp() bool {
+	if s.keepRun() {
+		return true
+	}
 	return s.Record().bringUpNamesLocked(s.bringUpNamedLocked)
 }
 

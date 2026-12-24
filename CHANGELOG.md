@@ -190,6 +190,24 @@ verified with `git tag -v`.
   The file fails to start there, where the unit loaded directly starts
   without the delegation; nothing told the two apart.
 
+- A start that takes back a stop still waiting for the service's dependents
+  leaves the service as it is, as dinit's does (its 5433c9e). A `bgprocess`
+  service was launched a second time: its first daemon ran on with nothing
+  supervising it, and a stop did not end it. A `scripted` service ran its
+  start command again with no stop command between, and a `triggered` one
+  waited for its trigger again. A `process` service was right already. A
+  timer or a watched path that finds a `scripted` service so still runs its
+  job again.
+
+- A service whose stop was taken back that way, and whose dependency then
+  failed to come up again, is brought down with it. It was reported stopped
+  while its process ran on.
+
+- A `bgprocess` service stopped during a smooth recovery, and started again
+  before its dependents had stopped, was launched beside the launcher or the
+  daemon of that recovery, which then ran on unsupervised, or it never came
+  up. The stop now ends first, and the start follows.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

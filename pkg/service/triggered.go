@@ -20,6 +20,9 @@ func NewTriggeredService(set *ServiceSet, name string) *TriggeredService {
 // BringUp starts the triggered service. If already triggered, transitions to
 // STARTED immediately. Otherwise, stays in STARTING state until triggered.
 func (s *TriggeredService) BringUp() bool {
+	if s.keepRun() {
+		return true
+	}
 	return s.Record().bringUpNamesLocked(s.bringUpNamedLocked)
 }
 
