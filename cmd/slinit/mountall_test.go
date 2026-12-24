@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -35,5 +36,33 @@ func TestMountLocalFsBestEffortTimeoutWithLingeringHelper(t *testing.T) {
 	case <-done:
 	case <-time.After(8 * time.Second):
 		t.Fatal("mountLocalFsBestEffort did not return after its timeout: the rescue shell would never start")
+	}
+}
+
+// A mount in an uninterruptible wait for a disk does not end when it is
+// killed, and the shell never came up either.
+func TestMountLocalFsBestEffortNoKillEndsIt(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "mount")
+	if err := os.WriteFile(fake, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origC, origT, origG, origO := mountCandidates, mountAllTimeout, mountAllGrace, mountAllOutput
+	hold := make(chan struct{})
+	defer func() {
+		close(hold)
+		mountCandidates, mountAllTimeout, mountAllGrace, mountAllOutput = origC, origT, origG, origO
+	}()
+	mountCandidates, mountAllTimeout, mountAllGrace = []string{fake}, 10*time.Millisecond, time.Millisecond
+	mountAllOutput = func(*exec.Cmd) ([]byte, error) { <-hold; return nil, nil }
+
+	done := make(chan struct{})
+	go func() {
+		mountLocalFsBestEffort(logging.New(logging.LevelError))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("still waiting for mount past its time limit: the rescue shell would never start")
 	}
 }

@@ -3087,6 +3087,8 @@ func runDebugShellRespawnLoop(ttyPath string, logger *logging.Logger, stopCh <-c
 var (
 	mountCandidates = []string{"/bin/mount", "/usr/bin/mount", "/sbin/mount"}
 	mountAllTimeout = 30 * time.Second
+	mountAllGrace   = process.KilledChildGrace
+	mountAllOutput  = process.CombinedOutputAdhoc
 )
 
 // mountLocalFsBestEffort runs `mount -a` to bring up /etc/fstab entries
@@ -3119,8 +3121,18 @@ func mountLocalFsBestEffort(logger *logging.Logger) {
 	// output pipe, and CombinedOutput would wait for that pipe for
 	// ever. WaitDelay gives up on it.
 	cmd.WaitDelay = 2 * time.Second
-	out, err := cmd.CombinedOutput()
-	trimmed := strings.TrimSpace(string(out))
+	run := mountAllOutput
+	outCh := make(chan []byte, 1)
+	err := process.UntilKilled(ctx, mountAllGrace, func() error {
+		out, err := run(cmd)
+		outCh <- out
+		return err
+	})
+	if errors.Is(err, process.ErrUnkillable) {
+		logger.Error("bootmode=rescue: mount -a, after %v: %v", mountAllTimeout, err)
+		return
+	}
+	trimmed := strings.TrimSpace(string(<-outCh))
 	if err != nil {
 		if trimmed != "" {
 			logger.Warn("bootmode=rescue: mount -a: %v (output: %s)", err, trimmed)

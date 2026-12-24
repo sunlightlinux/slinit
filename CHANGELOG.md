@@ -429,7 +429,8 @@ verified with `git tag -v`.
   suspend for good. slinit waited for its exit without a limit; it leaves it
   behind after 5 more seconds and says so. This goes for the scripts of
   `hooks.d`, `rc.local`, the `system-shutdown` and `system-sleep`
-  directories, the sleep hook, and `ifup`/`ifdown`.
+  directories, the sleep hook, `ifup`/`ifdown`, and the `mount -a` of rescue
+  mode, whose shell never came up then.
 
 ## [4.23.1] — 2026-12-20
 
