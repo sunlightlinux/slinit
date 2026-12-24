@@ -905,6 +905,10 @@ func SignalDaemonGroup(pid int, sig syscall.Signal, processOnly bool) error {
 	return syscall.Kill(-pgid, sig)
 }
 
+// isGroup reports whether kill(-pgid) reaches one process group: 0 is the
+// caller's own, and kill(-1) is every process there is.
+func isGroup(pgid int) bool { return pgid > 1 }
+
 func SignalProcess(pid int, sig syscall.Signal, processOnly bool) error {
 	if pid <= 0 {
 		return nil
@@ -912,7 +916,9 @@ func SignalProcess(pid int, sig syscall.Signal, processOnly bool) error {
 	if processOnly {
 		return syscall.Kill(pid, sig)
 	}
-	// Signal the process group
+	if !isGroup(pid) {
+		return nil
+	}
 	return syscall.Kill(-pid, sig)
 }
 
@@ -922,7 +928,7 @@ func SignalProcess(pid int, sig syscall.Signal, processOnly bool) error {
 // equals the leader's PID. Using wait4(-pgid) is safe: it only reaps
 // children in this specific group, never other managed service processes.
 func KillProcessGroup(pgid int) {
-	if pgid <= 0 {
+	if !isGroup(pgid) {
 		return
 	}
 	// Kill remaining group members (ESRCH if group is already empty)

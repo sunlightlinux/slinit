@@ -630,3 +630,12 @@ func TestWrapWithRunnerKeepsExplicitMemlock(t *testing.T) {
 		}
 	}
 }
+
+// What is no group of a service is never signalled as one.
+func TestIsGroup(t *testing.T) {
+	for pgid, want := range map[int]bool{-1: false, 0: false, 1: false, 2: true, 4711: true} {
+		if got := isGroup(pgid); got != want {
+			t.Errorf("isGroup(%d) = %t", pgid, got)
+		}
+	}
+}
