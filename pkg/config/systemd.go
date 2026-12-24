@@ -41,6 +41,7 @@ import (
 
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/seccomp"
+	"github.com/sunlightlinux/slinit/pkg/service"
 	"golang.org/x/sys/unix"
 )
 
@@ -3319,6 +3320,24 @@ func systemdTmpfs(key, val string) ([]string, []SystemdWarning) {
 // starts from.
 const allCaps = uint64(1)<<(process.CapCheckpointRestore+1) - 1
 
+// sdCapability is capability_from_name: a number as C writes them, or a name
+// with its CAP_, in any case. slinit's own settings take a name without it,
+// which systemd ignores: here it would allow what the unit does not get there.
+// In a deny-list it may only take more away, and is taken as before.
+func sdCapability(word string, deny bool) (uintptr, bool) {
+	if n, ok := service.SystemdAtou(word); ok {
+		return uintptr(n), n <= uint32(process.CapCheckpointRestore)
+	}
+	if !deny && (len(word) < 4 || !strings.EqualFold(word[:4], "CAP_") || strings.Contains(word, ",")) {
+		return 0, false
+	}
+	n, err := process.ParseCapabilities(word)
+	if err != nil || len(n) != 1 {
+		return 0, false
+	}
+	return n[0], true
+}
+
 // capFold is a systemd capability set built up over its assignments.
 type capFold struct {
 	set  bool
@@ -3342,12 +3361,12 @@ func (c *capFold) apply(key, val string, initial uint64) []SystemdWarning {
 	var parsed uint64
 	var warns []SystemdWarning
 	for _, word := range strings.Fields(strings.TrimPrefix(v, "~")) {
-		n, err := process.ParseCapabilities(trimQuotes(word))
-		if err != nil || len(n) != 1 || !invert && strings.Contains(word, ",") { // ",CAP_KILL"
+		n, ok := sdCapability(trimQuotes(word), invert)
+		if !ok {
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: unknown capability %q ignored", key, word)})
 			continue
 		}
-		parsed |= 1 << n[0]
+		parsed |= 1 << n
 	}
 	switch {
 	case parsed == 0 || c.mask == initial:

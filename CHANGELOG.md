@@ -87,6 +87,14 @@ verified with `git tag -v`.
   socket, as there. To empty a list or go back to the default, write nothing
   after the `=`.
 
+- systemd units: a capability without its `CAP_` (`kill`) is ignored in
+  `CapabilityBoundingSet=` and `AmbientCapabilities=`, with a warning, as in
+  systemd, and a number is read as there (`010` is 8, and was 10). They
+  were granted to the service. Compat: a unit that relied on it, which has
+  less under systemd, wants `CAP_KILL`. In a list that begins with `~` such
+  a name still takes the capability away, and slinit's own `capabilities`
+  and `capability-bounding-set` take it as before.
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,

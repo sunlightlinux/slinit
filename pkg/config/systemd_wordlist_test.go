@@ -309,3 +309,32 @@ func TestSystemdAddressFamiliesNoneResets(t *testing.T) {
 		t.Errorf("loaded %v:\n%s", ok, got)
 	}
 }
+
+// A capability is named as systemd names it, or it is ignored: "kill" is no
+// CAP_KILL, and 010 is octal. What a deny-list takes away may be more.
+func TestSystemdCapabilityNames(t *testing.T) {
+	for v, want := range map[string]string{
+		"kill":               "none",
+		"CAP_CHOWN kill":     "cap_chown",
+		"cap_kill":           "cap_kill",
+		"CAP_CHOWN,CAP_KILL": "none",
+		"5":                  "cap_kill",
+		"010":                "cap_setpcap",
+		"0x5 41":             "cap_kill",
+	} {
+		got, ok := convertServiceLines(t, "CapabilityBoundingSet="+v+"\n")
+		if !ok || !strings.Contains(got, "capability-bounding-set = "+want+"\n") {
+			t.Errorf("CapabilityBoundingSet=%s: loaded %v, want %s:\n%s", v, ok, want, got)
+		}
+		got, ok = convertServiceLines(t, "AmbientCapabilities="+v+"\n")
+		if !ok || strings.Contains(got, "\ncapabilities = "+want+"\n") != (want != "none") || want == "none" && strings.Contains(got, "\ncapabilities =") {
+			t.Errorf("AmbientCapabilities=%s: loaded %v, want %s:\n%s", v, ok, want, got)
+		}
+	}
+	for _, v := range []string{"~kill", "~CAP_KILL", "~5", "~0x5"} {
+		got, ok := convertServiceLines(t, "CapabilityBoundingSet="+v+"\n")
+		if !ok || strings.Contains(got, "cap_kill") || !strings.Contains(got, "cap_chown") {
+			t.Errorf("CapabilityBoundingSet=%s: loaded %v:\n%s", v, ok, got)
+		}
+	}
+}
