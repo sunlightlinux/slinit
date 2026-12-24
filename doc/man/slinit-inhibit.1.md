@@ -121,6 +121,8 @@ take.
 **SIGTERM** and **SIGHUP** are passed on to *COMMAND*, and **SIGINT**
 too unless **slinit-inhibit** runs in the foreground of a terminal, whose
 Ctrl+C reaches *COMMAND* directly.
+**SIGHUP** and **SIGINT** that were ignored when **slinit-inhibit**
+started (**nohup**(1), **&** in a script) stay ignored in *COMMAND*.
 
 # EXIT STATUS
 

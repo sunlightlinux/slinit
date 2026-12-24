@@ -94,6 +94,10 @@ verified with `git tag -v`.
   extending a `slinit.d/user` service: a user instance has not read those
   since 4.14.0.
 
+- `slinit-inhibit COMMAND` leaves SIGHUP and SIGINT ignored in the command
+  when they were ignored at its start, as under `nohup` or `&` in a script.
+  Before, the command got their default action and died of them.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
