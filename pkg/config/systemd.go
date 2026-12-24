@@ -158,6 +158,7 @@ type SystemdConfig struct {
 	// SystemCallFilter= lines since the last empty one, merged once the
 	// whole unit is read.
 	syscallLines []syscallLine
+	ioUringNone  string // the IOUringFilter= that allows no operation, if one is left
 
 	// errs are confinement directives slinit cannot apply: the unit
 	// fails to convert rather than run less confined than it says.
@@ -167,30 +168,30 @@ type SystemdConfig struct {
 	// no name: a specifier for the name (nameSpecifiers) is literal text.
 	properties bool
 
-	description string   // [Unit] Description=
-	mapped      []kvPair // directives translated 1:1, emitted in order
-	depends     []string // depends-on: X
-	waitsFor    []string // waits-for: X
-	wants       []string // wants: X, see finishPulledInBefore
-	after       []string // after: X (ordering only)
-	partOf      []string // part-of: X
-	restartRaw  string   // Restart= as written, for lcFinishOneshotRestart
-	conflicts   []string // conflicts: X
-	onFailure   []string // on-failure: X
-	onSuccess   []string // on-success: X
-	upholds     []string // upholds: X
-	reloadTo    []string // propagates-reload-to: X
-	reloadFrom  []string // reload-propagated-from: X
-	stopTo      []string // propagates-stop-to: X
-	stopFrom    []string // stop-propagated-from: X
-	socketUnits []string // Sockets=: the socket units to read (systemd_socket.go)
-	unitDirs    []string // where the units it names are looked up (noteSocketOwners)
+	description string            // [Unit] Description=
+	mapped      []kvPair          // directives translated 1:1, emitted in order
+	depends     []string          // depends-on: X
+	waitsFor    []string          // waits-for: X
+	wants       []string          // wants: X, see finishPulledInBefore
+	after       []string          // after: X (ordering only)
+	partOf      []string          // part-of: X
+	restartRaw  string            // Restart= as written, for lcFinishOneshotRestart
+	conflicts   []string          // conflicts: X
+	onFailure   []string          // on-failure: X
+	onSuccess   []string          // on-success: X
+	upholds     []string          // upholds: X
+	reloadTo    []string          // propagates-reload-to: X
+	reloadFrom  []string          // reload-propagated-from: X
+	stopTo      []string          // propagates-stop-to: X
+	stopFrom    []string          // stop-propagated-from: X
+	socketUnits []string          // Sockets=: the socket units to read (systemd_socket.go)
+	unitDirs    []string          // where the units it names are looked up (noteSocketOwners)
 	socketOwner map[string]string // noteSocketOwners
-	socketPulls []string // .socket units Requires=, BindsTo= or Wants= name: read when they are for this service
-	socketsRead []string // the socket units applySystemdSockets read
-	before      []string // before: X (ordering only)
-	aliases     []string // [Install] Alias= .service names, bare
-	installed   bool     // [Install] WantedBy=/RequiredBy=: started at boot in systemd
+	socketPulls []string          // .socket units Requires=, BindsTo= or Wants= name: read when they are for this service
+	socketsRead []string          // the socket units applySystemdSockets read
+	before      []string          // before: X (ordering only)
+	aliases     []string          // [Install] Alias= .service names, bare
+	installed   bool              // [Install] WantedBy=/RequiredBy=: started at boot in systemd
 	conditions  []condDir
 	comments    []string
 
@@ -643,8 +644,12 @@ func (g *lineGuard) Write(p []byte) (int, error) {
 // line's do, and trimming the quotes around the whole value would split
 // LogExtraFields="NOTE=two words" into two fields.
 var sdKeepQuotes = map[string]bool{
-	"LogExtraFields": true,
-	"Environment":    true,
+	"LogExtraFields":   true,
+	"Environment":      true,
+	"PassEnvironment":  true,
+	"UnsetEnvironment": true,
+
+	"StandardInputText": true, // data: the quotes are part of it
 
 	"RuntimeDirectory": true, "StateDirectory": true, "CacheDirectory": true,
 	"LogsDirectory": true, "ConfigurationDirectory": true,
@@ -656,9 +661,148 @@ var sdKeepQuotes = map[string]bool{
 	"BindPaths": true, "BindReadOnlyPaths": true, "TemporaryFileSystem": true,
 	"RequiresMountsFor": true, "WantsMountsFor": true,
 
-	"RestrictNetworkInterfaces": true, // mapRestrictInterfaces
 	// ">=5.4" "<7": sdCondVersion.
 	"ConditionKernelVersion": true, "AssertKernelVersion": true, "ConditionVersion": true, "AssertVersion": true,
+}
+
+// sdWordLists are the directives whose value systemd splits into words
+// that hold no blank, with what it splits and unquotes them by.
+var sdWordLists = map[string]sdWords{
+	"CapabilityBoundingSet":     {unquote: true, relax: true, invert: true},
+	"AmbientCapabilities":       {unquote: true, relax: true, invert: true},
+	"RestrictAddressFamilies":   {unquote: true, comma: true, invert: true},
+	"IOUringFilter":             {unquote: true, comma: true, invert: true},
+	"RestrictNetworkInterfaces": {unquote: true, comma: true, invert: true, mark: true},
+	"SystemCallFilter":          {comma: true, invert: true},
+	"RestrictNamespaces":        {relax: true}, // a line it cannot read allows no type
+	"SystemCallArchitectures":   {unquote: true},
+	"SecureBits":                {unquote: true, ends: true},
+	"Delegate":                  {unquote: true, drop: true},
+}
+
+// sdWords is how systemd's extract_first_word reads a list.
+type sdWords struct {
+	unquote bool // EXTRACT_UNQUOTE; without it a quote is part of the word
+	relax   bool // EXTRACT_RELAX: a quote or an escape may be left open
+	comma   bool // a comma separates too
+	invert  bool // a "~" makes a deny-list; one that is not at the very start is refused
+	mark    bool // the reader refuses a name it does not know in a deny-list
+
+	// What a line whose quotes do not balance does, in systemd and here. With
+	// neither the unit is refused, as the line may be a confinement.
+	drop bool // the line is left out
+	ends bool // the words before them count
+}
+
+// sdListValue is a list with its words written plainly: "AF_UNIX" "AF_INET"
+// is AF_UNIX AF_INET. Trimming the outer quotes alone left
+// AF_UNIX" "AF_INET, two names nobody knows. One plain pair of quotes round
+// the whole value is taken off, as from any other value (trimQuotes),
+// although systemd reads one name there.
+//
+// An error is a value not to be applied: one systemd drops for its quotes,
+// or a "~" that is not at the very start of the text, where systemd looks
+// for it, and would be at the start of what is applied here. Taken for a
+// deny-list, that allowed what systemd does not.
+func sdListValue(val string, w sdWords) (string, error) {
+	v := val
+	if strings.ContainsAny(val, `"'\`) {
+		v = trimQuotes(val)
+		if v == val || strings.ContainsAny(v, `"'\`) || w.mark && strings.Contains(v, ",") {
+			var err error
+			if v, err = sdPlainWords(val, w); err != nil {
+				return v, err
+			}
+			if !strings.HasPrefix(val, "~") && strings.HasPrefix(v, "~") {
+				if w.invert {
+					return "", errSDLateInvert
+				}
+				v = "/" + v
+			}
+		}
+	}
+	if t := strings.TrimLeft(v, " \t"); w.invert && w.comma && strings.HasPrefix(t, ",") && strings.HasPrefix(strings.TrimLeft(t, " \t,"), "~") {
+		return "", errSDLateInvert
+	}
+	return v, nil
+}
+
+var errSDLateInvert = errors.New(`the "~" is not the first character, where alone systemd takes it for a deny-list; write it before any quotes`)
+
+// sdPlainWords splits val as systemd does and joins the words with blanks.
+// A word that is empty, or has a separator or a quote in it, is a name
+// nobody knows, which systemd leaves out. It stays one, with "/" for that
+// character. In a deny-list it is split instead, unless w.mark, and denies
+// what it may have meant.
+func sdPlainWords(val string, w sdWords) (string, error) {
+	val, deny := strings.CutPrefix(val, "~")
+	mark := !deny || w.mark
+	seps := " \t"
+	if w.comma {
+		seps += ","
+	}
+	var words []string
+	var word []byte
+	in, quote, escaped := false, byte(0), false
+	end := func() {
+		if len(word) == 0 && !deny {
+			word = append(word, '/')
+		}
+		words = append(words, string(word))
+		word, in = word[:0], false
+	}
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		sep := strings.IndexByte(seps, c) >= 0
+		switch {
+		case !escaped && quote == 0 && sep:
+			if in {
+				end()
+			}
+			continue
+		case !escaped && c == '\\':
+			escaped = true
+		case !escaped && quote != 0 && c == quote:
+			quote = 0
+		case !escaped && quote == 0 && w.unquote && (c == '"' || c == '\''):
+			quote = c
+		default:
+			escaped = false
+			if mark && (sep || strings.IndexByte(`,"'`, c) >= 0) {
+				c = '/'
+			}
+			word = append(word, c)
+		}
+		in = true
+	}
+	if (quote != 0 || escaped) && !w.relax {
+		return strings.Join(words, " "), errSDUnbalancedQuote
+	}
+	if in {
+		end()
+	}
+	v := strings.Join(words, " ")
+	if deny {
+		v = "~" + v
+	}
+	return v, nil
+}
+
+// sdUnquoteFirst are the directives whose first word, a device, systemd
+// unquotes, before its rights or limit.
+var sdUnquoteFirst = map[string]bool{
+	"DeviceAllow": true, "IODeviceWeight": true, "IODeviceLatencyTargetSec": true,
+	"IOReadBandwidthMax": true, "IOWriteBandwidthMax": true, "IOReadIOPSMax": true, "IOWriteIOPSMax": true,
+}
+
+// unquoteFirst takes the quotes off the first word of val. Quotes that do
+// not balance are left as they are.
+func unquoteFirst(val string) string {
+	w, r, _, err := extractSystemdWord(val, true)
+	if err != nil {
+		return val
+	}
+	return strings.TrimSpace(w + " " + r)
 }
 
 var lineEnds = strings.NewReplacer("\r\n", "\n", "\n\r", "\n", "\r", "\n", "\x00", "\n")
@@ -826,6 +970,7 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 		}
 		key := m[1]
 		val := strings.TrimSpace(m[2])
+		written := ""
 		if (section == "Unit" || section == "Service") && quotedEmpty(val) {
 			if w, done := cfg.applyQuotedEmpty(section, key, val); done {
 				warns = append(warns, w...)
@@ -836,7 +981,26 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 		// isn't standard here but be tolerant). Not on an Exec*= line:
 		// there quotes group words (parseExecLine), and
 		// "/opt/my app/run" --name "a b" would lose the first and last.
-		if !strings.HasPrefix(key, "Exec") && !sdKeepQuotes[key] {
+		if l, ok := sdWordLists[key]; ok && section == "Service" {
+			v, err := sdListValue(val, l)
+			switch {
+			case err == nil:
+			case l.drop:
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s ignored, as systemd ignores it: %v", key, val, err)})
+				continue
+			case l.ends:
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s: %v; only what is before that counts, as in systemd", key, val, err)})
+			default:
+				secRefuse(cfg, key, val, err)
+				continue
+			}
+			if v != trimQuotes(val) {
+				written = val
+			}
+			val = v
+		} else if sdUnquoteFirst[key] && strings.ContainsAny(val, `"'`) {
+			val = trimQuotes(unquoteFirst(val))
+		} else if !strings.HasPrefix(key, "Exec") && !sdKeepQuotes[key] {
 			val = trimQuotes(val)
 		}
 		if section != "Install" && specifierKeys[key] {
@@ -855,6 +1019,11 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 			warns = append(warns, applyUnitKey(cfg, key, val)...)
 		case "Service":
 			w := applyServiceKey(cfg, key, val, preStartCount, postStartCount)
+			if written != "" {
+				for i := range w {
+					w[i].Msg += fmt.Sprintf(" (the unit has %s=%s)", key, written)
+				}
+			}
 			warns = append(warns, w...)
 		case "Install":
 			warns = append(warns, applyInstallKey(cfg, key, val)...)
@@ -873,6 +1042,9 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	// (device filters, managed-oom) see the one it gives.
 	warns := cgroupSlice(cfg)
 	warns = append(warns, noCommandActions(cfg)...)
+	if cfg.ioUringNone != "" {
+		secRefuse(cfg, "IOUringFilter", cfg.ioUringNone, errors.New("no operation is allowed, which io-uring-filter cannot say"))
+	}
 	for _, f := range sdFinishers {
 		warns = append(warns, f(cfg)...)
 	}
@@ -1240,7 +1412,8 @@ func applyUnitKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 // [Service] section directives.
 func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []SystemdWarning {
 	ensureSdRegistry()
-	if all, ok := sdConfineResets[key]; ok && secValue(val) == "" {
+	// "none" starts the address families over too.
+	if all, ok := sdConfineResets[key]; ok && (secValue(val) == "" || key == "RestrictAddressFamilies" && secValue(val) == "none") {
 		cfg.takeBackRefusals(all...)
 	}
 	if r, ok := sdServiceRules[key]; ok {
@@ -1600,8 +1773,11 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 			break
 		}
 		invert := strings.HasPrefix(v, "~")
-		cfg.syscallLines = append(cfg.syscallLines, syscallLine{invert,
-			strings.FieldsFunc(strings.TrimPrefix(v, "~"), func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })})
+		items := strings.FieldsFunc(strings.TrimPrefix(v, "~"), func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+		if len(items) == 0 && !invert {
+			items = []string{"@default"} // "," names nothing, but it makes the list
+		}
+		cfg.syscallLines = append(cfg.syscallLines, syscallLine{invert, items})
 	// The rest of the seccomp family has the same value shape on both
 	// sides. These used to be dropped with a "no slinit equivalent"
 	// note, or a "not recognised" warning, while slinit implements each:
@@ -1662,6 +1838,9 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	case "IOUringFilter":
 		// Operation names, comma- or space-separated, ~ to deny. An empty
 		// line drops the ones before it, names slinit does not know too.
+		if !strings.HasPrefix(val, "~") {
+			cfg.ioUringNone = ""
+		}
 		cfg.addOrReset("io-uring-filter", trimQuotes(val))
 	case "ProtectHostname":
 		// systemd also has private[:name], a UTS namespace with its own
@@ -3160,7 +3339,7 @@ func (c *capFold) apply(key, val string, initial uint64) []SystemdWarning {
 	var warns []SystemdWarning
 	for _, word := range strings.Fields(strings.TrimPrefix(v, "~")) {
 		n, err := process.ParseCapabilities(trimQuotes(word))
-		if err != nil || len(n) != 1 {
+		if err != nil || len(n) != 1 || !invert && strings.Contains(word, ",") { // ",CAP_KILL"
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: unknown capability %q ignored", key, word)})
 			continue
 		}

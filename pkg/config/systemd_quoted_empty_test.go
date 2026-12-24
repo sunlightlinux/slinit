@@ -13,7 +13,7 @@ import (
 func TestSystemdQuotedEmptyResetsNothing(t *testing.T) {
 	for _, line := range []string{
 		"SystemCallFilter=@system-service", "SystemCallFilter=~@mount", "SystemCallArchitectures=native",
-		"SystemCallErrorNumber=EPERM", "SystemCallLog=mount", "RestrictAddressFamilies=AF_UNIX", "RestrictAddressFamilies=~AF_PACKET",
+		"SystemCallErrorNumber=EPERM", "SystemCallLog=mount", "IOUringFilter=read", "RestrictAddressFamilies=AF_UNIX", "RestrictAddressFamilies=~AF_PACKET",
 		"RestrictNamespaces=yes", "IPAddressDeny=any", "IPAddressAllow=10.0.0.0/8\nIPAddressDeny=any",
 		"SocketBindDeny=tcp", "DeviceAllow=/dev/null rw", "DevicePolicy=closed",
 		"ReadOnlyPaths=/etc", "ReadOnlyDirectories=/etc", "ReadWritePaths=/var", "InaccessiblePaths=/srv", "NoExecPaths=/var", "ExecPaths=/usr",
@@ -33,6 +33,15 @@ func TestSystemdQuotedEmptyResetsNothing(t *testing.T) {
 			if got, _ := convertServiceLines(t, line+"\n"+key+"="+q+"\n"); got != one {
 				t.Errorf("%s, then %s=%s:\n%s\nwant:\n%s", line, key, q, got, one)
 			}
+		}
+		if key == "IOUringFilter" {
+			// Alone it allows no operation; a later line may.
+			for after, want := range map[string]bool{"": false, key + "=~read\n": false, key + "=\n": true, key + "=read\n": true} {
+				if got, ok := convertServiceLines(t, key+"=\"\"\n"+after); ok != want {
+					t.Errorf("%s=\"\", then %q: taken %v, want %v\n%s", key, after, ok, want, got)
+				}
+			}
+			continue
 		}
 		if _, warns := convertWarns(t, "[Service]\nExecStart=/bin/true\n"+key+"=\"\"\n"); !lcWarned(warns, "WARN", key+"=") {
 			t.Errorf("%s=\"\": no warning, %v", key, warns)
@@ -129,5 +138,76 @@ func TestSystemdQuotedEmptyInTriggerUnits(t *testing.T) {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("no %q in\n%s", want, &b)
 		}
+	}
+}
+
+// Where systemd splits a value into words and takes their quotes off, a
+// line with every word in quotes is the one without. The outermost quotes
+// alone were trimmed, and the names at the ends were unknown ones.
+func TestSystemdQuotedWords(t *testing.T) {
+	for plain, quoted := range map[string]string{
+		"RestrictAddressFamilies=AF_UNIX AF_INET":     `RestrictAddressFamilies="AF_UNIX" 'AF_INET'`,
+		"RestrictAddressFamilies=~AF_PACKET AF_INET6": `RestrictAddressFamilies=~"AF_PACKET","AF_INET6"`,
+		"CapabilityBoundingSet=CAP_CHOWN CAP_KILL":    `CapabilityBoundingSet="CAP_CHOWN" "CAP_KILL"`,
+		"AmbientCapabilities=CAP_CHOWN CAP_KILL":      `AmbientCapabilities="CAP_CHOWN" "CAP_KILL"`,
+		"SystemCallArchitectures=x86-64 x86":          `SystemCallArchitectures="x86-64" "x86"`,
+		"IOUringFilter=read write":                    `IOUringFilter="read" "write"`,
+		"SecureBits=noroot keep-caps":                 `SecureBits="noroot" "keep-caps"`,
+		"Delegate=cpu io":                             `Delegate="cpu" "io"`,
+		"PassEnvironment=A B":                         `PassEnvironment="A" "B"`,
+		"UnsetEnvironment=A B":                        `UnsetEnvironment="A" "B"`,
+		"DeviceAllow=/dev/null rw":                    `DeviceAllow="/dev/null" rw`,
+		"IOReadBandwidthMax=/dev/sda 5M":              `IOReadBandwidthMax="/dev/sda" 5M`,
+		"IODeviceWeight=/dev/sda 100":                 `IODeviceWeight="/dev/sda" 100`,
+		// One pair of quotes round it all: taken as before.
+		"RestrictAddressFamilies=AF_UNIX AF_NETLINK": `RestrictAddressFamilies="AF_UNIX AF_NETLINK"`,
+		"DeviceAllow=/dev/zero rw":                   `DeviceAllow="/dev/zero rw"`,
+	} {
+		want, ok := convertServiceLines(t, plain+"\n")
+		if !ok {
+			t.Fatalf("%s: refused", plain)
+		}
+		if got, _ := convertServiceLines(t, quoted+"\n"); got != want {
+			t.Errorf("%s:\n%s\nwant:\n%s", quoted, got, want)
+		}
+	}
+	// "~" makes a deny-list only as the first character of the value: in
+	// the first word's quotes it would allow what systemd denies.
+	for _, key := range []string{"RestrictAddressFamilies", "CapabilityBoundingSet", "AmbientCapabilities", "SystemCallFilter", "IOUringFilter", "RestrictNetworkInterfaces"} {
+		w := map[string][2]string{
+			"RestrictAddressFamilies": {"AF_UNIX", "AF_INET"}, "SystemCallFilter": {"mount", "swapon"},
+			"IOUringFilter": {"read", "write"},
+			"RestrictNetworkInterfaces": {"eth0", "eth1"},
+		}[key]
+		if w[0] == "" {
+			w = [2]string{"CAP_CHOWN", "CAP_KILL"}
+		}
+		for _, v := range []string{`"~A" "B"`, `'~A' B`, `"~"A B`, `"~"A`, `"~A B" B`, `"~A" "B`, `\~A "B"`, `,~A`} {
+			if v == `,~A` && strings.Contains(key, "Capabilit") {
+				continue // a comma does not separate those: one name nobody knows
+			}
+			line := key + "=" + strings.NewReplacer("A", w[0], "B", w[1]).Replace(v)
+			if got, ok := convertServiceLines(t, line+"\n"); ok {
+				t.Errorf("%s is taken:\n%s", line, got)
+			}
+		}
+		for _, v := range []string{"~A B", `"~A B"`} {
+			line := key + "=" + strings.NewReplacer("A", w[0], "B", w[1]).Replace(v)
+			if _, ok := convertServiceLines(t, line+"\n"); !ok {
+				t.Errorf("%s is refused", line)
+			}
+		}
+	}
+	// RestrictNamespaces= never refuses the unit: systemd ignores a line it
+	// cannot read, and here it allows no type.
+	for _, v := range []string{`"~net" "mnt"`, `"" ~net`, `'"~net"'`, `\~net`} {
+		if got, ok := convertServiceLines(t, "RestrictNamespaces="+v+"\n"); !ok || !strings.Contains(got, "restrict-namespaces = yes\n") {
+			t.Errorf("RestrictNamespaces=%s: %v\n%s", v, ok, got)
+		}
+	}
+	// Quotes in data are data (config_parse_exec_input_text).
+	_, _, d := lcConvert(t, `StandardInputText="two words"`)
+	if string(d.StandardInput) != "\"two words\"\n" {
+		t.Errorf("standard input %q", d.StandardInput)
 	}
 }

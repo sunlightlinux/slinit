@@ -241,6 +241,9 @@ var sdConfineResets = map[string][]string{
 	"NetworkNamespacePath":    {"NetworkNamespacePath"}, "IPCNamespacePath": {"IPCNamespacePath"},
 	"User": {"User"}, "Group": {"Group"}, "RootDirectory": {"RootDirectory"},
 	"SystemCallArchitectures": {"SystemCallArchitectures"},
+	"CapabilityBoundingSet":   {"CapabilityBoundingSet"}, "AmbientCapabilities": {"AmbientCapabilities"},
+	"RestrictAddressFamilies": {"RestrictAddressFamilies"}, "SystemCallFilter": {"SystemCallFilter"},
+	"IOUringFilter": {"IOUringFilter"},
 }
 
 // gapWarning reports a directive slinit does without. A value that only

@@ -525,6 +525,22 @@ verified with `git tag -v`.
   to the new run a timer or a watched path asks for in that time lets the
   stop go on, with the `stop-command`.
 
+- systemd units: a list with each of its words in quotes, such as
+  `RestrictAddressFamilies="AF_UNIX" "AF_INET"`, is read as systemd reads
+  it. The first and the last word kept a quote and were unknown names, so
+  they were left out, or the unit was refused. This concerns the capability
+  sets, `SystemCallArchitectures=`, `SecureBits=`, `Delegate=`,
+  `PassEnvironment=`, `UnsetEnvironment=`, `IOUringFilter=`, and the device
+  in `DeviceAllow=` and the `IO*=` limits. The quotes in
+  `StandardInputText="a b"` are part of the text, as there. A `~` that is
+  not the first character of the value (`"~AF_UNIX" "AF_INET"`) refuses the
+  unit, unless a later empty line resets the list: systemd does not take it
+  for a deny-list. So does a list whose quotes do not balance, but for
+  `Delegate=`, which is left out, and `SecureBits=`, of which the words
+  before them count, as there. A name of an address family that is not known
+  is left out, as in systemd up to 260 and from 263; 261 and 262 stop at it
+  and leave the rest of the line out.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

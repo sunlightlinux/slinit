@@ -148,13 +148,6 @@ func mapRestrictInterfaces(cfg *SystemdConfig, key, val string) []SystemdWarning
 		cfg.dropMapped("restrict-network-interfaces")
 		return nil
 	}
-	if strings.ContainsAny(v, `"'\`) {
-		if strings.Contains(v, ",") {
-			secRefuse(cfg, key, val, errors.New("a name with a comma in it, or a quoted list with commas"))
-			return nil
-		}
-		v = strings.NewReplacer(`"`, "", `'`, "").Replace(v)
-	}
 	deny, names := bpfiface.Words(v)
 	var kept []string
 	var warns []SystemdWarning
@@ -174,6 +167,10 @@ func mapRestrictInterfaces(cfg *SystemdConfig, key, val string) []SystemdWarning
 		return []SystemdWarning{{"WARN", fmt.Sprintf("%s=%s names no interface: ignored, as systemd does", key, val)}}
 	case len(kept) == 0:
 		secRefuse(cfg, key, val, errors.New("none of its names is a network interface's"))
+		return nil
+	case !deny && strings.HasPrefix(kept[0], "~"):
+		// Written first, an interface named "~eth0" would make a deny-list.
+		secRefuse(cfg, key, val, errSDLateInvert)
 		return nil
 	}
 	out := strings.Join(kept, " ")

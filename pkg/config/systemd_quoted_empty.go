@@ -63,6 +63,14 @@ func (cfg *SystemdConfig) applyQuotedEmpty(section, key, val string) (warns []Sy
 			*f = afFold{set: true, alloc: true, allow: true}
 			return []SystemdWarning{{"WARN", key + "=" + val + " names no address family: none is allowed, as in systemd"}}, true
 		}
+	case "IOUringFilter":
+		// An allow-list of nothing too, which slinit has no way to write:
+		// refused unless a later line names an operation or resets it
+		// (finishSystemdUnit).
+		if _, ok := cfg.hasMapped("io-uring-filter"); !ok {
+			cfg.ioUringNone = val
+			return nil, true
+		}
 	case "User", "Group", "SupplementaryGroups", "DynamicUser", "RootDirectory", "WorkingDirectory":
 		// systemd fails the unit. Taken for an empty one, or left out, the
 		// service ran as root, or outside the directory.
