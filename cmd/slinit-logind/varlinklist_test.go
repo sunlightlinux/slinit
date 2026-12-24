@@ -772,7 +772,7 @@ func TestVarlinkListSessionHints(t *testing.T) {
 	em := emitTestManager(t, &sink{})
 	props, err := em.exportProps(sessionPath("c2"), prop.Map{sessionIface: {
 		"LockedHint": {Value: true, Emit: prop.EmitFalse},
-	}})
+	}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -50,7 +50,7 @@ func TestUserDisplayFollowsSetType(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(compatRoot, "sessions"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	props, err := emitTestManager(t, &sink{}).exportProps(userPath(1000), m.userPropsSpec(UserRecord{UID: 1000, Name: "alice"}))
+	props, err := emitTestManager(t, &sink{}).exportProps(userPath(1000), m.userPropsSpec(UserRecord{UID: 1000, Name: "alice"}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

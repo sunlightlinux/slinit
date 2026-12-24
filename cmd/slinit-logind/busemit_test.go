@@ -165,7 +165,7 @@ func TestBusPropsEmit(t *testing.T) {
 		"Moves": {Value: "one", Emit: prop.EmitTrue, Writable: true},
 		"Gone":  {Value: uint32(1), Emit: prop.EmitInvalidates},
 		"Fixed": {Value: true, Emit: prop.EmitConst},
-	}})
+	}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestBusPropsListsAreNotOverwritten(t *testing.T) {
 		}
 		return out
 	}
-	props, err := m.exportProps("/o", prop.Map{"a.b": {"Sessions": {Value: list("c1", "c2"), Emit: prop.EmitTrue}}})
+	props, err := m.exportProps("/o", prop.Map{"a.b": {"Sessions": {Value: list("c1", "c2"), Emit: prop.EmitTrue}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

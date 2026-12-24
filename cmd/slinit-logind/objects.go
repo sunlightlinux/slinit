@@ -137,14 +137,13 @@ func (p *propsWrapper) Set(sender dbus.Sender, iface, property string, newVal db
 	return p.props.Set(iface, property, newVal)
 }
 
-// exportPropsWrapper replaces the default Properties handler that
-// prop.Export installed with our loginctl-friendly wrapper. Called
-// right after each register* helper.
+// propsHandler makes the wrapper for exportProps.
 //
 // session names the session the object belongs to, "" for a user or seat.
-func (m *manager) exportPropsWrapper(path dbus.ObjectPath, props *busProps, primary, session string, idle func(time.Time) (bool, time.Time)) {
-	w := &propsWrapper{props: props, primary: primary, session: session, m: m, idle: idle}
-	_ = dbusservice.Export(m.conn, w, path, "org.freedesktop.DBus.Properties")
+func (m *manager) propsHandler(primary, session string, idle func(time.Time) (bool, time.Time)) func(*busProps) any {
+	return func(b *busProps) any {
+		return &propsWrapper{props: b, primary: primary, session: session, m: m, idle: idle}
+	}
 }
 
 // rememberSessionProps keeps a session's exported property table so a
@@ -329,7 +328,11 @@ func (m *manager) registerSessionObject(rec SessionRecord) {
 			Emit:     emit,
 		}
 	}
-	props, err := m.exportProps(path, propsSpec)
+	// The wrapper instead of godbus's handler, so loginctl's empty-
+	// interface GetAll succeeds.
+	props, err := m.exportProps(path, propsSpec, m.propsHandler(sessionIface, rec.ID, func(now time.Time) (bool, time.Time) {
+		return m.sessionIdleNow(rec.ID, now)
+	}))
 	if err != nil {
 		return
 	}
@@ -338,11 +341,6 @@ func (m *manager) registerSessionObject(rec SessionRecord) {
 	// property dict is frozen at whatever the session looked like when
 	// it was created.
 	m.rememberSessionProps(rec.ID, props)
-	// Override the default Properties handler so loginctl's empty-
-	// interface GetAll succeeds.
-	m.exportPropsWrapper(path, props, sessionIface, rec.ID, func(now time.Time) (bool, time.Time) {
-		return m.sessionIdleNow(rec.ID, now)
-	})
 	// Method handlers on the object itself.
 	_ = dbusservice.Export(m.conn, so, path, sessionIface)
 
@@ -426,7 +424,7 @@ func (m *manager) registerUserObject(rec UserRecord) {
 	path := userPath(rec.UID)
 
 	propsSpec := m.userPropsSpec(rec)
-	props, err := m.exportProps(path, propsSpec)
+	props, err := m.exportProps(path, propsSpec, m.propsHandler(userIface, "", m.userIdle(rec.UID)))
 	if err != nil {
 		return
 	}
@@ -438,7 +436,6 @@ func (m *manager) registerUserObject(rec UserRecord) {
 	}
 	m.userProps[rec.UID] = props
 	m.mu.Unlock()
-	m.exportPropsWrapper(path, props, userIface, "", m.userIdle(rec.UID))
 	_ = dbusservice.Export(m.conn, uo, path, userIface)
 
 	node := &introspect.Node{
@@ -529,7 +526,7 @@ func (m *manager) ensureSeat(id string) {
 	path := seatPath(id)
 
 	propsSpec := m.seatPropsSpec(id)
-	props, err := m.exportProps(path, propsSpec)
+	props, err := m.exportProps(path, propsSpec, m.propsHandler(seatIface, "", m.seatIdle(id)))
 	if err != nil {
 		return
 	}
@@ -541,7 +538,6 @@ func (m *manager) ensureSeat(id string) {
 	}
 	m.seatProps[id] = props
 	m.mu.Unlock()
-	m.exportPropsWrapper(path, props, seatIface, "", m.seatIdle(id))
 	_ = dbusservice.Export(m.conn, so, path, seatIface)
 	// A GPU udev has not probed yet makes the seat graphical later.
 	go m.watchSeatGraphical(id, nil)

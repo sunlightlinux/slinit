@@ -1,16 +1,22 @@
 package dbusservice
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
@@ -34,7 +40,7 @@ func exportHello(conn *dbus.Conn, path dbus.ObjectPath, on bool) error {
 		}
 		return nil
 	}
-	if _, err := ExportProps(conn, path, prop.Map{"t.T": {"P": {Value: "p"}}}); err != nil {
+	if _, err := ExportProps(conn, path, prop.Map{"t.T": {"P": {Value: "p"}}}, nil); err != nil {
 		return err
 	}
 	if err := Export(conn, hello{}, path, "t.T"); err != nil {
@@ -196,28 +202,178 @@ func TestExportWhileAnswering(t *testing.T) {
 	asking.Wait()
 }
 
+// An object with others below it stays as it is: see objects.
+func TestExportRefusesToChangeAParent(t *testing.T) {
+	server, client := dbustest.Pair(t, CloseReceivedFDs()...)
+	for _, p := range []dbus.ObjectPath{"/a", "/a/b/c", "/ab"} {
+		if err := exportHello(server, p, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, err := range map[string]error{
+		"one more interface":   Export(server, hello{}, "/a", "t.More"),
+		"one less":             Export(server, nil, "/a", "t.T"),
+		"an object in between": Export(server, hello{}, "/a/b", "t.T"),
+		"an object at the top": Export(server, hello{}, "/", "t.T"),
+	} {
+		if err == nil {
+			t.Errorf("%s was accepted", what)
+		}
+	}
+	if _, err := ExportProps(server, "/a", prop.Map{"t.T": {"P": {Value: "q"}}}, nil); err == nil {
+		t.Error("other properties were accepted")
+	}
+	if v, err := client.Object("t.T", "/a").GetProperty("t.T.P"); err != nil || v.Value() != "p" {
+		t.Errorf("P = %v, %v after what was refused", v, err)
+	}
+	// Once there is nothing below, it may.
+	if err := exportHello(server, "/a/b/c", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := exportHello(server, "/a", false); err != nil {
+		t.Errorf("with nothing below: %v", err)
+	}
+}
+
+type wrapped struct{ *prop.Properties }
+
+func (wrapped) Get(string, string) (dbus.Variant, *dbus.Error) {
+	return dbus.MakeVariant("wrapped"), nil
+}
+
+// The wrapper of ExportProps answers from the first call on.
+func TestExportPropsWrapperIsThereFirst(t *testing.T) {
+	server, client := dbustest.Pair(t, CloseReceivedFDs()...)
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := ExportProps(server, "/o", prop.Map{"t.T": {"P": {Value: "bare"}}}, func(p *prop.Properties) any {
+			close(entered)
+			<-release // the bare properties are exported by now
+			return wrapped{p}
+		})
+		done <- err
+	}()
+	<-entered
+	call := client.Object("t.T", "/o").Go(PropIface+".Get", 0, make(chan *dbus.Call, 1), "t.T", "P")
+	select {
+	case <-call.Done:
+		t.Errorf("answered before the wrapper was there: %v, %v", call.Body, call.Err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if v, err := client.Object("t.T", "/o").GetProperty("t.T.P"); err != nil || v.Value() != "wrapped" {
+		t.Errorf("Get = %v, %v", v, err)
+	}
+}
+
+// directExports are the places in a Go source that export with godbus
+// itself: a use of one of the Export methods of its Conn, told from others by
+// the number of arguments (one more for a method expression), on whatever it
+// is called; or of its prop package.
+func directExports(fset *token.FileSet, file *ast.File) (at []token.Position) {
+	args := map[string]int{}
+	conn := reflect.TypeFor[*dbus.Conn]()
+	for i := range conn.NumMethod() {
+		m := conn.Method(i)
+		if strings.HasPrefix(m.Name, "Export") {
+			args[m.Name] = m.Type.NumIn() - 1
+		}
+	}
+	own, props, godbus := "", "", false
+	for _, i := range file.Imports {
+		path, _ := strconv.Unquote(i.Path.Value)
+		name := filepath.Base(path)
+		if i.Name != nil {
+			name = i.Name.Name
+		}
+		switch path {
+		case "github.com/sunlightlinux/slinit/pkg/dbusservice":
+			own = name
+		case "github.com/godbus/dbus/v5/prop":
+			props = name
+		}
+		godbus = godbus || strings.HasPrefix(path, "github.com/godbus/dbus/")
+	}
+	if !godbus && own == "" {
+		return nil // no Conn to be had
+	}
+	called := map[ast.Expr]int{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			called[n.Fun] = len(n.Args)
+		case *ast.SelectorExpr:
+			on, _ := n.X.(*ast.Ident)
+			if on != nil && on.Name == own && own != "" {
+				return true
+			}
+			if on != nil && on.Name == props && props != "" {
+				if n.Sel.Name == "Export" || n.Sel.Name == "New" {
+					at = append(at, fset.Position(n.Pos()))
+				}
+				return true
+			}
+			want, ok := args[n.Sel.Name]
+			if got, call := called[n]; ok && (!call || got == want || got == want+1) {
+				at = append(at, fset.Position(n.Pos()))
+			}
+		}
+		return true
+	})
+	return at
+}
+
 // Every export of the programs goes through Export and ExportProps: one
 // that does not has its calls refused, and can run beside another.
 func TestExportsAreLocked(t *testing.T) {
-	direct := regexp.MustCompile(`\b(?:[cC]onn|bus|client|server)\.Export\w*\(|\bprop\.(?:Export|New)\(`)
+	// That it finds them, whatever they are called on.
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "x.go", `package x
+import (
+	"github.com/godbus/dbus/v5"
+	p "github.com/godbus/dbus/v5/prop"
+	ds "github.com/sunlightlinux/slinit/pkg/dbusservice"
+)
+func f(x struct{ c *dbus.Conn }, get func() *dbus.Conn, s *ds.Service) {
+	x.c.Export(nil, "/", "")
+	get().ExportAll(nil, "/", "")
+	e := x.c.ExportSubtree
+	p.Export(x.c, "/", nil)
+	(*dbus.Conn).Export(x.c, nil, "/", "")
+	ds.Export(x.c, nil, "/", "")
+	s.Export(nil)
+}`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []int
+	for _, at := range directExports(fset, file) {
+		lines = append(lines, at.Line)
+	}
+	if want := []int{8, 9, 10, 11, 12}; !slices.Equal(lines, want) {
+		t.Errorf("exports found on the lines %v, want %v", lines, want)
+	}
+
 	found := 0
 	for _, dir := range []string{"../../cmd", "../../pkg", "../../internal"} {
 		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err
 			}
-			b, err := os.ReadFile(path)
+			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
 			if err != nil {
 				return err
 			}
-			for i, line := range strings.Split(string(b), "\n") {
-				if code, _, _ := strings.Cut(line, "//"); direct.MatchString(code) {
-					if filepath.Base(path) == "objects.go" && strings.HasSuffix(filepath.Dir(path), "dbusservice") {
-						found++
-						continue
-					}
-					t.Errorf("%s:%d: use dbusservice.Export: %s", path, i+1, strings.TrimSpace(line))
+			for _, at := range directExports(fset, file) {
+				if filepath.Base(path) == "objects.go" && strings.HasSuffix(filepath.Dir(path), "dbusservice") {
+					found++
+					continue
 				}
+				t.Errorf("%s: use dbusservice.Export", at)
 			}
 			return nil
 		})
@@ -225,7 +381,7 @@ func TestExportsAreLocked(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if found == 0 {
-		t.Error("the pattern does not find objects.go's own exports")
+	if found != 3 {
+		t.Errorf("%d exports found in objects.go, want its 3", found)
 	}
 }

@@ -1,6 +1,8 @@
 package dbusservice
 
 import (
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -34,7 +36,8 @@ const introspectPath = dbus.ObjectPath("/org/slinit/introspect")
 //   - every export of a connection goes through this package
 //     (TestExportsAreLocked), and none is on "/" or for a subtree;
 //   - an object is exported before those below it and stays as it is
-//     while they exist, since a call routed to an object may find it gone.
+//     while they exist, since a call routed to an object may find it gone
+//     and look above. An export that breaks this is refused.
 //
 // A connection made without CloseReceivedFDs's options has the turns but
 // not the routing; that is for tests.
@@ -70,23 +73,57 @@ func Export(conn *dbus.Conn, v any, path dbus.ObjectPath, iface string) error {
 	o := objectsOf(conn)
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if err := conn.Export(v, path, iface); err != nil {
+	return o.export(v, path, iface)
+}
+
+// export is Export with o.mu held.
+func (o *objects) export(v any, path dbus.ObjectPath, iface string) error {
+	if err := o.mayChange(path); err != nil {
+		return err
+	}
+	if err := o.conn.Export(v, path, iface); err != nil {
 		return err
 	}
 	o.note(v, path, iface)
 	return nil
 }
 
-// ExportProps is prop.Export, as Export is conn.Export.
-func ExportProps(conn *dbus.Conn, path dbus.ObjectPath, props prop.Map) (*prop.Properties, error) {
+// mayChange refuses a change of the object at path once there are others
+// below it: see objects.
+func (o *objects) mayChange(path dbus.ObjectPath) error {
+	if path == "/" {
+		return errors.New("dbusservice: an object at / is not supported")
+	}
+	for p := range o.byPath {
+		if strings.HasPrefix(string(p), string(path)+"/") {
+			return fmt.Errorf("dbusservice: the object at %s cannot change while there is one at %s", path, p)
+		}
+	}
+	return nil
+}
+
+// ExportProps is prop.Export, as Export is conn.Export. With a wrap that is
+// not nil it is what wrap returns that answers the calls, from the first one
+// on; wrap must not export anything.
+func ExportProps(conn *dbus.Conn, path dbus.ObjectPath, props prop.Map, wrap func(*prop.Properties) any) (*prop.Properties, error) {
 	o := objectsOf(conn)
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if err := o.mayChange(path); err != nil {
+		return nil, err
+	}
+	// No call gets through to p before this returns: route sends those to
+	// a path not noted yet elsewhere.
 	p, err := prop.Export(conn, path, props)
 	if err != nil {
 		return nil, err
 	}
 	o.note(p, path, PropIface)
+	if wrap != nil {
+		if err := o.export(wrap(p), path, PropIface); err != nil {
+			return nil, err
+		}
+	}
 	return p, nil
 }
 

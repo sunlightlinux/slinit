@@ -110,7 +110,7 @@ func TestLockedHintSetChecksTheClass(t *testing.T) {
 	em := emitTestManager(t, &sink{})
 	props, err := em.exportProps(sessionPath("c1"), prop.Map{sessionIface: {
 		"LockedHint": {Value: false, Writable: true, Emit: prop.EmitTrue},
-	}})
+	}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

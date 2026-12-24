@@ -347,11 +347,11 @@ func TestPublishIdleReadsATerminalOnce(t *testing.T) {
 	idle := map[string]*prop.Prop{
 		"IdleHint": {Value: true}, "IdleSinceHint": {Value: uint64(0)}, "IdleSinceHintMonotonic": {Value: uint64(0)},
 	}
-	user, err := m.exportProps("/u", prop.Map{userIface: idle})
+	user, err := m.exportProps("/u", prop.Map{userIface: idle}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seat, err := m.exportProps("/s", prop.Map{seatIface: idle})
+	seat, err := m.exportProps("/s", prop.Map{seatIface: idle}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

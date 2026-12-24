@@ -376,8 +376,10 @@ func (b *busProps) store(iface, name string, v any) {
 	b.props.SetMust(iface, name, v)
 }
 
-// exportProps is prop.Export with the signals queued.
-func (m *manager) exportProps(path dbus.ObjectPath, spec prop.Map) (*busProps, error) {
+// exportProps is prop.Export with the signals queued. The calls are answered
+// by what handler returns, which reads the properties through busProps and so
+// under its lock; with a nil one, by the busProps itself.
+func (m *manager) exportProps(path dbus.ObjectPath, spec prop.Map, handler func(*busProps) any) (*busProps, error) {
 	emits := make(map[string]map[string]prop.EmitType, len(spec))
 	quiet := make(prop.Map, len(spec))
 	for iface, props := range spec {
@@ -392,11 +394,17 @@ func (m *manager) exportProps(path dbus.ObjectPath, spec prop.Map) (*busProps, e
 			quiet[iface][name] = &q
 		}
 	}
-	props, err := dbusservice.ExportProps(m.conn, path, quiet)
-	if err != nil {
+	b := &busProps{m: m, path: path, emits: emits}
+	if _, err := dbusservice.ExportProps(m.conn, path, quiet, func(p *prop.Properties) any {
+		b.props = p
+		if handler == nil {
+			return b
+		}
+		return handler(b)
+	}); err != nil {
 		return nil, err
 	}
-	return &busProps{m: m, path: path, props: props, emits: emits}, nil
+	return b, nil
 }
 
 // changed queues the signal for a property godbus has just stored.
