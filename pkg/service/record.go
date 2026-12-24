@@ -4522,6 +4522,10 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.DeviceFilterOwnCgroup = sr.OwnCgroupPath() != ""
 	params.DeviceFilterRun = sr.deviceRun
 	params.DeviceFilterBuilt = func(f *process.DeviceFilter) { sr.deviceRun = f }
+	params.DeviceFilterKept = func(err error) {
+		sr.services.logger.Error("Service '%s': device-policy/device-allow changed since the start cannot be applied, the service's current device filter is kept: %v",
+			sr.serviceName, err)
+	}
 	// A filter a reload took away is detached at the next start, from
 	// a cgroup that outlived the stop (leftover processes, a delegated
 	// payload's cgroups); a service that never had one is not asked.

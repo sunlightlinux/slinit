@@ -2823,7 +2823,9 @@ does when that directory is hidden by the sandbox, and a relative
     attached. A **reload-command** or **stop-command** runs under the
     same filter, a device whose node is gone by then still in it; if a
     reload changed the settings, the command has the filter built again,
-    for the running service too. A reload that takes it away has it
+    for the running service too, or, if that fails (a new entry names
+    something that is no device), runs under the one the service has,
+    and the reason is logged. A reload that takes it away has it
     detached at the next start or such command, as far as bpf(2) allows (a filter left behind is only
     stricter, so its removal failing does not fail the start). It needs
     a cgroup of the service's own and of no other service's (**slice**,

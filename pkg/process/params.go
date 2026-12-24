@@ -238,6 +238,9 @@ type ExecParams struct {
 	// DeviceFilterRun is the last it was told for the service.
 	DeviceFilterBuilt func(*DeviceFilter)
 	DeviceFilterRun   *DeviceFilter
+	// DeviceFilterKept is told why a ControlProcess runs with
+	// DeviceFilterRun although the settings changed since.
+	DeviceFilterKept func(error)
 
 	// IPAddressAllow / IPAddressDeny are ip-address-allow / -deny, one
 	// value per entry: the IP filter attached to CgroupPath before the

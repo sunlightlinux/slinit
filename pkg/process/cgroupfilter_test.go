@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/bpfdev"
@@ -163,8 +164,20 @@ func TestDeviceFilterOfControlProcess(t *testing.T) {
 	p.DeviceAllow = []string{"/dev/a r", "/dev/c r"}
 	is("a new entry with no node", command(), 5, 3)
 	p.DeviceAllow = []string{"/dev/bad r"}
-	if err := command(); err == nil || attached != 5 {
-		t.Errorf("a new entry that is no device: %v, attached %d times", err, attached)
+	var kept error
+	p.DeviceFilterKept = func(err error) { kept = err }
+	is("a new entry that is no device", command(), 5, 3)
+	if kept == nil || !strings.Contains(kept.Error(), "not a device node") {
+		t.Errorf("a new entry that is no device: the reason given is %v", kept)
+	}
+	on = false
+	is("a new entry that is no device, a new cgroup", command(), 6, 3)
+	if !slices.Equal(run.Allow, []string{"/dev/a r", "/dev/c r"}) {
+		t.Errorf("the run's filter is now taken for that of %v", run.Allow)
+	}
+	p.ControlProcess = false
+	if err := applyDeviceFilter(p, os.Stdin); err == nil {
+		t.Error("a start with an entry that is no device went on")
 	}
 	// Taken away: as ApplyProcessAttrs has it.
 	p.DevicePolicy, p.DeviceAllow, p.DetachDeviceFilter = "", nil, true
@@ -175,14 +188,14 @@ func TestDeviceFilterOfControlProcess(t *testing.T) {
 		t.Errorf("no filter, no change: %v, detached %d times", err, detached)
 	}
 	p.DevicePolicy, p.DeviceAllow, p.DetachDeviceFilter = "strict", []string{"/dev/c r"}, false
-	is("a filter where there was none", command(), 6, 3)
+	is("a filter where there was none", command(), 7, 3)
 
 	// A start looks everything up anew.
 	nodes["/dev/c"] = 7
 	p.ControlProcess, p.DeviceFilterRun = false, run
-	is("the next start", applyDeviceFilter(p, os.Stdin), 7, 7)
+	is("the next start", applyDeviceFilter(p, os.Stdin), 8, 7)
 	delete(nodes, "/dev/c")
 	p.DevicePolicy, p.DeviceAllow, p.DeviceFilterRun = "strict", []string{"/dev/b r", "/dev/c r"}, run
 	nodes["/dev/b"] = 2
-	is("a start with a node gone", applyDeviceFilter(p, os.Stdin), 8, 2)
+	is("a start with a node gone", applyDeviceFilter(p, os.Stdin), 9, 2)
 }

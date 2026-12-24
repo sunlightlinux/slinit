@@ -58,29 +58,51 @@ var deviceCgroup = struct {
 // an entry whose node is gone allowed nothing any more, to the running
 // service either, and one that is no device now kept the command from
 // running. Settings changed since are applied, to the service too, and an
-// entry that was there before and names nothing now keeps its devices.
+// entry that was there before and names nothing now keeps its devices. If
+// they cannot be (a new entry names something that is no device), the command
+// runs with the filter the service has, and DeviceFilterKept is told why:
+// without its stop-command the service was stopped by the signal alone.
 func applyDeviceFilter(params ExecParams, cgroupFD *os.File) error {
 	run := params.DeviceFilterRun
 	if !params.ControlProcess {
 		run = nil
 	}
 	if run != nil && run.Policy == params.DevicePolicy && slices.Equal(run.Allow, params.DeviceAllow) {
-		if !run.On {
-			return nil
-		}
-		if !params.DeviceFilterOwnCgroup || cgroupFD == nil {
-			return fmt.Errorf("device filter: the service's cgroup %s could not be made or opened", params.CgroupPath)
-		}
-		// Not there: the cgroup went with the service's last process,
-		// and this command has a new one.
-		if ok, err := deviceCgroup.attached(int(cgroupFD.Fd())); ok && err == nil {
-			return nil
-		}
-		if err := deviceCgroup.attach(int(cgroupFD.Fd()), bpfdev.Program(run.Rules)); err != nil {
-			return fmt.Errorf("device filter: %w", err)
-		}
+		return keepDeviceFilter(params, run, cgroupFD)
+	}
+	err := buildDeviceFilter(params, run, cgroupFD)
+	if err == nil || run == nil {
+		return err
+	}
+	if params.DeviceFilterKept != nil {
+		params.DeviceFilterKept(err)
+	}
+	return keepDeviceFilter(params, run, cgroupFD)
+}
+
+// keepDeviceFilter has a control process run with the filter run, which the
+// service has.
+func keepDeviceFilter(params ExecParams, run *DeviceFilter, cgroupFD *os.File) error {
+	if !run.On {
 		return nil
 	}
+	if !params.DeviceFilterOwnCgroup || cgroupFD == nil {
+		return fmt.Errorf("device filter: the service's cgroup %s could not be made or opened", params.CgroupPath)
+	}
+	// Not there: the cgroup went with the service's last process,
+	// and this command has a new one.
+	if ok, err := deviceCgroup.attached(int(cgroupFD.Fd())); ok && err == nil {
+		return nil
+	}
+	if err := deviceCgroup.attach(int(cgroupFD.Fd()), bpfdev.Program(run.Rules)); err != nil {
+		return fmt.Errorf("device filter: %w", err)
+	}
+	return nil
+}
+
+// buildDeviceFilter resolves the settings and attaches what they come to.
+// run is the filter the service has, for a control process; or nil.
+func buildDeviceFilter(params ExecParams, run *DeviceFilter, cgroupFD *os.File) error {
 	built := func(f DeviceFilter) {
 		if params.DeviceFilterBuilt != nil {
 			f.Policy, f.Allow = params.DevicePolicy, params.DeviceAllow

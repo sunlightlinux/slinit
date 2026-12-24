@@ -251,7 +251,10 @@ verified with `git tag -v`.
   again for each: a device node that had gone since was taken from the running
   service as well, and with one replaced by something that is no device the
   command did not run. Entries changed since the start are applied by the next
-  of these commands, as before.
+  of these commands, as before; if they cannot be, as a new one names
+  something that is no device, the command runs with the filter the service has
+  and the reason is logged. It did not run, and the service was stopped without
+  its stop-command. The next start fails, as before.
 
 - The record of a persistent timer (`cron-persistent`,
   `start-on-calendar-persistent`) survives a power cut. It was renamed into

@@ -108,7 +108,16 @@ assert_exit_code "slinitctl --system reload-signal test-342-run" 0 "a reload-com
 r=$(cat /run/test-342-run 2>/dev/null)
 assert_contains "$r" "/dev/zero ok" "list changed: the new entry applies to the running service"
 assert_contains "$r" "/dev/t342b ok" "list changed: the entry whose node is gone keeps its device"
+# An entry that is no device: the stop-command runs with the filter there is.
+: > /dev/t342file
+echo "device-allow = /dev/t342file r" >> /etc/slinit.d/test-342-run
+echo "stop-command = /bin/sh /run/test-342-reload.sh" >> /etc/slinit.d/test-342-run
+rm -f /run/test-342-run
+slinitctl --system reload test-342-run >/dev/null 2>&1
 slinitctl --system stop test-342-run >/dev/null 2>&1
-rm -f /dev/t342b
+wait_for_service test-342-run "STOPPED" 15
+r=$(cat /run/test-342-run 2>/dev/null)
+assert_contains "$r" "/dev/zero ok" "a bad new entry: the stop-command ran, with the service's filter"
+rm -f /dev/t342b /dev/t342file
 
 test_summary
