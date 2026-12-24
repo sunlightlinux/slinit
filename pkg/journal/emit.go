@@ -86,6 +86,13 @@ type Emitter struct {
 	// through. The ring buffer keeps the events either way.
 	stalledSince atomic.Int64
 
+	// linesMu is held to send a line of a service's output. All sends take
+	// turns on the socket, in no order: with many services writing more than
+	// slinit-journald takes, a state event, emitted with the scheduling lock
+	// held, waited behind all their lines, some for a second. Now at most
+	// one line is before it, and the lines have their turns in order.
+	linesMu sync.Mutex
+
 	// missed counts the events that did not get through to a listener that
 	// is there, until it is told (noteMissed), be it the next daemon: the ring
 	// may not have kept them all for that one. notedAt is when (UnixNano)
@@ -452,6 +459,11 @@ func (e *Emitter) send(conn *net.UnixConn, evt *Event) (err error) {
 	}()
 	if len(data) > MaxEventSize {
 		return ErrEventTooLarge
+	}
+
+	if evt.Transport == TransportStdout {
+		e.linesMu.Lock()
+		defer e.linesMu.Unlock()
 	}
 
 	// One datagram per event. UDP-like semantics: the receiver either

@@ -447,6 +447,10 @@ verified with `git tag -v`.
 - `slinit-journalctl -M` gives up with an error after 10 seconds when the
   container's init is stopped or frozen. It waited for ever.
 
+- With services that write more output than `slinit-journald` can take, a
+  state change of a service no longer waits behind all their lines to be
+  logged, which held up `slinit` for up to a second at a time.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
