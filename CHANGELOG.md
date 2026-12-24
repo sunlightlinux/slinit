@@ -456,6 +456,10 @@ verified with `git tag -v`.
   back from the journal file, nor PID 1's `/proc` files for every event. With
   many services logging it now keeps up with 50 000 lines a second.
 
+- `slinit-journald` syncs a journal file's entries before it marks the file
+  as closed. A power cut in the only sync there was could leave a closed
+  file without its end.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

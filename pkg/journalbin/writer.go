@@ -946,6 +946,9 @@ func byteEq(a, b []byte) bool {
 	return true
 }
 
+// syncFile is (*os.File).Sync; tests replace it.
+var syncFile = (*os.File).Sync
+
 // writeHeaderLocked flushes the in-memory Header to offset 0 on disk.
 // Caller holds w.mu. Called after every Append so a crash leaves the
 // last-written entry recoverable via TailObjectOffset.
@@ -996,13 +999,20 @@ func (w *Writer) Close() error {
 			return err
 		}
 	}
+	// First the entries, then the header that calls the file closed: a power
+	// cut in between left a closed file without its end, which is damage.
+	if err := syncFile(w.f); err != nil {
+		_ = w.f.Close()
+		w.f = nil
+		return err
+	}
 	w.header.State = StateArchived
 	if err := w.writeHeaderLocked(); err != nil {
 		_ = w.f.Close()
 		w.f = nil
 		return err
 	}
-	if err := w.f.Sync(); err != nil {
+	if err := syncFile(w.f); err != nil {
 		_ = w.f.Close()
 		w.f = nil
 		return err
