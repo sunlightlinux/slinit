@@ -3234,16 +3234,23 @@ func (s *ProcessService) CheckRestart() bool {
 	if s.consecutiveLimitReached() {
 		return false
 	}
-	now := time.Now()
+	if !s.withinRestartLimit(time.Now()) {
+		s.runLogger().Error("Service '%s': restarting too quickly, stopping",
+			s.serviceName)
+		return false
+	}
+	s.consecutiveRestarts++
+	return true
+}
 
+// withinRestartLimit counts a restart at now against restart-limit-count.
+func (s *ProcessService) withinRestartLimit(now time.Time) bool {
 	if s.maxRestartCount > 0 {
 		elapsed := now.Sub(s.restartIntervalTime)
 
 		if elapsed < s.restartInterval {
 			// Still in the limiting interval
 			if s.restartIntervalCount >= s.maxRestartCount {
-				s.runLogger().Error("Service '%s': restarting too quickly, stopping",
-					s.serviceName)
 				return false
 			}
 			s.restartIntervalCount++
@@ -3257,7 +3264,6 @@ func (s *ProcessService) CheckRestart() bool {
 		}
 	}
 
-	s.consecutiveRestarts++
 	return true
 }
 

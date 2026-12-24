@@ -355,6 +355,8 @@ doneFlags:
 		switch cmdArgs[0] {
 		case "security":
 			os.Exit(cmdAnalyzeSecurity(os.Stdout, os.Stderr, cmdArgs[1:], newAnalyzeLoader(maskSearchDirs, catUserScope)))
+		case "restart-delays":
+			os.Exit(cmdAnalyzeRestartDelays(os.Stdout, os.Stderr, cmdArgs[1:], newAnalyzeLoader(maskSearchDirs, catUserScope)))
 		case "verify":
 			usageFatal("analyze verify: run slinit-check NAME... (-d DIR to search another directory), the offline checker")
 		}
@@ -1040,6 +1042,9 @@ Commands:
   analyze security [NAME...]
                            How exposed a service is, from its hardening
                            settings on disk, as systemd-analyze security
+  analyze restart-delays NAME...
+                           How long each automatic restart of a service that
+                           keeps failing waits, and the limit that ends them
   analyze verify           Points to slinit-check, the offline checker
   log-level [LEVEL]       Print or set the daemon's log level (debug, info,
                            notice, warn, error)
@@ -6309,7 +6314,7 @@ func cmdAnalyze(conn net.Conn, args []string) error {
 		return cmdAnalyzePlot(conn)
 	default:
 		return usagef("analyze: unknown subcommand %q (want: time, blame, "+
-			"critical-chain, dot, plot, calendar, timespan, security, verify)", sub)
+			"critical-chain, dot, plot, calendar, timespan, security, restart-delays, verify)", sub)
 	}
 }
 

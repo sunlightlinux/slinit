@@ -1045,6 +1045,21 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
       exposure is above it is named on stderr and the exit status is 1.
       A service that cannot be found or read is also a failure (1); the
       others are still shown.
+    - *restart-delays* *service*... [**\--json** *MODE*|**-j**] (since
+      4.24.0) — what the restart settings of a service come to, as
+      `systemd-analyze restart-delays` shows them: for a service that
+      fails at once each time, how long each automatic restart waits
+      (from one start to the next), the time since the first start, and
+      which restart is refused, by **restart-limit-count** or
+      **restart-max-consecutive**. Needs no daemon; the description is
+      found as *security* finds it. **\--json** gives *name*, *path*,
+      *restarts* (*restart*, *delayUSec*, *totalUSec*) up to where the
+      delay stops changing, *furtherDelayUSec*, *randomizedDelayUSec*,
+      and *limit*, *limitRestart* and *limitUSec*. A service that runs
+      longer before it fails is restarted sooner after its end, or meets
+      **restart-limit-count** later; one that gets ready before it fails
+      may be stable (**stability-sec**) and so start over. Only for **type** *process*
+      and *bgprocess*.
     - *verify* — prints a pointer to **slinit-check**(8), the offline
       checker, and exits 2: its checks live in that program and are
       not callable from slinitctl.

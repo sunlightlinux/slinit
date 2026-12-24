@@ -144,12 +144,18 @@ func (sr *ServiceRecord) startAfterStop(asked bool) {
 	}
 }
 
+// atConsecutiveLimit reports that the restarts so far are as many as
+// restart-max-consecutive allows. Caller holds queueMu.
+func (sr *ServiceRecord) atConsecutiveLimit() bool {
+	return sr.restartMaxConsecutiveSet && sr.consecutiveRestarts >= sr.restartMaxConsecutive
+}
+
 // consecutiveLimitReached is the first question of CheckRestart: whether
 // restart-max-consecutive refuses another automatic restart. The run is
 // over (runEnds) for whoever asks. Caller holds queueMu.
 func (sr *ServiceRecord) consecutiveLimitReached() bool {
 	sr.runEnds()
-	denied := sr.restartMaxConsecutiveSet && sr.consecutiveRestarts >= sr.restartMaxConsecutive
+	denied := sr.atConsecutiveLimit()
 	if denied && !sr.consecutiveDenied { // a smooth recovery's stop asks again
 		sr.runLogger().Error("Service '%s': not restarting, %d consecutive restarts reached restart-max-consecutive",
 			sr.serviceName, sr.consecutiveRestarts)

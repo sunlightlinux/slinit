@@ -1028,12 +1028,7 @@ func (dl *DirLoader) updateTypeSpecificFields(svc service.Service, desc *Service
 		s.SetTimeoutAbortSec(desc.TimeoutAbortSec)
 		s.SetTimeoutStartFailureMode(desc.TimeoutStartFailureMode)
 		s.SetExitType(desc.ExitType)
-		s.SetRestartDelay(desc.RestartDelay)
-		s.SetRestartBackoff(desc.RestartDelayStep, desc.RestartDelayCap)
-		s.SetRestartSteps(desc.RestartSteps)
-		s.SetRestartRandomizedDelay(desc.RestartRandomizedDelay)
-		s.SetRestartMaxDelay(desc.RestartMaxDelay)
-		s.SetRestartLimits(desc.RestartInterval, desc.RestartLimitCount)
+		applyRestartSettings(s, desc)
 		applyLogSettings(s, desc)
 		s.SetLogRotation(desc.LogMaxSize, desc.LogMaxFiles, desc.LogRotateTime)
 		s.SetLogMinFiles(desc.LogMinFiles)
@@ -1104,12 +1099,7 @@ func (dl *DirLoader) updateTypeSpecificFields(svc service.Service, desc *Service
 		s.SetTimeoutAbortSec(desc.TimeoutAbortSec)
 		s.SetTimeoutStartFailureMode(desc.TimeoutStartFailureMode)
 		s.SetExitType(desc.ExitType)
-		s.SetRestartDelay(desc.RestartDelay)
-		s.SetRestartBackoff(desc.RestartDelayStep, desc.RestartDelayCap)
-		s.SetRestartSteps(desc.RestartSteps)
-		s.SetRestartRandomizedDelay(desc.RestartRandomizedDelay)
-		s.SetRestartMaxDelay(desc.RestartMaxDelay)
-		s.SetRestartLimits(desc.RestartInterval, desc.RestartLimitCount)
+		applyRestartSettings(s, desc)
 		applyLogSettings(s, desc)
 	}
 }
@@ -3148,12 +3138,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetNormalExitCodes(desc.NormalExitCodes)
 	rec.SetRestartForceExitCodes(desc.RestartForceExitCodes)
 	rec.SetRestartMode(desc.RestartMode)
-	if desc.Stability != nil {
-		rec.SetStability(*desc.Stability, true)
-	} else {
-		rec.SetStability(0, false)
-	}
-	rec.SetRestartMaxConsecutive(desc.RestartMaxConsecutive)
+	applyStabilitySettings(rec, desc)
 	rec.SetNormalExitSignals(desc.NormalExitSignals)
 	rec.SetSuccessExitStatus(desc.SuccessExitCodes, desc.SuccessExitSignals)
 	rec.SetFlags(desc.Flags)

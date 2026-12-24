@@ -119,6 +119,11 @@ verified with `git tag -v`.
   `BindNetworkInterface=`: every IP socket of the service is bound to one
   interface or VRF, as `ip vrf exec` does for a command.
 
+- `slinitctl analyze restart-delays SERVICE...`, as in systemd 263: how
+  long each automatic restart of a service that keeps failing waits, how
+  much time has gone by, and which restart `restart-limit-count` or
+  `restart-max-consecutive` refuses. Also as JSON; needs no daemon.
+
 ### Fixed
 
 - `temporary-filesystem` (`TemporaryFileSystem=`): of `noatime`, `relatime`

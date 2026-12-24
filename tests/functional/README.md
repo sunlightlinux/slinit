@@ -581,6 +581,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 603 | tmpfiles-deep-tree | `Z` on a tree of 2560 levels (4.24.0) fails and says why, and does what is beside it and above the limit; an `x` glob keeps what it names from `--clean`, and only that |
 | 604 | sysusers-member | an `m` line for a user who is in the group already runs no `gpasswd` (4.24.0) |
 | 605 | cgroup-values-told | every cgroup value a start could not set is in the log, an invalid cpuset partition too (4.24.0); `set-property CPUWeight=50` ends `cpu.idle`, and an empty value resets the weight |
+| 607 | analyze-restart-delays | `slinitctl analyze restart-delays` (4.24.0) shows the wait before each restart and the limit that ends them, and the service does the same |
 
 ## How It Works
 
