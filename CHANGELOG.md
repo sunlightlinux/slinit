@@ -460,6 +460,9 @@ verified with `git tag -v`.
   as closed. A power cut in the only sync there was could leave a closed
   file without its end.
 
+- A journal file that is closed after its disk was full no longer ends in
+  part of an entry, for which `slinit-journalctl --verify` failed it.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

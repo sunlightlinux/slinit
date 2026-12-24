@@ -988,6 +988,15 @@ func (w *Writer) Close() error {
 	if w.f == nil {
 		return nil
 	}
+	// Part of an entry that a full disk cut off is no part of a closed file.
+	// First of all: it makes room for the seal.
+	if st, err := w.f.Stat(); err == nil && uint64(st.Size()) > w.header.TailObjectOffset {
+		if err := w.f.Truncate(int64(w.header.TailObjectOffset)); err != nil {
+			_ = w.f.Close()
+			w.f = nil
+			return err
+		}
+	}
 	if w.fssKey != nil && (w.sealDue || w.fssEntriesSinceTag > 0) {
 		err := w.finishLocked()
 		if err == nil {
