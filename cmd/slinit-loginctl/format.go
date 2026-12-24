@@ -17,6 +17,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 type sessionRow struct {
@@ -55,7 +57,15 @@ type table struct {
 	rows  [][]string
 }
 
-func (t *table) add(cells ...string) { t.rows = append(t.rows, cells) }
+// add takes a row. What a session's owner or a remote host chose is in
+// some cells: control characters are escaped, so that none acts on the
+// terminal of whoever lists.
+func (t *table) add(cells ...string) {
+	for i, c := range cells {
+		cells[i] = util.EscapeLine(c)
+	}
+	t.rows = append(t.rows, cells)
+}
 
 func (t *table) print(w io.Writer) {
 	var width []int
@@ -107,7 +117,7 @@ func hasEnded(kind, name string, err error) {
 			return
 		}
 	}
-	fmt.Fprintf(os.Stderr, "loginctl: failed to get the properties of %s %s, left out: %v\n", kind, name, err)
+	fmt.Fprintf(os.Stderr, "loginctl: failed to get the properties of %s %s, left out: %s\n", kind, name, errText(err))
 }
 
 func listSessions(w io.Writer, b login1, o options) error {
@@ -383,7 +393,7 @@ func markedSessions(v any, mark string) string {
 
 // block collects "Label: value" lines and prints them with the labels
 // right-aligned to the longest, as loginctl's status output does. Empty
-// values are left out.
+// values are left out, and control characters escaped, as in a table.
 type block struct {
 	labels, values []string
 	tree           []string // lines under the last field, e.g. processes
@@ -403,10 +413,10 @@ func (b *block) print(w io.Writer) {
 		width = max(width, len(l))
 	}
 	for i, l := range b.labels {
-		fmt.Fprintf(w, "%*s: %s\n", width, l, b.values[i])
+		fmt.Fprintf(w, "%*s: %s\n", width, l, util.EscapeLine(b.values[i]))
 	}
 	for _, t := range b.tree {
-		fmt.Fprintf(w, "%*s%s\n", width+2, "", t)
+		fmt.Fprintf(w, "%*s%s\n", width+2, "", util.EscapeLine(t))
 	}
 }
 
@@ -545,7 +555,10 @@ func showObject(w io.Writer, b login1, p dbus.ObjectPath, iface string, o option
 			continue
 		}
 		v := formatValue(k, props[k].Value())
-		if (v == "" || v == unprintable) && !o.all && len(want) == 0 {
+		// A string of several lines is named as unprintable, a type with
+		// no text form is left out, as in systemd.
+		_, isText := props[k].Value().(string)
+		if (v == "" || (v == unprintable && !isText)) && !o.all && len(want) == 0 {
 			continue
 		}
 		if o.value {
@@ -564,6 +577,10 @@ func showObject(w io.Writer, b login1, p dbus.ObjectPath, iface string, o option
 func formatValue(name string, v any) string {
 	switch x := v.(type) {
 	case string:
+		// As systemd's show: a value is one line.
+		if strings.Contains(x, "\n") {
+			return unprintable
+		}
 		return x
 	case dbus.ObjectPath:
 		return string(x)

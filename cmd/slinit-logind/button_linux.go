@@ -11,6 +11,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 // The lid and power-button watcher — elogind's logind-button.c.
@@ -766,12 +768,12 @@ func (w *buttonWatcher) act(action buttonAction, seat, inhibitClass, what string
 	}
 	if w.m != nil && w.m.inhibitors != nil {
 		if in := w.m.handleInhibitedBy(inhibitClass); in != nil {
-			logf("%s ignored — %s inhibited by %q: %s", what, inhibitClass, in.Who, in.Why)
+			logf("%s ignored — %s inhibited by %q: %s", what, inhibitClass, in.Who, util.EscapeLine(in.Why))
 			return
 		}
 		if high := actionInhibitClass(action); high != "" && !ignoreInhibited {
 			if in := w.m.inhibitors.blockedBy(high); in != nil {
-				logf("%s ignored — %s inhibited by %q: %s", what, high, in.Who, in.Why)
+				logf("%s ignored — %s inhibited by %q: %s", what, high, in.Who, util.EscapeLine(in.Why))
 				return
 			}
 		}

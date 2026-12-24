@@ -36,3 +36,14 @@ func EscapeControls(s string) string {
 	}
 	return b.String()
 }
+
+// EscapeLine is EscapeControls for text shown on a line with other text,
+// a table cell or a "Label: value": tab and newline, which would break
+// the row or write one of their own, are escaped too.
+func EscapeLine(s string) string {
+	s = EscapeControls(s)
+	if strings.ContainsAny(s, "\t\n") {
+		s = strings.NewReplacer("\t", `\x09`, "\n", `\x0a`).Replace(s)
+	}
+	return s
+}

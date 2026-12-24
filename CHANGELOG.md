@@ -57,6 +57,16 @@ verified with `git tag -v`.
   the module. The static nodes udev lists as **uaccess** now follow the
   user at *seat0* like the rest, as with systemd-logind and elogind.
 
+- **slinit-loginctl: control characters are escaped.** The status commands,
+  the lists and error messages wrote text other users choose, such as the
+  command lines in a session's process tree, its display or the reason of
+  an inhibitor, to the terminal as it came. Control characters are now
+  shown as `\xHH`, as **slinit-inhibit \--list** shows them, and
+  slinit-logind's refusals quote an inhibitor the same way. The *show-*
+  commands, which programs read, still give a value as it is, but one with
+  a newline in it, which would add a line to the output, reads
+  *[unprintable]*, as in systemd.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

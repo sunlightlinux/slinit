@@ -485,13 +485,7 @@ func printList(w io.Writer, ins []inhibitor, legend bool) {
 // and mode are checked by logind, comm is the process's own): control
 // characters escaped, so a lock cannot act on the terminal of whoever
 // lists it, and tab and newline too, which would break the row.
-func cell(s string) string {
-	s = util.EscapeControls(s)
-	if strings.ContainsAny(s, "\t\n") {
-		s = strings.NewReplacer("\t", `\x09`, "\n", `\x0a`).Replace(s)
-	}
-	return s
-}
+func cell(s string) string { return util.EscapeLine(s) }
 
 // printJSON is systemd-inhibit --list --json's: one object per lock,
 // keyed by the column names, uid and pid as numbers, no legend; and, as
@@ -546,7 +540,7 @@ func comm(pid uint32) string {
 // oneLine keeps an error, which may carry a bus message with newlines,
 // on the one line it is printed on.
 func oneLine(err error) string {
-	return strings.Join(strings.Fields(err.Error()), " ")
+	return util.EscapeLine(strings.Join(strings.Fields(err.Error()), " "))
 }
 
 func usage(w io.Writer) {

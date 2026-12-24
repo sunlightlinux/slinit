@@ -12,6 +12,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 // Idle tracking: the IdleHint properties, and IdleAction.
@@ -569,7 +571,7 @@ func (m *manager) performIdleAction(action buttonAction) {
 	if class != "" && m.inhibitors != nil {
 		if in := m.inhibitors.blockedBy(class); in != nil {
 			fmt.Fprintf(os.Stderr, "slinit-logind: idle action %s skipped — %s inhibited by %q: %s\n",
-				action, class, in.Who, in.Why)
+				action, class, in.Who, util.EscapeLine(in.Why))
 			return
 		}
 	}

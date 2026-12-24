@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 // The sleep handshake.
@@ -94,7 +96,7 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 		return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
 			[]interface{}{fmt.Sprintf(
 				"%s is inhibited by %q (pid %d, uid %d): %s",
-				v.method, in.Who, in.PID, in.UID, in.Why)})
+				v.method, in.Who, in.PID, in.UID, util.EscapeLine(in.Why))})
 	}
 	m.mu.Lock()
 	busy := m.sleeping || m.preparingForShutdown

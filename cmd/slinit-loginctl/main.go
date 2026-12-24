@@ -36,6 +36,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 // version stamped at build time via ldflags -X main.version=vX.Y.Z.
@@ -91,10 +93,14 @@ func main() {
 	// it unless --no-ask-password.
 	bus.interactive = !opts.noAskPassword
 	if err := dispatch(os.Stdout, bus, opts); err != nil {
-		fmt.Fprintf(os.Stderr, "loginctl: %v\n", err)
+		fmt.Fprintf(os.Stderr, "loginctl: %s\n", errText(err))
 		os.Exit(1)
 	}
 }
+
+// errText is an error for the terminal. The daemon's refusals quote what
+// another user gave, as an inhibitor's who and why.
+func errText(err error) string { return util.EscapeLine(err.Error()) }
 
 // flagValue matches a flag that takes a value, as --long=V, --long V,
 // -s V or -sV, and returns the value.

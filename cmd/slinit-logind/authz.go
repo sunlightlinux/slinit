@@ -10,6 +10,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/polkit"
 )
 
@@ -221,7 +222,7 @@ func (m *manager) mayPowerLocks(sender dbus.Sender, what string, checkLocks bool
 	if checkLocks && m.inhibitors != nil {
 		if in, _ := m.inhibitors.blockedFor(rule.class, uid); in != nil {
 			m.dbgf("%s: refused uid %d, blocked by %q", what, uid, in.Who)
-			return errAccessDenied("%s: blocked by an inhibitor held by %s", what, in.Who)
+			return errAccessDenied("%s: blocked by an inhibitor held by %s", what, util.EscapeLine(in.Who))
 		}
 	}
 	if id, why := m.callerActiveLocalSession(sender, uid); id == "" {
@@ -482,7 +483,7 @@ func (m *manager) checkBlockLocks(sender dbus.Sender, what string, skipInhibit, 
 	}
 	m.dbgf("%s: refused, blocked by %q (no SD_LOGIND_SKIP_INHIBITORS)", what, in.Who)
 	return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
-		[]any{fmt.Sprintf("Operation denied due to active block inhibitor (held by %s: %s)", in.Who, in.Why)})
+		[]any{fmt.Sprintf("Operation denied due to active block inhibitor (held by %s: %s)", util.EscapeLine(in.Who), util.EscapeLine(in.Why))})
 }
 
 // blockingLock is the block lock checkBlockLocks refuses the call for,
