@@ -5,8 +5,11 @@
 package hostname
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"strings"
+	"syscall"
 
 	"github.com/sunlightlinux/slinit/pkg/envfile"
 )
@@ -22,11 +25,15 @@ func ReadTrimmed(path string) string {
 	return strings.TrimSpace(string(data))
 }
 
-// ParseOSRelease reads an os-release(5) file, as systemd reads it.
+// ParseOSRelease reads an os-release(5) file, as systemd reads it: one with a
+// NUL in it is refused. Its values go on the bus and into units.
 func ParseOSRelease(path string) (map[string]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return nil, fmt.Errorf("%s: NUL byte: %w", path, syscall.EBADMSG)
 	}
 	return envfile.Map(data), nil
 }

@@ -764,6 +764,9 @@ verified with `git tag -v`.
   byte outside UTF-8 as the core's file name does. It was escaped twice, and
   could be cut short.
 
+- An os-release file with a NUL byte in it is refused, as by systemd. The
+  byte went into the values that slinit-hostnamed puts on the bus.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
