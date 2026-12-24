@@ -8,13 +8,15 @@
 # that should never run as part of the regular boot graph.
 #
 # This case validates two scenarios:
-#   1. A leaf service marked manual=yes that a parent depends-on points
-#      at: starting the parent must NOT pull the manual leaf up; the
-#      parent should fall back to starting on its own (manual deps are
-#      treated like waits-for soft deps when manual=yes — they don't
-#      block).
+#   1. A leaf marked manual=yes that a parent's chain-to names: the
+#      parent's end must NOT start the leaf.
 #   2. Explicit `slinitctl start` on the manual service brings it up
 #      and the marker proves the command actually ran.
+#
+# Not tested here: a service that depends on the leaf (depends-on or
+# waits-for). It does not start without it, but stays STARTING until an
+# operator starts the leaf (slinit-service(5), manual), so a blocking
+# `slinitctl start` of one would hang this script.
 
 PARENT="acceptance-test-manual-parent"
 MANUAL="acceptance-test-manual-leaf"
