@@ -342,7 +342,7 @@ func TestExitWhileAChildKeepsWritingReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pw.Close()
-	const held = 10000
+	const held = 4000 // a page: what a pipe has for certain
 	if _, err := pw.Write(make([]byte, held)); err != nil {
 		t.Fatal(err)
 	}
