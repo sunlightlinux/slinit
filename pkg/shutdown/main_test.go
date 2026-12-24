@@ -14,10 +14,14 @@ import (
 // host by way of a child.
 func TestMain(m *testing.M) {
 	syncChildStandIn()
-	tmp, err := os.MkdirTemp("", "slinit-shutdown-test")
+	// A copy of this binary that a test starts, and may kill, makes its
+	// directory in this one's, which removes it.
+	const parent = "SLINIT_SHUTDOWN_TEST_DIR"
+	tmp, err := os.MkdirTemp(os.Getenv(parent), "slinit-shutdown-test")
 	if err != nil {
 		panic(err)
 	}
+	os.Setenv(parent, tmp)
 	syncChildCmd = func() *exec.Cmd { return exec.Command(filepath.Join(tmp, "no-sync-child")) }
 	helperSync = func() {}
 	// The host of the tests may itself be a container.
