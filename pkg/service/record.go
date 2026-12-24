@@ -783,6 +783,22 @@ type ServiceRecord struct {
 	stopRestartAsked bool
 	stopRestartOK    bool
 
+	// stability-sec and restart-max-consecutive (stability.go).
+	// consecutiveDenied: the latter is what refused the restart, until
+	// the stop ends. gaveUp: it stopped at that limit, and has not been
+	// started since. restartsOver: it stopped with no automatic restart
+	// to come (newStart). upSince: when the run that is up came up; zero
+	// for none.
+	stability                time.Duration
+	stabilitySet             bool
+	restartMaxConsecutive    int
+	restartMaxConsecutiveSet bool
+	consecutiveRestarts      int
+	consecutiveDenied        bool
+	gaveUp                   bool
+	restartsOver             bool
+	upSince                  time.Time
+
 	// restarting says this stop is the first half of a client-side restart.
 	restarting bool
 	// restartOnceUp: a restart asked for during a start that cannot be
@@ -2591,7 +2607,13 @@ func (sr *ServiceRecord) Record() *ServiceRecord      { return sr }
 func (sr *ServiceRecord) PID() int                    { return -1 }
 func (sr *ServiceRecord) GetExitStatus() ExitStatus   { return ExitStatus{} }
 func (sr *ServiceRecord) BecomingInactive()           {}
-func (sr *ServiceRecord) CheckRestart() bool          { return true }
+func (sr *ServiceRecord) CheckRestart() bool {
+	if sr.consecutiveLimitReached() {
+		return false
+	}
+	sr.consecutiveRestarts++
+	return true
+}
 
 // CancelPendingRestart default: no restart-delay timer exists for this
 // service kind, so there is never one to disarm.
@@ -3121,7 +3143,8 @@ func (sr *ServiceRecord) ResetFailed() {
 	sr.startFailed = false
 	sr.failedBySlinit = false
 	sr.failedBySlinitResult = ""
-	sr.backoffRestarts = 0
+	sr.gaveUp = false
+	sr.resetRestartCounts()
 	// IsFailed also reads the stop reason, which a failed start or a
 	// failing exit leaves at Failed/ExecFailed/TimedOut/Terminated.
 	// Clearing only the flag left is-failed answering "failed" after a
@@ -4737,12 +4760,13 @@ func (sr *ServiceRecord) startWith(env []string) {
 	if sr.markedDown {
 		sr.markedDown = false
 	}
-	// ... and the restart-steps count, as systemd flushes n_restarts:
+	// ... and the restart counts, as systemd flushes n_restarts:
 	// not for one only waiting out its restart-delay, which is still in
 	// its run of restarts.
 	if sr.state.Load() == StateStopped && !sr.restartPending {
-		sr.backoffRestarts = 0
+		sr.resetRestartCounts()
 	}
+	sr.startAfterStop(true)
 
 	if !sr.startExplicit {
 		sr.requiredBy++
@@ -5155,6 +5179,7 @@ func (sr *ServiceRecord) abandonPendingRestart() {
 		return
 	}
 	sr.restartPending = false
+	sr.restartsOver = true
 	sr.self.CancelPendingRestart()
 	sr.wantStopped()
 	// The restart that was to restart the services part of this one is
@@ -5390,6 +5415,9 @@ func (sr *ServiceRecord) doStart() {
 	wasActive := sr.state.Load() != StateStopped
 	wasDesired := sr.desired.Load()
 
+	if !sr.pinnedStopped {
+		sr.startAfterStop(false)
+	}
 	sr.desired.Store(StateStarted)
 	sr.releasedStop = false
 	sr.startEnded = false
@@ -5491,6 +5519,8 @@ func (sr *ServiceRecord) doStart() {
 }
 
 func (sr *ServiceRecord) initiateStart() {
+	sr.newStart()
+	sr.gaveUp = false
 	sr.takeNextEnv()
 	sr.services.stopConflicting(sr.self)
 	wave := sr.inPartOfWave
@@ -5602,7 +5632,7 @@ func (sr *ServiceRecord) startCheckDependencies() bool {
 			!dep.HoldingAcq && !sr.propRequire {
 			dr := to.Record()
 			if dr.state.Load() == StateStopped && dr.desired.Load() == StateStopped &&
-				(dr.startFailed || dr.pinnedStopped || dr.markedDown) {
+				(dr.startFailed || dr.pinnedStopped || dr.markedDown || sr.inAutoRestart && dr.gaveUp) {
 				sr.services.logger.Error("Service '%s': its dependency '%s' has failed or is held down, not starting",
 					sr.serviceName, dr.serviceName)
 				sr.propFailure = true
@@ -5812,6 +5842,9 @@ func (sr *ServiceRecord) wantNewRun() {
 
 // Started is called when the service has successfully started.
 func (sr *ServiceRecord) Started() {
+	// Before the return below: a smooth recovery of a bgprocess, and the
+	// next process of an on-demand service, come here with the service up.
+	sr.runIsUp()
 	// Idempotent: multiple Started() calls per session (races between
 	// ready-notification / ready-check / immediate-fallback paths, or
 	// a re-entrant auto-restart flow) collapse to one observable
@@ -6047,6 +6080,7 @@ func (sr *ServiceRecord) Stopped() {
 		return
 	}
 	sr.stoppedTime = time.Now()
+	sr.runEnds()
 
 	// Disarm the runtime-max-sec timer (if any). Safe to call when no
 	// timer was armed (service never reached STARTED, or runtime-max
@@ -6145,12 +6179,19 @@ func (sr *ServiceRecord) Stopped() {
 	// the FAILED stable state instead of trying initiateStart again.
 	if sr.restartLimitExhausted {
 		willRestart = false
-		sr.startFailed = true
+		// restart-max-consecutive leaves the service as its last run
+		// did, as systemd's RestartMaxConsecutive= does: failed only if
+		// that run failed.
+		byCount := sr.consecutiveDenied
+		sr.gaveUp = byCount
+		sr.startFailed = !byCount || sr.stoppedAs() == endFailed
 		sr.wantStopped()
 		sr.restartLimitExhausted = false
-		sr.runLogger().Error(
-			"Service '%s': restart-limit-count exhausted, marking failed",
-			sr.serviceName)
+		if !byCount {
+			sr.runLogger().Error(
+				"Service '%s': restart-limit-count exhausted, marking failed",
+				sr.serviceName)
+		}
 		// A dependent may already be waiting for this start: one with
 		// restart = yes that this service's last exit stopped comes back
 		// at once and asks for it again. Fail it, as a failed start
@@ -6162,7 +6203,8 @@ func (sr *ServiceRecord) Stopped() {
 		// system-level action (reboot/kexec/etc). Fires here — not from
 		// chooseStoppedAction — so it's independent of the failure-action
 		// path and always triggers when the operator asked for it.
-		if act := sr.startLimitAction; act != ActionNone {
+		// Not for restart-max-consecutive, which is no rate limit.
+		if act := sr.startLimitAction; act != ActionNone && !byCount {
 			sr.services.logger.Info(
 				"Service '%s': start-limit-action=%s — initiating system action",
 				sr.serviceName, act)
@@ -6172,6 +6214,8 @@ func (sr *ServiceRecord) Stopped() {
 			sr.services.fireSystemAction(act, sr.rebootArgument, ExitStatusNoneOnFailure)
 		}
 	}
+
+	sr.consecutiveDenied = false
 
 	// propagates-stop-to: the service ended on its own (doStop noted
 	// it), so the services it reaches stop, and the restart to come does
@@ -6200,6 +6244,7 @@ func (sr *ServiceRecord) Stopped() {
 	}
 	asked := sr.restarting
 	sr.restarting = false
+	sr.restartsOver = !willRestart
 
 	// If we won't restart, break soft dependencies
 	if !willRestart {
@@ -6264,7 +6309,7 @@ func (sr *ServiceRecord) Stopped() {
 		// Not for a restart asked for (RestartService), which also
 		// starts the count of restart-steps anew, as Start does.
 		if asked {
-			sr.backoffRestarts = 0
+			sr.resetRestartCounts()
 			// Its stop half is a stop asked for to on-success: see below.
 			if sr.broughtUp && sr.stoppedAs() != endFailed {
 				sr.services.queueOnSuccess(sr.self)
@@ -6406,8 +6451,12 @@ func (sr *ServiceRecord) cancelDependentsStart(onlyWaiting bool) {
 // restart and stopDependents for the restart of its dependents (a
 // dependency's limit limits them too); each call used to count the stop
 // against the limit again, so restart-limit-count = 3 allowed 2
-// restarts. The answer is forgotten when the stop ends (Stopped).
+// restarts. The answer is forgotten when the stop ends (Stopped). A start
+// pin refuses the stop (doStop): there is no restart to count.
 func (sr *ServiceRecord) checkRestartOnce() bool {
+	if sr.IsStartPinned() {
+		return false
+	}
 	if !sr.stopRestartAsked {
 		sr.stopRestartAsked = true
 		sr.stopRestartOK = sr.self.CheckRestart()
@@ -6492,6 +6541,7 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 		// No stop: a restart answer a watchdog or health check asked
 		// for is not this service's next failure.
 		sr.stopRestartAsked = false
+		sr.consecutiveDenied = false
 		return
 	}
 
@@ -6648,6 +6698,7 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 	}
 
 	sr.state.Store(StateStopping)
+	sr.runEnds()
 	sr.endReloadLocked()
 	// A pressure event is of no use once the service is on its way down,
 	// and closing the triggers now keeps their teardown off the rmdir in

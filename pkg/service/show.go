@@ -862,6 +862,18 @@ func RenderShow(s Service) string {
 	// it moves; slinitctl appends ActiveState and the other systemd
 	// state keys after it, from the status replies.
 	p("NRestarts", strconv.FormatUint(sr.RestartCount(), 10))
+	p("NConsecutiveRestarts", strconv.Itoa(sr.ConsecutiveRestarts()))
+	if sr.stabilityDecides() {
+		after, ever := sr.stableAfter()
+		if ever {
+			p("StabilityUSec", strconv.FormatInt(after.Microseconds(), 10))
+		} else {
+			p("StabilityUSec", "infinity")
+		}
+	}
+	if sr.restartMaxConsecutiveSet {
+		p("RestartMaxConsecutive", strconv.Itoa(sr.restartMaxConsecutive))
+	}
 
 	return b.String()
 }

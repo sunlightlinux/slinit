@@ -1,0 +1,7 @@
+[Unit]
+StartLimitIntervalSec=0
+[Service]
+ExecStart=/bin/sh -c "echo x >> /tmp/553-test-553u; exit 7"
+Restart=always
+RestartSec=50ms
+RestartMaxConsecutive=2

@@ -57,7 +57,7 @@ Of a message longer than 4096 bytes, the lines that are whole in the first
 | `WATCHDOG=trigger` | the watchdog action now (watchdog signal, then the restart policy), with or without `watchdog-timeout`; once started (systemd also acts during the start) | 4.6.0 |
 | `WATCHDOG_USEC=…` | the watchdog timeout for the rest of the run, from now; arms one where none was configured; `0` turns it off; kept however early it comes | 4.6.0 |
 | `EXTEND_TIMEOUT_USEC=…` | the start, stop or abort timeout, `runtime-max-sec` and the watchdog fire no sooner than this from now; a `WATCHDOG=1` sent in that time does not shorten it (since 4.23.0; systemd counts `WatchdogSec=` from it) | 4.6.0 |
-| `RESTART_RESET=1` | the `restart-steps` / `restart-delay-step` backoff starts over | 4.6.0 |
+| `RESTART_RESET=1` | the `restart-steps` / `restart-delay-step` backoff starts over, and with it the count of `restart-max-consecutive` (since 4.24.0) | 4.6.0 |
 | `FDSTORE=1`, `FDNAME=…` | the attached descriptors go to the fd store (`file-descriptor-store-max`) and come back on the next start; one that is already stored is not stored twice (since 4.22.0). A name that is not valid is ignored and the descriptor stored as `stored` | 1.10.55 |
 | `FDSTOREREMOVE=1`, `FDSTOREWIPE=…` | remove stored descriptors by name or by glob | 3.6.0 |
 | `BARRIER=1` | works: slinit closes every descriptor it does not store, which is what `sd_notify_barrier()` waits for | — |

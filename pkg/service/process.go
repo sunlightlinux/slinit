@@ -1687,6 +1687,12 @@ func (s *ProcessService) HasReadyNotification() bool {
 	return s.readyNotifyFD >= 0 || s.readyNotifyVar != "" || s.readySD
 }
 
+// tellsReady reports whether the service says when it has finished
+// starting, or is asked (stableAfter).
+func (s *ProcessService) tellsReady() bool {
+	return s.HasReadyNotification() || len(s.readyCheckCommand) > 0
+}
+
 // SetReadyNotificationSD selects sd_notify readiness: the service is
 // started when it sends READY=1 on $NOTIFY_SOCKET (systemd's
 // Type=notify), and WATCHDOG=1 keeps a watchdog-timeout fed.
@@ -1710,12 +1716,12 @@ func (s *ProcessService) resetRestartBackoff() {
 	if st := s.state.Load(); st != StateStarted && st != StateStopping {
 		return
 	}
-	if s.backoffRestarts == 0 && (s.currentRestartDelay == 0 || s.currentRestartDelay == s.restartDelay) {
+	if s.backoffRestarts == 0 && s.consecutiveRestarts == 0 && (s.currentRestartDelay == 0 || s.currentRestartDelay == s.restartDelay) {
 		return
 	}
 	s.services.logger.Info("Service '%s': got RESTART_RESET=1, resetting the restart backoff from %d restart(s)",
-		s.serviceName, s.backoffRestarts)
-	s.backoffRestarts = 0
+		s.serviceName, max(s.backoffRestarts, s.consecutiveRestarts))
+	s.resetRestartCounts()
 	s.currentRestartDelay = s.restartDelay
 }
 
@@ -3225,6 +3231,9 @@ func (s *ProcessService) stopInterruptedStart() {
 
 // CheckRestart checks if the service should auto-restart (rate limiting).
 func (s *ProcessService) CheckRestart() bool {
+	if s.consecutiveLimitReached() {
+		return false
+	}
 	now := time.Now()
 
 	if s.maxRestartCount > 0 {
@@ -3242,12 +3251,18 @@ func (s *ProcessService) CheckRestart() bool {
 			// New interval: stable period elapsed, reset progressive backoff
 			s.restartIntervalTime = now
 			s.restartIntervalCount = 1
-			s.currentRestartDelay = s.restartDelay
+			if !s.stabilityDecides() {
+				s.currentRestartDelay = s.restartDelay
+			}
 		}
 	}
 
+	s.consecutiveRestarts++
 	return true
 }
+
+// resetDelayStep starts the restart-delay-step backoff over (runEnds).
+func (s *ProcessService) resetDelayStep() { s.currentRestartDelay = s.restartDelay }
 
 // prepareStartEnv computes the environment for a start that is about to
 // run its pre-start-command, and keeps it for the fork.
@@ -4304,6 +4319,7 @@ func (s *ProcessService) handleReadyNotification(ready bool) {
 			// otherwise fire on the healthy process, and the watchdog,
 			// which handleChildExit stopped with the old one.
 			s.cancelTimer()
+			s.runIsUp()
 			if keepPipe {
 				s.keepReadingReadyPipe()
 			}
@@ -4635,6 +4651,9 @@ func (s *ProcessService) afterExitLocked(exit process.ChildExit) {
 // finishExitLocked is afterExitLocked once nothing is left to wait for.
 // Caller holds queueMu.
 func (s *ProcessService) finishExitLocked(exit process.ChildExit) {
+	if !s.onDemandListening() {
+		s.runEnds() // before the finish-command, whose time is not the run's
+	}
 	if len(s.finishCommand) > 0 && exit.ExecErr == nil {
 		s.startStateHookLocked(hookFinish,
 			func(ctx context.Context) func() error {

@@ -508,6 +508,48 @@ func TestRestartStepsValidation(t *testing.T) {
 	}
 }
 
+func TestStabilityDirectives(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "slinit.d")
+	os.MkdirAll(dir, 0o755)
+	show := func(ss *service.ServiceSet) string {
+		_, out, _ := strings.Cut(service.RenderShow(ss.FindService("s", false)), "NConsecutiveRestarts=0\n")
+		return out
+	}
+	write := func(body string) {
+		t.Helper()
+		writeServiceFile(t, dir, "s", "type = process\ncommand = /bin/true\n"+body)
+	}
+	write("")
+	ss, dl, _ := cycleLoader(t, root)
+	if _, err := dl.LoadService("s"); err != nil {
+		t.Fatal(err)
+	}
+	// Each reload takes them in, and out again.
+	for _, tc := range []struct{ body, want string }{
+		{"stability-sec = 1m30s\nrestart-max-consecutive = 2\n", "StabilityUSec=90000000\nRestartMaxConsecutive=2\n"},
+		{"stability-sec = 2.5\n", "StabilityUSec=2500000\n"},
+		{"stability-sec = infinity\nrestart-max-consecutive = infinity\n", "StabilityUSec=infinity\n"},
+		{"restart-max-consecutive = 0\n", "StabilityUSec=300000000\nRestartMaxConsecutive=0\n"},
+		{"", ""},
+	} {
+		write(tc.body)
+		if _, err := dl.ReloadService(ss.FindService("s", false)); err != nil {
+			t.Fatalf("%q: %v", tc.body, err)
+		}
+		if out := show(ss); out != tc.want {
+			t.Errorf("%q: show has %q, want %q", tc.body, out, tc.want)
+		}
+	}
+	for _, body := range []string{"stability-sec = soon\n", "stability-sec = -1\n", "stability-sec = -1s\n",
+		"restart-max-consecutive = -1\n", "restart-max-consecutive = many\n", "restart-max-consecutive = 2.5\n"} {
+		write(body)
+		if _, err := dl.ReloadService(ss.FindService("s", false)); err == nil {
+			t.Errorf("%q accepted", body)
+		}
+	}
+}
+
 // A reload takes a wants: in and out, and refuses one that would have two
 // services hold each other.
 func TestReloadWants(t *testing.T) {

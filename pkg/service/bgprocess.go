@@ -953,6 +953,9 @@ func (s *BGProcessService) stopInterruptedStart() {
 
 // CheckRestart checks if the service should auto-restart (rate limiting).
 func (s *BGProcessService) CheckRestart() bool {
+	if s.consecutiveLimitReached() {
+		return false
+	}
 	now := time.Now()
 
 	if s.maxRestartCount > 0 {
@@ -969,12 +972,18 @@ func (s *BGProcessService) CheckRestart() bool {
 			// Stable period: reset progressive backoff
 			s.restartIntervalTime = now
 			s.restartIntervalCount = 1
-			s.currentRestartDelay = s.restartDelay
+			if !s.stabilityDecides() {
+				s.currentRestartDelay = s.restartDelay
+			}
 		}
 	}
 
+	s.consecutiveRestarts++
 	return true
 }
+
+// resetDelayStep starts the restart-delay-step backoff over (runEnds).
+func (s *BGProcessService) resetDelayStep() { s.currentRestartDelay = s.restartDelay }
 
 // monitorLauncher waits for the launcher process to exit, then reads
 // the PID file and starts monitoring the daemon.
@@ -1807,6 +1816,7 @@ func (s *BGProcessService) handleDaemonTermination() {
 		s.services.processQueuesLocked()
 
 	case StateStarted:
+		s.runEnds()
 		s.daemonDiedLocked()
 	}
 }

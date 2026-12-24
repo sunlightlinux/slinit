@@ -630,7 +630,12 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
 
     The keys systemctl's scripts read come last (since 4.15.0), after
     every key slinit had before, in systemd's vocabulary:
-    *NRestarts* (automatic restarts since slinit started), then
+    *NRestarts* (automatic restarts since slinit started),
+    *NConsecutiveRestarts* (since 4.24.0; those since the service was
+    last stable, see **stability-sec** in **slinit-service**(5)) and,
+    where the service sets **stability-sec** or
+    **restart-max-consecutive**, *StabilityUSec* (what is in force) and
+    *RestartMaxConsecutive*; then
     *ActiveState* — always the word **is-active** prints, from the same
     function — and *SubState*: *running* (started, with a process),
     *exited* (started, with none: a scripted service whose command

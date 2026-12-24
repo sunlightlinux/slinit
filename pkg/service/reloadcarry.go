@@ -40,6 +40,9 @@ func (sr *ServiceRecord) CarryState(from *ServiceRecord) {
 	sr.onFailureStarts = from.onFailureStarts
 	sr.startGen.Store(from.startGen.Load())
 	sr.restarts.Store(from.restarts.Load())
+	sr.consecutiveRestarts = from.consecutiveRestarts
+	sr.restartsOver = from.restartsOver
+	sr.gaveUp = from.gaveUp
 
 	from.envMu.Lock()
 	defer from.envMu.Unlock()

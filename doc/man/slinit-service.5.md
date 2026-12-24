@@ -1765,7 +1765,8 @@ error. Repeat the line for several targets.
     **restart-delay-cap** above it; refused with
     **restart-delay-step**. As systemd's count, it starts over on an
     explicit start or **slinitctl reset-failed**, not with
-    **restart-limit-interval**, which its own delays soon outgrow.
+    **restart-limit-interval**, which its own delays soon outgrow;
+    **stability-sec** has it start over after a long enough run too.
     **restart-randomized-delay** and **restart-max-delay** apply on top.
     0 to 3000; 0 (default) is off.
 
@@ -1778,6 +1779,41 @@ error. Repeat the line for several targets.
     service with restart-limit-count *N* thus runs *N*+1 times inside
     the window (from 3.14.0 through 4.0.4 each failure was counted twice,
     so *N* allowed only *N*/2 restarts, rounded up).
+
+**stability-sec**=*duration*|*infinity* (since 4.24.0)
+:   A run that has been up this long is stable: when it ends, the
+    restarts before it are forgotten, so that **restart-steps**,
+    **restart-delay-step** and the count of **restart-max-consecutive**
+    start over. With *0* every run that comes up is stable, with
+    *infinity* none is. The time is counted from when the service is
+    STARTED, or from when the process a **smooth-recovery** launched
+    is up. Without it (default) and without **restart-max-consecutive**,
+    **restart-steps** never starts over by itself, and
+    **restart-delay-step** does with **restart-limit-interval**, which
+    has no say in it any more once either is given. A *scripted*,
+    *internal* or *triggered* service is stable as soon as it is
+    STARTED, whatever is written here. systemd's **StabilitySec=**.
+
+**restart-max-consecutive**=*N*|*infinity* (since 4.24.0)
+:   At most *N* automatic restarts in a row, with the service never
+    stable in between (see **stability-sec**). At the next one due the
+    service is left stopped, as after an exit its **restart** policy
+    declines: with the result of its last run, so *failed* if that
+    failed, and with **on-failure** and **failure-action** then. *0*
+    means no automatic restart at all, not even for
+    **restart-force-exit-status**. Default *infinity*: no limit.
+    Unlike **restart-limit-count** it does not depend on how far apart
+    the restarts are, and it does not run **start-limit-action**; both
+    limits hold together. A start that is no automatic restart, whether
+    asked for or made for a dependent, starts the count over, and so do
+    **slinitctl restart**, **slinitctl reset-failed** and
+    `RESTART_RESET=1` from a *process* service. The automatic restart of
+    a dependent does not: it fails, as on a dependency that has failed,
+    even if the service ended without a failure. If **stability-sec** is
+    not given, the service is stable after 5 minutes, or as soon as it
+    is up where that says that it works: a *bgprocess* service, and a
+    *process* one with a **ready-notification** or a
+    **ready-check-command**. systemd's **RestartMaxConsecutive=**.
 
 **start-limit-action**=*none*|*reboot*|*poweroff*|*halt*|*exit*|*soft-reboot*|*kexec*
 :   System-level action when the restart limit is exhausted. *none*

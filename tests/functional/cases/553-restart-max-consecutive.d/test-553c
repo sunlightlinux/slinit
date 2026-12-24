@@ -1,0 +1,6 @@
+type = process
+command = /bin/sh -c "echo x >> /tmp/553-test-553c; exit 0"
+restart = yes
+restart-delay = 0.05
+restart-limit-count = 0
+restart-max-consecutive = 2

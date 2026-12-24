@@ -44,6 +44,10 @@ type lcState struct {
 	// RestartSteps= and RestartMaxDelaySec=, as written.
 	restartSteps, restartMaxDelay string
 
+	// StabilitySec= and RestartMaxConsecutive= in slinit's form; "" for
+	// systemd's default.
+	stability, maxConsecutive string
+
 	// forceSignals: the signals RestartForceExitStatus= names, which
 	// restart-force-exit-status cannot hold.
 	forceSignals []string
@@ -147,6 +151,33 @@ func sdRegisterLifecycle() {
 	}})
 	registerService("RestartMaxDelaySec", sdRule{custom: func(cfg *SystemdConfig, _, val string) []SystemdWarning {
 		lcStateOf(cfg).restartMaxDelay = strings.TrimSpace(val)
+		return nil
+	}})
+	registerService("StabilitySec", sdRule{custom: func(cfg *SystemdConfig, _, val string) []SystemdWarning {
+		st := lcStateOf(cfg)
+		if strings.TrimSpace(val) == "" {
+			st.stability = "" // the default for the type again
+			return nil
+		}
+		s, ok := parseSystemdSeconds(val, "infinity")
+		if !ok {
+			return []SystemdWarning{{"WARN", "StabilitySec=" + val + " is no time span — ignored, as systemd does"}}
+		}
+		st.stability = s
+		return nil
+	}})
+	registerService("RestartMaxConsecutive", sdRule{custom: func(cfg *SystemdConfig, _, val string) []SystemdWarning {
+		st := lcStateOf(cfg)
+		v := strings.TrimSpace(val)
+		if v == "" || v == "infinity" {
+			st.maxConsecutive = ""
+			return nil
+		}
+		n, err := strconv.ParseUint(v, 10, 31)
+		if err != nil {
+			return []SystemdWarning{{"WARN", "RestartMaxConsecutive=" + val + " is no number of restarts — ignored, as systemd does"}}
+		}
+		st.maxConsecutive = strconv.FormatUint(n, 10)
 		return nil
 	}})
 	// The socket units to read with the service (systemd_socket.go).
@@ -365,7 +396,35 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 	warns = append(warns, lcFinishRestartSteps(cfg, st)...)
 	warns = append(warns, lcFinishOneshotRestart(cfg)...)
 	warns = append(warns, lcFinishStartRetry(cfg)...)
+	warns = append(warns, lcFinishStability(cfg, st)...)
 	return warns
+}
+
+// lcFinishStability maps StabilitySec= and RestartMaxConsecutive=. Neither
+// says anything of a scripted service, which slinit does not restart by
+// itself; systemd ignores StabilitySec= on
+// Type=oneshot too. A unit without StabilitySec= has nothing written for
+// it: slinit uses systemd's default for the type where RestartMaxConsecutive=
+// is set, and without that keeps RestartSteps= growing over the runs.
+func lcFinishStability(cfg *SystemdConfig, st *lcState) []SystemdWarning {
+	if cfg.svcType == "scripted" {
+		var warns []SystemdWarning
+		if st.stability != "" {
+			warns = append(warns, SystemdWarning{"NOTE", "StabilitySec= has no effect on Type=oneshot, as in systemd"})
+		}
+		if st.maxConsecutive != "" {
+			warns = append(warns, SystemdWarning{"NOTE", "RestartMaxConsecutive= not carried: slinit does not restart a " +
+				"Type=oneshot (scripted) service by itself"})
+		}
+		return warns
+	}
+	if st.stability != "" {
+		cfg.setMapped("stability-sec", st.stability)
+	}
+	if st.maxConsecutive != "" {
+		cfg.setMapped("restart-max-consecutive", st.maxConsecutive)
+	}
+	return nil
 }
 
 // lcFinishOneshotRestart: systemd refuses Restart=always and

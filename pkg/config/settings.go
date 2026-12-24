@@ -110,6 +110,8 @@ var KnownSettings = map[string]OperatorType{
 	"restart-delay-step":         OpEquals,
 	"restart-delay-cap":          OpEquals,
 	"restart-steps":              OpEquals,
+	"stability-sec":              OpEquals,
+	"restart-max-consecutive":    OpEquals,
 	"restart-randomized-delay":   OpEquals,
 	"restart-max-delay":          OpEquals,
 	"restart-limit-interval":     OpEquals,

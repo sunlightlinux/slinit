@@ -707,7 +707,7 @@ func (ss *ServiceSet) RestartService(svc Service) (gen uint64, ok bool) {
 	r.notApplied = nil
 	r.tellNext(nil) // the new run is this request's
 	if st == StateStopped {
-		r.backoffRestarts = 0
+		r.resetRestartCounts()
 		r.doStart()
 		ss.processQueuesLocked()
 		return gen, true

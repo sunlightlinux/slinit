@@ -639,6 +639,47 @@ func TestSystemdRestartSteps(t *testing.T) {
 	}
 }
 
+func TestSystemdStability(t *testing.T) {
+	for _, tc := range []struct {
+		lines        string
+		sec          time.Duration // -1: not set
+		max          int
+		warnContains string
+	}{
+		{lines: "Restart=always", sec: -1, max: -1},
+		{lines: "StabilitySec=1min 30s\nRestartMaxConsecutive=2", sec: 90 * time.Second, max: 2},
+		{lines: "StabilitySec=500ms", sec: 500 * time.Millisecond, max: -1},
+		{lines: "StabilitySec=0\nRestartMaxConsecutive=0", sec: 0, max: 0},
+		{lines: "StabilitySec=infinity\nRestartMaxConsecutive=infinity", sec: 1<<62 - 1, max: -1},
+		// Empty: the default again.
+		{lines: "StabilitySec=5\nStabilitySec=\nRestartMaxConsecutive=3\nRestartMaxConsecutive=", sec: -1, max: -1},
+		// One that is not valid leaves the one before.
+		{lines: "StabilitySec=5\nStabilitySec=soon", sec: 5 * time.Second, max: -1, warnContains: "StabilitySec=soon is no time span"},
+		{lines: "RestartMaxConsecutive=3\nRestartMaxConsecutive=-1", sec: -1, max: 3, warnContains: "RestartMaxConsecutive=-1 is no number"},
+		{lines: "Type=oneshot\nStabilitySec=5", sec: -1, max: -1, warnContains: "no effect on Type=oneshot"},
+		{lines: "Type=oneshot\nRestartMaxConsecutive=5", sec: -1, max: -1, warnContains: "RestartMaxConsecutive= not carried"},
+	} {
+		_, warns, desc := lcConvert(t, tc.lines)
+		sec := time.Duration(-1)
+		if desc.Stability != nil {
+			sec = *desc.Stability
+		}
+		if sec != tc.sec || desc.RestartMaxConsecutive != tc.max {
+			t.Errorf("%q: stability %v, max %d; want %v, %d", tc.lines, sec, desc.RestartMaxConsecutive, tc.sec, tc.max)
+		}
+		found := false
+		for _, w := range warns {
+			found = found || strings.Contains(w.Msg, "Stability") || strings.Contains(w.Msg, "MaxConsecutive")
+			if tc.warnContains != "" && strings.Contains(w.Msg, tc.warnContains) {
+				tc.warnContains = ""
+			}
+		}
+		if tc.warnContains != "" || (found && !strings.Contains(tc.lines, "=soon") && !strings.Contains(tc.lines, "=-1") && !strings.Contains(tc.lines, "oneshot")) {
+			t.Errorf("%q: warnings %v, missing %q", tc.lines, warns, tc.warnContains)
+		}
+	}
+}
+
 func TestSystemdOneshotRestart(t *testing.T) {
 	for _, order := range []string{"Type=oneshot\nRestart=on-failure", "Restart=on-failure\nType=oneshot"} {
 		_, warns, desc := lcConvert(t, order)

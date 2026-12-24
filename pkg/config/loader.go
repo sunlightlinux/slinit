@@ -3121,6 +3121,12 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetNormalExitCodes(desc.NormalExitCodes)
 	rec.SetRestartForceExitCodes(desc.RestartForceExitCodes)
 	rec.SetRestartMode(desc.RestartMode)
+	if desc.Stability != nil {
+		rec.SetStability(*desc.Stability, true)
+	} else {
+		rec.SetStability(0, false)
+	}
+	rec.SetRestartMaxConsecutive(desc.RestartMaxConsecutive)
 	rec.SetNormalExitSignals(desc.NormalExitSignals)
 	rec.SetSuccessExitStatus(desc.SuccessExitCodes, desc.SuccessExitSignals)
 	rec.SetFlags(desc.Flags)

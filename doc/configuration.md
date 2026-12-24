@@ -307,6 +307,8 @@ accepted. List-valued settings accept `+=` to append.
 | `start-when-idle` | bool | Wait for the other services to finish starting, at most 5 s (systemd `Type=idle`) |
 | `restart-limit-count` | integer | Maximum restarts within `restart-limit-interval` (default 3; 0 = unlimited) |
 | `restart-limit-interval` | seconds | Window over which restarts are counted (default 10) |
+| `restart-max-consecutive` | integer or `infinity` | Maximum automatic restarts in a row without a stable run between them (default `infinity`) |
+| `stability-sec` | duration or `infinity` | How long a run must be up to be stable |
 | `start-timeout` | seconds | Time allowed to reach *started* (default 60; 0 waits forever) |
 | `stop-timeout` | seconds | Time between `term-signal` and SIGKILL (default 10; 0 waits forever) |
 | `term-signal` | signal | Signal used for a graceful stop |

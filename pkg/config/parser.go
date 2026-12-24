@@ -365,6 +365,11 @@ type ServiceDescription struct {
 	RestartDelayStep time.Duration // additive backoff increment per failed restart
 	RestartDelayCap  time.Duration // max capped delay for progressive backoff
 	RestartSteps     int           // geometric backoff to RestartDelayCap over N restarts
+	// systemd StabilitySec=: how long the service must be up for its
+	// consecutive restarts to be forgotten; nil when not given.
+	Stability *time.Duration
+	// systemd RestartMaxConsecutive=: negative for no limit.
+	RestartMaxConsecutive int
 	// systemd RestartRandomizedDelaySec: additive jitter added to each
 	// computed restart delay to spread reconnect storms.
 	RestartRandomizedDelay time.Duration
@@ -1047,6 +1052,7 @@ func NewServiceDescription(name string) *ServiceDescription {
 		// The exit status an exit action gives: the main process's.
 		FailureActionExitStatus: -1,
 		SuccessActionExitStatus: -1,
+		RestartMaxConsecutive:   -1, // no limit
 	}
 }
 
@@ -2560,6 +2566,27 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("invalid restart-steps %q: want 0 to 3000", value)
 		}
 		desc.RestartSteps = n
+	case "stability-sec":
+		d, err := time.ParseDuration(value)
+		if err != nil {
+			if d, err = parseDuration(value); err != nil { // seconds, or infinity
+				return fmt.Errorf("invalid stability-sec %q: want a duration, seconds or infinity", value)
+			}
+		}
+		if d < 0 {
+			return fmt.Errorf("stability-sec must be >= 0")
+		}
+		desc.Stability = &d
+	case "restart-max-consecutive":
+		if value == "infinity" {
+			desc.RestartMaxConsecutive = -1
+			break
+		}
+		n, err := strconv.ParseUint(value, 10, 31)
+		if err != nil {
+			return fmt.Errorf("invalid restart-max-consecutive %q: want a number of restarts or infinity", value)
+		}
+		desc.RestartMaxConsecutive = int(n)
 	case "restart-max-delay":
 		d, err := parseDuration(value)
 		if err != nil {

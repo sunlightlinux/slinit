@@ -1,0 +1,6 @@
+type = process
+command = /bin/sleep 1000
+restart = yes
+restart-delay = 0.2
+restart-limit-count = 0
+depends-on: test-553c

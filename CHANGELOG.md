@@ -90,6 +90,15 @@ verified with `git tag -v`.
   service's journal lines, which `slinit-journalctl --facility=` selects by.
   A systemd unit with it had a note that it was left out.
 
+- `restart-max-consecutive` and `stability-sec`, systemd's
+  `RestartMaxConsecutive=` and `StabilitySec=` (v264), which `.service` units
+  may set: at most so many automatic restarts in a row, with no stable run
+  between them, however far apart they are; and how long a service must be up
+  to be stable, after which the restart backoff starts over as well.
+  `slinitctl show` prints `NConsecutiveRestarts=`, and `StabilityUSec=` and
+  `RestartMaxConsecutive=` for a service that sets either. One that sets
+  neither restarts as before.
+
 ### Fixed
 
 - `temporary-filesystem` (`TemporaryFileSystem=`): of `noatime`, `relatime`
@@ -207,6 +216,10 @@ verified with `git tag -v`.
   before its dependents had stopped, was launched beside the launcher or the
   daemon of that recovery, which then ran on unsupervised, or it never came
   up. The stop now ends first, and the start follows.
+
+- A watchdog or health check that wants to stop a service pinned started no
+  longer counts against `restart-limit-count` each time: the pin refuses the
+  stop, and there is no restart.
 
 ## [4.23.1] — 2026-12-20
 

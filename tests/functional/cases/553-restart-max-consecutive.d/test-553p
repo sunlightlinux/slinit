@@ -1,0 +1,6 @@
+type = process
+command = /bin/sh -c "echo x >> /tmp/553-test-553p; [ -e /tmp/553-p ] || { : > /tmp/553-p; exit 1; }; trap 'sleep 1; exit 0' TERM; while :; do sleep 0.1; done"
+restart = yes
+restart-delay = 0.05
+restart-limit-count = 0
+restart-max-consecutive = 5
