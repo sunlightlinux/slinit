@@ -16,8 +16,14 @@ import (
 // the tests run on.
 func fixHost(t *testing.T) {
 	t.Helper()
-	mem, tasks, numa := sdPhysicalMemory, sdSystemTasksMax, sdNUMAMaxNode
-	t.Cleanup(func() { sdPhysicalMemory, sdSystemTasksMax, sdNUMAMaxNode = mem, tasks, numa })
+	mem, tasks, numa, cpus := sdPhysicalMemory, sdSystemTasksMax, sdNUMAMaxNode, sdNUMANodeCPUs
+	t.Cleanup(func() { sdPhysicalMemory, sdSystemTasksMax, sdNUMAMaxNode, sdNUMANodeCPUs = mem, tasks, numa, cpus })
+	sdNUMANodeCPUs = func(n uint) (string, error) {
+		if n > 2 {
+			return "", os.ErrNotExist
+		}
+		return []string{"0-3,8-11", "4-7", ""}[n], nil // node 2 is memory alone
+	}
 	sdPhysicalMemory = func() (uint64, error) { return 8 << 30, nil }
 	sdSystemTasksMax = func() (uint64, error) { return 32767, nil }
 	sdNUMAMaxNode = func() (int, error) { return 1, nil }
@@ -162,13 +168,20 @@ func TestSystemdResourceMappings(t *testing.T) {
 		{"NUMAMask alone does nothing", "NUMAMask=0\n", nil, []string{"numa-nodes", "numa-mempolicy"}, ""},
 		{"NUMAMask all", "NUMAPolicy=bind\nNUMAMask=all\n", []string{"numa-nodes = 0-1"}, nil, ""},
 		{"NUMAPolicy local", "NUMAPolicy=local\n", []string{"numa-mempolicy = local"}, []string{"numa-nodes"}, ""},
+		{"NUMAPolicy local with a mask", "NUMAMask=0\nNUMAPolicy=local\nNUMAMask=1\n", []string{"numa-mempolicy = local"}, []string{"numa-nodes"}, ""},
+		{"NUMAPolicy default with a mask", "NUMAPolicy=default\nNUMAMask=0\n", []string{"numa-mempolicy = default"}, []string{"numa-nodes"}, ""},
 		{"NUMAPolicy bad", "NUMAPolicy=spread\n", nil, []string{"numa-mempolicy"}, "NUMAPolicy=spread ignored"},
 
 		// CPU sets
 		{"CPUAffinity adds up", "CPUAffinity=0 2-3\nCPUAffinity=5\n", []string{"cpu-affinity = 0,2-3,5"}, nil, ""},
 		{"CPUAffinity reset", "CPUAffinity=0\nCPUAffinity=\nCPUAffinity=1\n", []string{"cpu-affinity = 1"}, nil, ""},
 		{"CPUAffinity bad word skipped", "CPUAffinity=0,x,2\n", []string{"cpu-affinity = 0,2"}, nil, `"x" is no CPU`},
-		{"CPUAffinity numa", "CPUAffinity=numa\n", nil, []string{"cpu-affinity"}, "CPUAffinity=numa ignored"},
+		{"CPUAffinity numa", "CPUAffinity=numa\nNUMAPolicy=bind\nNUMAMask=0 2\n", []string{"cpu-affinity = 0-3,8-11"}, nil, ""},
+		{"CPUAffinity numa after the mask", "NUMAMask=0-1\nCPUAffinity=6\nCPUAffinity=numa\n", []string{"cpu-affinity = 0-11"}, []string{"numa-nodes"}, ""},
+		{"CPUAffinity numa replaced", "NUMAMask=0\nCPUAffinity=numa\nCPUAffinity=6\n", []string{"cpu-affinity = 6"}, nil, ""},
+		{"CPUAffinity numa without a mask", "CPUAffinity=numa\n", nil, []string{"cpu-affinity"}, "names no node with CPUs"},
+		{"CPUAffinity numa of memory", "CPUAffinity=numa\nNUMAMask=2\n", nil, []string{"cpu-affinity"}, "names no node with CPUs"},
+		{"CPUAffinity numa of no node", "CPUAffinity=numa\nNUMAMask=3\n", nil, []string{"cpu-affinity"}, "the CPUs of NUMA node 3"},
 		{"AllowedCPUs", sl + "AllowedCPUs=0 2\n", []string{"cgroup-cpuset-cpus = 0,2"}, nil, ""},
 		{"AllowedMemoryNodes", sl + "AllowedMemoryNodes=0-1\n", []string{"cgroup-cpuset-mems = 0-1"}, nil, ""},
 		{"StartupAllowedCPUs alone", sl + "StartupAllowedCPUs=0\n", []string{"startup-allowed-cpus = 0"}, []string{"cgroup-cpuset-cpus"}, ""},

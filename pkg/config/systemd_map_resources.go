@@ -60,6 +60,7 @@ func sdRegisterResources() {
 	registerService("CPUSchedulingPolicy", sdRule{custom: resSched})
 	registerService("CPUSchedulingPriority", sdRule{custom: resSched})
 	registerService("NUMAPolicy", sdRule{custom: resNUMA})
+	registerFinisher(resNUMAAffinity)
 	registerService("NUMAMask", sdRule{custom: resNUMA})
 	for _, k := range []string{"CPUAffinity", "AllowedCPUs", "AllowedMemoryNodes",
 		"StartupAllowedCPUs", "StartupAllowedMemoryNodes"} {
@@ -683,6 +684,12 @@ var sdNUMAMaxNode = func() (int, error) {
 	return maxNode, nil
 }
 
+// sdNUMANodeCPUs is numa_node_get_cpus(): a node's CPUs as a list.
+var sdNUMANodeCPUs = func(n uint) (string, error) {
+	b, err := os.ReadFile(fmt.Sprintf("/sys/devices/system/node/node%d/cpulist", n))
+	return strings.TrimSpace(string(b)), err
+}
+
 func readUintFile(path string) (uint64, bool) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -1228,8 +1235,39 @@ func resNUMA(cfg *SystemdConfig, sd, val string) []SystemdWarning {
 		return warns
 	}
 	cfg.setMapped("numa-mempolicy", st.numaPolicy)
-	setOrDrop(cfg, "numa-nodes", st.numaMask.String())
+	if st.numaPolicy == "default" || st.numaPolicy == "local" {
+		// numa_policy_to_mempolicy leaves the mask out for these;
+		// slinit refuses one.
+		cfg.dropMapped("numa-nodes")
+	} else {
+		setOrDrop(cfg, "numa-nodes", st.numaMask.String())
+	}
 	return warns
+}
+
+// resNUMAAffinity gives a unit with CPUAffinity=numa the CPUs of the
+// nodes in NUMAMask= (numa_to_cpu_set), as this machine has them now. At
+// the unit's end, as the mask may come after it. Without any systemd fails
+// the start.
+func resNUMAAffinity(cfg *SystemdConfig) []SystemdWarning {
+	if cfg.res == nil || !cfg.res.affinityFromNUMA {
+		return nil
+	}
+	var cpus cpuSet
+	for n := range cfg.res.numaMask {
+		list, err := sdNUMANodeCPUs(n)
+		if err != nil {
+			return resFailed(cfg, "CPUAffinity", "numa", fmt.Errorf("cannot list the CPUs of NUMA node %d: %w", n, err))
+		}
+		if list != "" { // a node of memory alone
+			cpus.assign("CPUAffinity", list)
+		}
+	}
+	if len(cpus) == 0 {
+		return resFailed(cfg, "CPUAffinity", "numa", fmt.Errorf("NUMAMask= names no node with CPUs"))
+	}
+	cfg.setMapped("cpu-affinity", cpus.String())
+	return nil
 }
 
 // --- CPU sets ---
@@ -1320,18 +1358,12 @@ func resCPUSet(cfg *SystemdConfig, sd, val string) []SystemdWarning {
 	case "CPUAffinity":
 		if v == "numa" {
 			st.affinityFromNUMA = true
-			st.affinity = nil
-			warns = append(warns, SystemdWarning{"WARN", "[Service] CPUAffinity=numa ignored: slinit cannot derive " +
-				"the affinity from NUMAMask=; list the CPUs of those nodes instead"})
+			st.affinity = nil // resNUMAAffinity
 		} else {
 			warns = st.affinity.assign(sd, v)
 			st.affinityFromNUMA = false
 		}
-		if st.affinityFromNUMA {
-			cfg.dropMapped("cpu-affinity")
-		} else {
-			setOrDrop(cfg, "cpu-affinity", st.affinity.String())
-		}
+		setOrDrop(cfg, "cpu-affinity", st.affinity.String())
 		return warns
 	case "AllowedCPUs":
 		warns = st.cpus.assign(sd, v)

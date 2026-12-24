@@ -87,3 +87,16 @@ func TestNewMempolicyModesLoadWithNumaNodes(t *testing.T) {
 		}
 	}
 }
+
+// preferred alone is systemd's too: NUMAPolicy=preferred without NUMAMask=
+// loaded there and was refused here.
+func TestPreferredWithoutNumaNodes(t *testing.T) {
+	dir := t.TempDir()
+	writeServiceFile(t, dir, "svc", "type = process\ncommand = /bin/sleep 60\nnuma-mempolicy = preferred\n")
+	ss := service.NewServiceSet(&testReloadLogger{})
+	loader := NewDirLoader(ss, []string{dir})
+	ss.SetLoader(loader)
+	if _, err := loader.LoadService("svc"); err != nil {
+		t.Error(err)
+	}
+}

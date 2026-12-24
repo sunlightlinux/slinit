@@ -2159,7 +2159,10 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 	// Validate: NUMA policy + nodes cross-fields
 	if desc.NumaMempolicySet {
 		switch desc.NumaMempolicy {
-		case unix.MPOL_BIND, unix.MPOL_INTERLEAVE, unix.MPOL_PREFERRED,
+		case unix.MPOL_PREFERRED:
+			// Without nodes the kernel prefers the node the thread runs
+			// on, as with local.
+		case unix.MPOL_BIND, unix.MPOL_INTERLEAVE,
 			mpolPreferredMany, mpolWeightedInterleave:
 			// systemd's numa_policy_is_valid() exempts only DEFAULT,
 			// LOCAL and PREFERRED from needing a nodemask, so the two
@@ -2168,7 +2171,7 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 			if len(desc.NumaNodes) == 0 {
 				return &ServiceLoadError{
 					ServiceName: name,
-					Message: "numa-mempolicy=bind|interleave|preferred|preferred-many|" +
+					Message: "numa-mempolicy=bind|interleave|preferred-many|" +
 						"weighted-interleave requires numa-nodes",
 				}
 			}

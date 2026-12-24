@@ -394,6 +394,12 @@ verified with `git tag -v`.
 - `slinit-nspawn ... -- ARGS` hands every argument to the container's init as
   it is. A single empty one was lost, and one with a 0x1f byte became two.
 
+- `NUMAPolicy=preferred` without `NUMAMask=`, and `NUMAPolicy=local` or
+  `default` with one, are valid in systemd, but the converted service was
+  refused: `numa-mempolicy = preferred` does without `numa-nodes` now, and a
+  mask systemd does not use is left out. `CPUAffinity=numa` gives the CPUs of
+  the nodes in `NUMAMask=`; it was ignored with a warning.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

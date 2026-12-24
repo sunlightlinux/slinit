@@ -4138,11 +4138,14 @@ message and the service still starts.
     *weighted_interleave* sysfs files rather than evenly (since Linux
     6.9) — the weights are the kernel's, so there is nothing to set
     here beyond the node list. (since 3.2.2)
-    Every mode except *local* and *default* requires **numa-nodes**.
+    Every mode except *local*, *default* and *preferred* requires
+    **numa-nodes**; *preferred* without them (since 4.24.0) prefers the
+    node the thread is running on.
 
 **numa-nodes**=*list*
 :   Comma- or hyphen-spec like *0-3* or *0,2,4*. Required for every
-    mempolicy except *local* and *default*, which reject it.
+    mempolicy except *preferred*, which can do without, and *local* and
+    *default*, which reject it.
 
 Example — a 5G mediation service pinned to NUMA node 0, locking all
 its pages:

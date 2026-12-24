@@ -946,7 +946,10 @@ func parseMempolicy(mode, nodesStr string) (uint32, []uint, error) {
 	case "bind":
 		modeNum, needNodes = unix.MPOL_BIND, true
 	case "preferred":
-		modeNum, needNodes = unix.MPOL_PREFERRED, true
+		if modeNum = unix.MPOL_PREFERRED; strings.TrimSpace(nodesStr) == "" {
+			return modeNum, nil, nil // the node the thread runs on
+		}
+		needNodes = true
 	case "interleave":
 		modeNum, needNodes = unix.MPOL_INTERLEAVE, true
 	case "preferred-many":
