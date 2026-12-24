@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -147,5 +148,28 @@ func TestKexecFallbackKeepsRebootParam(t *testing.T) {
 	}
 	if _, err := os.Stat(rebootParamPath); !os.IsNotExist(err) {
 		t.Error("the parameter was left for the next reboot")
+	}
+}
+
+// The parameter is read as the shutdown begins: a FIFO in its place must
+// not keep the machine up.
+func TestRebootParamFifoDoesNotBlock(t *testing.T) {
+	prev := rebootParamPath
+	rebootParamPath = filepath.Join(t.TempDir(), "reboot-param")
+	t.Cleanup(func() { rebootParamPath = prev; SetRebootArgument("") })
+	SetRebootArgument("")
+	if err := syscall.Mkfifo(rebootParamPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { loadRebootParam(service.ShutdownReboot); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		if f, err := os.OpenFile(rebootParamPath, os.O_RDWR, 0); err == nil {
+			f.Close() // lets the open finish
+		}
+		<-done
+		t.Fatal("the shutdown waits for a writer")
 	}
 }

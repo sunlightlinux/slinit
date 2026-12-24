@@ -265,6 +265,12 @@ verified with `git tag -v`.
   boot. A pin file that is damaged is named in the log at boot; its pin was
   dropped without a word.
 
+- The clock saved for the next boot is synced when slinit corrects the clock
+  at boot. A machine without a clock of its own that lost power soon after
+  could be left with an empty file, and started again at 2024. A saved clock
+  that cannot be used is logged, and one that is not a regular file no longer
+  holds up the boot; nor does such a `/run/systemd/reboot-param` a reboot.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

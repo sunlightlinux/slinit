@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/statefile"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -883,7 +884,7 @@ func loadRebootParam(st service.ShutdownType) {
 	if st != service.ShutdownReboot && st != service.ShutdownKexec {
 		return
 	}
-	b, err := os.ReadFile(rebootParamPath)
+	b, err := statefile.Read(rebootParamPath, 4096) // a FIFO there must not hold the shutdown
 	if err != nil {
 		return
 	}

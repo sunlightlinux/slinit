@@ -16,6 +16,7 @@
 package shutdown
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/statefile"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"golang.org/x/sys/unix"
 )
@@ -66,8 +68,11 @@ func ClockGuard(logger *logging.Logger) time.Duration {
 		if ts.After(minimum) {
 			minimum = ts
 		}
-	} else {
+	} else if errors.Is(err, os.ErrNotExist) {
 		logger.Debug("Clock timestamp file: %v", err)
+	} else {
+		logger.Warn("The saved clock (%s) cannot be used; a clock after %s is taken as it is: %v",
+			clockTimestampPath, minimum.Format("2006-01-02"), err)
 	}
 
 	if now.Before(minimum) {
@@ -81,8 +86,10 @@ func ClockGuard(logger *logging.Logger) time.Duration {
 		}
 		logger.Notice("System clock corrected to %s", minimum.Format(time.RFC3339))
 
-		// Update the timestamp file immediately after correction
-		if err := WriteClockTimestamp(); err != nil {
+		// Update the timestamp file immediately after correction. On the
+		// disk at once: this replaces the good one, and a machine with no
+		// clock of its own is often one that is switched off by its plug.
+		if err := writeClockTimestamp(true); err != nil {
 			logger.Debug("Failed to update clock timestamp: %v", err)
 		}
 		return delta
@@ -94,18 +101,35 @@ func ClockGuard(logger *logging.Logger) time.Duration {
 }
 
 // WriteClockTimestamp persists the current time to the timestamp file.
-// Called at shutdown and optionally at periodic intervals.
-func WriteClockTimestamp() error {
+// Called at shutdown, whose sync comes after it and has its own limit: an
+// fsync here would wait on a slow disk past the one of this write, and the
+// shutdown takes that for a disk that is gone (writeLate).
+func WriteClockTimestamp() error { return writeClockTimestamp(false) }
+
+func writeClockTimestamp(durable bool) error {
 	dir := filepath.Dir(clockTimestampPath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("mkdir %s: %w", dir, err)
 	}
 
-	// Write atomically: temp file + rename
+	// Write atomically: temp file + rename. Whatever is at the temporary
+	// name goes first: opening a FIFO there would wait for good.
 	tmp := clockTimestampPath + ".tmp"
-	content := fmt.Sprintf("%d\n", time.Now().Unix())
-
-	if err := os.WriteFile(tmp, []byte(content), 0644); err != nil {
+	_ = os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return fmt.Errorf("write %s: %w", tmp, err)
+	}
+	if _, err := fmt.Fprintf(f, "%d\n", time.Now().Unix()); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return fmt.Errorf("write %s: %w", tmp, err)
+	}
+	if durable {
+		return statefile.Commit(f, clockTimestampPath)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
 		return fmt.Errorf("write %s: %w", tmp, err)
 	}
 	if err := os.Rename(tmp, clockTimestampPath); err != nil {
@@ -118,7 +142,7 @@ func WriteClockTimestamp() error {
 // readClockTimestamp reads the persistent timestamp file and returns the
 // stored time.  Returns an error if the file doesn't exist or is malformed.
 func readClockTimestamp() (time.Time, error) {
-	data, err := os.ReadFile(clockTimestampPath)
+	data, err := statefile.Read(clockTimestampPath, 128)
 	if err != nil {
 		return time.Time{}, err
 	}
