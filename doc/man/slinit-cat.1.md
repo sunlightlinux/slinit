@@ -41,7 +41,8 @@ starts with that output keeps it running.
 **-t**, **--identifier=***STRING*
 :   The identifier of the messages, which **slinit-journalctl -t**
     selects on. The default is the name of *COMMAND*, or
-    **slinit-cat** for standard input. It cannot contain whitespace.
+    **slinit-cat** for standard input. It cannot contain whitespace;
+    a blank in the name of *COMMAND* is written as *_*.
 
 **-p**, **--priority=***PRIORITY*
 :   The level of the lines from standard output (or standard input):

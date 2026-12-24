@@ -188,3 +188,24 @@ func TestIgnoredSignalsStayIgnored(t *testing.T) {
 		t.Errorf("logged %d messages %v, want \"survived\"", len(evs), evs)
 	}
 }
+
+// TestIdentifierFromACommandWithSpaces: the word before the ':' is the
+// identifier /dev/log reads, so a command named "my job" was logged with
+// none, and "job: " in its message.
+func TestIdentifierFromACommandWithSpaces(t *testing.T) {
+	got := listen(t)
+	script := filepath.Join(t.TempDir(), "my job")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"slinit-cat", script, "done"}, nil, &bytes.Buffer{}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	evs := got()
+	if len(evs) != 1 || evs[0].SyslogIdentifier != "my_job" || evs[0].Msg != "done" {
+		for _, e := range evs {
+			t.Errorf("identifier %q, message %q", e.SyslogIdentifier, e.Msg)
+		}
+		t.Errorf("%d messages, want my_job: done", len(evs))
+	}
+}

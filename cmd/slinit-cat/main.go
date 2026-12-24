@@ -79,6 +79,14 @@ func run(argv []string, stdin io.Reader, stderr io.Writer) int {
 			o.ident = filepath.Base(argv[0])
 		}
 	}
+	// A file name may hold blanks, which end an identifier on /dev/log
+	// (-t refuses them).
+	o.ident = strings.Map(func(r rune) rune {
+		if strings.ContainsRune(" \t\n", r) {
+			return '_'
+		}
+		return r
+	}, o.ident)
 	c, err := net.Dial("unixgram", syslogSocket)
 	if err != nil {
 		fmt.Fprintf(stderr, "slinit-cat: cannot reach the log: %v\n", err)

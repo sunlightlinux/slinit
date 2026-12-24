@@ -80,6 +80,9 @@ verified with `git tag -v`.
   they were ignored at its start, as under `nohup` or `&` in a script.
   Before, the command got their default action and died of them.
 
+- `slinit-cat` logs a command whose file name has a blank under that name
+  with `_` for the blank. Before, such messages had no identifier.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
