@@ -473,6 +473,7 @@ jobs:
           - pkg/service
           - pkg/timedate
           - cmd/slinit
+          - cmd/slinit-coredump
           - cmd/slinit-immortal-convert
           - cmd/slinit-journalctl
           - cmd/slinit-killall5

@@ -237,10 +237,11 @@ func writeRecord(dirfd int, name string, rec *coredump.Record, uid uint32, grant
 	return nil
 }
 
-// message is the log line, in systemd's words where it has them.
+// message is the log line, in systemd's words where it has them. The process
+// is named as in the core's file name.
 func message(r *coredump.Record) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Process %d (%s) of user %d", r.PID, escapeComm(r.Comm), r.UID)
+	fmt.Fprintf(&b, "Process %d (%s) of user %d", r.PID, escapeComm(coredump.Unescape(r.Comm)), r.UID)
 	if r.NotStored == "" {
 		b.WriteString(" dumped core.")
 	} else {

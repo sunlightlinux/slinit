@@ -760,6 +760,10 @@ verified with `git tag -v`.
   `exec-condition`, `env-generator`, `post-start-command`, `pre-stop-hook`,
   `finish-command` and the `control-command` of a signal.
 
+- The log line of a crash names a process whose name has a backslash or a
+  byte outside UTF-8 as the core's file name does. It was escaped twice, and
+  could be cut short.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
