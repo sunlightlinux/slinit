@@ -8,6 +8,7 @@
 package journal
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -74,32 +75,24 @@ func TestNoTruncationAtNULInFields_systemd4863(t *testing.T) {
 
 // CVE-2018-16864 / CVE-2018-16865: journald could be driven off its
 // stack by an attacker-controlled very long log line (alloca of an
-// unbounded length). slinit caps an event at MaxEventSize and the
-// reader is given an explicit buffer ceiling, so an oversized line is
-// rejected or truncated deliberately — never turned into an unbounded
-// allocation.
-//
-// This test does not prove memory safety (Go gives us that); it pins
-// that a huge line is handled as data rather than accepted unbounded.
+// unbounded length). slinit cuts a message to MaxMessageLen before it
+// keeps or sends it, and what it writes for one event stays within
+// MaxEventSize, whatever the line's length.
 func TestOversizedLineIsBounded_CVE_2018_16864(t *testing.T) {
-	huge := strings.Repeat("A", MaxEventSize*2)
-	evt := &Event{Msg: huge}
-
-	line, err := evt.MarshalJSONL()
-	if err != nil {
-		// Refusing to serialise an oversized event is a fine outcome.
-		return
+	initIDsForStallTest(t)
+	for _, c := range []string{"A", "\x01"} { // as is, and six bytes in JSON
+		ring := NewEventBuffer(MinBufferCap)
+		e := NewEmitter(ring, filepath.Join(t.TempDir(), "none"))
+		_ = e.Emit(&Event{Msg: strings.Repeat(c, MaxEventSize*2)})
+		evs, _ := ring.Snapshot()
+		if len(evs) != 1 {
+			t.Fatalf("%q: %d events, want 1", c, len(evs))
+		}
+		if n := len(evs[0].Msg); n == 0 || n > MaxMessageLen {
+			t.Errorf("%q: %d bytes kept, want at most %d", c, n, MaxMessageLen)
+		}
+		if line, err := evs[0].MarshalJSONL(); err != nil || len(line) > MaxEventSize {
+			t.Errorf("%q: %d bytes encoded (%v), want at most %d", c, len(line), err, MaxEventSize)
+		}
 	}
-	if len(line) <= MaxEventSize {
-		// Truncated or compressed down to the cap — also fine.
-		return
-	}
-	// If it serialises above the cap, the reader must still not choke:
-	// UnmarshalEvent has to either parse it or return an error, not
-	// panic or hang.
-	if _, err := UnmarshalEvent(line); err != nil {
-		return // rejected, which is the expected path
-	}
-	t.Logf("oversized event (%d bytes) round-tripped; MaxEventSize=%d "+
-		"is advisory on this path", len(line), MaxEventSize)
 }
