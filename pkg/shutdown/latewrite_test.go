@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/statefile"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -187,5 +188,50 @@ func TestUtmpWritesLeftBehind(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The record of a timer or a pin is written on a thread nobody in the
+// shutdown knows: with its disk gone it held up either exec for good.
+func TestNoExecBesideAStateWrite(t *testing.T) {
+	for _, stuck := range []bool{true, false} {
+		t.Run(fmt.Sprintf("stuck %v", stuck), func(t *testing.T) {
+			f := fakeCrash(t)
+			shortLateWrites(t)
+			origGrace, origExec, origLimit, origCmd := killGracePeriod, execFunc, stateWriteTimeout, syncChildCmd
+			t.Cleanup(func() {
+				killGracePeriod, execFunc, stateWriteTimeout, syncChildCmd = origGrace, origExec, origLimit, origCmd
+			})
+			killGracePeriod = 0
+			persistJournalTail = nil
+			end := sync.OnceFunc(statefile.Begin())
+			t.Cleanup(end)
+			stateWriteTimeout = 10 * time.Millisecond
+			if !stuck {
+				// It ends while it is waited for.
+				stateWriteTimeout = 30 * time.Second
+				syncChildCmd = func() *exec.Cmd {
+					time.AfterFunc(10*time.Millisecond, end)
+					return origCmd()
+				}
+			}
+			execs := 0
+			execFunc = func(string, []string, []string) error { execs++; return nil }
+			err := SoftReboot(testLogger(), nil)
+			if want := !stuck; (execs == 1) != want || (err == nil) != want {
+				t.Errorf("SoftReboot: %d exec(s), %v; want the exec: %v", execs, err, want)
+			}
+			if !stuck {
+				return
+			}
+			lateWriteStuck.Store(false) // a shutdown with no soft reboot before it
+			freshImageHooks(t, 1, true)
+			fresh := 0
+			freshImageFunc = func(finalState, *logging.Logger) error { fresh++; return syscall.EPERM }
+			reachesReboot(t, f, "the full one", func() { Execute(service.ShutdownReboot, testLogger()) })
+			if fresh != 0 {
+				t.Error("a fresh image was executed beside it")
+			}
+		})
 	}
 }

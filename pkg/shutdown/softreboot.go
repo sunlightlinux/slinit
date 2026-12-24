@@ -117,6 +117,13 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// others. See SyncInChild for why in a child.
 	SyncInChild(logger)
 
+	// After that sync: with the disk's queue written out, a small write
+	// that still does not end is on a disk that does not answer.
+	settleStateWrites(logger)
+	if lateWriteStuck.Load() {
+		return errLateWrite
+	}
+
 	// What was logged since the journal daemon stopped is only in this
 	// image's ring buffer, which goes with it at the exec.
 	writeJournalTail(logger)
@@ -131,6 +138,11 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// child process: a sync that hangs on a thread of this one would
 	// hang the exec below with it (see SyncInChild).
 	SyncInChild(logger)
+	// Once more, for one a control connection has begun since.
+	settleStateWrites(logger)
+	if lateWriteStuck.Load() {
+		return errLateWrite
+	}
 
 	// If a soft-reboot snapshot was written (by eventloop.OnPreShutdown),
 	// hand it to the new slinit binary via --restore-from-snapshot. This

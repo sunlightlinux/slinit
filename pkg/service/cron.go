@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/statefile"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -674,13 +675,24 @@ func (cr *CronRunner) readPersisted() (time.Time, bool) {
 // name is the older of the two. Only where the loader takes
 // name.service for another name of name (otherStampName).
 func (ss *ServiceSet) readNameStamp(pathOf func(string) string, name string) (time.Time, bool) {
-	t, ok := readStamp(pathOf(name))
+	t, ok := ss.readStampSaying(pathOf(name), name)
 	if other := ss.otherStampName(name); other != "" {
-		if ot, ook := readStamp(pathOf(other)); ook && (!ok || ot.After(t)) {
+		if ot, ook := ss.readStampSaying(pathOf(other), name); ook && (!ok || ot.After(t)) {
 			return ot, true
 		}
 	}
 	return t, ok
+}
+
+// readStampSaying is loadStamp for the service name, with false for any
+// error, which is "no previous run". One other than that there is no
+// record is logged: a run missed meanwhile is not caught up.
+func (ss *ServiceSet) readStampSaying(path, name string) (time.Time, bool) {
+	t, err := loadStamp(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) && ss != nil && ss.logger != nil {
+		ss.logger.Error("Service '%s': the record of its last run cannot be used, taken as never run: %v", name, err)
+	}
+	return t, err == nil
 }
 
 // writeNameStamp writes the stamp of the service name, and removes the
@@ -728,24 +740,36 @@ func (cr *CronRunner) writePersisted(t time.Time) {
 	}
 }
 
-// readStamp reads a time writeStamp wrote; false on any error, which
-// is "no previous run".
-func readStamp(path string) (time.Time, bool) {
-	data, err := os.ReadFile(path)
+// maxStamp is more than the time writeStamp writes takes.
+const maxStamp = 128
+
+// readStampFile is a variable for the tests: a read that hangs, with /var.
+var readStampFile = statefile.Read
+
+// loadStamp reads a time writeStamp wrote.
+func loadStamp(path string) (time.Time, error) {
+	data, err := readStampFile(path, maxStamp)
 	if err != nil {
-		return time.Time{}, false
+		return time.Time{}, err
 	}
 	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(data)))
 	if err != nil {
-		return time.Time{}, false
+		return time.Time{}, fmt.Errorf("%s: %w", path, err)
 	}
-	return t, true
+	return t, nil
 }
 
-// writeStamp saves t at path atomically (temp + rename), so a crash
-// mid-write can't leave a torn file. Shared by cron-persistent and
-// start-on-calendar-persistent.
+// readStamp is loadStamp, with false for any error.
+func readStamp(path string) (time.Time, bool) {
+	t, err := loadStamp(path)
+	return t, err == nil
+}
+
+// writeStamp saves t at path atomically and durably (statefile.Commit), so
+// neither a crash nor a power cut leaves a torn or an empty file. Shared by
+// cron-persistent and start-on-calendar-persistent.
 func writeStamp(path string, t time.Time) error {
+	defer statefile.Begin()()
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("mkdir: %w", err)
@@ -759,15 +783,7 @@ func writeStamp(path string, t time.Time) error {
 		os.Remove(tmp.Name())
 		return fmt.Errorf("write: %w", err)
 	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return fmt.Errorf("close: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		os.Remove(tmp.Name())
-		return fmt.Errorf("rename: %w", err)
-	}
-	return nil
+	return statefile.Commit(tmp, path)
 }
 
 // runOnce executes the cron command once. Returns false if the loop

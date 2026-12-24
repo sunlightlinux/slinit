@@ -1,11 +1,9 @@
 package service
 
 import (
-	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
-	"syscall"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -668,17 +666,19 @@ func TestCalendarRecordThatHangsHoldsUpNobody(t *testing.T) {
 		defer cs.Close()
 		defer set.StopService(s)
 
-		// A pipe in its place: the read waits for a writer.
-		stamp := calendarStampPath("p")
-		if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		read := make(chan struct{}) // closed once recordFirst is done
-		pipe := func() {
-			if err := syscall.Mkfifo(stamp, 0o600); err != nil {
-				t.Fatal(err)
+		var hangs atomic.Bool
+		begun := make(chan struct{}, 1)
+		content := make(chan string, 1) // what the read returns in the end
+		oldRead := readStampFile
+		readStampFile = func(path string, max int64) ([]byte, error) {
+			if !hangs.CompareAndSwap(true, false) {
+				return oldRead(path, max)
 			}
+			begun <- struct{}{}
+			return []byte(<-content), nil
 		}
+		defer func() { readStampFile = oldRead }()
+		read := make(chan struct{}) // closed once recordFirst is done
 		if atBoot {
 			// With no record at load it is looked for again after the boot.
 			set.bootServiceName = "boot"
@@ -688,17 +688,17 @@ func TestCalendarRecordThatHangsHoldsUpNobody(t *testing.T) {
 				defer set.bootWaitMu.Unlock()
 				return len(set.bootWait) == 1
 			})
-			pipe()
+			hangs.Store(true)
 			go func() { defer close(read); cs.recordFirst("p") }()
 		} else {
-			pipe()
+			hangs.Store(true)
 			cs.Add(s)
 		}
-		var w *os.File
-		waitUntil(t, "the read to begin", func() (ok bool) {
-			w, _ = os.OpenFile(stamp, os.O_WRONLY|syscall.O_NONBLOCK, 0)
-			return w != nil
-		})
+		select {
+		case <-begun:
+		case <-time.After(20 * time.Second):
+			t.Fatal("the record is not read")
+		}
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
@@ -716,8 +716,7 @@ func TestCalendarRecordThatHangsHoldsUpNobody(t *testing.T) {
 		if atBoot {
 			last = last.Add(-48 * time.Hour)
 		}
-		fmt.Fprintln(w, last.Format(time.RFC3339Nano))
-		w.Close()
+		content <- last.Format(time.RFC3339Nano)
 		<-done
 		if atBoot {
 			<-read

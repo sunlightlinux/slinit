@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/statefile"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 )
 
@@ -73,3 +74,19 @@ func saveClock(logger *logging.Logger) {
 
 // writeClockFunc is WriteClockTimestamp. For tests.
 var writeClockFunc = WriteClockTimestamp
+
+// stateWriteTimeout is what the files slinit keeps while it runs, the
+// records of persistent timers and the pins, get to reach the disk before an
+// exec. A var for tests.
+var stateWriteTimeout = 5 * time.Second
+
+// settleStateWrites looks, before an exec, for a write to one of those files
+// that is still under way (statefile.Begin), and sets lateWriteStuck for one
+// that does not end. A connection or a timer started it on a thread of its
+// own, and nothing in the shutdown waited for it.
+func settleStateWrites(logger *logging.Logger) {
+	if !lateWriteStuck.Load() && !statefile.Settle(stateWriteTimeout) {
+		lateWriteStuck.Store(true)
+		logger.Error("Writing the record of a timer or a pin: not done after %v, going on beside it", stateWriteTimeout)
+	}
+}

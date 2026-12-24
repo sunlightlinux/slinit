@@ -25,6 +25,7 @@ import (
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/internal/nss"
+	"github.com/sunlightlinux/slinit/internal/statefile"
 	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/bootmode"
@@ -585,6 +586,9 @@ func main() {
 
 	logger := logging.New(consLevel)
 	crashguard.SetLogf(logger.Error)
+	statefile.SetUnsyncedNote(func(path string, err error) {
+		logger.Debug("%s: written, but not synced: %v", path, err)
+	})
 	logger.SetMainLevel(mainLogLevel)
 	logger.SetConsoleIsTTY(stdoutIsTTY)
 	logger.SetBootConsole(bootConsole, stdoutIsTTY && !noColor())

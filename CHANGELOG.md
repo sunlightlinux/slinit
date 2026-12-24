@@ -247,6 +247,19 @@ verified with `git tag -v`.
   command did not run. Entries changed since the start are applied by the next
   of these commands, as before.
 
+- The record of a persistent timer (`cron-persistent`,
+  `start-on-calendar-persistent`) survives a power cut. It was renamed into
+  place without being synced, so on a file system that writes the name
+  before the data (XFS, F2FS) it could be there but empty after one: the
+  timer counted as never run, and the run missed while the machine was off
+  was not caught up. A record that cannot be used is logged now, and one
+  that is not a regular file no longer holds the timer up for ever. Each run
+  of such a timer now costs two syncs (the file and its directory), which
+  can matter for one that runs every few seconds on an SD card. An exec at
+  the end of a shutdown or in a soft reboot waits at most 5 seconds for a
+  record still being written: on a disk that no longer answers, the soft
+  reboot becomes a full one.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
