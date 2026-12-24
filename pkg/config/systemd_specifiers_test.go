@@ -193,6 +193,16 @@ func TestSystemdAcceptTemplateSpecifiers(t *testing.T) {
 	if !sockWarned(warns, "%I") || !sockWarned(warns, "%f") {
 		t.Errorf("warnings %v", warns)
 	}
+	// In its socket unit they are about that unit.
+	writeUnit(t, d, "echo.socket", "[Socket]\nAccept=yes\nListenStream=/run/e%I%f\n")
+	writeUnit(t, d, "echo@.service", "[Service]\nExecStart=/bin/echo\nStandardInput=socket\n")
+	cfg, _, err = ConvertSystemdAcceptUnitIn(u, "echo", []string{d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := cfg.hasMapped("socket-listen"); v != "/run/e/echo" {
+		t.Errorf("socket-listen %q", v)
+	}
 }
 
 // A template the loader reads is read on the host that runs it, so %H has

@@ -27,6 +27,44 @@ func TestSystemdSocketPulledByName(t *testing.T) {
 	}
 }
 
+// The same for an instance: systemd's own systemd-journald@.service requires
+// systemd-journald-varlink@%i.socket, whose Service= is the instance. It was
+// a dependency on a service nobody has, and the unit did not load.
+func TestSystemdSocketPulledInstance(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "jd@.socket", "[Socket]\nListenStream=/run/jd.%i/stdout\n")
+	writeUnit(t, dir, "jd-varlink@.socket", "[Socket]\nService=jd@%i.service\nListenStream=/run/jd.%i/%p\n")
+	p := writeUnit(t, dir, "jd@.service", "[Unit]\nRequires=jd@%i.socket jd-varlink@%i.socket\nAfter=jd@%i.socket jd-varlink@%i.socket\n"+
+		"[Service]\nExecStart=/usr/bin/jd %i\n")
+	cfg, _, err := ConvertSystemdInstanceFor(nil, p, "jd@ns", []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.depends)+len(cfg.after) != 0 {
+		t.Errorf("depends-on %v, after %v", cfg.depends, cfg.after)
+	}
+	var got []string
+	for _, kv := range cfg.mapped {
+		if strings.HasPrefix(kv.key, "socket-listen") {
+			got = append(got, kv.value)
+		}
+	}
+	if !slices.Equal(got, []string{"/run/jd.ns/stdout", "/run/jd.ns/jd-varlink"}) {
+		t.Errorf("listeners %q", got)
+	}
+	// Another instance's socket is that one's, and a socket's specifiers are
+	// about the socket.
+	writeUnit(t, dir, "one.service", "[Unit]\nWants=jd-varlink@x.socket ctl@7.socket\n[Service]\nExecStart=/usr/bin/one\n")
+	writeUnit(t, dir, "ctl@.socket", "[Socket]\nService=one.service\nListenStream=/run/%N.%i.%I\n")
+	cfg, _, err = ConvertSystemdUnitIn(dir+"/one.service", []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := cfg.hasMapped("socket-listen"); v != "/run/ctl@7.7.7" || !slices.Equal(cfg.waitsFor, []string{"jd-varlink@x"}) {
+		t.Errorf("socket-listen %q, waits-for %v", v, cfg.waitsFor)
+	}
+}
+
 // Not read: a socket of another name that is for another service, one
 // that says nothing (its namesake's), one named only by After= or Also=.
 func TestSystemdSocketPulledNotRead(t *testing.T) {

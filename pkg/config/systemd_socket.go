@@ -64,7 +64,7 @@ func noteSocketPulls(cfg *SystemdConfig, key, val string) {
 	// An empty assignment resets nothing: dependencies cannot be reset in
 	// systemd (systemd.unit(5), config_parse_unit_deps).
 	for _, n := range strings.Fields(val) {
-		if strings.HasSuffix(n, ".socket") && !strings.Contains(n, "@") && !slices.Contains(cfg.socketPulls, n) {
+		if strings.HasSuffix(n, ".socket") && !strings.Contains(n, "@.") && !slices.Contains(cfg.socketPulls, n) {
 			cfg.socketPulls = append(cfg.socketPulls, n)
 		}
 	}
@@ -187,8 +187,9 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 		if slices.Contains(names, n) || n == cfg.svcName+".socket" {
 			continue
 		}
-		cfg.sources.search(n, dirs)
-		if p := findUnitFile(n, dirs); p != "" && sdSocketIsFor(cfg, p, n, unitDirs) {
+		cfg.sources.ownUnits(n, dirs)
+		p := findOwnUnit(n, func(n string) string { return findUnitFile(n, dirs) })
+		if p != "" && sdSocketIsFor(cfg, p, n, unitDirs) {
 			names = append(slices.Clone(names), n)
 			pulled[n] = true
 		}
@@ -357,7 +358,7 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 // so there is no such service to depend on.
 func (cfg *SystemdConfig) dropSocketRef(name string, dirs []string) []SystemdWarning {
 	base := strings.TrimSuffix(name, ".socket")
-	if findUnitFile(base+".service", dirs) != "" {
+	if findOwnUnit(base+".service", func(n string) string { return findUnitFile(n, dirs) }) != "" {
 		return nil
 	}
 	n := 0

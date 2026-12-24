@@ -71,8 +71,9 @@ type SystemdConfig struct {
 
 	startWhenIdle bool // Type=idle
 
-	// specUnit is the unit %n names while another unit of the service
-	// (its .socket) is read; "" is the service's own NAME.service.
+	// specUnit is the unit %n, %i and the others of the unit's name are
+	// about while another unit of the service (its .socket) is read; ""
+	// is the service's own NAME.service.
 	specUnit string
 
 	// PermissionsStartOnly=yes: every command but ExecStart= runs with
@@ -331,6 +332,10 @@ func expandSpecifierText(cfg *SystemdConfig, key, val string) (_ string, _ []Sys
 	}
 	var b strings.Builder
 	var unknown, notSystemd []string
+	unit := cfg.svcName // without its suffix
+	if cfg.specUnit != "" {
+		unit = strings.TrimSuffix(cfg.specUnit, filepath.Ext(cfg.specUnit))
+	}
 	// write adds the value v of specifier c.
 	write := func(c byte, v string) {
 		if hasControl(v) {
@@ -371,13 +376,13 @@ func expandSpecifierText(cfg *SystemdConfig, key, val string) (_ string, _ []Sys
 				write(c, cfg.svcName+".service")
 			}
 		case 'N':
-			write(c, cfg.svcName)
+			write(c, unit)
 		case 'p':
-			prefix, _, _ := cutInstance(cfg.svcName)
+			prefix, _, _ := cutInstance(unit)
 			write(c, prefix)
 		case 'i':
 			// Empty outside an instance of a template.
-			_, instance, _ := cutInstance(cfg.svcName)
+			_, instance, _ := cutInstance(unit)
 			write(c, instance)
 		case 't':
 			b.WriteString("/run")
@@ -396,9 +401,10 @@ func expandSpecifierText(cfg *SystemdConfig, key, val string) (_ string, _ []Sys
 		default:
 			var v string
 			var ok bool
-			// In a template for Accept=yes these two are the connection's.
-			if !cfg.acceptTmpl || c != 'I' && c != 'f' {
-				v, ok = nameSpecifier(cfg.svcName, c)
+			// In a template for Accept=yes these two are the connection's;
+			// in the socket unit they are its own.
+			if !cfg.acceptTmpl || cfg.specUnit != "" || c != 'I' && c != 'f' {
+				v, ok = nameSpecifier(unit, c)
 			}
 			if !ok {
 				v, ok = tmpSpecifier(cfg.live, c)

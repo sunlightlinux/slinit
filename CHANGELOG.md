@@ -510,6 +510,15 @@ verified with `git tag -v`.
   with a warning, and an assertion refused the unit. `>`, `<=` and `!=` with
   a version of one or two numbers, and `*`, are checked too.
 
+- systemd units: an instance whose `Requires=`, `BindsTo=` or `Wants=` names
+  another template's socket for it, as `systemd-journald@.service` does with
+  `systemd-journald-varlink@%i.socket`, gets that socket. It became a
+  dependency on a service that does not exist, and the unit did not load.
+
+- systemd units: `%i`, `%p`, `%N`, `%I`, `%P`, `%j`, `%J` and `%f` in a socket
+  unit are about the socket unit, as `%n` was: `ListenStream=/run/%N.sock` in
+  *foo-extra.socket* is */run/foo-extra.sock*, not */run/foo.sock*.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
