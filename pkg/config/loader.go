@@ -3179,6 +3179,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetDeviceFilter(desc.DevicePolicy, desc.DeviceAllow)
 	rec.SetIPFilter(desc.IPAddressAllow, desc.IPAddressDeny)
 	rec.SetBindFilter(desc.SocketBindAllow, desc.SocketBindDeny)
+	rec.SetIfaceFilter(desc.RestrictNetworkInterfaces, desc.BindNetworkInterface)
 	rec.SetDelegate(desc.Delegate, desc.DelegateControllers)
 	rec.SetDelegateSubgroup(desc.DelegateSubgroup)
 	if desc.Delegate && desc.CgroupPath == "" && desc.Slice == "" {
@@ -4110,6 +4111,15 @@ func cgroupFilterProblem(desc *ServiceDescription) string {
 	if !dev {
 		what = "ip-address-allow / ip-address-deny"
 	}
+	if len(desc.RestrictNetworkInterfaces) > 0 || desc.BindNetworkInterface != "" {
+		if desc.NetworkNamespacePath != "" {
+			return "restrict-network-interfaces and bind-network-interface do not go with network-namespace-path: " +
+				"the interfaces are looked up in slinit's own network namespace, and have other numbers there"
+		}
+		if !dev && len(desc.IPAddressAllow)+len(desc.IPAddressDeny) == 0 {
+			what = "restrict-network-interfaces / bind-network-interface"
+		}
+	}
 	if desc.CgroupPath == "" && desc.Slice == "" {
 		return what + " need a cgroup of the service's own (slice or cgroup): the filter is attached to it"
 	}
@@ -4128,7 +4138,8 @@ func cgroupFilterProblem(desc *ServiceDescription) string {
 func hasCgroupFilter(desc *ServiceDescription) bool {
 	return (desc.DevicePolicy != "" && desc.DevicePolicy != "auto") || len(desc.DeviceAllow) > 0 ||
 		len(desc.IPAddressAllow) > 0 || len(desc.IPAddressDeny) > 0 ||
-		len(desc.SocketBindAllow) > 0 || len(desc.SocketBindDeny) > 0
+		len(desc.SocketBindAllow) > 0 || len(desc.SocketBindDeny) > 0 ||
+		len(desc.RestrictNetworkInterfaces) > 0 || desc.BindNetworkInterface != ""
 }
 
 // cgroupFilterShared refuses a filter on an explicit cgroup that holds

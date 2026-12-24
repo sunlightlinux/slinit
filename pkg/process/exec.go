@@ -797,6 +797,9 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: err}
 		}
 	}
+	if err := applyIfaceFilter(params, cgroupFD); err != nil {
+		return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: err}
+	}
 
 	// Delegation, once the directory exists and before the payload can
 	// look at it. Deliberately after the settings above: slinit's own

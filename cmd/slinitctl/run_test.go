@@ -263,7 +263,8 @@ func TestRunPropertiesUnknownAndSlice(t *testing.T) {
 // lines carry no slice, and run gives the service system.slice only
 // when no --slice was given, as for a cgroup limit.
 func TestRunFilterPropertyKeepsOperatorSlice(t *testing.T) {
-	for _, p := range []string{"IPAddressDeny=any", "DevicePolicy=closed", "SocketBindDeny=any"} {
+	for _, p := range []string{"IPAddressDeny=any", "DevicePolicy=closed", "SocketBindDeny=any",
+		"RestrictNetworkInterfaces=lo", "BindNetworkInterface=lo"} {
 		props, err := runProperties([]string{p}, true, io.Discard)
 		if err != nil {
 			t.Fatal(err)

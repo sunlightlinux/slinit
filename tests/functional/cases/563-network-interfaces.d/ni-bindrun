@@ -1,0 +1,6 @@
+type = process
+cgroup = /sys/fs/cgroup/slinit/563-bindrun
+bind-network-interface = t563
+command = /bin/sleep 100000
+reload-command = /bin/sh -c "echo ran > /run/563/bindreload"
+stop-command = /bin/sh -c "echo ran > /run/563/bindstop"

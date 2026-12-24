@@ -640,6 +640,8 @@ var sdKeepQuotes = map[string]bool{
 	"ReadOnlyDirectories": true, "ReadWriteDirectories": true, "InaccessibleDirectories": true,
 	"BindPaths": true, "BindReadOnlyPaths": true, "TemporaryFileSystem": true,
 	"RequiresMountsFor": true, "WantsMountsFor": true,
+
+	"RestrictNetworkInterfaces": true, // mapRestrictInterfaces
 }
 
 var lineEnds = strings.NewReplacer("\r\n", "\n", "\n\r", "\n", "\r", "\n", "\x00", "\n")

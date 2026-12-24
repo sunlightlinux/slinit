@@ -162,6 +162,8 @@ var provenanceTable = []Feature{
 	{Name: "environment", Kind: KindDirective, Source: SourceSystemd, Category: CatEnv, Notes: "inline KEY=VALUE words; the env-file overrides them (Environment=)"},
 	{Name: "socket-bind-allow", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "systemd SocketBindAllow= (cgroup bind4/bind6 eBPF filter)"},
 	{Name: "socket-bind-deny", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "systemd SocketBindDeny= (cgroup bind4/bind6 eBPF filter)"},
+	{Name: "restrict-network-interfaces", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "cgroup eBPF filter: the network interfaces packets may use (RestrictNetworkInterfaces=)"},
+	{Name: "bind-network-interface", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "every IP socket bound to one interface or VRF (BindNetworkInterface=)"},
 	{Name: "private-pids", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "systemd PrivatePIDs= (a PID namespace with a /proc of its own)"},
 	{Name: "private-users", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "systemd PrivateUsers= self and identity (a user namespace that maps IDs to themselves)"},
 	{Name: "mount-api-vfs", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "systemd MountAPIVFS= (/proc, /dev, /sys and a private /run in a chroot)"},

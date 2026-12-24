@@ -304,3 +304,69 @@ func TestSystemdDeviceAllowSpecifiers(t *testing.T) {
 		t.Error("DeviceAllow=%Q converted")
 	}
 }
+
+// RestrictNetworkInterfaces= and BindNetworkInterface=: applied, with a
+// cgroup of the service's own to put the filter on; what would leave the
+// service less confined than the unit asks refuses it.
+func TestSystemdNetworkInterfaces(t *testing.T) {
+	_, warns, desc := lcConvert(t, "RestrictNetworkInterfaces=eth0,eth1\nRestrictNetworkInterfaces=\"lo\"\nRestrictNetworkInterfaces=~eth1\nBindNetworkInterface=vrf-%j")
+	if strings.Join(desc.RestrictNetworkInterfaces, "|") != "eth0 eth1|lo|~eth1" || !strings.HasPrefix(desc.BindNetworkInterface, "vrf-") ||
+		strings.Contains(desc.BindNetworkInterface, "%") {
+		t.Errorf("restrict %q bind %q", desc.RestrictNetworkInterfaces, desc.BindNetworkInterface)
+	}
+	if desc.Slice != "system.slice" || lcWarned(warns, "WARN", "") {
+		t.Errorf("slice %q, warnings %+v", desc.Slice, warns)
+	}
+	_, _, desc = lcConvert(t, "RestrictNetworkInterfaces=eth0\nRestrictNetworkInterfaces=\nBindNetworkInterface=eth0\nBindNetworkInterface=")
+	if len(desc.RestrictNetworkInterfaces) != 0 || desc.BindNetworkInterface != "" || desc.Slice != "" {
+		t.Errorf("empty assignments left %q %q %q", desc.RestrictNetworkInterfaces, desc.BindNetworkInterface, desc.Slice)
+	}
+	// Only an empty value resets the list: "" in quotes is one name too few.
+	_, _, desc = lcConvert(t, "RestrictNetworkInterfaces=eth0\nRestrictNetworkInterfaces=\"\"")
+	if strings.Join(desc.RestrictNetworkInterfaces, "|") != "eth0" {
+		t.Errorf("an empty name in quotes: %q", desc.RestrictNetworkInterfaces)
+	}
+	_, warns, desc = lcConvert(t, "RestrictNetworkInterfaces=eth0 a/b")
+	if strings.Join(desc.RestrictNetworkInterfaces, "|") != "eth0" || !lcWarned(warns, "WARN", "skipped") {
+		t.Errorf("a bad name in an allow-list: %q %+v", desc.RestrictNetworkInterfaces, warns)
+	}
+	for _, bad := range []string{"RestrictNetworkInterfaces=~eth0 a/b", "RestrictNetworkInterfaces=a/b",
+		`RestrictNetworkInterfaces=~"a,b"`, "BindNetworkInterface=all"} {
+		if _, err := lcConvertErr(t, bad); err == nil {
+			t.Errorf("%s: loaded", bad)
+		}
+	}
+	// A later line takes the refusal back.
+	_, _, desc = lcConvert(t, "RestrictNetworkInterfaces=a/b\nRestrictNetworkInterfaces=\nBindNetworkInterface=all\nBindNetworkInterface=eth0")
+	if len(desc.RestrictNetworkInterfaces) != 0 || desc.BindNetworkInterface != "eth0" {
+		t.Errorf("after a reset: %q %q", desc.RestrictNetworkInterfaces, desc.BindNetworkInterface)
+	}
+}
+
+// The native settings need a cgroup of the service's own and the network
+// namespace the interfaces are looked up in.
+func TestNetworkInterfaceSettings(t *testing.T) {
+	const svc = "type = process\ncommand = /bin/true\n"
+	d, err := Parse(strings.NewReader(svc+"restrict-network-interfaces = eth0\nrestrict-network-interfaces += lo\nbind-network-interface = eth0\n"), "x", "x")
+	if err != nil || strings.Join(d.RestrictNetworkInterfaces, "|") != "eth0|lo" || d.BindNetworkInterface != "eth0" {
+		t.Fatalf("%v %+v", err, d)
+	}
+	for _, bad := range []string{"restrict-network-interfaces = ~", "restrict-network-interfaces = a/b", "bind-network-interface = a b"} {
+		if _, err := Parse(strings.NewReader(svc+bad+"\n"), "x", "x"); err == nil {
+			t.Errorf("%s: accepted", bad)
+		}
+	}
+	for settings, want := range map[string]string{
+		"restrict-network-interfaces = lo\n":                                                    "restrict-network-interfaces / bind-network-interface need a cgroup",
+		"bind-network-interface = lo\nslice = a.slice\nnetwork-namespace-path = /run/netns/x\n": "network-namespace-path",
+		"bind-network-interface = lo\nslice = a.slice\n":                                        "",
+	} {
+		d, err := Parse(strings.NewReader(svc+settings), "x", "x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cgroupFilterProblem(d); (got == "") != (want == "") || !strings.Contains(got, want) {
+			t.Errorf("%q: %q, want %q", settings, got, want)
+		}
+	}
+}

@@ -1,0 +1,6 @@
+type = process
+cgroup = /sys/fs/cgroup/slinit/563-run
+restrict-network-interfaces = ~lo
+command = /bin/sleep 100000
+reload-command = /bin/sh /etc/563-connect.sh reload
+stop-command = /bin/sh /etc/563-connect.sh stop

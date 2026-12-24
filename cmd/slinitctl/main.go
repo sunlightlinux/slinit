@@ -4495,7 +4495,8 @@ func hasCgroupLine(props []string) bool {
 		case strings.HasPrefix(k, "cgroup-"):
 			return true
 		case k == "device-allow", k == "ip-address-allow", k == "ip-address-deny",
-			k == "socket-bind-allow", k == "socket-bind-deny":
+			k == "socket-bind-allow", k == "socket-bind-deny",
+			k == "restrict-network-interfaces", k == "bind-network-interface":
 			return true
 		case k == "device-policy" && v != "auto":
 			return true

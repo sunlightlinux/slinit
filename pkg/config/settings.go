@@ -475,6 +475,7 @@ var KnownSettings = map[string]OperatorType{
 	"ip-address-deny":        OpEquals | OpPlusEqual,
 	"socket-bind-allow":      OpEquals | OpPlusEqual,
 	"socket-bind-deny":       OpEquals | OpPlusEqual,
+	"bind-network-interface": OpEquals,
 	"protect-system":         OpEquals,
 	"read-only-paths":        OpEquals | OpPlusEqual,
 	"read-write-paths":       OpEquals | OpPlusEqual,
@@ -489,6 +490,8 @@ var KnownSettings = map[string]OperatorType{
 	"bind-paths":             OpEquals | OpPlusEqual,
 	"bind-read-only-paths":   OpEquals | OpPlusEqual,
 	"temporary-filesystem":   OpEquals | OpPlusEqual,
+
+	"restrict-network-interfaces": OpEquals | OpPlusEqual,
 
 	// Virtual TTY (screen-like attach/detach)
 	"vtty":            OpEquals, // true/false

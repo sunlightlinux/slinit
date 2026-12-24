@@ -83,8 +83,6 @@ func sdRegisterSecurity() {
 			"slinit's restrict-file-systems is a different control (it refuses the mount syscalls) and is not applied",
 		"PrivateBPF":        "slinit mounts no private bpffs; the service sees the host's /sys/fs/bpf",
 		"UserNamespacePath": "slinit cannot join an existing user namespace; the service runs in the host's",
-		"BindNetworkInterface": "slinit cannot bind a service's sockets to an interface or VRF; the service " +
-			"talks on every interface. Start it under `ip vrf exec` instead",
 		"RootImage": "slinit mounts no disk images; the service runs on the host's root filesystem. " +
 			"Unpack the image and use RootDirectory= (chroot) instead",
 		"RootMStack": "slinit builds no overlay root from a mount stack; the service runs on the host's root filesystem",

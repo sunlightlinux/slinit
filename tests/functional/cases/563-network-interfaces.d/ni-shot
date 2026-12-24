@@ -1,0 +1,5 @@
+type = scripted
+cgroup = /sys/fs/cgroup/slinit/563-shot
+restrict-network-interfaces = ~lo
+command = /bin/true
+stop-command = /bin/sh /etc/563-connect.sh shotstop

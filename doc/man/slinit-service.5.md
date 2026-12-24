@@ -2883,6 +2883,41 @@ does when that directory is hidden by the sandbox, and a relative
 :   The binds refused unless **socket-bind-allow** lets them through; see
     there. systemd's **SocketBindDeny=**.
 
+**restrict-network-interfaces**=[*~*]*interface*... (since 4.24.0)
+:   A cgroup filter of the network interfaces: two eBPF programs on the
+    service's cgroup drop each IP packet its processes' sockets receive
+    or send over an interface that is not listed, or with a leading *~*
+    over one that is; a send fails with *EPERM*. Names are separated by
+    blanks or commas. Each line adds to the list (**+=** too), but one of
+    the other kind (with *~* where the first has none, or the reverse)
+    takes its names out of it; an empty value clears. The loopback
+    interface is an interface as any other: a service that needs
+    *127.0.0.1* lists *lo*. The interfaces are looked up when the service
+    starts: one that does not exist then is left out with a warning in
+    the service's log, and an interface made later, or made again, is not
+    the one the filter knows until the service is started again. The
+    warning matters most with *~*: such an interface is not denied. The
+    **reload-command** and **stop-command** run with the interfaces found
+    at the start. An alternative name does as well. The
+    names are those of slinit's own network namespace, so the setting is
+    refused beside **network-namespace-path**. Attached, replaced and
+    detached as **ip-address-allow**'s filter, with the same need for a
+    cgroup of the service's own, the same failure when it cannot be
+    attached, and the same sockets left alone (those **socket-listen**
+    hands the service). systemd's **RestrictNetworkInterfaces=**.
+
+**bind-network-interface**=*interface* (since 4.24.0)
+:   Every IPv4 and IPv6 socket the service's processes make is bound to
+    *interface*, as **SO_BINDTODEVICE** does, by an eBPF program on the
+    service's cgroup. With a VRF this is `ip vrf exec`: the service, which
+    need not know of VRFs, listens and connects in that one. A process
+    with *CAP_NET_RAW* can bind its socket to another interface
+    afterwards; **restrict-network-interfaces** is the setting that
+    confines. An interface that does not exist when the service starts
+    fails the start, where systemd starts the service on every interface
+    with a warning. Otherwise as **restrict-network-interfaces**. systemd's
+    **BindNetworkInterface=**.
+
 **device-allow**=*device* [*rwm*] (since 4.1.0)
 :   A device the filter lets through, with the access: **r** read,
     **w** write, **m** mknod; all three when left out. *device* is a node

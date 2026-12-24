@@ -133,9 +133,6 @@ func sdRegisterResources() {
 	gap(true, "slinit attaches no custom BPF program from a path (its ip-address-allow/-deny filter is its own); "+
 		"use namespace-net or a host firewall rule matching the service's cgroup",
 		"IPIngressFilterPath", "IPEgressFilterPath")
-	gap(true, "slinit has no per-service network interface filter (systemd attaches an eBPF program to the cgroup); "+
-		"use namespace-net",
-		"RestrictNetworkInterfaces")
 	gap(true, "slinit attaches no BPF program to a service's cgroup", "BPFProgram")
 	gap(true, "slinit adds no cgroup, user or group ID to NFT sets, so firewall rules that select the service through the set do not match it",
 		"NFTSet")

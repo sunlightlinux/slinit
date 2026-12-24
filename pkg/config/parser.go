@@ -19,6 +19,7 @@ import (
 
 	"github.com/sunlightlinux/slinit/pkg/bpfdev"
 	"github.com/sunlightlinux/slinit/pkg/bpfbind"
+	"github.com/sunlightlinux/slinit/pkg/bpfiface"
 	"github.com/sunlightlinux/slinit/pkg/bpfip"
 	"github.com/sunlightlinux/slinit/pkg/features"
 	"github.com/sunlightlinux/slinit/pkg/journal"
@@ -798,6 +799,11 @@ type ServiceDescription struct {
 	// (pkg/bpfbind), one rule per line.
 	SocketBindAllow []string
 	SocketBindDeny  []string
+	// RestrictNetworkInterfaces: the cgroup network interface filter, its
+	// lines as written, and BindNetworkInterface: the interface the
+	// service's sockets are bound to (pkg/bpfiface).
+	RestrictNetworkInterfaces []string
+	BindNetworkInterface      string
 
 	ProtectSystem  string
 	ReadOnlyPaths  []string
@@ -3222,6 +3228,30 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("%s: more than %d rules", setting, bpfbind.MaxRules)
 		}
 		*list = append(*list, v)
+	case "restrict-network-interfaces":
+		// Each line adds or, of the other kind, takes away, as
+		// RestrictNetworkInterfaces=; an empty value clears.
+		v := strings.TrimSpace(value)
+		if v == "" {
+			desc.RestrictNetworkInterfaces = nil
+			break
+		}
+		lines := append(slices.Clone(desc.RestrictNetworkInterfaces), v)
+		var list bpfiface.List
+		for _, l := range lines {
+			if err := list.Add(l); err != nil {
+				return fmt.Errorf("%s: %w", setting, err)
+			}
+		}
+		desc.RestrictNetworkInterfaces = lines
+	case "bind-network-interface":
+		v := strings.TrimSpace(value)
+		if v != "" {
+			if err := bpfiface.ValidName(v); err != nil {
+				return fmt.Errorf("%s: %w", setting, err)
+			}
+		}
+		desc.BindNetworkInterface = v
 	case "device-allow":
 		// One entry per line, each adding to the list, as DeviceAllow=;
 		// an empty value clears it.

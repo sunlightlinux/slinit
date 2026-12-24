@@ -235,7 +235,8 @@ no dependency: the other service need not be installed, and
 
 Directives that *do* carry over include the `Protect*` / `Restrict*`
 cluster, `PrivateTmp`, `PrivateDevices`, `DeviceAllow`/`DevicePolicy`
-and `IPAddressAllow`/`IPAddressDeny` (the same eBPF filters on the
+and `IPAddressAllow`/`IPAddressDeny`, `RestrictNetworkInterfaces` and
+`BindNetworkInterface` (since 4.24.0) (the same eBPF filters on the
 service's cgroup, so the unit gets `slice = system.slice` if it named
 none), `ReadOnlyPaths` and the other sandbox paths,
 `ProtectProc`, `PrivateNetwork` (with the namespace's loopback up, as

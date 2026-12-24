@@ -229,6 +229,7 @@ func (cfg *SystemdConfig) takeBackRefusals(directives ...string) {
 // starts them over, with every spelling of the same setting.
 var sdConfineResets = map[string][]string{
 	"DeviceAllow": {"DeviceAllow"}, "IPAddressDeny": {"IPAddressDeny"}, "SocketBindDeny": {"SocketBindDeny"},
+	"RestrictNetworkInterfaces": {"RestrictNetworkInterfaces"}, "BindNetworkInterface": {"BindNetworkInterface"},
 	"ReadOnlyPaths":           {"ReadOnlyPaths", "ReadOnlyDirectories"},
 	"ReadOnlyDirectories":     {"ReadOnlyPaths", "ReadOnlyDirectories"},
 	"InaccessiblePaths":       {"InaccessiblePaths", "InaccessibleDirectories"},

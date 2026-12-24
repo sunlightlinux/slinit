@@ -60,6 +60,14 @@ verified with `git tag -v`.
   ones: what they recorded has no such field, and an older client shows it
   as one more field of an entry in a binary file.
 
+- A systemd unit with `RestrictNetworkInterfaces=` or `BindNetworkInterface=`
+  ran without it, with a warning. It is applied now, and where it cannot be
+  the service does not start: without cgroup v2, without the privilege to
+  attach an eBPF program (many containers, `slinit --user`), or for
+  `BindNetworkInterface=` without that interface. To have the service run
+  there as before, empty the setting in a drop-in
+  (`RestrictNetworkInterfaces=`).
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,
@@ -98,6 +106,12 @@ verified with `git tag -v`.
   `slinitctl show` prints `NConsecutiveRestarts=`, and `StabilityUSec=` and
   `RestartMaxConsecutive=` for a service that sets either. One that sets
   neither restarts as before.
+
+- `restrict-network-interfaces`, systemd's `RestrictNetworkInterfaces=`: the
+  network interfaces a service's packets may go over, or with `~` may not,
+  by an eBPF filter on its cgroup. And `bind-network-interface`, systemd's
+  `BindNetworkInterface=`: every IP socket of the service is bound to one
+  interface or VRF, as `ip vrf exec` does for a command.
 
 ### Fixed
 

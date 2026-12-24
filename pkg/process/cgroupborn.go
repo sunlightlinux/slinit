@@ -59,5 +59,6 @@ func othersMayWrite(path string) bool {
 func hasCgroupFilter(p ExecParams) bool {
 	return p.DevicePolicy != "" && p.DevicePolicy != "auto" || len(p.DeviceAllow) > 0 ||
 		len(p.IPAddressAllow) > 0 || len(p.IPAddressDeny) > 0 ||
-		len(p.SocketBindAllow) > 0 || len(p.SocketBindDeny) > 0
+		len(p.SocketBindAllow) > 0 || len(p.SocketBindDeny) > 0 ||
+		len(p.RestrictNetworkInterfaces) > 0 || p.BindNetworkInterface != ""
 }

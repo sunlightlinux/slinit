@@ -1,12 +1,14 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/sunlightlinux/slinit/pkg/bpfdev"
 	"github.com/sunlightlinux/slinit/pkg/bpfbind"
+	"github.com/sunlightlinux/slinit/pkg/bpfiface"
 	"github.com/sunlightlinux/slinit/pkg/bpfip"
 )
 
@@ -37,6 +39,8 @@ func sdRegisterDevices() {
 	registerService("IPAddressDeny", sdRule{custom: mapIPAddressList})
 	registerService("SocketBindAllow", sdRule{custom: mapSocketBind})
 	registerService("SocketBindDeny", sdRule{custom: mapSocketBind})
+	registerService("RestrictNetworkInterfaces", sdRule{custom: mapRestrictInterfaces})
+	registerService("BindNetworkInterface", sdRule{custom: mapBindInterface})
 	registerFinisher(finishDeviceFilter)
 	registerUnit("RequiresMountsFor", sdRule{custom: mapRequiresMountsFor})
 	registerUnit("WantsMountsFor", sdRule{custom: mapWantsMountsFor})
@@ -132,12 +136,79 @@ func mapSocketBind(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	return nil
 }
 
+// mapRestrictInterfaces: RestrictNetworkInterfaces= onto
+// restrict-network-interfaces, which adds the lines up as systemd does.
+// systemd skips a name it cannot take. In a line without "~" that only
+// allows less, so it is skipped here too, unless no name is left, which
+// in systemd is no filter at all; in one with "~" it would leave open
+// what the unit meant to close, so it refuses the unit.
+func mapRestrictInterfaces(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	v := strings.TrimSpace(val)
+	if v == "" {
+		cfg.dropMapped("restrict-network-interfaces")
+		return nil
+	}
+	if strings.ContainsAny(v, `"'\`) {
+		if strings.Contains(v, ",") {
+			secRefuse(cfg, key, val, errors.New("a name with a comma in it, or a quoted list with commas"))
+			return nil
+		}
+		v = strings.NewReplacer(`"`, "", `'`, "").Replace(v)
+	}
+	deny, names := bpfiface.Words(v)
+	var kept []string
+	var warns []SystemdWarning
+	for _, n := range names {
+		if err := bpfiface.ValidName(n); err != nil {
+			if deny {
+				secRefuse(cfg, key, val, err)
+				return nil
+			}
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %v; skipped, as systemd skips it", key, err)})
+			continue
+		}
+		kept = append(kept, n)
+	}
+	switch {
+	case len(names) == 0: // "~" alone: no name, and nothing asked
+		return []SystemdWarning{{"WARN", fmt.Sprintf("%s=%s names no interface: ignored, as systemd does", key, val)}}
+	case len(kept) == 0:
+		secRefuse(cfg, key, val, errors.New("none of its names is a network interface's"))
+		return nil
+	}
+	out := strings.Join(kept, " ")
+	if deny {
+		out = "~" + out
+	}
+	cfg.mapped = append(cfg.mapped, kvPair{"restrict-network-interfaces", out})
+	return warns
+}
+
+// mapBindInterface: BindNetworkInterface= onto bind-network-interface.
+// systemd ignores a name it cannot take, and the service then talks on
+// every interface; here that refuses the unit.
+func mapBindInterface(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	v, warns := expandSpecifiers(cfg, key, strings.TrimSpace(trimQuotes(val)))
+	if v == "" {
+		cfg.dropMapped("bind-network-interface")
+		return warns
+	}
+	if err := bpfiface.ValidName(v); err != nil {
+		secRefuse(cfg, key, val, err)
+		return warns
+	}
+	cfg.takeBackRefusals(key) // this name replaces the one before
+	cfg.setMapped("bind-network-interface", v)
+	return warns
+}
+
 // finishDeviceFilter gives a unit with a device or IP filter a cgroup
 // of its own: the slice systemd puts the unit in, as cgroupSlice does
 // for the resource settings (app.slice for a user instance).
 func finishDeviceFilter(cfg *SystemdConfig) []SystemdWarning {
 	any := false
-	for _, k := range []string{"device-allow", "ip-address-allow", "ip-address-deny", "socket-bind-allow", "socket-bind-deny"} {
+	for _, k := range []string{"device-allow", "ip-address-allow", "ip-address-deny", "socket-bind-allow", "socket-bind-deny",
+		"restrict-network-interfaces", "bind-network-interface"} {
 		if _, ok := cfg.hasMapped(k); ok {
 			any = true
 		}

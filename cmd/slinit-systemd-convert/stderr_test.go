@@ -51,7 +51,7 @@ func checkWarnsByDefault(t *testing.T, args ...string) {
 func TestWarningsPrintByDefault(t *testing.T) {
 	dir := t.TempDir()
 	unit := dir + "/w.service"
-	// RestrictNetworkInterfaces= is a WARN (no equivalent), ExecReload= a NOTE.
-	os.WriteFile(unit, []byte("[Service]\nExecStart=/usr/bin/w\nRestrictNetworkInterfaces=eth0\nExecReload=/bin/kill -HUP $MAINPID\n"), 0o644)
+	// NFTSet= is a WARN (no equivalent), ExecReload= a NOTE.
+	os.WriteFile(unit, []byte("[Service]\nExecStart=/usr/bin/w\nNFTSet=cgroup:inet:filter:w\nExecReload=/bin/kill -HUP $MAINPID\n"), 0o644)
 	checkWarnsByDefault(t, "--output-dir", dir+"/out", unit)
 }

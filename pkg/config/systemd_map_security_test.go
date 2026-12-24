@@ -459,8 +459,8 @@ func TestSystemdSecProcessAttributes(t *testing.T) {
 func TestSystemdSecGaps(t *testing.T) {
 	for key, confine := range map[string]bool{
 		"RestrictFileSystems": true, "PrivateBPF": true,
-		"UserNamespacePath":    true,
-		"BindNetworkInterface": true, "RootImage": true, "RootMStack": true, "RootEphemeral": true,
+		"UserNamespacePath": true,
+		"RootImage":         true, "RootMStack": true, "RootEphemeral": true,
 		"BindLogSockets": false, "CoredumpReceive": false,
 		"PAMName": false, "LUOSession": false, "ExtensionImages": false, "ExtensionDirectories": false,
 		"MountImages": false, "MountImagePolicy": false, "ExtensionImagePolicy": false,

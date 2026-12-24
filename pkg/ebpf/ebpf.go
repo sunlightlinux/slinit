@@ -213,6 +213,16 @@ func Replace(cgroupFD int, attachType uint32, name string, progFD int) error {
 	return nil
 }
 
+// Attached reports whether a program called name is on the cgroup at
+// attachType.
+func Attached(cgroupFD int, attachType uint32, name string) (bool, error) {
+	fds, err := named(cgroupFD, attachType, name)
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	return len(fds) > 0, err
+}
+
 // Detach removes the programs called name from the cgroup at
 // attachType: a filter a reload took away.
 func Detach(cgroupFD int, attachType uint32, name string) error {

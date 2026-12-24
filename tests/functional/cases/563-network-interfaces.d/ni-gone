@@ -1,0 +1,4 @@
+type = scripted
+cgroup = /sys/fs/cgroup/slinit/563-gone
+restrict-network-interfaces = none563
+command = /bin/sh /etc/563-connect.sh gone

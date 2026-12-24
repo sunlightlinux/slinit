@@ -1,0 +1,4 @@
+type = scripted
+cgroup = /sys/fs/cgroup/slinit/563-bindlo
+bind-network-interface = lo
+command = /bin/sh /etc/563-connect.sh bindlo

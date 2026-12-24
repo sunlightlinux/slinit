@@ -333,6 +333,12 @@ func RenderShow(s Service) string {
 	for _, a := range sr.socketBindDeny {
 		p("SocketBindDeny", a)
 	}
+	for _, v := range sr.restrictIfaces {
+		p("RestrictNetworkInterfaces", v)
+	}
+	if sr.bindIface != "" {
+		p("BindNetworkInterface", sr.bindIface)
+	}
 	if sr.sandbox.PrivateTmp {
 		pb("PrivateTmp", true)
 	}

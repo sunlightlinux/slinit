@@ -6,6 +6,7 @@ import (
 	"os"
 	"syscall"
 
+	"github.com/sunlightlinux/slinit/pkg/bpfiface"
 	"golang.org/x/sys/unix"
 )
 
@@ -243,10 +244,21 @@ type ExecParams struct {
 	// the fork (bindfilter.go). Both empty: no filter.
 	SocketBindAllow []string
 	SocketBindDeny  []string
-	// DetachDeviceFilter / DetachIPFilter / DetachBindFilter: none is
+	// RestrictNetworkInterfaces are the restrict-network-interfaces lines
+	// and BindNetworkInterface is bind-network-interface: the filters
+	// attached to CgroupPath before the fork (ifacefilter.go).
+	RestrictNetworkInterfaces []string
+	BindNetworkInterface      string
+	// IfaceFilterStarted is told what they came to for the process this
+	// starts, and IfaceFilterRun is that of the run a ControlProcess
+	// belongs to.
+	IfaceFilterStarted func(*bpfiface.Filter)
+	IfaceFilterRun     *bpfiface.Filter
+	// DetachDeviceFilter / DetachIPFilter / DetachBindFilter /
+	// DetachIfaceFilter: none (for the last: not both of its kinds) is
 	// configured, but one may be attached from an earlier start; take it
 	// away.
-	DetachDeviceFilter, DetachIPFilter, DetachBindFilter bool
+	DetachDeviceFilter, DetachIPFilter, DetachBindFilter, DetachIfaceFilter bool
 
 	// CgroupSettings are key-value pairs written to the cgroup directory
 	// before moving the child process into it. Each entry is {file, value},

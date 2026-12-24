@@ -21,6 +21,7 @@ import (
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/internal/unixsock"
+	"github.com/sunlightlinux/slinit/pkg/bpfiface"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"golang.org/x/sys/unix"
 )
@@ -409,10 +410,18 @@ type ServiceRecord struct {
 	// at each start (process.applyBindFilter).
 	socketBindAllow []string
 	socketBindDeny  []string
-	// hadDeviceFilter / hadIPFilter / hadBindFilter: a filter was
+	// restrictIfaces / bindIface: restrict-network-interfaces (its lines)
+	// and bind-network-interface, attached at each start
+	// (process.applyIfaceFilter).
+	restrictIfaces []string
+	bindIface      string
+	// ifaceRun is what they came to at the last start, for the commands
+	// run beside the service.
+	ifaceRun *bpfiface.Filter
+	// hadDeviceFilter / hadIPFilter / hadBindFilter / hadIfaceFilter: a filter was
 	// configured at some start, so one may be attached to the cgroup
 	// still.
-	hadDeviceFilter, hadIPFilter, hadBindFilter bool
+	hadDeviceFilter, hadIPFilter, hadBindFilter, hadIfaceFilter bool
 	// onFailureStarts: when on-failure last started this service, for
 	// its start limit (onfailure.go).
 	onFailureStarts []time.Time
@@ -3499,6 +3508,8 @@ func (sr *ServiceRecord) CarryFilterState(from *ServiceRecord) {
 	sr.hadDeviceFilter = sr.hadDeviceFilter || from.hadDeviceFilter
 	sr.hadIPFilter = sr.hadIPFilter || from.hadIPFilter
 	sr.hadBindFilter = sr.hadBindFilter || from.hadBindFilter
+	sr.hadIfaceFilter = sr.hadIfaceFilter || from.hadIfaceFilter
+	sr.ifaceRun = from.ifaceRun
 	sr.cgroupWritten, sr.cgroupWrittenIn, sr.cgroupWrittenNo = from.cgroupWritten, from.cgroupWrittenIn, from.cgroupWrittenNo
 }
 
@@ -3510,6 +3521,12 @@ func (sr *ServiceRecord) SetIPFilter(allow, deny []string) {
 // SetBindFilter sets socket-bind-allow and socket-bind-deny.
 func (sr *ServiceRecord) SetBindFilter(allow, deny []string) {
 	sr.socketBindAllow, sr.socketBindDeny = allow, deny
+}
+
+// SetIfaceFilter sets restrict-network-interfaces, one value per line, and
+// bind-network-interface.
+func (sr *ServiceRecord) SetIfaceFilter(restrict []string, bind string) {
+	sr.restrictIfaces, sr.bindIface = restrict, bind
 }
 
 // SetDeviceFilter sets device-policy and device-allow.
@@ -4517,6 +4534,11 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	bindOn := len(sr.socketBindAllow) > 0 || len(sr.socketBindDeny) > 0
 	sr.hadBindFilter = sr.hadBindFilter || bindOn
 	params.DetachBindFilter = !bindOn && sr.hadBindFilter && params.DeviceFilterOwnCgroup
+	params.RestrictNetworkInterfaces, params.BindNetworkInterface = sr.restrictIfaces, sr.bindIface
+	params.IfaceFilterRun = sr.ifaceRun
+	params.IfaceFilterStarted = func(f *bpfiface.Filter) { sr.ifaceRun = f }
+	params.DetachIfaceFilter = (len(sr.restrictIfaces) == 0 || sr.bindIface == "") && sr.hadIfaceFilter && params.DeviceFilterOwnCgroup
+	sr.hadIfaceFilter = sr.hadIfaceFilter || len(sr.restrictIfaces) > 0 || sr.bindIface != ""
 	params.CgroupSettings = sr.cgroupSettings
 	params.CgroupTop = sr.services.cgroupTop
 	params.CgroupInSlice = sr.configuredCgroup().inSlice

@@ -576,6 +576,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 546 | suspend-during-shutdown | a suspend asked for while a shutdown stops the services is refused (4.23.0) |
 | 547 | service-asks-for-soft-reboot | a scripted service that runs `slinit-soft-reboot` does not hold up the soft reboot (4.23.0), and a shutdown scheduled meanwhile is refused, leaving no `/run/nologin` |
 | 549 | user-environment-d | `environment.d` of a user instance (4.23.0): a service of `user-manager@65534` has the variables of `/etc/environment.d` and `/usr/lib/environment.d`, the file in `/etc` hiding the one of its name, a value referring to one set before it, a link to `/dev/null` taking a file away; the system instance has none of them (fails on 4.22: no variable set) |
+| 563 | network-interfaces | `restrict-network-interfaces` and `bind-network-interface` (systemd `RestrictNetworkInterfaces=`/`BindNetworkInterface=`, 4.24.0): a connection over the loopback goes through with `lo` listed, not with `~lo` nor with only a missing interface listed; a service bound to another interface does not reach 127.0.0.1, one bound to `lo` does, and one bound to an interface that is not there does not start; reload- and stop-commands run with the interfaces the service was started with, after one was removed or renamed (fails on 4.23: unknown settings) |
 
 ## How It Works
 
