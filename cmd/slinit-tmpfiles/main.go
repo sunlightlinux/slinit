@@ -604,7 +604,13 @@ func compatibleLines(a, b entry) bool {
 // entry" or "a separate glob".
 func otherLines(all []entry) func(string) bool {
 	lit := map[string]bool{}
-	var globs []string
+	// With what a match must begin with and how many slashes it has: the
+	// question is asked for every file in the tree.
+	type glob struct {
+		pat, prefix string
+		slashes     int
+	}
+	var globs []glob
 	for _, e := range all {
 		if e.path == "" {
 			continue // unusedLine's, with no path to tell
@@ -613,7 +619,12 @@ func otherLines(all []entry) func(string) bool {
 			// Simplified as systemd's path_simplify does every path:
 			// /tmp//foo* is /tmp/foo*.
 			for _, g := range expandBraces(e.path) {
-				globs = append(globs, linePath(g))
+				g = linePath(g)
+				prefix := g
+				if i := strings.IndexAny(g, `*?[\`); i >= 0 {
+					prefix = g[:i]
+				}
+				globs = append(globs, glob{g, prefix, strings.Count(g, "/")})
 			}
 			continue
 		}
@@ -624,8 +635,9 @@ func otherLines(all []entry) func(string) bool {
 		if lit[p] {
 			return true
 		}
+		slashes := strings.Count(p, "/")
 		for _, g := range globs {
-			if globMatches(g, p) {
+			if g.slashes == slashes && strings.HasPrefix(p, g.prefix) && globMatches(g.pat, p) {
 				return true
 			}
 		}
@@ -1694,15 +1706,9 @@ func chownAt(dirfd int, name, path string, e entry, recursive bool) error {
 	if !recursive || st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return first
 	}
-	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return &os.PathError{Op: "open", Path: path, Err: err}
-	}
-	dir := os.NewFile(uintptr(dfd), path)
-	names, err := dir.Readdirnames(-1)
-	dir.Close()
-	if err != nil {
-		return err
+	names, err := listDir(fd, path)
+	if err != nil && first == nil {
+		first = err
 	}
 	for _, n := range names {
 		if err := chownAt(fd, n, filepath.Join(path, n), e, true); err != nil && first == nil {

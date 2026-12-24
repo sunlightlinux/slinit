@@ -334,6 +334,19 @@ verified with `git tag -v`.
   the rotation. They mean the default; a negative value disables it. The
   manual and `-help` now say so.
 
+- **slinit-tmpfiles: a tree nested without end no longer exhausts memory.**
+  The recursive types (`Z`, `A`, `H`, `K`, `T` and `C`) went down as many
+  levels as the owner of the tree had made, holding a descriptor and the
+  whole path of each: 1500 levels took 290 MB. They stop at a path of 2048
+  components, as systemd-tmpfiles does, or 64 KiB, report it, and go on
+  with the rest of the tree.
+
+- `slinit-tmpfiles --clean` and `--remove`, and the recursive types, no longer
+  fail when a directory is removed by another process as they come to it.
+
+- `slinit-tmpfiles --clean` and `--remove` are faster with many lines that
+  hold a glob: 100000 files and 180 such lines took 3 s, now 0.3 s.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

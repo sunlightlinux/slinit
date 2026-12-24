@@ -169,6 +169,10 @@ Supported types:
     bits: a deliberate difference from systemd, which sets them again,
     so that *Z /var/lib/app - svc svc* cannot make a setuid file another
     user left there setuid *svc*. A directory keeps them.
+    **Z**, like **A**, **H**, **K**, **T** and **C**, goes no further down
+    than a path of 2048 components or 64 KiB (since 4.24.0): a directory
+    there is left with what is in it, which fails the line, and the rest
+    of the tree is done.
 
 **e** *path* *mode* *uid* *gid* (since 4.6.0)
 :   Set the mode and owner of an existing directory, as **z**; a missing

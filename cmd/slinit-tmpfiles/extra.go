@@ -420,11 +420,12 @@ func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path st
 		if err := unix.Fstat(sfd, &dst); err != nil || dst.Dev != sst.Dev || dst.Ino != sst.Ino {
 			return fmt.Errorf("%s changed while being copied", path)
 		}
-		names, err := sd.Readdirnames(-1)
-		if err != nil {
-			return err
+		names, first := []string(nil), tooDeep(path)
+		if first == nil {
+			if names, err = sd.Readdirnames(-1); err != nil {
+				return err
+			}
 		}
-		var first error
 		for _, n := range names {
 			var cst unix.Stat_t
 			if err := unix.Fstatat(sfd, n, &cst, unix.AT_SYMLINK_NOFOLLOW); err != nil {
@@ -682,17 +683,9 @@ func attrsAt(dirfd int, name, path string, value, mask uint32, recursive bool) e
 	if !recursive || !isDir {
 		return first
 	}
-	// A descriptor of its own for the listing: fd is closed by the defer
-	// above, and an *os.File on it too would be a second owner.
-	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return &os.PathError{Op: "open", Path: path, Err: err}
-	}
-	d := os.NewFile(uintptr(dfd), path)
-	names, rerr := d.Readdirnames(-1)
-	d.Close()
-	if rerr != nil {
-		return rerr
+	names, err := listDir(fd, path)
+	if err != nil && first == nil {
+		first = err
 	}
 	for _, n := range names {
 		if err := attrsAt(fd, n, filepath.Join(path, n), value, mask, true); err != nil && first == nil {

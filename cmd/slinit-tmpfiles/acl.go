@@ -466,15 +466,9 @@ func aclAt(dirfd int, name, path string, spec aclSpec, modify, recursive bool) e
 	if !recursive || !isDir {
 		return first
 	}
-	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return &os.PathError{Op: "open", Path: path, Err: err}
-	}
-	d := os.NewFile(uintptr(dfd), path)
-	names, rerr := d.Readdirnames(-1)
-	d.Close()
-	if rerr != nil {
-		return rerr
+	names, err := listDir(fd, path)
+	if err != nil && first == nil {
+		first = err
 	}
 	for _, n := range names {
 		if err := aclAt(fd, n, filepath.Join(path, n), spec, modify, true); err != nil && first == nil {
@@ -551,15 +545,9 @@ func applyXattrs(e entry, recursive bool) error {
 		if !recursive || st.Mode&unix.S_IFMT != unix.S_IFDIR {
 			return first
 		}
-		dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-		if err != nil {
-			return &os.PathError{Op: "open", Path: path, Err: err}
-		}
-		d := os.NewFile(uintptr(dfd), path)
-		names, rerr := d.Readdirnames(-1)
-		d.Close()
-		if rerr != nil {
-			return rerr
+		names, err := listDir(fd, path)
+		if err != nil && first == nil {
+			first = err
 		}
 		for _, n := range names {
 			if err := walk(fd, n, filepath.Join(path, n)); err != nil && first == nil {

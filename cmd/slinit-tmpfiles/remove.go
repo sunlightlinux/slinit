@@ -200,19 +200,9 @@ func isMountRoot(sx *unix.Statx_t) bool {
 // back when something was removed, as systemd's dir_cleanup does, so
 // cleaning a directory does not make it look new to the level above.
 func (c *cleanup) dir(dfd int, path string, mountpoint bool, depth int, keepLevel bool, selfAtime, selfMtime int64) error {
-	// A descriptor of its own, so reading the names leaves dfd as it is.
-	rfd, err := unix.Openat(dfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOATIME, 0)
-	if err == unix.EPERM {
-		rfd, err = unix.Openat(dfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	}
+	names, err := readNames(dfd, path, unix.O_NOATIME)
 	if err != nil {
-		return &os.PathError{Op: "open", Path: path, Err: err}
-	}
-	f := os.NewFile(uintptr(rfd), path)
-	names, err := f.Readdirnames(-1)
-	f.Close()
-	if err != nil {
-		return &os.PathError{Op: "readdir", Path: path, Err: err}
+		return err
 	}
 	var first error
 	note := func(err error) {

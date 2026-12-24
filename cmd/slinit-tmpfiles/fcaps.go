@@ -220,17 +220,7 @@ func applyCaps(e entry, recursive bool) error {
 		default:
 			return nil
 		}
-		dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-		if err != nil {
-			return &os.PathError{Op: "open", Path: path, Err: err}
-		}
-		d := os.NewFile(uintptr(dfd), path)
-		names, rerr := d.Readdirnames(-1)
-		d.Close()
-		if rerr != nil {
-			return rerr
-		}
-		var first error
+		names, first := listDir(fd, path)
 		for _, n := range names {
 			if err := walk(fd, n, filepath.Join(path, n)); err != nil && first == nil {
 				first = err
