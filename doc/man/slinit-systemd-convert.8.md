@@ -270,6 +270,12 @@ reported as having no equivalent, and such a unit (lvm2-lvmpolld,
 mariadb, multipathd) ran its pre-start commands as the unprivileged
 user.
 
+A start or finish hook does not run in the service's sandbox, where
+systemd confines **ExecStartPre**, **ExecStartPost** and **ExecStopPost**
+as it does **ExecStart**: since 4.24.0 a warning names them for a unit
+that confines the service. The steps of a **Type=oneshot** or *forking*
+unit run from its command, and are confined.
+
 **TimeoutStartSec** becomes **start-timeout** and **TimeoutStopSec**
 **stop-timeout**; **TimeoutSec** sets both. **infinity** and **0** both
 mean no timeout, as in systemd, and are written as **0**. A value that

@@ -160,6 +160,11 @@ verified with `git tag -v`.
   before. `slinitctl show` lists `SocketMode`, `SocketUser` and
   `SocketGroup`.
 
+- systemd units: a warning says when the `ExecStartPre=`, `ExecStartPost=`
+  or `ExecStopPost=` of a unit that confines its service runs without that
+  confinement. slinit runs these hooks as the service's user but outside
+  its sandbox, and nothing said so.
+
 ### Fixed
 
 - `temporary-filesystem` (`TemporaryFileSystem=`): of `noatime`, `relatime`

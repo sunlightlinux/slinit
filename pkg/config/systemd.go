@@ -1176,7 +1176,30 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	warns = append(warns, dropAliasRefs(cfg)...)
 	warns = append(warns, finishPulledInBefore(cfg)...)
 	defaultToJournal(cfg)
-	return warns
+	return append(warns, warnHooksUnconfined(cfg)...)
+}
+
+// warnHooksUnconfined says which steps of a confined unit slinit runs
+// outside the sandbox. systemd confines each of them as it does
+// ExecStart=, but for a "+" one; slinit gives its hooks the user, the
+// environment and the working directory of the service alone.
+func warnHooksUnconfined(cfg *SystemdConfig) []SystemdWarning {
+	var steps []string
+	if cfg.preStart != "" && !cfg.preStartPriv {
+		steps = append(steps, "ExecStartPre=")
+	}
+	if cfg.postStart != "" && !cfg.postStartPriv {
+		steps = append(steps, "ExecStartPost=")
+	}
+	if v, ok := cfg.hasMapped("finish-command"); ok && !strings.HasPrefix(v, "+") {
+		steps = append(steps, "ExecStopPost=")
+	}
+	if len(steps) == 0 || !cfg.sandboxed() {
+		return nil
+	}
+	return []SystemdWarning{{"WARN", fmt.Sprintf("%s not confined: slinit runs a start or finish hook as the service's user, but without "+
+		"the unit's sandbox, capability and system call limits, which systemd applies to it too; a step that needs them can be a "+
+		"type = scripted service of its own, with the same settings, that this one depends on", strings.Join(steps, " and "))}}
 }
 
 // sdDefaultTimeout is systemd's DefaultTimeoutStartSec= and
