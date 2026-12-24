@@ -311,11 +311,11 @@ type ServiceSet struct {
 	// runtime via ActivateProfile.
 	activeProfile string
 
-	// restartLog captures timestamps of every service restart the
-	// supervisor drives, used by the heartbeat reporter to compute a
-	// "restart rate" health signal. Older entries are pruned on
-	// query to keep the slice bounded. Protected by mu.
-	restartLog []time.Time
+	// restartLog counts the service restarts the supervisor drives, by
+	// the second, used by the heartbeat reporter to compute a "restart
+	// rate" health signal. Entries over restartLogHorizon are pruned by
+	// NoteRestart. Protected by mu.
+	restartLog []restartCount
 
 	// watchdogMisses counts every watchdog-triggered restart across
 	// the daemon's lifetime. Incremented atomically so the heartbeat
@@ -1750,43 +1750,48 @@ func (ss *ServiceSet) SetRWReady() { ss.rwReady = true }
 // SetLogReady marks the logging system as ready.
 func (ss *ServiceSet) SetLogReady() { ss.logReady = true }
 
-// NoteRestart records that a service has been (re)started as part of
-// the supervisor's own restart machinery, not a first-time boot.
-// Called from the state machine's post-stop restart branch. Storage
-// is capped so a runaway loop can't grow the log unbounded — anything
-// older than restartLogHorizon is pruned on write.
+// restartLogHorizon is how long NoteRestart remembers.
 const restartLogHorizon = 1 * time.Hour
 
-func (ss *ServiceSet) NoteRestart() {
+// restartCount is the restarts of one second, from at on.
+type restartCount struct {
+	at time.Time
+	n  int
+}
+
+// NoteRestart records that a service has been (re)started as part of
+// the supervisor's own restart machinery, not a first-time boot.
+// Called from the state machine's post-stop restart branch. The log
+// has one entry a second at most: a service restarting without a delay
+// does so thousands of times a second.
+func (ss *ServiceSet) NoteRestart() { ss.noteRestartAt(time.Now()) }
+
+func (ss *ServiceSet) noteRestartAt(now time.Time) {
 	ss.restartsTotal.Add(1)
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
-	now := time.Now()
-	cutoff := now.Add(-restartLogHorizon)
-	// Prune stale entries in place.
-	kept := ss.restartLog[:0]
-	for _, ts := range ss.restartLog {
-		if ts.After(cutoff) {
-			kept = append(kept, ts)
-		}
+	if n := len(ss.restartLog); n > 0 && now.Sub(ss.restartLog[n-1].at) < time.Second {
+		ss.restartLog[n-1].n++
+		return
 	}
-	ss.restartLog = append(kept, now)
+	old := 0
+	for old < len(ss.restartLog) && now.Sub(ss.restartLog[old].at) >= restartLogHorizon {
+		old++
+	}
+	ss.restartLog = append(slices.Delete(ss.restartLog, 0, old), restartCount{now, 1})
 }
 
 // RestartsInLast reports the number of NoteRestart calls that landed
-// within the window ending now. Zero-value window returns the full
-// count without pruning.
+// within the window ending now, to about a second. Zero-value window
+// returns the full count without pruning.
 func (ss *ServiceSet) RestartsInLast(window time.Duration) int {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
-	if window <= 0 {
-		return len(ss.restartLog)
-	}
 	cutoff := time.Now().Add(-window)
 	n := 0
-	for _, ts := range ss.restartLog {
-		if ts.After(cutoff) {
-			n++
+	for _, c := range ss.restartLog {
+		if window <= 0 || c.at.After(cutoff) {
+			n += c.n
 		}
 	}
 	return n

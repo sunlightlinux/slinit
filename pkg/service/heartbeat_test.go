@@ -74,19 +74,41 @@ func TestServiceSetNoteRestartAndCount(t *testing.T) {
 		t.Errorf("RestartsInLast(1m) = %d, want 3", got)
 	}
 
-	// Force a stale entry by rewinding one of the log timestamps
-	// past the horizon.
+	// Force a stale entry by rewinding the log past the horizon.
 	ss.mu.Lock()
 	if len(ss.restartLog) > 0 {
-		ss.restartLog[0] = time.Now().Add(-2 * time.Hour)
+		ss.restartLog[0].at = time.Now().Add(-2 * time.Hour)
 	}
 	ss.mu.Unlock()
 
 	// Trigger a prune via another NoteRestart.
 	ss.NoteRestart()
-	if got := ss.RestartsInLast(time.Minute); got != 3 {
-		// One was pruned (stale), one was added → net 3 recent.
-		t.Errorf("after prune: RestartsInLast(1m) = %d, want 3", got)
+	if got := ss.RestartsInLast(0); got != 1 {
+		t.Errorf("after prune: RestartsInLast(0) = %d, want 1", got)
+	}
+}
+
+// A service that restarts without a delay for hours costs the log no more
+// than its seconds, and each restart is counted.
+func TestRestartLogBounded(t *testing.T) {
+	ss := NewServiceSet(profileTestLogger{})
+	now := time.Now()
+	start := now.Add(-2 * time.Hour)
+	const perSecond = 20
+	for i := range 2 * 3600 * perSecond {
+		ss.noteRestartAt(start.Add(time.Duration(i) * time.Second / perSecond))
+	}
+	if n := len(ss.restartLog); n > 3601 {
+		t.Errorf("%d entries for an hour", n)
+	}
+	if got, want := ss.RestartsInLast(time.Minute), 60*perSecond; got < want-2*perSecond || got > want+perSecond {
+		t.Errorf("RestartsInLast(1m) = %d, want about %d", got, want)
+	}
+	if got, want := ss.RestartsInLast(0), 3600*perSecond; got != want {
+		t.Errorf("RestartsInLast(0) = %d, want %d", got, want)
+	}
+	if got := ss.RestartsTotal(); got != 2*3600*perSecond {
+		t.Errorf("RestartsTotal = %d", got)
 	}
 }
 

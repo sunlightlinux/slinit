@@ -469,6 +469,11 @@ verified with `git tag -v`.
   `managed-oom-memory-pressure = kill` and a `cgroup` each loaded in 0.7 s,
   and 8000 in 18 s, now 0.3 s.
 
+- A service that restarts without a delay and without a limit no longer makes
+  slinit grow and slow down: the time of each restart was kept for an hour, and
+  all of them were gone through at the next one. The `restarts` of the
+  heartbeat line are now counted by the second.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
