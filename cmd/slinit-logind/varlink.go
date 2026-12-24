@@ -42,6 +42,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 )
 
 var (
@@ -385,8 +387,7 @@ func (s *varlinkServer) listen(path string) error {
 		if fi.Mode().Type() != os.ModeSocket {
 			return fmt.Errorf("%s exists and is not a socket", path)
 		}
-		if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
-			c.Close()
+		if unixsock.Active("unix", path) {
 			return fmt.Errorf("%s is served by another instance", path)
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

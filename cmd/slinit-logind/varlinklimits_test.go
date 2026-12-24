@@ -322,6 +322,37 @@ func TestVarlinkListenPathChecks(t *testing.T) {
 		t.Errorf("stale socket: %v", err)
 	}
 
+	// One whose queue of connections is full is alive.
+	busy := filepath.Join(base, "busy", "io.systemd.Login")
+	if err := os.Mkdir(filepath.Dir(busy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	newSock := func() int {
+		fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { unix.Close(fd) })
+		return fd
+	}
+	bfd, addr := newSock(), &unix.SockaddrUnix{Name: busy}
+	if err := unix.Bind(bfd, addr); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Listen(bfd, 0); err != nil {
+		t.Fatal(err)
+	}
+	var cerr error
+	for i := 0; i < 100 && cerr == nil; i++ {
+		cerr = unix.Connect(newSock(), addr)
+	}
+	if cerr != unix.EAGAIN {
+		t.Fatalf("setup: connecting to a full queue: %v, want EAGAIN", cerr)
+	}
+	if err := listen(busy); err == nil {
+		t.Error("the socket of an instance with a full queue was taken")
+	}
+
 	// A live one, another instance's, is left alone: the second
 	// instance does not serve, and the first keeps its socket.
 	second := newVarlinkServer(&manager{})

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/persist"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -163,12 +164,7 @@ var ErrSocketActive = errors.New("control socket is already active (another inst
 // the common case, and the severe one: starting a second system manager
 // beside a running one.
 func SocketActive(path string) bool {
-	c, err := net.DialTimeout("unix", path, time.Second)
-	if err != nil {
-		return errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EPROTOTYPE)
-	}
-	c.Close()
-	return true
+	return unixsock.Active("unix", path)
 }
 
 // NewServer creates a new control socket server.

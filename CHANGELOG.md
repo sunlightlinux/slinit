@@ -293,7 +293,9 @@ verified with `git tag -v`.
 
 - A second slinit no longer takes the control socket away from a running one
   whose queue of connections is full. It took that one for dead, removed its
-  socket, and left it running but out of reach of `slinitctl`.
+  socket, and left it running but out of reach of `slinitctl`. A second
+  `slinit-logind` made the same mistake with its Varlink socket, and slinit
+  with a `/dev/log` that another daemon serves as a stream socket.
 
 - Over the control socket, an enable or a disable whose "from" service is
   given but does not exist is refused. It was carried out on the boot

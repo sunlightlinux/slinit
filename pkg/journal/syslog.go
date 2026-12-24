@@ -94,8 +94,7 @@ func NewSyslogReader(emitter *Emitter, path string) (*SyslogReader, error) {
 	if path == "" {
 		path = SyslogPath
 	}
-	if c, err := net.DialTimeout("unixgram", path, time.Second); err == nil {
-		c.Close()
+	if unixsock.Active("unixgram", path) {
 		return nil, ErrSyslogActive
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

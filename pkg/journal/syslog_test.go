@@ -269,6 +269,30 @@ func TestNewSyslogReaderLeavesActiveSocket(t *testing.T) {
 	}
 }
 
+// So does one that serves the path with a stream socket, which a datagram
+// connect is refused by with another error than a dead one.
+func TestNewSyslogReaderLeavesAStreamSocket(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	other, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	InitIDs("testhost")
+	r, err := NewSyslogReader(NewEmitter(NewEventBuffer(8), "/dev/null-nope"), path)
+	if err == nil {
+		r.conn.Close() // Stop waits for a Run
+	}
+	if !errors.Is(err, ErrSyslogActive) {
+		t.Fatalf("NewSyslogReader beside a live stream socket = %v, want ErrSyslogActive", err)
+	}
+	if c, err := net.Dial("unix", path); err != nil {
+		t.Fatalf("the other daemon's socket no longer answers: %v", err)
+	} else {
+		c.Close()
+	}
+}
+
 // A socket file nobody answers on, left by a previous boot or a slinit
 // that re-executed, is replaced.
 func TestNewSyslogReaderReplacesStaleSocket(t *testing.T) {
