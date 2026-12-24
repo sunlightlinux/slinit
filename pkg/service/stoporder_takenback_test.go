@@ -250,7 +250,7 @@ func TestStopDuringBGRecoveryFindsALatePIDFile(t *testing.T) {
 		t.Fatalf("no %q in %q", fork, s.command[2])
 	}
 	s.command[2] = strings.Replace(s.command[2], fork, "if [ $n = 2 ]; then ( until [ -e "+write+
-		" ]; do sleep 0.02; done; sleep 60 & echo $! >> "+pids+"; echo $! > "+s.pidFile+
+		" ] || [ ! -e "+pids+" ]; do sleep 0.02; done; sleep 60 & echo $! >> "+pids+"; echo $! > "+s.pidFile+
 		" ) >/dev/null 2>&1 & exit 0; fi; "+fork, 1)
 	app := addTestSvcs(t, set, "app")[0]
 	app.Record().AddDep(s, DepRegular)
