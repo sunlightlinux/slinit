@@ -602,6 +602,11 @@ verified with `git tag -v`.
   a shutdown came first, it was left running and the shutdown waited for it
   until its timeout.
 
+- A service with `restart-mode = direct` that is restarted along with a
+  dependency, or with a service it is `part-of`, restarts its dependents, as
+  for `slinitctl restart`. It waited for them to stop, which nothing had told
+  them to, and stayed STOPPING.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

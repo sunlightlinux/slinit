@@ -1904,7 +1904,8 @@ error. Repeat the line for several targets.
     without being recycled themselves. *normal* (default) preserves
     the historical cascade. It is for automatic restarts:
     **slinitctl restart** restarts the dependents either way (since
-    4.22.0).
+    4.22.0), and so does a restart that comes from another service, a
+    dependency's or a **part-of** one's (since 4.24.0).
 
 **restart-kill-signal**=*SIGNAL*
 :   Signal used when the current stop is part of a restart cycle

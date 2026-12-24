@@ -6639,8 +6639,10 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 	// service's restart cycle. `withRestart` still gates the parent
 	// itself, only the cascade to dependents is suppressed.
 	// That is for its automatic restart: one asked for restarts them,
-	// as in systemd.
-	restartDeps := withRestart && (sr.restartMode != RestartModeDirect || sr.restarting) && !sr.rerunJob
+	// as in systemd, and so does one that comes from another service (its
+	// dependency's, part-of). The stop waits for them.
+	restartDeps := withRestart && !sr.rerunJob &&
+		(sr.restartMode != RestartModeDirect || sr.restarting || sr.stopReason == ReasonDepRestart)
 
 	if !withRestart {
 		// upstart-style `normal exit`: codes / signals the operator

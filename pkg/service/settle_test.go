@@ -43,3 +43,34 @@ func TestReleaseCallsOffTheStartItsRequireQueued(t *testing.T) {
 		t.Errorf("%d services active, nothing wants one", n)
 	}
 }
+
+// restart-mode = direct keeps the dependents up through an automatic
+// restart. One that comes from another service restarts them: the stop
+// waited for them, and nothing told them.
+func TestDirectServiceRestartedWithAnotherRestartsItsDependents(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		link func(s, x *testSvc)
+	}{
+		{"part-of", func(s, x *testSvc) { s.Record().SetPartOf([]string{x.Name()}) }},
+		{"dependency", func(s, x *testSvc) { s.Record().AddDep(x, DepRegular) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			set, _ := newTestSet()
+			svcs := addTestSvcs(t, set, "x", "s", "app")
+			x, s, app := svcs[0], svcs[1], svcs[2]
+			s.Record().SetRestartMode(RestartModeDirect)
+			tc.link(s, x)
+			app.Record().AddDep(s, DepRegular)
+			set.StartService(x)
+			set.StartService(app)
+			set.RestartService(x)
+			for _, v := range svcs {
+				wantState(t, v, StateStarted)
+				if v.upCount != 2 {
+					t.Errorf("%s started %d times, want 2", v.Name(), v.upCount)
+				}
+			}
+		})
+	}
+}
