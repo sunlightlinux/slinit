@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sunlightlinux/slinit/internal/statefile"
 	"github.com/sunlightlinux/slinit/pkg/config"
 )
 
@@ -138,11 +139,17 @@ func cmdMask(dir, name string) error {
 		return fmt.Errorf("%s exists: it is the service's description, not a copy to mask over; "+
 			"move it away first, or use manual = yes and refuse-manual-start = yes in it", path)
 	}
+	_, statErr := os.Lstat(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	if err := os.Symlink(os.DevNull, path); err != nil {
 		return fmt.Errorf("mask %s: %w", name, err)
+	}
+	// As enable does: a mask that a power cut undoes lets the service start.
+	statefile.SyncDir(dir)
+	if statErr != nil {
+		statefile.SyncDir(filepath.Dir(dir))
 	}
 	info("Service '%s' masked (%s -> /dev/null).\n", name, path)
 	return nil
@@ -180,6 +187,7 @@ func cmdUnmask(dir, name string) error {
 		info("Service '%s' is not masked.\n", name)
 		return nil
 	}
+	statefile.SyncDir(dir)
 	info("Service '%s' unmasked.\n", name)
 	return nil
 }

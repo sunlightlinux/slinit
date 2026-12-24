@@ -301,7 +301,7 @@ verified with `git tag -v`.
 
 - A service enabled or disabled is still so after a power cut soon
   afterwards, with the daemon and with `--offline`. The directory of the
-  link was not synced.
+  link was not synced. The same goes for `slinitctl mask` and `unmask`.
 
 - `slinit-journalctl --relinquish-var` and `--flush`: when the journal file
   could not be closed properly (a full or failing disk), `slinit-journald`

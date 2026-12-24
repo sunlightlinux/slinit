@@ -39,3 +39,33 @@ func TestOfflineEnableSyncsTheLinksDirectory(t *testing.T) {
 		t.Errorf("disable synced %q, want %q", synced, want)
 	}
 }
+
+// A mask, and its removal, survive a power cut as an enable does.
+func TestMaskSyncsTheDirectory(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "slinit.d")
+	var synced []string
+	defer statefile.SetSyncHook(func(f *os.File) error {
+		synced = append(synced, f.Name())
+		return nil
+	})()
+	for _, c := range []struct {
+		what string
+		run  func(dir, name string) error
+		want []string
+	}{
+		{"mask", cmdMask, []string{dir, base}},
+		{"mask again", cmdMask, nil},
+		{"unmask", cmdUnmask, []string{dir}},
+		{"unmask again", cmdUnmask, nil},
+		{"mask in a directory that is there", cmdMask, []string{dir}},
+	} {
+		synced = nil
+		if err := c.run(dir, "web"); err != nil {
+			t.Fatalf("%s: %v", c.what, err)
+		}
+		if !slices.Equal(synced, c.want) {
+			t.Errorf("%s: synced %q, want %q", c.what, synced, c.want)
+		}
+	}
+}
