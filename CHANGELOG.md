@@ -786,6 +786,12 @@ verified with `git tag -v`.
   gives a private `/dev` only: systemd also turns the device filter on
   (`DevicePolicy=closed`), and nothing said that slinit does not.
 
+- `CPUSchedulingResetOnFork=no` in a systemd unit is kept: the converter
+  dropped it, and slinit's own default, `sched-reset-on-fork = yes`, ran the
+  children and threads of a real-time service as ordinary processes. A unit
+  with `CPUSchedulingPolicy=fifo` or `rr` and no such line still gets that
+  default, and a note says that systemd's is the other one.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

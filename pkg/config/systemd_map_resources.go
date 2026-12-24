@@ -61,6 +61,7 @@ func sdRegisterResources() {
 	registerService("CPUSchedulingPriority", sdRule{custom: resSched})
 	registerService("NUMAPolicy", sdRule{custom: resNUMA})
 	registerFinisher(resNUMAAffinity)
+	registerFinisher(resSchedFinish)
 	registerService("NUMAMask", sdRule{custom: resNUMA})
 	for _, k := range []string{"CPUAffinity", "AllowedCPUs", "AllowedMemoryNodes",
 		"StartupAllowedCPUs", "StartupAllowedMemoryNodes"} {
@@ -69,7 +70,7 @@ func sdRegisterResources() {
 	registerService("CoredumpFilter", sdRule{custom: resCoredumpFilter})
 	registerService("MemoryZSwapWriteback", sdRule{custom: resZSwapWriteback})
 
-	registerService("CPUSchedulingResetOnFork", resScalar("sched-reset-on-fork", false, convBool))
+	registerService("CPUSchedulingResetOnFork", sdRule{custom: resSchedReset})
 	registerService("MemoryKSM", resScalar("memory-ksm", false, convTristate))
 	registerService("MemoryTHP", resScalar("memory-thp", false, convMemoryTHP))
 	registerService("CPUSetPartition", resScalar("cpuset-partition", true, convCPUSetPartition))
@@ -191,6 +192,7 @@ type sdResState struct {
 	ioSet                  bool
 	schedPolicy, schedPrio int
 	schedSet               bool
+	schedKeep              bool   // CPUSchedulingResetOnFork=no
 	numaPolicy             string // "": unset
 	numaMask               cpuSet
 	affinity               cpuSet
@@ -1192,6 +1194,43 @@ func resSched(cfg *SystemdConfig, sd, val string) []SystemdWarning {
 		cfg.dropMapped("sched-priority")
 	}
 	return nil
+}
+
+// resSchedReset: CPUSchedulingResetOnFork=. Its default is no and that of
+// slinit's sched-reset-on-fork is yes, so an explicit no is written out: at
+// the unit's end (resSchedFinish), as it means nothing without a policy.
+func resSchedReset(cfg *SystemdConfig, sd, val string) []SystemdWarning {
+	on, err := systemdBool(strings.TrimSpace(trimQuotes(val)))
+	if err != nil {
+		return resFailed(cfg, sd, val, err)
+	}
+	resState(cfg).schedKeep = !on
+	if on {
+		cfg.setMapped("sched-reset-on-fork", "yes")
+	} else {
+		cfg.dropMapped("sched-reset-on-fork")
+	}
+	return nil
+}
+
+// resSchedFinish writes CPUSchedulingResetOnFork=no for a unit with a
+// policy, and says what a real-time unit without the line gets: slinit's
+// default, not systemd's. Under "other" slinit applies neither.
+func resSchedFinish(cfg *SystemdConfig) []SystemdWarning {
+	policy, ok := cfg.hasMapped("sched-policy")
+	if !ok || policy == "other" {
+		return nil
+	}
+	if resState(cfg).schedKeep {
+		cfg.setMapped("sched-reset-on-fork", "no")
+		return nil
+	}
+	if _, ok := cfg.hasMapped("sched-reset-on-fork"); ok || (policy != "fifo" && policy != "rr") {
+		return nil
+	}
+	return []SystemdWarning{{"NOTE", "CPUSchedulingPolicy=" + policy + ": the processes and threads the service starts run " +
+		"under the ordinary scheduler (sched-reset-on-fork = yes, slinit's default); in systemd they keep the policy. " +
+		"CPUSchedulingResetOnFork=no in the unit keeps it here too"}}
 }
 
 // --- NUMA ---

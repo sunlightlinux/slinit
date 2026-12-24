@@ -4062,7 +4062,11 @@ will not inherit FIFO priority.
 
 **sched-reset-on-fork**=*yes*|*no*
 :   Set **SCHED_FLAG_RESET_ON_FORK** so children fork()ed by the
-    service drop to **SCHED_OTHER**. Default *yes*. Only set *no* if
+    service drop to **SCHED_OTHER**. Default *yes*, also for a systemd
+    unit without **CPUSchedulingResetOnFork=**, where systemd's is *no*;
+    a *no* in the unit is kept (since 4.24.0; before, it was lost).
+    Under *deadline* the kernel lets a process without the flag
+    neither **fork**(2) nor start a thread (*EAGAIN*). Only set *no* if
     you have a specific reason — e.g. a service that uses worker
     threads via a privileged thread pool you want to keep at RT
     priority. Note: Linux applies the reset *only across fork*, not

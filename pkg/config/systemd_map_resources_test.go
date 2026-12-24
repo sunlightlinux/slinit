@@ -158,6 +158,12 @@ func TestSystemdResourceMappings(t *testing.T) {
 		{"policy reset", "CPUSchedulingPolicy=fifo\nCPUSchedulingPolicy=\n", nil, []string{"sched-policy", "sched-priority"}, ""},
 		{"ext", "CPUSchedulingPolicy=ext\n", nil, []string{"sched-policy"}, "CPUSchedulingPolicy=ext ignored"},
 		{"slinit alias is not systemd's", "CPUSchedulingPolicy=realtime\n", nil, []string{"sched-policy"}, "ignored"},
+		// slinit's default is yes: a no is written out.
+		{"policy without reset-on-fork", "CPUSchedulingPolicy=fifo\n", []string{"sched-policy = fifo"}, []string{"sched-reset-on-fork"}, ""},
+		{"policy, no then yes", "CPUSchedulingPolicy=rr\nCPUSchedulingResetOnFork=no\nCPUSchedulingResetOnFork=yes\n", []string{"sched-reset-on-fork = yes"}, []string{"sched-reset-on-fork = no"}, ""},
+		{"policy, reset-on-fork no", "CPUSchedulingResetOnFork=no\nCPUSchedulingPolicy=rr\n", []string{"sched-reset-on-fork = no"}, []string{"sched-reset-on-fork = yes"}, ""},
+		{"policy, reset-on-fork yes", "CPUSchedulingPolicy=rr\nCPUSchedulingResetOnFork=yes\n", []string{"sched-reset-on-fork = yes"}, []string{"sched-reset-on-fork = no"}, ""},
+		{"policy taken back", "CPUSchedulingResetOnFork=no\nCPUSchedulingPolicy=rr\nCPUSchedulingPolicy=\n", nil, []string{"sched-"}, ""},
 		{"reset-on-fork", "CPUSchedulingResetOnFork=on\n", []string{"sched-reset-on-fork = yes"}, nil, ""},
 		{"reset-on-fork no", "CPUSchedulingResetOnFork=no\n", nil, []string{"sched-reset-on-fork"}, ""},
 		{"reset-on-fork bad", "CPUSchedulingResetOnFork=maybe\n", nil, []string{"sched-reset-on-fork"}, "ignored"},
@@ -537,6 +543,31 @@ func TestSystemdDelegateGetsACgroup(t *testing.T) {
 	for _, w := range warns {
 		if strings.Contains(w.Msg, "Loaded directly") {
 			t.Errorf("SystemdProperties(Delegate=yes) notes %q", w.Msg)
+		}
+	}
+}
+
+// A real-time unit without CPUSchedulingResetOnFork= is told once that its
+// children do not keep the policy, as they do in systemd.
+func TestSystemdSchedResetDefaultNoted(t *testing.T) {
+	for lines, want := range map[string]int{
+		"CPUSchedulingPolicy=fifo":                               1,
+		"CPUSchedulingPolicy=rr\nCPUSchedulingPriority=9":        1,
+		"CPUSchedulingPolicy=fifo\nCPUSchedulingResetOnFork=no":  0,
+		"CPUSchedulingResetOnFork=yes\nCPUSchedulingPolicy=fifo": 0,
+		"CPUSchedulingPolicy=batch":                              0,
+		"CPUSchedulingPolicy=other":                              0,
+		"CPUSchedulingPolicy=fifo\nCPUSchedulingPolicy=":         0,
+	} {
+		_, warns, _ := lcConvert(t, lines)
+		got := 0
+		for _, w := range warns {
+			if w.Level == "NOTE" && strings.Contains(w.Msg, "in systemd they keep the policy") {
+				got++
+			}
+		}
+		if got != want {
+			t.Errorf("%q: noted %d times, want %d: %v", lines, got, want, warns)
 		}
 	}
 }
