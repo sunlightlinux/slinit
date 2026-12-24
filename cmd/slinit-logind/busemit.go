@@ -11,6 +11,8 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
 	"github.com/godbus/dbus/v5/prop"
+
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
 
 // Signals go out through one goroutine, never from the caller.
@@ -377,7 +379,7 @@ func (m *manager) exportProps(path dbus.ObjectPath, spec prop.Map) (*busProps, e
 			quiet[iface][name] = &q
 		}
 	}
-	props, err := prop.Export(m.conn, path, quiet)
+	props, err := dbusservice.ExportProps(m.conn, path, quiet)
 	if err != nil {
 		return nil, err
 	}

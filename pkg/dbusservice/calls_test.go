@@ -22,7 +22,7 @@ func TestCallTrackerWaitsForAnswers(t *testing.T) {
 	calls := TrackCalls("Login", "Fail", "Missing")
 	server, client := dbustest.Pair(t, calls.CloseReceivedFDs()...)
 	s := slow{make(chan struct{}), make(chan struct{})}
-	if err := server.Export(s, "/s", "s.S"); err != nil {
+	if err := Export(server, s, "/s", "s.S"); err != nil {
 		t.Fatal(err)
 	}
 	if !calls.Wait(0) {
@@ -89,7 +89,7 @@ func TestCallTrackerSerialUsedTwice(t *testing.T) {
 	calls := TrackCalls("Login")
 	conn, peer := dbustest.Peer(t, calls.CloseReceivedFDs()...)
 	s := slow{make(chan struct{}), make(chan struct{})}
-	if err := conn.Export(s, "/s", "s.S"); err != nil {
+	if err := Export(conn, s, "/s", "s.S"); err != nil {
 		t.Fatal(err)
 	}
 	call := &dbus.Message{

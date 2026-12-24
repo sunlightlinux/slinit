@@ -27,6 +27,8 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
 	"github.com/godbus/dbus/v5/prop"
+
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
 
 // resolveAlias maps "self" or "auto" to a concrete session record for
@@ -329,8 +331,8 @@ func (m *manager) registerSessionAliases() {
 		a := &sessionAlias{m: m, name: name}
 		path := dbus.ObjectPath(objPath + "/session/" + name)
 
-		_ = m.conn.Export(a, path, sessionIface)
-		_ = m.conn.Export(&aliasProps{a: a}, path, "org.freedesktop.DBus.Properties")
+		_ = dbusservice.Export(m.conn, a, path, sessionIface)
+		_ = dbusservice.Export(m.conn, &aliasProps{a: a}, path, "org.freedesktop.DBus.Properties")
 
 		// Introspection is built from a throwaway sessionObject so the
 		// method list matches the real per-session objects; the alias
@@ -360,7 +362,7 @@ func (m *manager) registerSessionAliases() {
 				},
 			},
 		}
-		_ = m.conn.Export(introspect.NewIntrospectable(node), path,
+		_ = dbusservice.Export(m.conn, introspect.NewIntrospectable(node), path,
 			"org.freedesktop.DBus.Introspectable")
 	}
 }

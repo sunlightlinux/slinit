@@ -85,7 +85,7 @@ func stalledGive(t *testing.T, grace time.Duration, opts ...dbus.ConnOption) (co
 		t.Fatal(err)
 	}
 	g := &fdGiver{f: pw, grace: grace, gave: make(chan int, 1)}
-	if err := conn.Export(g, "/g", "g.G"); err != nil {
+	if err := Export(conn, g, "/g", "g.G"); err != nil {
 		t.Fatal(err)
 	}
 	var sent atomic.Int64

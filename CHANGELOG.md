@@ -645,6 +645,14 @@ verified with `git tag -v`.
   a check and a `cron-command` are not run again while the old run is still
   there. Reading the dependencies of an OpenRC script is bounded so too.
 
+- **The D-Bus daemons guard their table of objects.** slinit-logind makes and
+  removes objects while it answers, and the D-Bus library's table of them is
+  read without its lock in some places: the daemon could end, was started
+  again and kept its sessions, but a login in progress was lost. Exports now
+  take turns, and introspection is answered from a table of slinit's own,
+  with the same text. *slinit-hostnamed*, *slinit-localed*,
+  *slinit-timedated* and *slinit-systemd1-env* do the same.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

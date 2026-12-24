@@ -835,10 +835,9 @@ func (s *systemd1Manager) registerUnitObject(name string, path dbus.ObjectPath) 
 	// re-export overwrites the handler and both point at the same
 	// answers, so we don't dedup.
 	unit := &systemd1UnitStub{name: name, mgr: s}
-	_ = s.conn.Export(unit, path, systemd1UnitIf)
-	_ = s.conn.Export(unit, path, "org.freedesktop.DBus.Properties")
-	_ = s.conn.Export(
-		introspect.Introspectable(systemd1UnitIntrospect(name, path)),
+	_ = dbusservice.Export(s.conn, unit, path, systemd1UnitIf)
+	_ = dbusservice.Export(s.conn, unit, path, "org.freedesktop.DBus.Properties")
+	_ = dbusservice.Export(s.conn, introspect.Introspectable(systemd1UnitIntrospect(name, path)),
 		path, "org.freedesktop.DBus.Introspectable")
 	return true
 }
@@ -952,17 +951,17 @@ func registerSystemd1(conn *dbus.Conn, debug, systemBus bool) *systemd1Manager {
 		}
 	}
 
-	if err := conn.Export(s, dbus.ObjectPath(systemd1ObjPath), systemd1Iface); err != nil {
+	if err := dbusservice.Export(conn, s, dbus.ObjectPath(systemd1ObjPath), systemd1Iface); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: export systemd1: %v\n", err)
 		return nil
 	}
-	if err := conn.Export(&systemd1Props{mgr: s},
+	if err := dbusservice.Export(conn, &systemd1Props{mgr: s},
 		dbus.ObjectPath(systemd1ObjPath),
 		"org.freedesktop.DBus.Properties"); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: export systemd1 properties: %v\n", err)
 		return nil
 	}
-	if err := conn.Export(introspect.Introspectable(systemd1ManagerIntrospect()),
+	if err := dbusservice.Export(conn, introspect.Introspectable(systemd1ManagerIntrospect()),
 		dbus.ObjectPath(systemd1ObjPath),
 		"org.freedesktop.DBus.Introspectable"); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: export systemd1 introspect: %v\n", err)

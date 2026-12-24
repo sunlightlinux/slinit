@@ -226,10 +226,10 @@ func (s *Service) Properties() interface {
 // Export puts methods (an object whose exported methods form the
 // interface), the properties and the introspection data on the path.
 func (s *Service) Export(methods any) error {
-	if err := s.Conn.Export(methods, s.Path, s.Iface); err != nil {
+	if err := Export(s.Conn, methods, s.Path, s.Iface); err != nil {
 		return err
 	}
-	if err := s.Conn.Export(props{s}, s.Path, PropIface); err != nil {
+	if err := Export(s.Conn, props{s}, s.Path, PropIface); err != nil {
 		return err
 	}
 	var ip []introspect.Property
@@ -249,7 +249,7 @@ func (s *Service) Export(methods any) error {
 			{Name: s.Iface, Methods: introspect.Methods(methods), Properties: ip},
 		},
 	}
-	return s.Conn.Export(introspect.NewIntrospectable(node), s.Path, "org.freedesktop.DBus.Introspectable")
+	return Export(s.Conn, introspect.NewIntrospectable(node), s.Path, "org.freedesktop.DBus.Introspectable")
 }
 
 // Claim takes the bus name, failing if someone else owns it.

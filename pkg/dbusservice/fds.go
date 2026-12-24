@@ -35,6 +35,9 @@ import (
 //
 // The options also close the descriptors a daemon sends, those it has
 // named with CloseWhenSent, once the message carrying them is written.
+//
+// They also route the calls the connection receives (objects), so that
+// objects can be exported while it answers.
 func CloseReceivedFDs() []dbus.ConnOption { return closeReceivedFDs(nil) }
 
 func closeReceivedFDs(calls *CallTracker) []dbus.ConnOption {
@@ -49,7 +52,15 @@ func closeReceivedFDs(calls *CallTracker) []dbus.ConnOption {
 		answers: map[uint32]bool{},
 	}
 	return []dbus.ConnOption{
-		dbus.WithIncomingInterceptor(c.incoming),
+		func(conn *dbus.Conn) error {
+			o := objectsOf(conn)
+			return dbus.WithIncomingInterceptor(func(msg *dbus.Message) {
+				c.incoming(msg)
+				if msg.Type == dbus.TypeMethodCall {
+					o.route(msg)
+				}
+			})(conn)
+		},
 		dbus.WithOutgoingInterceptor(c.outgoing),
 		dbus.WithSerialGenerator(c),
 	}

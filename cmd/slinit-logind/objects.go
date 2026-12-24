@@ -144,7 +144,7 @@ func (p *propsWrapper) Set(sender dbus.Sender, iface, property string, newVal db
 // session names the session the object belongs to, "" for a user or seat.
 func (m *manager) exportPropsWrapper(path dbus.ObjectPath, props *busProps, primary, session string, idle func(time.Time) (bool, time.Time)) {
 	w := &propsWrapper{props: props, primary: primary, session: session, m: m, idle: idle}
-	_ = m.conn.Export(w, path, "org.freedesktop.DBus.Properties")
+	_ = dbusservice.Export(m.conn, w, path, "org.freedesktop.DBus.Properties")
 }
 
 // rememberSessionProps keeps a session's exported property table so a
@@ -344,7 +344,7 @@ func (m *manager) registerSessionObject(rec SessionRecord) {
 		return m.sessionIdleNow(rec.ID, now)
 	})
 	// Method handlers on the object itself.
-	_ = m.conn.Export(so, path, sessionIface)
+	_ = dbusservice.Export(m.conn, so, path, sessionIface)
 
 	// Introspection so `loginctl show-session` can enumerate.
 	node := &introspect.Node{
@@ -360,7 +360,7 @@ func (m *manager) registerSessionObject(rec SessionRecord) {
 			},
 		},
 	}
-	_ = m.conn.Export(introspect.NewIntrospectable(node), path,
+	_ = dbusservice.Export(m.conn, introspect.NewIntrospectable(node), path,
 		"org.freedesktop.DBus.Introspectable")
 
 	// Fire SessionNew on the Manager. Wire signature per systemd:
@@ -376,9 +376,9 @@ func (m *manager) unregisterSessionObject(id string) {
 	// A Lock still waiting for the bus has no one left to lock.
 	m.signals().forget(lockKey(id))
 	path := sessionPath(id)
-	_ = m.conn.Export(nil, path, sessionIface)
-	_ = m.conn.Export(nil, path, "org.freedesktop.DBus.Properties")
-	_ = m.conn.Export(nil, path, "org.freedesktop.DBus.Introspectable")
+	_ = dbusservice.Export(m.conn, nil, path, sessionIface)
+	_ = dbusservice.Export(m.conn, nil, path, "org.freedesktop.DBus.Properties")
+	_ = dbusservice.Export(m.conn, nil, path, "org.freedesktop.DBus.Introspectable")
 	_ = m.emit(dbus.ObjectPath(objPath),
 		iface+".SessionRemoved", id, path)
 }
@@ -439,7 +439,7 @@ func (m *manager) registerUserObject(rec UserRecord) {
 	m.userProps[rec.UID] = props
 	m.mu.Unlock()
 	m.exportPropsWrapper(path, props, userIface, "", m.userIdle(rec.UID))
-	_ = m.conn.Export(uo, path, userIface)
+	_ = dbusservice.Export(m.conn, uo, path, userIface)
 
 	node := &introspect.Node{
 		Name: string(path),
@@ -453,7 +453,7 @@ func (m *manager) registerUserObject(rec UserRecord) {
 			},
 		},
 	}
-	_ = m.conn.Export(introspect.NewIntrospectable(node), path,
+	_ = dbusservice.Export(m.conn, introspect.NewIntrospectable(node), path,
 		"org.freedesktop.DBus.Introspectable")
 	_ = m.emit(dbus.ObjectPath(objPath),
 		iface+".UserNew", rec.UID, path)
@@ -465,9 +465,9 @@ func (m *manager) unregisterUserObject(uid uint32) {
 	delete(m.userProps, uid)
 	m.mu.Unlock()
 	path := userPath(uid)
-	_ = m.conn.Export(nil, path, userIface)
-	_ = m.conn.Export(nil, path, "org.freedesktop.DBus.Properties")
-	_ = m.conn.Export(nil, path, "org.freedesktop.DBus.Introspectable")
+	_ = dbusservice.Export(m.conn, nil, path, userIface)
+	_ = dbusservice.Export(m.conn, nil, path, "org.freedesktop.DBus.Properties")
+	_ = dbusservice.Export(m.conn, nil, path, "org.freedesktop.DBus.Introspectable")
 	_ = m.emit(dbus.ObjectPath(objPath),
 		iface+".UserRemoved", uid, path)
 }
@@ -542,7 +542,7 @@ func (m *manager) ensureSeat(id string) {
 	m.seatProps[id] = props
 	m.mu.Unlock()
 	m.exportPropsWrapper(path, props, seatIface, "", m.seatIdle(id))
-	_ = m.conn.Export(so, path, seatIface)
+	_ = dbusservice.Export(m.conn, so, path, seatIface)
 	// A GPU udev has not probed yet makes the seat graphical later.
 	go m.watchSeatGraphical(id, nil)
 
@@ -558,7 +558,7 @@ func (m *manager) ensureSeat(id string) {
 			},
 		},
 	}
-	_ = m.conn.Export(introspect.NewIntrospectable(node), path,
+	_ = dbusservice.Export(m.conn, introspect.NewIntrospectable(node), path,
 		"org.freedesktop.DBus.Introspectable")
 	_ = m.emit(dbus.ObjectPath(objPath),
 		iface+".SeatNew", id, path)
@@ -575,7 +575,7 @@ func (m *manager) registerManagerIntrospection() {
 	// org.freedesktop.DBus.Properties — nothing else claims that
 	// interface here, so there's no handler to replace the way the
 	// per-object registrars do with propsWrapper.
-	_ = m.conn.Export(&managerProperties{m: m}, dbus.ObjectPath(objPath),
+	_ = dbusservice.Export(m.conn, &managerProperties{m: m}, dbus.ObjectPath(objPath),
 		"org.freedesktop.DBus.Properties")
 
 	// Use introspect.Methods to auto-generate the method table from
@@ -599,7 +599,7 @@ func (m *manager) registerManagerIntrospection() {
 		// themselves list their objects (godbus).
 		Children: []introspect.Node{{Name: "seat"}, {Name: "session"}, {Name: "user"}},
 	}
-	_ = m.conn.Export(introspect.NewIntrospectable(node),
+	_ = dbusservice.Export(m.conn, introspect.NewIntrospectable(node),
 		dbus.ObjectPath(objPath),
 		"org.freedesktop.DBus.Introspectable")
 }

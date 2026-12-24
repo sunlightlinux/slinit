@@ -18,7 +18,16 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/dbustest"
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
+
+// sessionCalls has the methods a stop waits for (answeredCalls), all of
+// them the one function.
+type sessionCalls func() (string, *dbus.Error)
+
+func (f sessionCalls) CreateSession() (string, *dbus.Error)          { return f() }
+func (f sessionCalls) CreateSessionWithPIDFD() (string, *dbus.Error) { return f() }
+func (f sessionCalls) ReleaseSession() (string, *dbus.Error)         { return f() }
 
 // stopServer is a server on a socket of the test's own, with a method
 // t.T.Wait that says it was reached and returns when released.
@@ -256,12 +265,12 @@ func TestDaemonStopInOrder(t *testing.T) {
 	}
 	calls := answeredCalls()
 	server, client := dbustest.Pair(t, calls.CloseReceivedFDs()...)
-	if err := server.ExportMethodTable(map[string]any{"CreateSession": func() (string, *dbus.Error) {
+	if err := dbusservice.Export(server, sessionCalls(func() (string, *dbus.Error) {
 		s.reached <- struct{}{}
 		<-releaseBus
 		m.emit("/o", "t.T.NewToo")
 		return "c1", nil
-	}}, "/o", "t.T"); err != nil {
+	}), "/o", "t.T"); err != nil {
 		t.Fatal(err)
 	}
 	v := vlDial(t, s.path)
@@ -377,11 +386,11 @@ func stuckStop(t *testing.T) time.Duration {
 	s.start()
 	vlDial(t, s.path).send(waitCall)
 	<-s.reached
-	if err := conn.ExportMethodTable(map[string]any{"CreateSession": func() *dbus.Error {
+	if err := dbusservice.Export(conn, sessionCalls(func() (string, *dbus.Error) {
 		s.reached <- struct{}{}
 		<-s.release
-		return nil
-	}}, "/o", "t.T"); err != nil {
+		return "", nil
+	}), "/o", "t.T"); err != nil {
 		t.Fatal(err)
 	}
 	call := &dbus.Message{Type: dbus.TypeMethodCall, Headers: map[dbus.HeaderField]dbus.Variant{
@@ -490,11 +499,11 @@ func TestStopGivesLateCallsTheRest(t *testing.T) {
 			s.start()
 			calls := answeredCalls()
 			server, client := dbustest.Pair(t, calls.CloseReceivedFDs()...)
-			if err := server.ExportMethodTable(map[string]any{"CreateSession": func() (string, *dbus.Error) {
+			if err := dbusservice.Export(server, sessionCalls(func() (string, *dbus.Error) {
 				s.reached <- struct{}{}
 				<-s.release
 				return "c1", nil
-			}}, "/o", "t.T"); err != nil {
+			}), "/o", "t.T"); err != nil {
 				t.Fatal(err)
 			}
 			v := vlDial(t, s.path)
@@ -661,11 +670,11 @@ func TestAnsweredCalls(t *testing.T) {
 		calls := answeredCalls()
 		server, client := dbustest.Pair(t, calls.CloseReceivedFDs()...)
 		reached, release := make(chan struct{}), make(chan struct{})
-		if err := server.ExportMethodTable(map[string]any{name: func() *dbus.Error {
+		if err := dbusservice.Export(server, sessionCalls(func() (string, *dbus.Error) {
 			close(reached)
 			<-release
-			return nil
-		}}, "/o", "t.T"); err != nil {
+			return "", nil
+		}), "/o", "t.T"); err != nil {
 			t.Fatal(err)
 		}
 		call := client.Object("t.T", "/o").Go("t.T."+name, 0, nil)

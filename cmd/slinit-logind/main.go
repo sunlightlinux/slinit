@@ -1273,7 +1273,7 @@ func main() {
 	m.sleepCfg = &sc
 	m.logConfigLoad(m.buttons, sc)
 
-	if err := conn.Export(m, dbus.ObjectPath(objPath), iface); err != nil {
+	if err := dbusservice.Export(conn, m, dbus.ObjectPath(objPath), iface); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: export: %v\n", err)
 		os.Exit(1)
 	}

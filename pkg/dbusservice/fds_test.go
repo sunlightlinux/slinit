@@ -47,7 +47,7 @@ func openFDs(t *testing.T) int {
 // a daemon's descriptor table and get its bus connection dropped.
 func TestReceivedFDsAreClosed(t *testing.T) {
 	server, client := dbustest.Pair(t, CloseReceivedFDs()...)
-	if err := server.Export(fdMethods{}, fdPath, fdIface); err != nil {
+	if err := Export(server, fdMethods{}, fdPath, fdIface); err != nil {
 		t.Fatal(err)
 	}
 	obj := client.Object("test.server", fdPath)

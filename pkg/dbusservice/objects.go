@@ -1,0 +1,176 @@
+package dbusservice
+
+import (
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/godbus/dbus/v5/prop"
+)
+
+const introspectIface = "org.freedesktop.DBus.Introspectable"
+
+// introspectPath is where Introspect calls are sent (route). It answers
+// nothing to a peer that names it, and no introspection lists it.
+const introspectPath = dbus.ObjectPath("/org/slinit/introspect")
+
+// objects is what a connection has exported, kept beside godbus's own
+// table for the sake of its lock.
+//
+// godbus (5.2.4) guards its table of objects in some places only. Export
+// looks a path up in it without the lock, so two of them must not run at
+// once. Introspect on a path with no object of its own walks the whole
+// table without it, and a call to such a path walks the interfaces of the
+// nearest object above it, so neither may run beside an Export at all.
+// The Go runtime ends a process it catches at that ("concurrent map
+// iteration and map write"), which nothing can recover from.
+//
+// So Export and ExportProps, here, take turns, and an incoming call
+// never reaches those two walks: route has every Introspect answered from
+// this table, and sends a call to a path that is not in it to "/", which
+// has nothing above it. For that to hold
+//
+//   - every export of a connection goes through this package
+//     (TestExportsAreLocked), and none is on "/" or for a subtree;
+//   - an object is exported before those below it and stays as it is
+//     while they exist, since a call routed to an object may find it gone.
+//
+// A connection made without CloseReceivedFDs's options has the turns but
+// not the routing; that is for tests.
+type objects struct {
+	conn *dbus.Conn
+
+	mu     sync.Mutex
+	ready  bool // introspectPath is exported
+	byPath map[dbus.ObjectPath]map[string]any
+}
+
+// tables has the objects of each connection. A daemon has one connection
+// for its life, so none is taken out again.
+var tables = struct {
+	mu sync.Mutex
+	m  map[*dbus.Conn]*objects
+}{m: map[*dbus.Conn]*objects{}}
+
+func objectsOf(conn *dbus.Conn) *objects {
+	tables.mu.Lock()
+	defer tables.mu.Unlock()
+	o := tables.m[conn]
+	if o == nil {
+		o = &objects{conn: conn, byPath: map[dbus.ObjectPath]map[string]any{}}
+		tables.m[conn] = o
+	}
+	return o
+}
+
+// Export is conn.Export for a connection that may be answering calls, or
+// exporting something else, at the same time: see objects.
+func Export(conn *dbus.Conn, v any, path dbus.ObjectPath, iface string) error {
+	o := objectsOf(conn)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err := conn.Export(v, path, iface); err != nil {
+		return err
+	}
+	o.note(v, path, iface)
+	return nil
+}
+
+// ExportProps is prop.Export, as Export is conn.Export.
+func ExportProps(conn *dbus.Conn, path dbus.ObjectPath, props prop.Map) (*prop.Properties, error) {
+	o := objectsOf(conn)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	p, err := prop.Export(conn, path, props)
+	if err != nil {
+		return nil, err
+	}
+	o.note(p, path, PropIface)
+	return p, nil
+}
+
+// note records an export, or the end of one when v is nil; o.mu is held.
+func (o *objects) note(v any, path dbus.ObjectPath, iface string) {
+	if v == nil {
+		delete(o.byPath[path], iface)
+		if len(o.byPath[path]) == 0 {
+			delete(o.byPath, path)
+		}
+		return
+	}
+	if o.byPath[path] == nil {
+		o.byPath[path] = map[string]any{}
+	}
+	o.byPath[path][iface] = v
+}
+
+// route changes where a method call goes, before godbus looks it up. It
+// runs on the reader goroutine.
+func (o *objects) route(msg *dbus.Message) {
+	path, ok := msg.Headers[dbus.FieldPath].Value().(dbus.ObjectPath)
+	if !ok {
+		return
+	}
+	member, _ := msg.Headers[dbus.FieldMember].Value().(string)
+	iface, _ := msg.Headers[dbus.FieldInterface].Value().(string)
+
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if member == "Introspect" && (iface == "" || iface == introspectIface) {
+		if !o.ready {
+			o.ready = o.conn.ExportMethodTable(map[string]any{"Introspect": o.introspect},
+				introspectPath, introspectIface) == nil
+		}
+		// The path goes along as an argument. A call that has arguments
+		// already is refused for them, there as anywhere.
+		msg.Headers[dbus.FieldPath] = dbus.MakeVariant(introspectPath)
+		msg.Body = append(msg.Body[:len(msg.Body):len(msg.Body)], path)
+		return
+	}
+	if _, ok := o.byPath[path]; !ok {
+		msg.Headers[dbus.FieldPath] = dbus.MakeVariant(dbus.ObjectPath("/"))
+	}
+}
+
+// introspect answers for path: with the object's own description, or,
+// where there is no object, with the nodes below, as godbus does.
+func (o *objects) introspect(path dbus.ObjectPath) (string, *dbus.Error) {
+	o.mu.Lock()
+	obj, exported := o.byPath[path]
+	own, _ := obj[introspectIface].(interface {
+		Introspect() (string, *dbus.Error)
+	})
+	var below map[string]bool
+	if !exported {
+		below = map[string]bool{}
+		prefix := strings.TrimSuffix(string(path), "/") + "/"
+		for p := range o.byPath {
+			if rest, ok := strings.CutPrefix(string(p), prefix); ok {
+				name, _, _ := strings.Cut(rest, "/")
+				below[name] = true
+			}
+		}
+	}
+	o.mu.Unlock()
+
+	if own != nil {
+		return own.Introspect()
+	}
+	if exported {
+		err := dbus.MakeUnknownInterfaceError(introspectIface)
+		return "", &err
+	}
+	names := make([]string, 0, len(below))
+	for name := range below {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var xml strings.Builder
+	xml.WriteString("<node>")
+	for _, name := range names {
+		xml.WriteString("\n\t<node name=\"" + name + "\"/>")
+	}
+	xml.WriteString("\n</node>")
+	return xml.String(), nil
+}

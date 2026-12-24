@@ -29,6 +29,7 @@ import (
 	"github.com/godbus/dbus/v5/introspect"
 
 	"github.com/sunlightlinux/slinit/pkg/control"
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
 
 var version = "dev"
@@ -69,16 +70,16 @@ func defaultSocket() string {
 }
 
 func run(sock string) error {
-	conn, err := dbus.ConnectSessionBus()
+	conn, err := dbus.ConnectSessionBus(dbusservice.CloseReceivedFDs()...)
 	if err != nil {
 		return fmt.Errorf("connect to the session bus: %w", err)
 	}
 	defer conn.Close()
 	m := &manager{bus: conn, setenv: controlSetenv(sock), uid: uint32(os.Getuid())}
-	if err := conn.Export(m, objPath, iface); err != nil {
+	if err := dbusservice.Export(conn, m, objPath, iface); err != nil {
 		return err
 	}
-	if err := conn.Export(introspect.Introspectable(introspection), objPath, "org.freedesktop.DBus.Introspectable"); err != nil {
+	if err := dbusservice.Export(conn, introspect.Introspectable(introspection), objPath, "org.freedesktop.DBus.Introspectable"); err != nil {
 		return err
 	}
 	reply, err := conn.RequestName(busName, dbus.NameFlagDoNotQueue)

@@ -21,10 +21,10 @@ func TestReceivedPidfdsAreClosed(t *testing.T) {
 	usersBus(t)
 	server, client := dbustest.Pair(t, dbusservice.CloseReceivedFDs()...)
 	s := &systemd1Manager{conn: server, env: map[string]string{}, started: map[string]bool{}}
-	if err := server.Export(s, systemd1ObjPath, systemd1Iface); err != nil {
+	if err := dbusservice.Export(server, s, systemd1ObjPath, systemd1Iface); err != nil {
 		t.Fatal(err)
 	}
-	if err := server.Export(&manager{conn: server, inhibitors: newInhibitRegistry()}, objPath, iface); err != nil {
+	if err := dbusservice.Export(server, &manager{conn: server, inhibitors: newInhibitRegistry()}, objPath, iface); err != nil {
 		t.Fatal(err)
 	}
 	pidfd, err := unix.PidfdOpen(os.Getpid(), 0)

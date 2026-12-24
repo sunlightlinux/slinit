@@ -13,6 +13,8 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
 	"github.com/godbus/dbus/v5/prop"
+
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
 
 // callerSession resolves "self" or "auto" for the caller, through
@@ -222,28 +224,28 @@ func aliasIntrospection(path dbus.ObjectPath, ifaceName string, recv any, spec m
 // Called once at startup, beside registerSessionAliases.
 func (m *manager) registerUserSeatAliases() {
 	path := dbus.ObjectPath(objPath + "/user/self")
-	_ = m.conn.Export(&userAlias{m: m}, path, userIface)
-	_ = m.conn.Export(&objAliasProps{target: func(s dbus.Sender) (*propsWrapper, *dbus.Error) {
+	_ = dbusservice.Export(m.conn, &userAlias{m: m}, path, userIface)
+	_ = dbusservice.Export(m.conn, &objAliasProps{target: func(s dbus.Sender) (*propsWrapper, *dbus.Error) {
 		uid, err := m.callerUser(s)
 		if err != nil {
 			return nil, err
 		}
 		return m.userPropsWrapper(uid)
 	}}, path, "org.freedesktop.DBus.Properties")
-	_ = m.conn.Export(introspect.NewIntrospectable(aliasIntrospection(path, userIface, &userObject{m: m},
+	_ = dbusservice.Export(m.conn, introspect.NewIntrospectable(aliasIntrospection(path, userIface, &userObject{m: m},
 		m.userPropsSpec(UserRecord{})[userIface])), path, "org.freedesktop.DBus.Introspectable")
 
 	for _, name := range []string{"self", "auto"} {
 		path := dbus.ObjectPath(objPath + "/seat/" + name)
-		_ = m.conn.Export(&seatAlias{m: m, name: name}, path, seatIface)
-		_ = m.conn.Export(&objAliasProps{target: func(s dbus.Sender) (*propsWrapper, *dbus.Error) {
+		_ = dbusservice.Export(m.conn, &seatAlias{m: m, name: name}, path, seatIface)
+		_ = dbusservice.Export(m.conn, &objAliasProps{target: func(s dbus.Sender) (*propsWrapper, *dbus.Error) {
 			id, err := m.callerSeat(s, name)
 			if err != nil {
 				return nil, err
 			}
 			return m.seatPropsWrapper(id)
 		}}, path, "org.freedesktop.DBus.Properties")
-		_ = m.conn.Export(introspect.NewIntrospectable(aliasIntrospection(path, seatIface, &seatObject{m: m},
+		_ = dbusservice.Export(m.conn, introspect.NewIntrospectable(aliasIntrospection(path, seatIface, &seatObject{m: m},
 			m.seatPropsSpec("seat0")[seatIface])), path, "org.freedesktop.DBus.Introspectable")
 	}
 }

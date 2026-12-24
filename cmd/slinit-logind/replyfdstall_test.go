@@ -81,7 +81,7 @@ func TestReplyFDSurvivesAStalledBus(t *testing.T) {
 		t.Fatal(err)
 	}
 	taker := &replyFDTaker{f: pw, returned: make(chan dbus.UnixFD, 1)}
-	if err := server.Export(taker, "/r", "r.R"); err != nil {
+	if err := dbusservice.Export(server, taker, "/r", "r.R"); err != nil {
 		t.Fatal(err)
 	}
 
