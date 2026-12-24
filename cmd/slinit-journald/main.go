@@ -319,6 +319,22 @@ func (f sinkFactory) vacuumHook(dir string) func(string, string) {
 	})
 }
 
+// maxFileSize is the size a file in dir is rotated at. Only rotated files
+// are pruned, so in the volatile directory it is an eighth of the limit on
+// the total (512 KiB at least), as systemd-journald has it: a small /run was
+// full before the first rotation.
+func (f sinkFactory) maxFileSize(dir string) int64 {
+	n := f.fileOpts.MaxSize
+	if dir != f.volatileDir {
+		return n
+	}
+	most := max(journald.RuntimeVacuumOptions(dir, f.vacuum).MaxTotalSize/8, 512<<10)
+	if n <= 0 {
+		return most
+	}
+	return min(n, most)
+}
+
 // compressHook compresses each rotated file. One that could not be is kept
 // as it is.
 func (f sinkFactory) compressHook() func(string, string) {
@@ -339,6 +355,7 @@ func (f sinkFactory) jsonl(target string) (journald.Sink, string, error) {
 		vacuum := f.vacuumHook(dir)
 		hooks = append(hooks, vacuum)
 		opts := f.fileOpts
+		opts.MaxSize = f.maxFileSize(dir)
 		opts.RotatedHook = journald.ChainHooks(hooks...)
 		s, err := journald.NewFileSinkWithOptions(dir, opts)
 		if err == nil {
@@ -361,7 +378,7 @@ func (f sinkFactory) binary(target string) (journald.Sink, string, error) {
 		s, err := journald.NewBinarySink(journald.BinarySinkOptions{
 			Dir:         dir,
 			FsyncEvery:  f.fileOpts.FsyncEvery,
-			MaxSize:     f.fileOpts.MaxSize,
+			MaxSize:     f.maxFileSize(dir),
 			MaxAge:      f.fileOpts.MaxAge,
 			FSSKey:      f.fssKey,
 			TagEvery:    f.tagEvery,

@@ -299,6 +299,12 @@ verified with `git tag -v`.
   stored nothing more until it was restarted. It now goes on in the other
   directory, and still reports the error.
 
+- `slinit-journald`: the volatile journal keeps to its limit on a small
+  `/run`. Only rotated files are pruned, and a file was rotated at 128 MiB
+  there too, so the first one could fill the file system. In that directory
+  a file is now rotated at an eighth of the limit on the total, 512 KiB at
+  least, as in systemd-journald.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
