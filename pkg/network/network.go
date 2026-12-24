@@ -157,7 +157,11 @@ func RunIfup(up bool, logger *logging.Logger) error {
 	// operators can grep the log stream.
 	go pipeLines(r, logger)
 	logger.Info("network: running %s %v", tool, args)
-	if err := process.WaitAdhoc(cmd); err != nil {
+	err = process.UntilKilled(ctx, process.KilledChildGrace, func() error { return process.WaitAdhoc(cmd) })
+	if errors.Is(err, process.ErrUnkillable) {
+		return fmt.Errorf("ifup: %s, after %v: %w", tool, ifupTimeout, err)
+	}
+	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return fmt.Errorf("ifup: timeout after %v", ifupTimeout)
 		}
