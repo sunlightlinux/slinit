@@ -217,3 +217,54 @@ func TestPassCSFDAfterFailedStart(t *testing.T) {
 		t.Fatalf("version query on the pass-cs-fd connection: reply %d, %v", rply, err)
 	}
 }
+
+// An instance that is behind with its connections has a full queue, and
+// connect says EAGAIN: it was taken for dead and lost its socket.
+func TestStartRefusesABusySocket(t *testing.T) {
+	for name, typ := range map[string]int{"full queue": syscall.SOCK_STREAM, "datagram": syscall.SOCK_DGRAM} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "s")
+			socket := func(typ int) int {
+				fd, err := syscall.Socket(syscall.AF_UNIX, typ|syscall.SOCK_CLOEXEC|syscall.SOCK_NONBLOCK, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { syscall.Close(fd) })
+				return fd
+			}
+			addr := &syscall.SockaddrUnix{Name: path}
+			busy := socket(typ)
+			if err := syscall.Bind(busy, addr); err != nil {
+				t.Fatal(err)
+			}
+			if typ == syscall.SOCK_STREAM {
+				if err := syscall.Listen(busy, 0); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				for range 100 {
+					if err = syscall.Connect(socket(typ), addr); err != nil {
+						break
+					}
+				}
+				if err != syscall.EAGAIN {
+					t.Fatalf("setup: connecting to a full queue: %v, want EAGAIN", err)
+				}
+			}
+			before, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := NewServer(nil, path, logging.New(logging.LevelError))
+			if err := srv.Start(context.Background()); !errors.Is(err, ErrSocketActive) {
+				t.Errorf("Start = %v, want ErrSocketActive", err)
+				if err == nil {
+					srv.Stop()
+				}
+			}
+			if after, err := os.Lstat(path); err != nil || !os.SameFile(before, after) {
+				t.Errorf("the socket of the running instance was replaced: %v", err)
+			}
+		})
+	}
+}

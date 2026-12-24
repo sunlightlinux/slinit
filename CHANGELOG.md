@@ -282,6 +282,10 @@ verified with `git tag -v`.
   applied until now is: a service pinned started is started, one pinned
   stopped is no longer started once it is down. `slinitctl unpin` removes it.
 
+- A second slinit no longer takes the control socket away from a running one
+  whose queue of connections is full. It took that one for dead, removed its
+  socket, and left it running but out of reach of `slinitctl`.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
