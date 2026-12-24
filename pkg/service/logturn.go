@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/pkg/journal"
 )
 
 // A restart gives the new process a LogRotator of its own while the one of
@@ -22,6 +24,9 @@ type logTurn struct {
 	done <-chan struct{} // closed once the rotators before it have ended; nil: none
 	path string          // their log-file; "" with the journal alone
 	n    int             // how many of them there may be
+	// hurry is that of the last of them; nil with the journal alone, where
+	// a line that does not get through would be nowhere.
+	hurry *journal.Hurry
 }
 
 // maxLogTurns bounds the retired rotators of a service whose log-file
@@ -33,6 +38,15 @@ const maxLogTurns = 16
 // log-file or alert-file that is a FIFO: its reader may have stopped
 // reading. A regular file has no such limit.
 var retireWriteGrace = 2 * time.Second // a variable for the tests
+
+// turnJournalWait is how long the rotators before one that has started may
+// still wait for the journal's listener, for all lines they have. Those go to
+// the journal in turn with the lines of all services: with a listener slower
+// than they are, a pipe full of short ones took minutes, for which the next
+// run's output had to wait, and once that pipe was full too, the next run.
+// They all go to the log-file; those that slinit-journald does not take in
+// this time are counted as missed. Without a log-file there is no limit.
+var turnJournalWait = 2 * time.Second // a variable for the tests
 
 // LogRotator.phase
 const (
@@ -56,6 +70,9 @@ func (t logTurn) over() bool {
 // readInTurn is the reader goroutine.
 func (lr *LogRotator) readInTurn(pipeR *os.File, doneCh chan struct{}) {
 	if lr.turn.done != nil {
+		if lr.turn.hurry != nil {
+			lr.turn.hurry.Begin(turnJournalWait)
+		}
 		select {
 		case <-lr.turn.done:
 		case <-lr.quit:
@@ -99,6 +116,9 @@ func (lr *LogRotator) retire() logTurn {
 	lr.pipeR = nil
 
 	self := logTurn{done: lr.doneCh, path: lr.filePath, n: 1}
+	if lr.filePath != "" {
+		self.hurry = &lr.hurry
+	}
 	if self.over() {
 		lr.rateFlush()
 		return logTurn{}

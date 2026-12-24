@@ -709,6 +709,15 @@ verified with `git tag -v`.
   wait 0.3 s for its place. Also, an event sent in the moment the daemon
   went away is sent again to the new one.
 
+- **The output of a restarted service no longer waits minutes for that of the
+  run before.** What the old run had left in its pipe went to the journal
+  first, in turn with the lines of all services; with a daemon slower than
+  they were, the new run's output stayed out of the log, and the new run
+  itself stopped once its pipe was full. Lines of the old run now wait for
+  `slinit-journald` for 2 s at most once a new run is there. All of them are
+  in the log file; those it did not take are counted as missed. A service
+  that logs to the journal alone waits as before: its lines are nowhere else.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -197,6 +197,8 @@ type LogRotator struct {
 	pendEnds    []int
 	journalQ    []journalLine
 	journalBuf  []byte
+	// hurry tells the reader that that of the next run waits for it.
+	hurry journal.Hurry
 
 	// writeFile writes to the log file; nil is (*os.File).Write. Tests
 	// set it to inject short writes and ENOSPC.
@@ -737,7 +739,7 @@ func (lr *LogRotator) processLine(line []byte) {
 			return
 		}
 		if !lr.batching {
-			emitJournalLogLineIdent(lr.serviceName, lr.syslogIdent, emitLevel, journalMsg, emitFields)
+			emitJournalLogLineIdent(lr.serviceName, lr.syslogIdent, emitLevel, journalMsg, emitFields, &lr.hurry)
 			return
 		}
 		off := len(lr.journalBuf)
@@ -871,7 +873,7 @@ func (lr *LogRotator) flushBatch() {
 	lr.flushPendLocked()
 	lr.mu.Unlock()
 	for _, e := range lr.journalQ {
-		emitJournalLogLineIdent(lr.serviceName, lr.syslogIdent, e.level, lr.journalBuf[e.off:e.end], e.fields)
+		emitJournalLogLineIdent(lr.serviceName, lr.syslogIdent, e.level, lr.journalBuf[e.off:e.end], e.fields, &lr.hurry)
 	}
 	lr.journalQ = lr.journalQ[:0]
 	lr.journalBuf = lr.journalBuf[:0]

@@ -86,12 +86,13 @@ type Emitter struct {
 	// through. The ring buffer keeps the events either way.
 	stalledSince atomic.Int64
 
-	// linesMu is held to send a line of a service's output. All sends take
+	// lines holds one token while a line of a service's output. All sends take
 	// turns on the socket, in no order: with many services writing more than
 	// slinit-journald takes, a state event, emitted with the scheduling lock
 	// held, waited behind all their lines, some for a second. Now at most
-	// one line is before it, and the lines have their turns in order.
-	linesMu sync.Mutex
+	// one line is before it, and the lines have their turns in order. It is
+	// a channel so that a wait can end early (Hurry).
+	lines chan struct{}
 
 	// waiting holds one token while a send waits for room in the listener's
 	// queue. The deadline of a write is the connection's: each send that
@@ -133,6 +134,7 @@ func NewEmitter(buf *EventBuffer, socketPath string) *Emitter {
 		buffer:     buf,
 		socketPath: socketPath,
 		subs:       make(map[*subscription]struct{}),
+		lines:      make(chan struct{}, 1),
 		waiting:    make(chan struct{}, 1),
 		pid:        os.Getpid(),
 		uid:        os.Getuid(),
@@ -160,7 +162,10 @@ func (e *Emitter) SetUserInstance(on bool) { e.userInstance = on }
 // A non-nil return does NOT necessarily mean the event was fully
 // lost — the buffer path may have succeeded even if the socket
 // write did not.
-func (e *Emitter) Emit(evt *Event) error {
+func (e *Emitter) Emit(evt *Event) error { return e.EmitHurry(evt, nil) }
+
+// EmitHurry is Emit for a sender that h may tell to hurry; nil never does.
+func (e *Emitter) EmitHurry(evt *Event, h *Hurry) error {
 	if evt == nil {
 		return errors.New("journal: emit nil event")
 	}
@@ -210,7 +215,7 @@ func (e *Emitter) Emit(evt *Event) error {
 	}
 	e.fanoutSubs(evt)
 
-	if err := e.publishToSocket(evt, now); err != nil {
+	if err := e.publishToSocket(evt, now, h); err != nil {
 		e.dropped.Add(1)
 		// Socket-drop is expected when journald isn't running; don't
 		// surface as a hard error unless the caller cares. But we do
@@ -363,8 +368,8 @@ func fitEvent(evt *Event) {
 // as a soft failure worth counting but not logging.
 //
 // now is the emit's clock reading, for connect's redial backoff.
-func (e *Emitter) publishToSocket(evt *Event, now time.Time) error {
-	err := e.deliver(evt, now)
+func (e *Emitter) publishToSocket(evt *Event, now time.Time, h *Hurry) error {
+	err := e.deliver(evt, now, h)
 	switch {
 	case err == nil:
 		if e.missed.Load() != 0 {
@@ -419,12 +424,15 @@ func (e *Emitter) noteMissed(now time.Time) {
 }
 
 // deliver sends evt to the listener, dialing it if need be.
-func (e *Emitter) deliver(evt *Event, now time.Time) error {
+func (e *Emitter) deliver(evt *Event, now time.Time, h *Hurry) error {
+	if h.hurrying() {
+		return e.deliverHurry(evt, h)
+	}
 	conn, err := e.connectAt(now)
 	if err != nil {
 		return err
 	}
-	if err = e.send(conn, evt); !listenerGone(err) {
+	if err = e.send(conn, evt, h); !listenerGone(err) {
 		return err
 	}
 	// The listener's socket is gone. When slinit-journald restarts it binds
@@ -438,7 +446,25 @@ func (e *Emitter) deliver(evt *Event, now time.Time) error {
 		e.ExpectListener()
 		return err
 	}
-	if err = e.send(conn, evt); listenerGone(err) {
+	if err = e.send(conn, evt, h); listenerGone(err) {
+		e.resetConn(conn)
+	}
+	return err
+}
+
+// deliverHurry is deliver for a sender told to hurry: it does not dial. One or
+// two dials for each of thousands of lines, with a listener that is there but
+// takes nothing, added up to most of a second. The next event of anybody else
+// dials.
+func (e *Emitter) deliverHurry(evt *Event, h *Hurry) error {
+	e.connMu.Lock()
+	conn := e.conn
+	e.connMu.Unlock()
+	if conn == nil {
+		return unix.ENOTCONN
+	}
+	err := e.send(conn, evt, h)
+	if listenerGone(err) {
 		e.resetConn(conn)
 	}
 	return err
@@ -454,7 +480,7 @@ func listenerGone(err error) bool {
 }
 
 // send writes evt to conn as one datagram.
-func (e *Emitter) send(conn *net.UnixConn, evt *Event) (err error) {
+func (e *Emitter) send(conn *net.UnixConn, evt *Event, h *Hurry) (err error) {
 	// Marshal only once there is somewhere to send it, into a pooled
 	// buffer: the write copies it into the socket.
 	bp := sendBufPool.Get().(*[]byte)
@@ -470,8 +496,15 @@ func (e *Emitter) send(conn *net.UnixConn, evt *Event) (err error) {
 	}
 
 	if evt.Transport == TransportStdout {
-		e.linesMu.Lock()
-		defer e.linesMu.Unlock()
+		if h.hurrying() {
+			return e.sendHurry(conn, data, h)
+		}
+		select {
+		case e.lines <- struct{}{}:
+			defer func() { <-e.lines }()
+		case <-h.begun():
+			return e.sendHurry(conn, data, h)
+		}
 	}
 
 	// One datagram per event. UDP-like semantics: the receiver either
@@ -511,6 +544,24 @@ func (e *Emitter) sendBy(conn *net.UnixConn, data []byte, deadline time.Time) er
 	_ = conn.SetWriteDeadline(deadline)
 	_, err := conn.Write(data)
 	return err
+}
+
+// sendHurry sends a line without a turn, once h has begun. While the
+// listener's queue is full it tries again until the time of h is up; after
+// that, or with a listener that has stalled (stalledSince), just once.
+func (e *Emitter) sendHurry(conn *net.UnixConn, data []byte, h *Hurry) error {
+	for {
+		err := sendNoWait(conn, data)
+		if err == nil {
+			e.stalledSince.Store(0)
+		}
+		now, since := time.Now(), e.stalledSince.Load()
+		if !errors.Is(err, unix.EAGAIN) || !now.Before(h.until) ||
+			since != 0 && now.UnixNano()-since >= int64(emitStallWindow) {
+			return err
+		}
+		time.Sleep(hurryRetry)
+	}
 }
 
 // ExpectListener ends the wait after a dial that found no listener: the
@@ -683,14 +734,17 @@ func SetGlobal(e *Emitter) {
 // Errors from the underlying Emit are dropped here to keep call
 // sites simple; use the Emitter method form when the caller cares
 // about the outcome.
-func Emit(evt *Event) {
+func Emit(evt *Event) { EmitHurry(evt, nil) }
+
+// EmitHurry is Emit for a sender that h may tell to hurry; nil never does.
+func EmitHurry(evt *Event, h *Hurry) {
 	globalMu.RLock()
 	e := global
 	globalMu.RUnlock()
 	if e == nil {
 		return
 	}
-	_ = e.Emit(evt)
+	_ = e.EmitHurry(evt, h)
 }
 
 // Enabled reports whether a process-wide emitter is installed, so a
