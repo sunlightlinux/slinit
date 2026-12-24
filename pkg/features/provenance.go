@@ -153,6 +153,7 @@ var provenanceTable = []Feature{
 	{Name: "rlimit-sigpending", Kind: KindDirective, Source: SourceSystemd, Category: CatServiceConfig, Notes: "RLIMIT_SIGPENDING (LimitSIGPENDING=)"},
 	{Name: "rlimit-stack", Kind: KindDirective, Source: SourceSystemd, Category: CatServiceConfig, Notes: "RLIMIT_STACK (LimitSTACK=)"},
 	{Name: "syslog-identifier", Kind: KindDirective, Source: SourceSystemd, Category: CatLogging, Notes: "identifier of the service's journal lines (SyslogIdentifier=)"},
+	{Name: "syslog-facility", Kind: KindDirective, Source: SourceSystemd, Category: CatLogging, Notes: "syslog facility of the service's journal lines (SyslogFacility=)"},
 	{Name: "syslog-level", Kind: KindDirective, Source: SourceSystemd, Category: CatLogging, Notes: "default priority of the service's journal lines (SyslogLevel=)"},
 	{Name: "syslog-level-prefix", Kind: KindDirective, Source: SourceSystemd, Category: CatLogging, Notes: "read a <N> kernel-style priority prefix off each line (SyslogLevelPrefix=)"},
 	{Name: "log-extra-fields", Kind: KindDirective, Source: SourceSystemd, Category: CatLogging, Notes: "extra FIELD=value pairs on each journal line (LogExtraFields=)"},

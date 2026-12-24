@@ -58,6 +58,10 @@ verified with `git tag -v`.
   takes `riscv64`. The filters were tested in a BPF interpreter, not yet on
   arm64 or riscv64 machines.
 
+- `syslog-facility`, systemd's `SyslogFacility=`: the syslog facility of the
+  service's journal lines, which `slinit-journalctl --facility=` selects by.
+  A systemd unit with it had a note that it was left out.
+
 ### Fixed
 
 - `temporary-filesystem` (`TemporaryFileSystem=`): of `noatime`, `relatime`

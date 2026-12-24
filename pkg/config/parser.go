@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"os"
@@ -288,6 +289,7 @@ type ServiceDescription struct {
 	// SyslogLevel=, SyslogLevelPrefix=, LogExtraFields=). SyslogLevel is
 	// -1 when unset (info); SyslogLevelPrefix nil means yes.
 	SyslogIdentifier  string
+	SyslogFacility    *int // nil: the lines carry no facility
 	SyslogLevel       int
 	SyslogLevelPrefix *bool
 	LogExtraFields    map[string]string
@@ -2739,6 +2741,12 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("syslog-identifier: %q is empty or holds a line break", value)
 		}
 		desc.SyslogIdentifier = value
+	case "syslog-facility":
+		n, err := parseSyslogFacility(value)
+		if err != nil {
+			return err
+		}
+		desc.SyslogFacility = &n
 	case "syslog-level":
 		lvl, err := service.ParseLogLevel(value)
 		if err != nil {
@@ -5428,6 +5436,30 @@ var syslogFacilityByName = map[string]int{
 	"local5":   21,
 	"local6":   22,
 	"local7":   23,
+}
+
+// parseSyslogFacility reads a facility by its name or number, 0..23.
+func parseSyslogFacility(value string) (int, error) {
+	v := strings.ToLower(strings.TrimSpace(value))
+	if n, ok := syslogFacilityByName[v]; ok {
+		return n, nil
+	}
+	if n, err := strconv.ParseUint(v, 10, 8); err == nil && n <= 23 {
+		return int(n), nil
+	}
+	return 0, fmt.Errorf("syslog-facility: %q is not a syslog facility", value)
+}
+
+// journalLineFields are the fields added to each of the service's journal
+// lines: log-extra-fields, and syslog-facility unless one of those is the
+// facility already.
+func (d *ServiceDescription) journalLineFields() map[string]string {
+	if d.SyslogFacility == nil {
+		return d.LogExtraFields
+	}
+	out := map[string]string{"SYSLOG_FACILITY": strconv.Itoa(*d.SyslogFacility)}
+	maps.Copy(out, d.LogExtraFields)
+	return out
 }
 
 // SyslogFacilityCode returns the numeric facility for a name.

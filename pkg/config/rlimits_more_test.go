@@ -155,6 +155,8 @@ func TestSystemdSyslogMapped(t *testing.T) {
 	for _, c := range []struct{ unit, want string }{
 		{"SyslogIdentifier=webd", "syslog-identifier = webd"},
 		{"SyslogIdentifier=%N-x", "syslog-identifier = probe-x"},
+		{"SyslogFacility=local3", "syslog-facility = local3"},
+		{"SyslogFacility=10", "syslog-facility = 10"},
 		{"SyslogLevel=warning", "syslog-level = warning"},
 		{"SyslogLevelPrefix=off", "syslog-level-prefix = no"},
 		{"LogExtraFields=TEAM=web TIER=1", "log-extra-fields = TEAM=web TIER=1"},
@@ -165,7 +167,7 @@ func TestSystemdSyslogMapped(t *testing.T) {
 			t.Errorf("%s: no %q in\n%s", c.unit, c.want, out)
 		}
 	}
-	for _, c := range []string{"SyslogLevel=loud", "LogExtraFields=_PID=1", "LogExtraFields=\"NOTE=two words\"",
+	for _, c := range []string{"SyslogLevel=loud", "SyslogFacility=local9", "SyslogFacility=mail\nSyslogFacility=", "LogExtraFields=_PID=1", "LogExtraFields=\"NOTE=two words\"",
 		"SyslogIdentifier=x\nSyslogIdentifier=", "LogExtraFields=A=1\nLogExtraFields="} {
 		lines, _ := convertService(t, c+"\n")
 		out := strings.Join(lines, "\n")
@@ -318,5 +320,35 @@ func TestTriggeringConditionParsed(t *testing.T) {
 	}
 	if d.Predicates[0].String() != "condition-path-exists=|!/a" {
 		t.Errorf("String() = %q", d.Predicates[0].String())
+	}
+}
+
+// syslog-facility is a field of each journal line; one log-extra-fields
+// names itself is left alone, and its map is not written to.
+func TestSyslogFacilityField(t *testing.T) {
+	for _, c := range []struct{ settings, want string }{
+		{"", ""},
+		{"syslog-facility = daemon\n", "3"},
+		{"syslog-facility = LOCAL7\nlog-extra-fields = A=1\n", "23"},
+		{"syslog-facility = 10\n", "10"},
+		{"syslog-facility = kern\n", "0"},
+		{"log-extra-fields = SYSLOG_FACILITY=4\nsyslog-facility = mail\n", "4"},
+	} {
+		d, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\n"+c.settings), "s", "s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		extra := len(d.LogExtraFields)
+		if got := d.journalLineFields()["SYSLOG_FACILITY"]; got != c.want {
+			t.Errorf("%q: facility %q, want %q", c.settings, got, c.want)
+		}
+		if len(d.LogExtraFields) != extra {
+			t.Errorf("%q: log-extra-fields became %v", c.settings, d.LogExtraFields)
+		}
+	}
+	for _, bad := range []string{"", "24", "-1", "local8", "daemon mail"} {
+		if _, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nsyslog-facility = "+bad+"\n"), "s", "s"); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
 	}
 }

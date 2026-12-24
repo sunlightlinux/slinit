@@ -123,8 +123,6 @@ func sdRegisterExec() {
 		"decrypt it with systemd-creds and use set-credential"}
 	sdServiceNoEquivalent["LogNamespace"] = sdGap{why: "slinit has no per-service journal namespace (slinit-journald --namespace serves a whole daemon); " +
 		"the service's lines go to the default journal"}
-	sdServiceNoEquivalent["SyslogFacility"] = sdGap{why: "slinit's journal records carry no facility; " +
-		"log-forward-facility sets one for UDP forwarding only"}
 }
 
 // --- shared helpers -------------------------------------------------

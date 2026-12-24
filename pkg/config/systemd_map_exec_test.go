@@ -667,7 +667,7 @@ func TestSystemdExecReloadPost(t *testing.T) {
 func TestSystemdExecGaps(t *testing.T) {
 	for key, val := range map[string]string{
 		"LoadCredentialEncrypted": "k:/etc/k.cred", "SetCredentialEncrypted": "k:AAAA",
-		"LogNamespace": "ns", "SyslogFacility": "daemon",
+		"LogNamespace": "ns",
 	} {
 		out, w, _ := exConvert(t, key+"="+val+"\n")
 		if !exHas(w, "NOTE", key+"="+val, "no slinit equivalent") {

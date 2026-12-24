@@ -1025,7 +1025,7 @@ func (dl *DirLoader) updateTypeSpecificFields(svc service.Service, desc *Service
 		s.SetLogRateLimit(desc.LogRateLimitInterval, desc.LogRateLimitBurst)
 		s.SetLogLevelMax(desc.LogLevelMax)
 		s.SetSyslogMeta(desc.SyslogIdentifier, desc.SyslogLevel, desc.SyslogLevelPrefix == nil || *desc.SyslogLevelPrefix,
-			desc.LogExtraFields)
+			desc.journalLineFields())
 		s.SetLogSanitize(desc.LogSanitizeChar, desc.LogSanitizeExtra)
 		s.SetLogMaxLineLength(desc.LogMaxLineLength)
 		s.SetLogTimestamp(desc.LogTimestamp)
@@ -2968,7 +2968,7 @@ func applyLogSettings(svc logSettable, desc *ServiceDescription) {
 				Includes: desc.LogInclude, Excludes: desc.LogExclude, Select: desc.LogSelect,
 				RateInterval: desc.LogRateLimitInterval, RateBurst: desc.LogRateLimitBurst, LogLevelMax: desc.LogLevelMax,
 				SyslogIdent: desc.SyslogIdentifier, DefaultLevel: desc.SyslogLevel,
-				NoLevelPrefix: desc.SyslogLevelPrefix != nil && !*desc.SyslogLevelPrefix, ExtraFields: desc.LogExtraFields,
+				NoLevelPrefix: desc.SyslogLevelPrefix != nil && !*desc.SyslogLevelPrefix, ExtraFields: desc.journalLineFields(),
 				SanitizeChar: desc.LogSanitizeChar, SanitizeExtra: desc.LogSanitizeExtra, MaxLineLength: desc.LogMaxLineLength,
 				TimestampMode: desc.LogTimestamp, LinePrefix: desc.LogLinePrefix, ReadBufferSize: desc.LogReadBufferSize,
 			})

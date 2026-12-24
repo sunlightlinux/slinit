@@ -2290,6 +2290,16 @@ apply OS-level changes:
     name), as systemd's **SyslogIdentifier=**. The service name by
     default.
 
+**syslog-facility**=*facility* (since 4.24.0)
+:   The syslog facility the service's journal lines carry
+    (*SYSLOG_FACILITY=*), which **slinit-journalctl --facility** selects by,
+    as systemd's **SyslogFacility=**: *kern*, *user*, *mail*, *daemon*,
+    *auth*, *syslog*, *lpr*, *news*, *uucp*, *cron*, *authpriv*, *ftp*,
+    *local0* to *local7*, or its number. Without it the lines carry none,
+    where systemd's carry *daemon*. A *SYSLOG_FACILITY* in
+    **log-extra-fields** goes before it. **log-forward-facility** is the
+    one of the lines forwarded over UDP.
+
 **syslog-level**=*level* (since 4.1.0)
 :   The level of an output line that names none (no `<N>` prefix, no
     *KEYWORD*`:`), as systemd's **SyslogLevel=**: one of the names or
@@ -2308,7 +2318,7 @@ apply OS-level changes:
     digits and underscores, not starting with an underscore (those are
     the journal's trusted fields).
 
-    These four apply to the lines the journal receives: with
+    These five apply to the lines the journal receives: with
     **log-type** = *journal*, or *file* with any setting that puts
     the output through slinit's log pipeline (they do so themselves).
 

@@ -21,7 +21,7 @@ func TestScriptedJournalSettingsLoaded(t *testing.T) {
 	dir := t.TempDir()
 	writeServiceFile(t, dir, "s", "type = scripted\n"+
 		"command = /bin/sh -c \"echo '<7>detail'; echo '<5>shown'\"\n"+
-		"log-type = journal\nlog-level-max = 6\nsyslog-identifier = setup\nlog-extra-fields = SITE=lab\n")
+		"log-type = journal\nlog-level-max = 6\nsyslog-identifier = setup\nlog-extra-fields = SITE=lab\nsyslog-facility = local3\n")
 	ss := service.NewServiceSet(&testConsumerLogger{})
 	dl := NewDirLoader(ss, []string{dir})
 	ss.SetLoader(dl)
@@ -43,7 +43,7 @@ func TestScriptedJournalSettingsLoaded(t *testing.T) {
 		t.Fatalf("journal holds %d lines, want the one log-level-max = 6 keeps", len(lines))
 	}
 	e := lines[0]
-	if e.Prio != journal.PriorityNotice || e.Fields["SITE"] != "lab" || e.SyslogIdentifier != "setup" {
+	if e.Prio != journal.PriorityNotice || e.Fields["SITE"] != "lab" || e.Fields["SYSLOG_FACILITY"] != "19" || e.SyslogIdentifier != "setup" {
 		t.Errorf("line has level %d, identifier %q and fields %v", e.Prio, e.SyslogIdentifier, e.Fields)
 	}
 }

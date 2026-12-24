@@ -7,7 +7,7 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/journal"
 )
 
-// SyslogIdentifier=, SyslogLevel=, SyslogLevelPrefix= and
+// SyslogIdentifier=, SyslogFacility= (4.24), SyslogLevel=, SyslogLevelPrefix= and
 // LogExtraFields= map onto the settings of the same meaning added in 4.1
 // (syslog-identifier, syslog-level, syslog-level-prefix,
 // log-extra-fields). They apply to output that reaches the journal,
@@ -21,6 +21,7 @@ func sdRegisterSyslog() {
 		v, warns := expandSpecifiers(cfg, key, strings.TrimSpace(val))
 		return append(warns, ident.custom(cfg, key, v)...)
 	}})
+	registerService("SyslogFacility", exScalar("syslog-facility", func(v string) (string, []SystemdWarning, error) { return v, nil, nil }))
 	registerService("SyslogLevel", exScalar("syslog-level", syslogLevelConv))
 	registerService("SyslogLevelPrefix", exScalar("syslog-level-prefix", func(v string) (string, []SystemdWarning, error) {
 		b, err := exBool(v)

@@ -531,6 +531,7 @@ var KnownSettings = map[string]OperatorType{
 	"log-rate-limit-burst":    OpEquals,
 	"log-level-max":           OpEquals,
 	"syslog-identifier":       OpEquals,
+	"syslog-facility":         OpEquals,
 	"syslog-level":            OpEquals,
 	"syslog-level-prefix":     OpEquals,
 	"log-extra-fields":        OpEquals | OpPlusEqual,

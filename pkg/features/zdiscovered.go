@@ -455,6 +455,7 @@ var BuiltinDirectives = []string{
 	"success-exit-status",
 	"supplementary-groups",
 	"survive-final-kill-signal",
+	"syslog-facility",
 	"syslog-identifier",
 	"syslog-level",
 	"syslog-level-prefix",
