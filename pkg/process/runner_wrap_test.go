@@ -131,6 +131,9 @@ func TestWrapWithRunnerSupplementaryGIDsIgnoredWithoutRunAs(t *testing.T) {
 		SupplementaryGIDs: []uint32{27, 100},
 	}
 	got := wrapWithRunner(p)
+	if len(got) < 2 || got[0] != p.RunnerPath {
+		t.Fatalf("not wrapped: %v", got)
+	}
 	for _, a := range got {
 		if len(a) >= 10 && a[:10] == "--supp-gid" {
 			t.Errorf("unexpected supp-gid flag with no run-as drop: %v", got)

@@ -212,13 +212,15 @@ func TestSetupTTYAtConsole(t *testing.T) {
 // Verifies the tty-path parser guard (numeric suffix required) via
 // the vtDisallocate helper directly.
 func TestVTDisallocateNonVT(t *testing.T) {
-	// Just shouldn't panic on any of these.
-	vtDisallocate("/dev/pts/0")
-	vtDisallocate("/dev/ttyS0")
-	vtDisallocate("/dev/console")
-	vtDisallocate("relative-path")
-	vtDisallocate("/dev/tty") // no number
-	vtDisallocate("/dev/tty99999")
+	for _, p := range []string{"/dev/pts/0", "/dev/ttyS0", "/dev/console", "relative-path",
+		"/dev/tty", // no number
+		"/dev/tty99999"} {
+		if n := vtNumber(p); n != 0 {
+			t.Errorf("%s taken for VT %d", p, n)
+		} else if vtDisallocate(p) {
+			t.Errorf("%s: a VT was disallocated", p)
+		}
+	}
 }
 
 // tty-vhangup must hang up whoever still holds tty-path. It used to call

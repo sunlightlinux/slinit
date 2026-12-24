@@ -484,6 +484,9 @@ func TestWrapWithRunnerOmitsArgv0WhenUnset(t *testing.T) {
 		NoNewPrivs: true,
 	}
 	argv := wrapWithRunner(p)
+	if len(argv) < 2 || argv[0] != p.RunnerPath {
+		t.Fatalf("not wrapped: %v", argv)
+	}
 	for _, a := range argv {
 		if len(a) >= 8 && a[:8] == "--argv0=" {
 			t.Errorf("--argv0 leaked into wrapped argv: %v", argv)
