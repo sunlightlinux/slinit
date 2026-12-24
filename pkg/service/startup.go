@@ -132,7 +132,8 @@ var retunable = map[string]bool{"cpu.weight": true, "io.weight": true, "cpuset.c
 // a start: a stop-command or reload-command runs while the main process
 // is still in the cgroup, and a startup memory.max written under it
 // would be an OOM kill (systemd's ExecStop=/ExecReload= apply no cgroup
-// values either). They keep the plain settings ApplyProcessAttrs gives.
+// values either). Those have what ApplyProcessAttrs gives
+// (controlCgroupSettings).
 func (sr *ServiceRecord) ApplyStartCgroups(params *process.ExecParams) {
 	settings := sr.spawnCgroupSettings()
 	params.CgroupSettings = sr.withLiftedCgroups(settings)
@@ -140,9 +141,27 @@ func (sr *ServiceRecord) ApplyStartCgroups(params *process.ExecParams) {
 		params.CgroupWriting = func() {
 			sr.services.cgroupWrites++
 			// A copy: a retune changes the values in it.
-			sr.cgroupWritten, sr.cgroupWrittenIn, sr.cgroupWrittenNo = slices.Clone(settings), cg, sr.services.cgroupWrites
+			sr.setCgroupWritten(slices.Clone(settings), cg, sr.services.cgroupWrites)
 		}
 	}
+}
+
+// controlCgroupSettings are the cgroup values the launch of a stop-command
+// or a reload-command writes: none into the cgroup the start wrote. It
+// holds the values of the run, and those slinitctl set-property changed
+// since, which last until the next start; written again, the description's
+// undid that, and one a reload had lowered below what the service uses was
+// an OOM kill. A cgroup that is gone (a scripted service without a process
+// left) is made again, with the limits; so is one another service's stop
+// removed and its start made again (cgroupRemoved). Without a run
+// (runCgroup), what was written is an earlier one's.
+func (sr *ServiceRecord) controlCgroupSettings() []process.CgroupSetting {
+	if cg := sr.OwnCgroupPath(); sr.runCgroup.Load() != nil && cg != "" && cg == sr.cgroupWrittenIn && len(sr.cgroupSettings) > 0 {
+		if _, err := os.Stat(cg); err == nil {
+			return nil
+		}
+	}
+	return sr.cgroupSettings
 }
 
 // spawnCgroupSettings are the cgroup values a start writes: the

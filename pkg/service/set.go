@@ -70,6 +70,9 @@ type ServiceSet struct {
 	// cgroupWrites counts the starts that wrote cgroup values
 	// (cgrouplift.go). Under queueMu.
 	cgroupWrites uint64
+	// cgroupWriters: by cgroup, the services whose last start wrote values
+	// there (cgroupWrittenIn), until slinit removes it. Under queueMu.
+	cgroupWriters map[string][]*ServiceRecord
 	// bootWait is what WhenBooted holds until then.
 	bootWaitMu sync.Mutex
 	bootWait   []func()

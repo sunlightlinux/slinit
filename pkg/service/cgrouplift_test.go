@@ -282,3 +282,92 @@ func TestLiftPutsBackARetunedValue(t *testing.T) {
 		t.Errorf("writes %v, want cpu.weight = 100", got)
 	}
 }
+
+// A stop- or reload-command writes no cgroup values into the cgroup of the
+// run: it undid slinitctl set-property. One whose cgroup is gone, or that no
+// start wrote, gets the limits.
+func TestControlCommandLeavesTheCgroupValues(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "p")
+	set.AddService(svc)
+	rec := svc.Record()
+	cg := filepath.Join(t.TempDir(), "cg")
+	if err := os.Mkdir(cg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec.SetCgroupPath(cg)
+	limit := []process.CgroupSetting{{File: "memory.max", Value: "100M"}}
+	rec.SetCgroupSettings(limit)
+	control := func() []process.CgroupSetting {
+		var p process.ExecParams
+		rec.ApplyProcessAttrs(&p)
+		return p.CgroupSettings
+	}
+	if got := control(); len(got) != 1 {
+		t.Errorf("no start wrote the cgroup: a command writes %v, want %v", got, limit)
+	}
+	if got := cgroupStart(rec); len(got) != 1 {
+		t.Fatalf("the start writes %v, want %v", got, limit)
+	}
+	if got := control(); len(got) != 1 {
+		t.Errorf("no run: a command writes %v, want %v", got, limit)
+	}
+	rec.enterCgroup()
+	if got := control(); len(got) != 0 {
+		t.Errorf("a command writes %v into the running service's cgroup", got)
+	}
+	if got := cgroupStart(rec); len(got) != 1 {
+		t.Errorf("the next start writes %v, want %v", got, limit)
+	}
+	if err := os.Remove(cg); err != nil {
+		t.Fatal(err)
+	}
+	if got := control(); len(got) != 1 {
+		t.Errorf("the cgroup is gone: a command writes %v, want %v", got, limit)
+	}
+}
+
+// A cgroup two services name: the stop of one removes it while the other, a
+// scripted one, is started without a process, and its next start makes it
+// again, without the other's values. A command of that one writes them.
+func TestControlCommandLimitsASharedCgroupMadeAgain(t *testing.T) {
+	set, _ := newTestSet()
+	cg := filepath.Join(t.TempDir(), "cg")
+	limit := []process.CgroupSetting{{File: "memory.max", Value: "100M"}}
+	old := removeCgroupFunc
+	removeCgroupFunc = os.Remove
+	defer func() { removeCgroupFunc = old }()
+	start := func(rec *ServiceRecord) {
+		t.Helper()
+		if err := os.MkdirAll(cg, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		rec.enterCgroup()
+		cgroupStart(rec)
+	}
+	a, b := NewScriptedService(set, "a"), NewProcessService(set, "b")
+	for _, s := range []Service{a, b} {
+		set.AddService(s)
+		s.Record().SetCgroupPath(cg)
+	}
+	a.Record().SetCgroupSettings(limit)
+	start(a.Record())
+	start(b.Record())
+	var p process.ExecParams
+	a.Record().ApplyProcessAttrs(&p)
+	if len(p.CgroupSettings) != 0 {
+		t.Fatalf("setup: a command writes %v into the cgroup of the run", p.CgroupSettings)
+	}
+	set.queueMu.Lock()
+	b.Record().removeOwnCgroup()
+	set.queueMu.Unlock()
+	if _, err := os.Stat(cg); err == nil {
+		t.Fatal("setup: the cgroup was not removed")
+	}
+	start(b.Record())
+	p = process.ExecParams{}
+	a.Record().ApplyProcessAttrs(&p)
+	if len(p.CgroupSettings) != 1 {
+		t.Errorf("a command of a writes %v into the cgroup made again without its limit, want %v", p.CgroupSettings, limit)
+	}
+}

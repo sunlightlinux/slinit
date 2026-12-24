@@ -2,6 +2,7 @@ package service
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -124,6 +125,35 @@ func (sr *ServiceRecord) othersCgroupSetting(cg string, k cgroupKey) (s process.
 		}
 	}
 	return s, last > sr.cgroupWrittenNo, ok
+}
+
+// setCgroupWritten notes what the last start wrote, where, and as which of
+// the set's writes. Caller holds queueMu.
+func (sr *ServiceRecord) setCgroupWritten(settings []process.CgroupSetting, cg string, no uint64) {
+	sr.cgroupWritten, sr.cgroupWrittenIn, sr.cgroupWrittenNo = settings, cg, no
+	if cg == "" {
+		return
+	}
+	ss, key := sr.services, filepath.Clean(cg)
+	if ss.cgroupWriters == nil {
+		ss.cgroupWriters = make(map[string][]*ServiceRecord)
+	}
+	if !slices.Contains(ss.cgroupWriters[key], sr) {
+		ss.cgroupWriters[key] = append(ss.cgroupWriters[key], sr)
+	}
+}
+
+// cgroupRemoved is told when slinit has removed a cgroup: nobody's values
+// are in it any more. One made again at the same path, by the next start of
+// a service that shares it, has only that service's. Caller holds queueMu.
+func (ss *ServiceSet) cgroupRemoved(path string) {
+	path = filepath.Clean(path)
+	for _, r := range ss.cgroupWriters[path] {
+		if filepath.Clean(r.cgroupWrittenIn) == path {
+			r.cgroupWritten, r.cgroupWrittenIn = nil, ""
+		}
+	}
+	delete(ss.cgroupWriters, path)
 }
 
 // noteRetuned keeps cgroupWritten at what the service wants in file now,

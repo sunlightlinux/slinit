@@ -797,6 +797,15 @@ verified with `git tag -v`.
   died of it (`failed to create new OS thread`, exit code 2) when the policy
   came before its own threads.
 
+- What `slinitctl set-property` changed holds until the service's next start.
+  A `reload-command` or `stop-command` wrote the values of the description
+  into the running service's cgroup again, without a word: a `MemoryMax=`
+  raised for a while was back at its old value after a reload, below what the
+  service used by then. New `cgroup-*` values that `slinitctl reload` has read
+  therefore come with the next launch of the main process, no longer with a
+  reload- or stop-command; a `smooth-recovery` or on-demand launch of it
+  applies the description again as well.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

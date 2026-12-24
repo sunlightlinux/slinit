@@ -3535,7 +3535,7 @@ func (sr *ServiceRecord) CarryFilterState(from *ServiceRecord) {
 	sr.hadBindFilter = sr.hadBindFilter || from.hadBindFilter
 	sr.hadIfaceFilter = sr.hadIfaceFilter || from.hadIfaceFilter
 	sr.ifaceRun, sr.deviceRun = from.ifaceRun, from.deviceRun
-	sr.cgroupWritten, sr.cgroupWrittenIn, sr.cgroupWrittenNo = from.cgroupWritten, from.cgroupWrittenIn, from.cgroupWrittenNo
+	sr.setCgroupWritten(from.cgroupWritten, from.cgroupWrittenIn, from.cgroupWrittenNo)
 }
 
 // SetIPFilter sets ip-address-allow and ip-address-deny.
@@ -4303,6 +4303,9 @@ func (sr *ServiceRecord) removeOwnCgroup() {
 // that an earlier stop left, before a reload set another, stays noted.
 // Caller holds queueMu.
 func (sr *ServiceRecord) noteCgroupRemoval(path string, err error) {
+	if err == nil {
+		sr.services.cgroupRemoved(path)
+	}
 	if err != nil {
 		sr.cgroupLeft = path
 		sr.services.logger.Info("Service '%s': cgroup %s not reclaimed: %v",
@@ -4339,6 +4342,7 @@ func (sr *ServiceRecord) removeDeadCgroup() {
 			sr.serviceName, path, err)
 		return
 	}
+	sr.services.cgroupRemoved(path)
 	sr.cgroupLeft = ""
 }
 
@@ -4557,7 +4561,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.IfaceFilterStarted = func(f *bpfiface.Filter) { sr.ifaceRun = f }
 	params.DetachIfaceFilter = (len(sr.restrictIfaces) == 0 || sr.bindIface == "") && sr.hadIfaceFilter && params.DeviceFilterOwnCgroup
 	sr.hadIfaceFilter = sr.hadIfaceFilter || len(sr.restrictIfaces) > 0 || sr.bindIface != ""
-	params.CgroupSettings = sr.cgroupSettings
+	params.CgroupSettings = sr.controlCgroupSettings() // a start: ApplyStartCgroups
 	params.CgroupTop = sr.services.cgroupTop
 	params.CgroupInSlice = sr.configuredCgroup().inSlice
 	if r := sr.runCgroup.Load(); r != nil {

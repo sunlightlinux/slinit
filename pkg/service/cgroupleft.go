@@ -84,6 +84,7 @@ func (sr *ServiceRecord) lookStep(l *cgroupLook) bool {
 		err := l.remove(l.path)
 		if err == nil {
 			sr.services.logger.Info("Service '%s': cgroup %s removed", sr.serviceName, l.path)
+			sr.services.cgroupRemoved(l.path)
 			if sr.cgroupLeft == l.path {
 				sr.cgroupLeft = ""
 			}

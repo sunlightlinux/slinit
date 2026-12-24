@@ -905,7 +905,8 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     of its own (**slice** or **cgroup**): the daemon-wide one is shared,
     and a limit there would cap every service in it. Nothing is saved —
     the next start applies the description again, which is where a
-    lasting change goes. A property that is not a cgroup setting is
+    lasting change goes (before 4.24.0 a **reload-command** or a
+    **stop-command** applied it too). A property that is not a cgroup setting is
     refused, and so is one whose controller the service's cgroup was not
     given: a setting of that kind in the description (*cgroup-memory-max*
     for memory) enables it at the next start. **show** reports the cgroup
