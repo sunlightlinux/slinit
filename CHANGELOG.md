@@ -67,6 +67,11 @@ verified with `git tag -v`.
   a newline in it, which would add a line to the output, reads
   *[unprintable]*, as in systemd.
 
+- **slinit-logind: a program that writes into its inhibitor's descriptor no
+  longer keeps the daemon reading.** The bytes stay in the pipe, as with
+  systemd-logind, which takes no more once it is full. The lock still ends
+  when the descriptor is closed.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

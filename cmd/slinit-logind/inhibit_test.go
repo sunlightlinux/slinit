@@ -1,11 +1,14 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // addDirect registers a lock without the D-Bus layer and returns the
@@ -72,6 +75,72 @@ func TestInhibitorSurvivesDataOnTheFd(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	if got := r.delayCount("sleep"); got != 1 {
 		t.Errorf("lock dropped on data rather than closure: delayCount=%d", got)
+	}
+}
+
+// What a client writes is left in the pipe: one that goes on writing stops
+// when it is full, where it kept the daemon reading for as long as it
+// liked. The lock still ends with the descriptor, the bytes unread.
+func TestInhibitorDoesNotReadWhatTheClientWrites(t *testing.T) {
+	r := newInhibitRegistry()
+	client := addDirect(t, r, "sleep", "delay")
+	defer client.Close()
+
+	if err := client.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	const enough = 4 << 20 // far more than a pipe holds
+	written := 0
+	for buf := make([]byte, 4096); written < enough; {
+		n, err := client.Write(buf)
+		written += n
+		if err != nil {
+			if !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("write: %v", err)
+			}
+			break
+		}
+	}
+	if written >= enough {
+		t.Errorf("the daemon read %d bytes from the lock's descriptor", written)
+	}
+	if got := r.delayCount("sleep"); got != 1 {
+		t.Errorf("delayCount=%d with the descriptor open, want 1", got)
+	}
+	client.Close()
+	waitUntil(t, 2*time.Second, "the lock to be released", func() bool {
+		return len(r.list()) == 0
+	})
+}
+
+// A descriptor the runtime's poller did not take (no epoll watches left)
+// is blocking; the lock is held and released all the same.
+func TestInhibitorWithoutThePoller(t *testing.T) {
+	var p [2]int
+	if err := unix.Pipe2(p[:], unix.O_CLOEXEC); err != nil {
+		t.Fatal(err)
+	}
+	r := newInhibitRegistry()
+	in := &inhibitor{ID: 1, What: "sleep", Mode: "delay", ourEnd: os.NewFile(uintptr(p[0]), "pipe")}
+	r.m[1] = in
+	done := make(chan struct{})
+	go func() { defer close(done); r.waitRelease(in) }()
+	select {
+	case <-done:
+		t.Error("the wait ended with the client's descriptor open")
+	case <-time.After(150 * time.Millisecond):
+	}
+	if got := len(r.list()); got != 1 {
+		t.Errorf("%d locks held, want 1", got)
+	}
+	unix.Close(p[1])
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the lock was not released when the descriptor was closed")
+	}
+	if got := len(r.list()); got != 0 {
+		t.Errorf("%d locks left after the release", got)
 	}
 }
 

@@ -332,24 +332,45 @@ func (r *inhibitRegistry) addChecked(what, who, why, mode string, uid, pid uint3
 
 // waitRelease blocks until the client closes its end, then deregisters.
 // A client that writes into the pipe instead of closing it is not
-// releasing anything, so bytes are read and discarded; only a hangup or
-// an error ends the lock.
+// releasing anything: only a hangup or an error ends the lock. What it
+// writes is left in the pipe, as systemd-logind leaves it, so that such a
+// client stops once the pipe is full; reading it kept the daemon busy for
+// as long as the client went on. (The descriptor does not block: a client
+// that tries again and again still costs a wake-up each time.)
 //
-// The read goes through the runtime poller (os.Pipe's ends are in it):
+// The wait goes through the runtime poller (os.Pipe's ends are in it):
 // a raw poll(2) on Fd() held an OS thread per lock, and anyone may take
 // a delay lock.
 func (r *inhibitRegistry) waitRelease(in *inhibitor) {
-	buf := make([]byte, 64)
-	for {
-		if _, err := in.ourEnd.Read(buf); err != nil {
-			if errors.Is(err, os.ErrClosed) {
-				return // closed by remove, or by a test's crash
-			}
-			break // io.EOF once every write end is closed
-		}
-		// Data, not a release. Keep waiting.
+	rc, err := in.ourEnd.SyscallConn()
+	if err != nil {
+		return // closed by remove
 	}
-	r.remove(in.ID)
+	released := false
+	// No events asked for: a hangup and an error are always told.
+	hungUp := func(fd uintptr, timeout int) bool {
+		p := []unix.PollFd{{Fd: int32(fd)}}
+		n, err := unix.Poll(p, timeout)
+		for err == unix.EINTR {
+			n, err = unix.Poll(p, timeout)
+		}
+		return err != nil || n > 0
+	}
+	err = rc.Read(func(fd uintptr) bool {
+		released = hungUp(fd, 0)
+		return released
+	})
+	if !released && err != nil {
+		// Our end was closed, by remove or by a test's crash: the lock's
+		// saved state is not ours to delete, and Control does not run
+		// this. Or the poller did not take the descriptor (no watches
+		// left): the client holds the lock all the same, so wait for it
+		// here, at the price of a thread.
+		_ = rc.Control(func(fd uintptr) { released = hungUp(fd, -1) })
+	}
+	if released {
+		r.remove(in.ID)
+	}
 }
 
 func (r *inhibitRegistry) remove(id uint32) {
