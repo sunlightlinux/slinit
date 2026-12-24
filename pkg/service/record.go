@@ -6105,6 +6105,28 @@ func (sr *ServiceRecord) staysDown() bool {
 		!sr.propStart && !sr.markedDown && (!sr.manualStart || sr.startExplicit)
 }
 
+// stopWaiting stops a service whose start waits for a hard dependency that
+// has just stopped for good. As a rule that stop has told it already
+// (stopDependents). Not one that came from another service (part-of) with
+// the dependency on its way down, to start again, and pinned started: the
+// pin refused it (doStop), and the stop under way ended with this service
+// waiting, for good. One pinned itself is stopped at its unpin
+// (followStoppingDependency).
+func (sr *ServiceRecord) stopWaiting() {
+	if sr.state.Load() != StateStarting || sr.desired.Load() == StateStopped ||
+		sr.propFailure || sr.IsStartPinned() {
+		return
+	}
+	sr.wantStopped()
+	if sr.startExplicit {
+		sr.startExplicit = false
+		sr.Release(false)
+	}
+	sr.stopReason = ReasonNormal
+	sr.propStop = true
+	sr.services.AddPropQueue(sr.self)
+}
+
 // notifyWaitingDependents tells the dependents waiting for this service
 // to start that it has.
 func (sr *ServiceRecord) notifyWaitingDependents() {
@@ -6339,6 +6361,8 @@ func (sr *ServiceRecord) Stopped() {
 					dept.HoldingAcq = false
 					sr.Release(false)
 				}
+			} else if dept.WaitingOn && sr.staysDown() {
+				dept.From.Record().stopWaiting()
 			}
 		}
 	}

@@ -230,3 +230,17 @@ func TestUnpinKeepsAStartThatWaitsForAManualService(t *testing.T) {
 	set.StartService(dep)
 	wantState(t, app, StateStarted)
 }
+
+// The dependency is the one that is pinned: the pin refuses the stop, but
+// dep was on its way down already. app hears when it is.
+func TestPinnedDependencyThatStoppedStopsWhoWaitsForIt(t *testing.T) {
+	set, all, dep, app := stoppingDep(t, "dep")
+	set.StopService(all)
+	stoppedNow(set, dep)
+	wantState(t, dep, StateStopped)
+	wantState(t, app, StateStopped)
+	set.UnpinService(dep)
+	if n := set.CountActiveServices(); n != 0 {
+		t.Errorf("%d services active, want 0", n)
+	}
+}

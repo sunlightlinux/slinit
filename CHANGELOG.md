@@ -615,6 +615,10 @@ verified with `git tag -v`.
   along with a service that one is `part-of`, is stopped when it is unpinned.
   It stayed STARTING, waiting for that dependency.
 
+- A service that waits for a pinned dependency which is stopping, and is to
+  start again, is stopped if that start is called off, by a stop of a service
+  the dependency is `part-of`. It stayed STARTING.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
