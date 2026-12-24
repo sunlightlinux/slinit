@@ -580,6 +580,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 598 | journald-full-disk | `slinit-journald` on a tmpfs that fills up (4.24.0): an old journal file that `--vacuum-keep-free` covers is removed when a write finds no room, and recording goes on; with nothing to remove the daemon says so on stderr, and the journal tells how many events are missing once there is room |
 | 603 | tmpfiles-deep-tree | `Z` on a tree of 2560 levels (4.24.0) fails and says why, and does what is beside it and above the limit; an `x` glob keeps what it names from `--clean`, and only that |
 | 604 | sysusers-member | an `m` line for a user who is in the group already runs no `gpasswd` (4.24.0) |
+| 605 | cgroup-values-told | every cgroup value a start could not set is in the log, an invalid cpuset partition too (4.24.0); `set-property CPUWeight=50` ends `cpu.idle`, and an empty value resets the weight |
 
 ## How It Works
 

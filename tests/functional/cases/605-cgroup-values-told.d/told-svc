@@ -1,0 +1,10 @@
+type = process
+depends-on: system-init
+# Two values the kernel refuses, and a partition below a cgroup that is no
+# partition itself, which it takes and marks invalid.
+cgroup              = /sys/fs/cgroup/slinit605/deep/told
+cgroup-setting      = memory.low nonsense
+cgroup-setting      = pids.max nonsense
+cgroup-cpuset-cpus  = 0
+cpuset-partition    = isolated
+command = /bin/sh -c "exec sleep 600"

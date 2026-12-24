@@ -234,7 +234,7 @@ func WriteCgroupSetting(cgroupPath string, s CgroupSetting) error {
 		}
 		value = line
 	}
-	if err := os.WriteFile(filepath.Join(cgroupPath, s.File), []byte(value), 0o200); err != nil {
+	if err := writeCgroupValue(cgroupPath, s.File, value); err != nil {
 		// Without its controller the cgroup has no such file, and making
 		// one is refused as EACCES, to root too. Not enabled from here:
 		// only slinit knows which service would run in the cgroup above,

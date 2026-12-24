@@ -515,3 +515,36 @@ func TestCPUMask(t *testing.T) {
 		t.Errorf("a CPU that is not there: %v", err)
 	}
 }
+
+// A cgroup with cpu.idle refuses a weight until it is no longer idle.
+func TestWeightEndsIdle(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	cg := filepath.Join(root, "svc")
+	if err := os.Mkdir(cg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { readCgroupFile, writeCgroupFile = os.ReadFile, os.WriteFile }()
+	held := map[string]string{"cpu.idle": "0", "cpu.weight": "100"}
+	readCgroupFile = func(p string) ([]byte, error) { return []byte(held[filepath.Base(p)] + "\n"), nil }
+	writeCgroupFile = func(p string, b []byte, _ os.FileMode) error {
+		if f := filepath.Base(p); f == "cpu.weight" && (held["cpu.idle"] == "1" || string(b) == "bad") {
+			return &os.PathError{Op: "write", Path: p, Err: syscall.EINVAL}
+		} else {
+			held[f] = string(b)
+		}
+		return nil
+	}
+	// A start with CPUWeight=idle and a startup weight, then set-property.
+	idle, weight := CgroupSetting{File: "cpu.idle", Value: "1"}, CgroupSetting{File: "cpu.weight", Value: "50"}
+	if err := applyCgroupSettings(cg, []CgroupSetting{idle, weight}, CgroupLevels{}); err != nil || held["cpu.idle"] != "0" || held["cpu.weight"] != "50" {
+		t.Errorf("start: %v, %v", held, err)
+	}
+	held["cpu.idle"], held["cpu.weight"] = "1", "1"
+	if err := WriteCgroupSetting(cg, weight); err != nil || held["cpu.idle"] != "0" || held["cpu.weight"] != "50" {
+		t.Errorf("running: %v, %v", held, err)
+	}
+	if err := WriteCgroupSetting(cg, CgroupSetting{File: "cpu.weight", Value: "bad"}); err == nil {
+		t.Error("a weight the kernel refuses is no error")
+	}
+}

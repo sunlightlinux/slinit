@@ -1,0 +1,5 @@
+type = process
+depends-on: system-init
+cgroup         = /sys/fs/cgroup/slinit605/idle
+cgroup-setting = cpu.idle 1
+command = /bin/sh -c "exec sleep 600"

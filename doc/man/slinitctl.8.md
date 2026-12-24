@@ -899,7 +899,9 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     set-property \--runtime** does (since 4.6.0): systemd's names
     (*MemoryMax=1G*, *CPUQuota=50%*, *TasksMax=100*,
     *IOReadBandwidthMax=/dev/sda 10M*) or slinit's **cgroup-\*** keys,
-    written into the service's cgroup. Only for a service with a cgroup
+    written into the service's cgroup. An empty *CPUWeight=*, *IOWeight=*,
+    *AllowedCPUs=* or *AllowedMemoryNodes=* puts the default back, and a
+    weight ends *CPUWeight=idle* (both since 4.24.0). Only for a service with a cgroup
     of its own (**slice** or **cgroup**): the daemon-wide one is shared,
     and a limit there would cap every service in it. Nothing is saved —
     the next start applies the description again, which is where a

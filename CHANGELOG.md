@@ -408,6 +408,12 @@ verified with `git tag -v`.
 
 - A start writes its cgroup values once. It wrote each of them twice.
 
+- A weight for a service with `cpu.idle` (`CPUWeight=idle`) ends it, in
+  `slinitctl set-property SERVICE CPUWeight=50` and for a startup weight, as
+  in systemd; both failed with "invalid argument". `cpu.idle` is back once the
+  boot is over. `set-property` resets `CPUWeight=`, `IOWeight=`,
+  `AllowedCPUs=` and `AllowedMemoryNodes=` given empty.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

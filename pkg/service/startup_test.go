@@ -416,3 +416,29 @@ func (l *bootLogger) count(prefix string) (n int) {
 	}
 	return n
 }
+
+// CPUWeight=idle with a StartupCPUWeight=: the weight holds during the boot,
+// cpu.idle from then on, and no start after it writes a weight that the
+// kernel refuses or that would end cpu.idle.
+func TestStartupWeightAndIdle(t *testing.T) {
+	seen := recordStartupWrites(t)
+	set, _ := newTestSet()
+	set.SetBootServiceName("boot")
+	rec := startupRec(t, set, "web")
+	idle, weight := process.CgroupSetting{File: "cpu.idle", Value: "1"}, process.CgroupSetting{File: "cpu.weight", Value: "50"}
+	rec.SetCgroupSettings([]process.CgroupSetting{idle})
+	rec.SetStartupCgroupSettings([]process.CgroupSetting{weight})
+	if got := rec.spawnCgroupSettings(); !reflect.DeepEqual(got, []process.CgroupSetting{idle, weight}) {
+		t.Errorf("booting: %v", got)
+	}
+	set.StartService(rec.self)
+	*seen = nil
+	set.retuneStartupCgroups(false, []Service{rec.self})
+	if want := []cgWrite{{"/sys/fs/cgroup/slinit/web", "cpu.idle", "1"}}; !reflect.DeepEqual(*seen, want) {
+		t.Errorf("boot over: %v, want %v", *seen, want)
+	}
+	set.bootDone.Store(true)
+	if got := rec.spawnCgroupSettings(); !reflect.DeepEqual(got, []process.CgroupSetting{idle}) {
+		t.Errorf("booted: %v", got)
+	}
+}

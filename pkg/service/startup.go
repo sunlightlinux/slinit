@@ -206,10 +206,11 @@ var steadyDefaults = map[string]string{
 // steadyValue is what file holds outside the startup phase: the
 // service's last cgroup-* value for it, or the kernel's default. A
 // cpuset partition keeps its startup CPUs without a cgroup-cpuset-cpus
-// to go to: an empty cpuset.cpus would make the partition invalid.
+// to go to: an empty cpuset.cpus would make the partition invalid. A
+// service with cpu.idle has no weight then: writing one would end cpu.idle.
 func (sr *ServiceRecord) steadyValue(file string) string {
 	v, ok := steadyDefaults[file]
-	if file == "cpuset.cpus" && sr.hasSteadySetting("cpuset.cpus.partition") {
+	if file == "cpuset.cpus" && sr.hasSteadySetting("cpuset.cpus.partition") || file == "cpu.weight" && sr.steadyIdle() {
 		ok = false
 	}
 	for _, cs := range sr.cgroupSettings {
@@ -221,6 +222,17 @@ func (sr *ServiceRecord) steadyValue(file string) string {
 		return ""
 	}
 	return v
+}
+
+// steadyIdle reports cpu.idle (CPUWeight=idle) with no weight beside it.
+func (sr *ServiceRecord) steadyIdle() bool {
+	idle := false // the last line counts
+	for _, s := range sr.cgroupSettings {
+		if s.File == "cpu.idle" {
+			idle = s.Value == "1"
+		}
+	}
+	return idle && !sr.hasSteadySetting("cpu.weight")
 }
 
 // writeStartupCgroup is the write retuneStartupCgroups makes and
@@ -265,6 +277,23 @@ func holdsValue(content []byte, file, value string) bool {
 		return line == want
 	}
 	return false
+}
+
+// WriteCgroupSetting is process.WriteCgroupSetting, and lifts a cpuset
+// also where the kernel refuses the empty one.
+func WriteCgroupSetting(cg string, s process.CgroupSetting) error {
+	err := writeStartupCgroup(cg, s)
+	if errors.Is(err, syscall.ENOSPC) && s.Value == steadyDefaults[s.File] {
+		// Some kernels refuse the empty cpuset under a populated cgroup
+		// (measured on 6.12; systemd's write fails there too). Every
+		// possible CPU lifts the restriction as well: the cgroup gets
+		// what its parent has.
+		if all := possibleCPUSet(s.File); all != "" {
+			s.Value = all
+			err = writeStartupCgroup(cg, s)
+		}
+	}
+	return err
 }
 
 // retuneStartupCgroups changes the weights of every running service in
@@ -313,11 +342,14 @@ func (ss *ServiceSet) retuneStartupCgroups(startup bool, svcs []Service) {
 				}
 			}
 			for _, h := range held {
-				v := rec.steadyValue(h.File)
-				if v == "" {
+				w := process.CgroupSetting{File: h.File, Value: rec.steadyValue(h.File)}
+				if h.File == "cpu.weight" && rec.steadyIdle() {
+					w = process.CgroupSetting{File: "cpu.idle", Value: "1"} // the startup weight ended it
+				}
+				if w.Value == "" {
 					continue
 				}
-				rec.noteRetuned(h.File, v)
+				rec.noteRetuned(w.File, w.Value)
 				cur, err := readStartupCgroup(cg, h.File)
 				if errors.Is(err, fs.ErrNotExist) {
 					continue // no such controller: nothing to retune
@@ -327,23 +359,12 @@ func (ss *ServiceSet) retuneStartupCgroups(startup bool, svcs []Service) {
 					// steady value already there. Leave it.
 					continue
 				}
-				writes = append(writes, process.CgroupSetting{File: h.File, Value: v})
+				writes = append(writes, w)
 			}
 			rec.startupWritten = nil
 		}
 		for _, w := range writes {
-			err := writeStartupCgroup(cg, w)
-			if errors.Is(err, syscall.ENOSPC) && w.Value == steadyDefaults[w.File] {
-				// Some kernels refuse the empty cpuset under a
-				// populated cgroup (measured on 6.12; systemd's
-				// write fails there too). Every possible CPU lifts
-				// the restriction as well: the cgroup gets what
-				// its parent has.
-				if all := possibleCPUSet(w.File); all != "" {
-					w.Value = all
-					err = writeStartupCgroup(cg, w)
-				}
-			}
+			err := WriteCgroupSetting(cg, w)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				// A knob that is not there (no io controller) is
 				// nothing to retune.

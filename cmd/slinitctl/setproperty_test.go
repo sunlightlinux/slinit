@@ -51,16 +51,24 @@ func TestSetPropertyNeedsOwnCgroup(t *testing.T) {
 }
 
 func TestSetPropertyLiftAndEmpty(t *testing.T) {
-	got, err := setPropertySettings([]string{"MemoryMax=infinity", "CPUQuota=", "TasksMax=50"}, io.Discard)
+	got, err := setPropertySettings([]string{"MemoryMax=infinity", "CPUQuota=", "TasksMax=50", "CPUWeight=", "AllowedCPUs="}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []config.CgroupSetting{{File: "memory.max", Value: "max"}, {File: "cpu.max", Value: "max"}, {File: "pids.max", Value: "50"}} {
+	for _, want := range []config.CgroupSetting{{File: "memory.max", Value: "max"}, {File: "cpu.max", Value: "max"}, {File: "pids.max", Value: "50"},
+		{File: "cpu.weight", Value: "100"}, {File: "cpuset.cpus", Value: "\n"}} {
 		if !slices.Contains(got, want) {
 			t.Errorf("settings %+v lack %+v", got, want)
 		}
 	}
-	for _, bad := range [][]string{{""}, {"=x"}} {
+	// The last value of a property wins, also when it lifts.
+	for last, want := range map[string]string{"CPUWeight=": "100", "CPUWeight=60": "60"} {
+		got, err := setPropertySettings([]string{"CPUWeight=", "CPUWeight=50", last}, io.Discard)
+		if err != nil || len(got) == 0 || got[len(got)-1].Value != want {
+			t.Errorf("CPUWeight= CPUWeight=50 %s: %+v, %v", last, got, err)
+		}
+	}
+	for _, bad := range [][]string{{""}, {"=x"}, {"CPUWeight"}, {"AllowedCPUs"}, {"CPUQuota"}} {
 		if _, err := setPropertySettings(bad, io.Discard); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

@@ -303,7 +303,6 @@ func applyCgroupSettings(cgroupPath string, settings []CgroupSetting, levels Cgr
 	}
 	partition := false
 	for _, s := range settings {
-		path := cgroupPath + "/" + s.File
 		value := s.Value
 		if s.Device != "" {
 			// A device that cannot be resolved leaves its line out and is
@@ -315,7 +314,7 @@ func applyCgroupSettings(cgroupPath string, settings []CgroupSetting, levels Cgr
 			}
 			value = line
 		}
-		if err := os.WriteFile(path, []byte(value), 0200); err != nil {
+		if err := writeCgroupValue(cgroupPath, s.File, value); err != nil {
 			fail(fmt.Errorf("write %s=%s: %w%s", s.File, value, err, levels.whyNot(cgroupPath, s.File)))
 		} else if s.File == "cpuset.cpus.partition" {
 			partition = true
@@ -336,8 +335,29 @@ func applyCgroupSettings(cgroupPath string, settings []CgroupSetting, levels Cgr
 	return failed
 }
 
-// readCgroupFile is a variable for the tests, which have no cgroupfs.
-var readCgroupFile = os.ReadFile
+// writeCgroupValue writes value to file. A cgroup with cpu.idle has no
+// weight to set: the kernel refuses one with EINVAL until cpu.idle is 0,
+// which is what whoever gives it a weight means (systemd's CPUWeight= writes
+// both).
+func writeCgroupValue(cgroupPath, file, value string) error {
+	path := filepath.Join(cgroupPath, file)
+	err := writeCgroupFile(path, []byte(value), 0o200)
+	if file != "cpu.weight" || !errors.Is(err, syscall.EINVAL) {
+		return err
+	}
+	idle := filepath.Join(cgroupPath, "cpu.idle")
+	if b, rerr := readCgroupFile(idle); rerr != nil || strings.TrimSpace(string(b)) != "1" ||
+		writeCgroupFile(idle, []byte("0"), 0o200) != nil {
+		return err
+	}
+	return writeCgroupFile(path, []byte(value), 0o200)
+}
+
+// Variables for the tests, which have no cgroupfs.
+var (
+	readCgroupFile  = os.ReadFile
+	writeCgroupFile = os.WriteFile
+)
 
 // AvailableControllers lists the controllers a cgroup may use, which is
 // what its parent has delegated down. An empty result is the normal

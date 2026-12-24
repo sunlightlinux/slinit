@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/process"
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // set-property, systemctl's: change a running service's resource
@@ -25,10 +27,20 @@ func setPropertySettings(props []string, notes io.Writer) ([]config.CgroupSettin
 	// to lift. Written as the cgroup's "max" directly.
 	var lifted []config.CgroupSetting
 	var rest []string
+	// The lifted ones are written first: a value given before one for the
+	// same property would come after it, so it is dropped.
+	lift := func(k string, s config.CgroupSetting) {
+		rest = slices.DeleteFunc(rest, func(p string) bool { return strings.HasPrefix(p, k+"=") })
+		lifted = append(lifted, s)
+	}
 	for _, p := range props {
-		k, v, _ := strings.Cut(p, "=")
-		if f, ok := liftable[k]; ok && (v == "infinity" || (k == "CPUQuota" && v == "")) {
-			lifted = append(lifted, config.CgroupSetting{File: f, Value: "max"})
+		k, v, given := strings.Cut(p, "=") // a name without "=" is refused below
+		if s, ok := resettable[k]; ok && given && v == "" {
+			lift(k, s)
+			continue
+		}
+		if f, ok := liftable[k]; ok && (v == "infinity" || (k == "CPUQuota" && given && v == "")) {
+			lift(k, config.CgroupSetting{File: f, Value: "max"})
 			continue
 		}
 		rest = append(rest, p)
@@ -71,6 +83,16 @@ var liftable = map[string]string{
 	"MemoryZSwapMax": "memory.zswap.max", "TasksMax": "pids.max", "CPUQuota": "cpu.max",
 }
 
+// resettable are what systemctl set-property resets with an empty value,
+// and the kernel's defaults: an empty set of CPUs or nodes is what the
+// cgroup above has.
+var resettable = map[string]config.CgroupSetting{
+	"CPUWeight":          {File: "cpu.weight", Value: "100"},
+	"IOWeight":           {File: "io.weight", Value: "default 100"},
+	"AllowedCPUs":        {File: "cpuset.cpus", Value: "\n"},
+	"AllowedMemoryNodes": {File: "cpuset.mems", Value: "\n"},
+}
+
 func cmdSetProperty(w io.Writer, conn net.Conn, args []string) error {
 	var name string
 	var props []string
@@ -109,7 +131,7 @@ func cmdSetProperty(w io.Writer, conn net.Conn, args []string) error {
 	path := "/sys/fs/cgroup" + cg
 	var first error
 	for _, s := range settings {
-		err := process.WriteCgroupSetting(path, process.CgroupSetting{File: s.File, Value: s.Value, Device: s.Device})
+		err := service.WriteCgroupSetting(path, process.CgroupSetting{File: s.File, Value: s.Value, Device: s.Device})
 		if err != nil {
 			fmt.Fprintf(w, "slinitctl: set-property %s: %v\n", name, err)
 			if first == nil {
