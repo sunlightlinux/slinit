@@ -122,6 +122,10 @@ and shell one-liners.
     *KEY*=*VALUE* lines. Not a systemd .machine file — the format is
     deliberately smaller.
 
+*/run/slinit/machines/.lock*
+:   Held for a moment by who changes an entry (since 4.24.0). No entry,
+    and not listed.
+
 # EXAMPLES
 
 Register an already-running container by PID (useful when an outer

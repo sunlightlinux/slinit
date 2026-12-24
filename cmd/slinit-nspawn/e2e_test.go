@@ -84,6 +84,9 @@ exec "$NSPAWN" --name t1 --boot "$ROOTFS" --machine-dir "$DIR/machines" --init /
 	}
 	left, _ := os.ReadDir(filepath.Join(dir, "machines"))
 	for _, e := range left {
+		if e.Name() == ".lock" {
+			continue
+		}
 		t.Errorf("stale registry entry %q left after the container exited", e.Name())
 	}
 }

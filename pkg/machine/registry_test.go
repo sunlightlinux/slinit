@@ -68,7 +68,7 @@ func TestRegisterAtomicOverwrite(t *testing.T) {
 	// No temp file leaked, and the entry is world-readable.
 	files, _ := os.ReadDir(Dir())
 	for _, f := range files {
-		if f.Name() != "beta" {
+		if f.Name() != "beta" && f.Name() != ".lock" {
 			t.Errorf("leaked temp file: %s", f.Name())
 		}
 	}
@@ -459,7 +459,58 @@ func TestUnregisterOwnRace(t *testing.T) {
 	if lost > 0 {
 		t.Errorf("the new machine's entry was lost %d times in 3000", lost)
 	}
-	if ents, _ := os.ReadDir(Dir()); len(ents) != 1 {
-		t.Errorf("files left behind: %v", ents)
+	if ents, _ := os.ReadDir(Dir()); len(ents) != 2 {
+		t.Errorf("files other than the entry and the lock: %v", ents)
+	}
+	if st, err := os.Stat(filepath.Join(Dir(), ".lock")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("the lock: %v, %v", st, err)
+	}
+	if ms, err := List(); err != nil || len(ms) != 1 {
+		t.Errorf("List: %v, %v", ms, err)
+	}
+}
+
+// A machine that is registered and gone again while the one before it ends
+// leaves no entry, and a lock somebody keeps does not stop the registry.
+func TestUnregisterOwnBothGone(t *testing.T) {
+	defer withTempDir(t)()
+	for i := 0; i < 2000; i++ {
+		if err := Register(Machine{Name: "web", PID: 4242, StartTime: 7}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if err := Register(Machine{Name: "web", PID: 4343, StartTime: 8}); err != nil {
+				t.Error(err)
+			}
+			if err := UnregisterOwn("web", 4343, 8); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Go(func() {
+			if err := UnregisterOwn("web", 4242, 7); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Wait()
+		if m, _ := Lookup("web"); m != nil {
+			t.Fatalf("run %d: the entry of %d is there after both ended", i, m.PID)
+		}
+	}
+}
+
+func TestRegistryLockKept(t *testing.T) {
+	defer withTempDir(t)()
+	defer func(d time.Duration) { lockWait = d }(lockWait)
+	lockWait = 10 * time.Millisecond
+	defer lock()()
+	if err := Register(Machine{Name: "web", PID: 4242, StartTime: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := UnregisterOwn("web", 4242, 7); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := Lookup("web"); m != nil {
+		t.Error("the entry stayed")
 	}
 }

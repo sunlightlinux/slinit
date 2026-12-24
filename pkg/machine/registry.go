@@ -33,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // DefaultDir is the on-disk root for machine registry files. Runtime
@@ -303,6 +304,7 @@ func Register(m Machine) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("machine: write %s: %w", tmp, err)
 	}
+	defer lock()()
 	if err := os.Rename(tmp, final); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("machine: rename %s: %w", final, err)
@@ -331,33 +333,38 @@ func UnregisterOwn(name string, pid int, startTime uint64) error {
 	if err != nil {
 		return err
 	}
-	other := func(file string) bool {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			return false
-		}
+	defer lock()()
+	if data, err := os.ReadFile(p); err == nil {
 		m, err := parseEntry(name, string(data))
-		return err == nil && (m.PID != pid || m.StartTime != startTime)
-	}
-	if other(p) {
-		return nil
-	}
-	// The other may be registered right now. What is taken out of place
-	// first can be looked at, and put back, without removing a later one.
-	tmp := filepath.Join(currentDir, fmt.Sprintf(".%s.gone.%d", name, pid))
-	if err := os.Rename(p, tmp); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if err == nil && (m.PID != pid || m.StartTime != startTime) {
 			return nil
 		}
-		return fmt.Errorf("machine: remove %s: %w", p, err)
 	}
-	if other(tmp) {
-		if err := os.Link(tmp, p); err != nil && !errors.Is(err, fs.ErrExist) {
-			// A file system without hard links.
-			return os.Rename(tmp, p)
+	return Unregister(name)
+}
+
+// lockWait bounds the wait for the registry's lock, which is held for
+// microseconds: a process stopped with it must not keep others from
+// starting or ending a machine. A variable for the tests.
+var lockWait = 2 * time.Second
+
+// lock keeps an entry from being replaced between UnregisterOwn's look at
+// it and its removal. The file is its owner's alone: another user could
+// hold a flock(2) on what they can open. Without the lock (a full or
+// read-only file system) the registry works as it does with it but for that
+// race.
+func lock() (unlock func()) {
+	fd, err := syscall.Open(filepath.Join(currentDir, ".lock"),
+		syscall.O_RDWR|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return func() {}
+	}
+	for end := time.Now().Add(lockWait); ; time.Sleep(time.Millisecond) {
+		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+		if err != syscall.EWOULDBLOCK && err != syscall.EINTR || time.Now().After(end) {
+			return func() { syscall.Close(fd) }
 		}
 	}
-	return os.Remove(tmp)
 }
 
 // Lookup returns the registered Machine for `name`. Returns
