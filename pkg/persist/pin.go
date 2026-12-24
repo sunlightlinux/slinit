@@ -33,6 +33,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"github.com/sunlightlinux/slinit/internal/statefile"
 )
 
 // Intent values recorded on disk. Keep as untyped strings so
@@ -64,9 +66,6 @@ func NewPinStore(dir string) *PinStore {
 // needed when writing.
 func (p *PinStore) Enabled() bool { return p != nil && p.dir != "" }
 
-// syncFile flushes f to disk. A variable so a test can see the calls.
-var syncFile = (*os.File).Sync
-
 // Set writes intent for the given service, replacing any prior file.
 // intent must be one of the IntentPinned* constants; any other value
 // is treated as a programming error and rejected.
@@ -82,6 +81,7 @@ func (p *PinStore) Set(name, intent string) error {
 	if err := validName(name); err != nil {
 		return err
 	}
+	defer statefile.Begin()()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err := os.MkdirAll(p.dir, 0755); err != nil {
@@ -97,7 +97,10 @@ func (p *PinStore) Set(name, intent string) error {
 	// name, and Load used to skip that service's pin.
 	path := filepath.Join(p.dir, name)
 	tmp := filepath.Join(p.dir, "."+name+".tmp")
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+	// One left by a crash, or anything else at that name, goes first: a
+	// link there was written through, and opening a FIFO waits for good.
+	_ = os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
 		return fmt.Errorf("persist: write %s: %w", tmp, err)
 	}
@@ -106,24 +109,8 @@ func (p *PinStore) Set(name, intent string) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("persist: write %s: %w", tmp, err)
 	}
-	if err := syncFile(f); err != nil {
-		f.Close()
-		_ = os.Remove(tmp)
-		return fmt.Errorf("persist: fsync %s: %w", tmp, err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("persist: close %s: %w", tmp, err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("persist: rename %s: %w", tmp, err)
-	}
-	// Best effort: the intent is in place either way, and some
-	// filesystems refuse fsync on a directory.
-	if d, err := os.Open(p.dir); err == nil {
-		_ = syncFile(d)
-		d.Close()
+	if err := statefile.Commit(f, path); err != nil {
+		return fmt.Errorf("persist: write %s: %w", path, err)
 	}
 	return nil
 }
@@ -138,12 +125,18 @@ func (p *PinStore) Clear(name string) error {
 	if err := validName(name); err != nil {
 		return err
 	}
+	defer statefile.Begin()()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	err := os.Remove(filepath.Join(p.dir, name))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
 		return fmt.Errorf("persist: remove %s: %w", name, err)
 	}
+	// Without it a power cut soon after an unpin brings the pin back.
+	statefile.SyncDir(p.dir)
 	return nil
 }
 
@@ -152,13 +145,15 @@ func (p *PinStore) Clear(name string) error {
 // cascading — pinning a service stopped after it's already been
 // started via a dep is legal but noisier than pinning before.
 //
-// Files with a corrupted or unknown intent value are logged (via the
-// returned error, best-effort) and skipped, so a broken file for one
-// service can't gate the whole restore.
-func (p *PinStore) Load() (map[string]string, error) {
+// Files that cannot be read, or hold no intent, are skipped and named in
+// the returned errors, one each and of one line whatever the name holds:
+// a broken file for one service can't gate the whole restore, and its pin
+// is not lost without a word.
+func (p *PinStore) Load() (map[string]string, []error) {
 	if !p.Enabled() {
 		return nil, nil
 	}
+	defer statefile.Begin()()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := make(map[string]string)
@@ -167,8 +162,9 @@ func (p *PinStore) Load() (map[string]string, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return out, nil
 		}
-		return out, fmt.Errorf("persist: read %s: %w", p.dir, err)
+		return out, []error{fmt.Errorf("the pins cannot be read: %w", err)}
 	}
+	var bad []error
 	for _, e := range entries {
 		// A leading '.' is Set's temp file: no service name has one.
 		// Only a regular file is a pin: reading a FIFO would block the
@@ -182,6 +178,11 @@ func (p *PinStore) Load() (map[string]string, error) {
 		}
 		data, err := readIntent(filepath.Join(p.dir, name))
 		if err != nil {
+			var pe *fs.PathError
+			if errors.As(err, &pe) {
+				err = pe.Err // without the path, which holds the name as it is
+			}
+			bad = append(bad, fmt.Errorf("the pin of %q is lost: %w", name, err))
 			continue
 		}
 		v := strings.TrimSpace(string(data))
@@ -189,12 +190,10 @@ func (p *PinStore) Load() (map[string]string, error) {
 		case IntentPinnedStarted, IntentPinnedStopped:
 			out[name] = v
 		default:
-			// Silently ignore corrupt file — a future field-audit
-			// can grep the daemon log for the read errors that
-			// preceded this state.
+			bad = append(bad, fmt.Errorf("the pin of %q is lost: its file holds %.40q", name, v))
 		}
 	}
-	return out, nil
+	return out, bad
 }
 
 // readIntent reads one intent file, which is a few dozen bytes: it is
@@ -212,7 +211,7 @@ func readIntent(path string) ([]byte, error) {
 		return nil, err
 	}
 	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("persist: %s is not a regular file", path)
+		return nil, errors.New("not a regular file")
 	}
 	return io.ReadAll(io.LimitReader(f, 256))
 }

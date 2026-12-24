@@ -2337,11 +2337,11 @@ func main() {
 	// boot (tried and reverted, a565515). Errors from the store are
 	// logged; a broken file for one service doesn't gate the whole
 	// restore.
-	if intents, err := pinStore.Load(); err == nil {
-		replayPins(intents, serviceSet, loader.ServiceSuffixTarget, pinStore, logger)
-	} else {
-		logger.Warn("Persist: failed to load pin intents: %v", err)
+	intents, bad := pinStore.Load()
+	for _, err := range bad {
+		logger.Warn("Persist: %v", err)
 	}
+	replayPins(intents, serviceSet, loader.ServiceSuffixTarget, pinStore, logger)
 
 	// Boot loop: runs the event loop, handles boot failures with recovery
 	remaining := false // a shutdown remain has stopped every service

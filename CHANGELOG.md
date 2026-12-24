@@ -260,6 +260,11 @@ verified with `git tag -v`.
   record still being written: on a disk that no longer answers, the soft
   reboot becomes a full one.
 
+- With `--persist-intent`, an unpin survives a power cut as a pin does: the
+  removal of its file was not synced, and the pin could be back at the next
+  boot. A pin file that is damaged is named in the log at boot; its pin was
+  dropped without a word.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
