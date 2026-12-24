@@ -593,6 +593,10 @@ verified with `git tag -v`.
   unit that is no template) is refused, as in systemd. The service ran as
   root.
 
+- The stop of a `bgprocess` service during a smooth recovery whose pid file
+  never comes waits for that file for the `stop-timeout` at most. It waited
+  for the `start-timeout`, 60 seconds by default, at a shutdown too.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
