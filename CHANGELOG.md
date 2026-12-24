@@ -326,6 +326,10 @@ verified with `git tag -v`.
   something else fills the disk, the old files keep about the space they had
   when the daemon started.
 
+- `slinit-journald` says when events were not stored: on its standard error
+  when a write is refused, as by a full disk, and with their number in the
+  journal once it takes events again. Only the message at its stop did.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

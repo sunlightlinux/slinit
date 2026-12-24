@@ -115,6 +115,8 @@ type guardedSink struct {
 	markerPath string
 	lastBoot   string
 	lastMts    int64
+
+	lost lostEvents
 }
 
 // markerPathFor is the persisted-event marker for a namespace: PID 1
@@ -164,6 +166,10 @@ func (g *guardedSink) Handle(evt *journal.Event) error {
 		})
 	})
 	g.flushLater.Note()
+	g.countLost(err)
+	if err == nil {
+		g.noteLost()
+	}
 	return err
 }
 
@@ -174,6 +180,7 @@ func (g *guardedSink) Close() error {
 		g.flushLater.Stop()
 	}
 	err := g.inner.Close()
+	g.countLost(err)
 	if err == nil {
 		g.notePersisted()
 	}
@@ -185,10 +192,13 @@ func (g *guardedSink) Flush() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if s, ok := g.inner.(interface{ Flush() error }); ok {
-		if err := s.Flush(); err != nil {
+		err := s.Flush()
+		g.countLost(err)
+		if err != nil {
 			return err
 		}
 		g.notePersisted()
+		g.noteLost()
 	}
 	return nil
 }
@@ -198,7 +208,9 @@ func (g *guardedSink) Rotate() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if s, ok := g.inner.(interface{ Rotate() error }); ok {
-		return s.Rotate()
+		err := s.Rotate()
+		g.countLost(err)
+		return err
 	}
 	return nil
 }
@@ -218,6 +230,7 @@ func (g *guardedSink) FlushVolatile() error {
 	// Closed even when that fails: going back would leave no sink at all,
 	// and every later event refused.
 	closeErr := g.inner.Close()
+	g.countLost(closeErr)
 	if closeErr != nil {
 		closeErr = fmt.Errorf("close volatile sink: %w", closeErr)
 	}
@@ -225,21 +238,18 @@ func (g *guardedSink) FlushVolatile() error {
 		// Try to reopen volatile so events keep flowing while the
 		// operator debugs the migration failure.
 		if s, _, e := g.factory(g.volatileDir); e == nil {
-			g.inner = s
-			g.currentDir = g.volatileDir
+			g.setInner(s, g.volatileDir)
 		}
 		return fmt.Errorf("migrate: %w", err)
 	}
 	newSink, actual, err := g.factory(g.primaryDir)
 	if err != nil {
 		if s, _, e := g.factory(g.volatileDir); e == nil {
-			g.inner = s
-			g.currentDir = g.volatileDir
+			g.setInner(s, g.volatileDir)
 		}
 		return fmt.Errorf("open primary sink: %w", err)
 	}
-	g.inner = newSink
-	g.currentDir = actual
+	g.setInner(newSink, actual)
 	return closeErr
 }
 
@@ -254,6 +264,7 @@ func (g *guardedSink) RelinquishVar() error {
 		return nil // already volatile
 	}
 	closeErr := g.inner.Close() // closed even when that fails, see FlushVolatile
+	g.countLost(closeErr)
 	if closeErr != nil {
 		closeErr = fmt.Errorf("close persistent sink: %w", closeErr)
 	}
@@ -261,13 +272,11 @@ func (g *guardedSink) RelinquishVar() error {
 	if err != nil {
 		// Restore persistent so events keep flowing.
 		if s, _, e := g.factory(g.primaryDir); e == nil {
-			g.inner = s
-			g.currentDir = g.primaryDir
+			g.setInner(s, g.primaryDir)
 		}
 		return fmt.Errorf("open volatile sink: %w", err)
 	}
-	g.inner = newSink
-	g.currentDir = actual
+	g.setInner(newSink, actual)
 	return closeErr
 }
 
