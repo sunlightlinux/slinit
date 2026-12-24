@@ -290,6 +290,10 @@ verified with `git tag -v`.
   given but does not exist is refused. It was carried out on the boot
   service. No `slinitctl` sends one.
 
+- A service enabled or disabled is still so after a power cut soon
+  afterwards, with the daemon and with `--offline`. The directory of the
+  link was not synced.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

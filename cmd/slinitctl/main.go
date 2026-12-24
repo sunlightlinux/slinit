@@ -22,6 +22,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/sunlightlinux/slinit/internal/statefile"
 	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/dinitwire"
@@ -2284,7 +2285,9 @@ func offlineEnable(svcDir, from, to string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(link), 0755); err != nil {
+	linkDir := filepath.Dir(link)
+	_, statErr := os.Lstat(linkDir)
+	if err := os.MkdirAll(linkDir, 0755); err != nil {
 		return fmt.Errorf("creating waits-for.d: %w", err)
 	}
 	// Check if link already exists
@@ -2300,6 +2303,12 @@ func offlineEnable(svcDir, from, to string) error {
 	target := "../" + stripServiceArg(to)
 	if err := os.Symlink(target, link); err != nil {
 		return fmt.Errorf("creating symlink: %w", err)
+	}
+	// The daemon syncs its links too: one made just before a power cut
+	// would be gone at the next boot.
+	statefile.SyncDir(linkDir)
+	if statErr != nil {
+		statefile.SyncDir(filepath.Dir(linkDir))
 	}
 	info("Service '%s' enabled (from '%s').\n", to, from)
 	return nil
@@ -2371,6 +2380,7 @@ func offlineDisable(svcDir, from, to string) error {
 			return fmt.Errorf("removing symlink: %w", err)
 		}
 	}
+	statefile.SyncDir(filepath.Dir(link))
 	info("Service '%s' disabled (from '%s').\n", to, from)
 	return nil
 }
@@ -7642,6 +7652,7 @@ func cmdDisableDinitWire(conn net.Conn, name string, targetHandle uint32, from s
 			// As dinitctl: it comes back at the next boot.
 			return fmt.Errorf("could not disable service '%s': it was disabled for now, but its link could not be removed: %w", name, err)
 		}
+		statefile.SyncDir(filepath.Dir(linkPath))
 	}
 	info("Service '%s' disabled via --dinit-compat wire.\n", name)
 	return awaitDisabled(conn, targetHandle, name, status, noWait)

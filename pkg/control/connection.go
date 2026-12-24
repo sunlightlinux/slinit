@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/statefile"
 	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/persist"
@@ -2459,7 +2460,7 @@ func (c *Connection) handleEnableService(payload []byte, v7 bool) error {
 	// retries it. A failure does not undo the runtime change; as in
 	// dinitctl, the service is enabled for now and the client is told
 	// the persistent enable failed.
-	persistErr := persistEnable(c.enableDir(fromSvc), svc, c.otherName(svc))
+	made, persistErr := persistEnable(c.enableDir(fromSvc), svc, c.otherName(svc))
 	if persistErr != nil {
 		fmt.Fprintf(os.Stderr, "slinit: enable: persist waits-for.d link: %v\n", persistErr)
 	}
@@ -2470,6 +2471,11 @@ func (c *Connection) handleEnableService(payload []byte, v7 bool) error {
 		// edge already there starts nothing, so enabling what was stopped
 		// on purpose leaves it stopped, as in dinit.
 		c.server.services.StartWaitsFor(fromSvc, svc)
+	}
+	// The link survives a power cut from here on. After the start, which
+	// does not wait for the disk.
+	for _, dir := range made {
+		statefile.SyncDir(dir)
 	}
 
 	if persistErr != nil {
@@ -2612,26 +2618,35 @@ func (c *Connection) enableDir(fromSvc service.Service) (dir string) {
 // the "from" service's enableDir; with none (it was added
 // programmatically without loading from disk), the call is a no-op —
 // there is no on-disk service description to anchor the link.
-func persistEnable(waitsDir string, toSvc service.Service, otherName string) error {
+//
+// It returns the directories it made an entry in, for the caller to sync.
+func persistEnable(waitsDir string, toSvc service.Service, otherName string) ([]string, error) {
 	if waitsDir == "" {
-		return nil
+		return nil, nil
+	}
+	changed := []string{waitsDir}
+	if _, err := os.Lstat(waitsDir); err != nil {
+		changed = append(changed, filepath.Dir(waitsDir))
 	}
 	if err := os.MkdirAll(waitsDir, 0755); err != nil {
-		return err
+		return nil, err
 	}
 	link := filepath.Join(waitsDir, toSvc.Name())
 	if _, err := os.Lstat(link); err == nil {
-		return nil // already present
+		return nil, nil // already present
 	}
 	// Enabled under its other name (a link NAME.service, made when that
 	// was a service of its own): one link is enough.
 	if otherName != "" {
 		if _, err := os.Lstat(filepath.Join(waitsDir, otherName)); err == nil {
-			return nil
+			return nil, nil
 		}
 	}
 	target := filepath.Join("..", toSvc.Name())
-	return os.Symlink(target, link)
+	if err := os.Symlink(target, link); err != nil {
+		return nil, err
+	}
+	return changed, nil
 }
 
 // persistDisable removes the symlink created by persistEnable. ENOENT is
@@ -2641,16 +2656,26 @@ func persistDisable(waitsDir string, toSvc service.Service, otherName string) er
 	if waitsDir == "" {
 		return nil
 	}
+	removed := false
+	defer func() {
+		if removed { // and stays so after a power cut
+			statefile.SyncDir(waitsDir)
+		}
+	}()
 	link := filepath.Join(waitsDir, toSvc.Name())
-	if err := os.Remove(link); err != nil && !os.IsNotExist(err) {
+	err := os.Remove(link)
+	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	removed = err == nil
 	// And the link under its other name: left there, NAME.service kept
 	// the service enabled at the next boot, and no disable removed it.
 	if otherName != "" {
-		if err := os.Remove(filepath.Join(waitsDir, otherName)); err != nil && !os.IsNotExist(err) {
+		err := os.Remove(filepath.Join(waitsDir, otherName))
+		if err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		removed = removed || err == nil
 	}
 	return nil
 }
