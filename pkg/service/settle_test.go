@@ -2,6 +2,9 @@ package service
 
 import "testing"
 
+// Sequences TestServicesSettleAfterRandomOps and TestShutdownAfterRandomOps
+// found, each of which left a service STARTING, STOPPING or up for good.
+
 // b, whose start cannot be interrupted, loses the link that wanted it and
 // gets it back before it is up: it is wanted again, and stays.
 func TestAddDepWantsAServiceThatWasToStop(t *testing.T) {
