@@ -94,9 +94,10 @@ a journal that cannot be read, the whole backlog is written again.
 The three limits below are applied when the daemon starts (since 4.22.0)
 and after each rotation, and since 4.24.0 also, at most once a second, when
 a write finds the disk full. The file being written is never pruned. On a
-full disk, keeping space free leaves the rotated files about what they took
-when the daemon started, and at least 2% of the file system (1 to 16 MiB): what
-fills the disk may be something else.
+full disk, keeping space free leaves the rotated files what they took when
+the daemon started, and at least 2% of the file system (1 to 16 MiB): what
+fills the disk may be something else. A single file larger than that is
+removed all the same where the disk needs it.
 
 **-vacuum-size** *BYTES*
 :   Prune the oldest rotated files until the

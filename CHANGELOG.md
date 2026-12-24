@@ -334,8 +334,8 @@ verified with `git tag -v`.
   disk is full, as systemd-journald does. It did so only after a rotation
   that worked, so a journal with no room for a new file, or for the next
   event, stored nothing more beside old files it was to prune. When
-  something else fills the disk, the old files keep about the space they had
-  when the daemon started.
+  something else fills the disk, the old files keep the space they had when
+  the daemon started, but no single file that is larger than that.
 
 - `slinit-journald` says when events were not stored: on its standard error
   when a write is refused, as by a full disk, and with their number in the

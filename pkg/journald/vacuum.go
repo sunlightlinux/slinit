@@ -44,8 +44,9 @@ type VacuumOptions struct {
 	// KeepFree, when positive, prunes further (oldest first) until the
 	// filesystem holding dir has at least this many bytes available.
 	KeepFree int64
-	// MinUse is what KeepFree leaves the rotated files: it removes none
-	// once they take no more than that, whatever else fills the disk.
+	// MinUse is what KeepFree leaves the rotated files at least, whatever
+	// else fills the disk: the file that would take them below it stays,
+	// unless that file alone is larger.
 	MinUse int64
 }
 
@@ -235,16 +236,32 @@ func Vacuum(dir string, opts VacuumOptions, excludePaths ...string) (removed int
 	// Free-space sweep: each removal frees about its size.
 	if opts.KeepFree > 0 {
 		if _, avail, serr := statfsSize(dir); serr == nil {
-			before := totalSize
-			for i := range candidates {
-				if candidates[i].path == "" {
+			// The oldest first, down to MinUse. Where that is not enough,
+			// a file larger than MinUse goes before the others, whatever is
+			// left then: these archives fill the disk themselves, and with
+			// the only one kept every event was refused.
+			need, left := opts.KeepFree-avail, totalSize
+			for _, c := range candidates {
+				if c.path == "" {
 					continue
 				}
-				if avail+(before-totalSize) >= opts.KeepFree || totalSize <= opts.MinUse {
+				if need <= 0 || left-c.size < opts.MinUse {
 					break
 				}
-				deleteOne(i)
-				candidates[i].path = ""
+				need, left = need-c.size, left-c.size
+			}
+			enough, before := need <= 0, totalSize
+			for _, large := range []bool{true, false} {
+				for i, c := range candidates {
+					if c.path == "" || large && (enough || c.size <= opts.MinUse) {
+						continue
+					}
+					if avail+(before-totalSize) >= opts.KeepFree || !large && totalSize-c.size < opts.MinUse {
+						break
+					}
+					deleteOne(i)
+					candidates[i].path = ""
+				}
 			}
 		}
 	}

@@ -3,6 +3,7 @@ package journald
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -145,7 +146,7 @@ func TestVacuumKeepFreeStopsAtMinUse(t *testing.T) {
 		}
 	}
 	sfx := []string{".journal"}
-	n, err := Vacuum(dir, VacuumOptions{Suffixes: sfx, KeepFree: 1 << 20, MinUse: 3000})
+	n, err := Vacuum(dir, VacuumOptions{Suffixes: sfx, KeepFree: 1 << 20, MinUse: 2500})
 	if n != 1 || err != nil {
 		t.Errorf("pruned %d (%v), want 1", n, err)
 	}
@@ -163,5 +164,57 @@ func TestVacuumKeepFreeStopsAtMinUse(t *testing.T) {
 	}
 	if got := MinUse(dir, sfx, filepath.Join(dir, "e.journal")); got != 2<<20 {
 		t.Errorf("MinUse %d counts the current file", got)
+	}
+}
+
+// The floor is for what something else than the journal fills the disk with.
+// A file larger than it is not kept for it: one 14 MiB archive on a disk of
+// 24 MiB had the events refused until the next day.
+func TestVacuumKeepFreeOfLargeFiles(t *testing.T) {
+	was := statfsSize
+	defer func() { statfsSize = was }()
+	const kib = int64(1 << 10)
+	for _, c := range []struct {
+		name       string
+		avail, min int64 // KiB
+		files      []int64
+		left       []int64
+	}{
+		{"one archive fills the disk", 0, 1024, []int64{14336}, nil},
+		{"the oldest is enough", 0, 1024, []int64{4096, 4096, 512}, []int64{4096, 512}},
+		{"small ones are enough", 0, 1024, []int64{1024, 1024, 4096}, []int64{4096}},
+		{"no need", 2048, 1024, []int64{14336}, []int64{14336}},
+		{"/run keeps its two", 0, 1024, []int64{512, 512}, []int64{512, 512}},
+		{"what was there at the start", 0, 2048, []int64{1024, 1024}, []int64{1024, 1024}},
+		{"and a larger one since", 0, 1536, []int64{512, 1024, 3072}, []int64{512, 1024}},
+	} {
+		avail := c.avail * kib
+		statfsSize = func(string) (int64, int64, error) { return 100 << 20, avail, nil }
+		dir := t.TempDir()
+		for i, size := range c.files {
+			p := filepath.Join(dir, string(rune('a'+i))+".journal")
+			if err := os.WriteFile(p, make([]byte, size*kib), 0o640); err != nil {
+				t.Fatal(err)
+			}
+			mt := time.Now().Add(time.Duration(i-10) * time.Minute)
+			if err := os.Chtimes(p, mt, mt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := Vacuum(dir, VacuumOptions{Suffixes: []string{".journal"}, KeepFree: 2 << 20, MinUse: c.min * kib}, ""); err != nil {
+			t.Fatal(err)
+		}
+		var left []int64
+		ents, _ := os.ReadDir(dir)
+		for _, e := range ents {
+			fi, err := e.Info()
+			if err != nil {
+				t.Fatal(err)
+			}
+			left = append(left, fi.Size()/kib)
+		}
+		if !slices.Equal(left, c.left) {
+			t.Errorf("%s: %v KiB left of %v, want %v", c.name, left, c.files, c.left)
+		}
 	}
 }
