@@ -194,6 +194,7 @@ type SystemdConfig struct {
 	unitDirs    []string          // where the units it names are looked up (noteSocketOwners)
 	socketOwner map[string]string // noteSocketOwners
 	socketPulls []string          // .socket units Requires=, BindsTo= or Wants= name: read when they are for this service
+	installAlso []string          // [Install] Also=: the units enabled with this one
 	socketsRead []string          // the socket units applySystemdSockets read
 	before      []string          // before: X (ordering only)
 	aliases     []string          // [Install] Alias= .service names, bare
@@ -1032,6 +1033,11 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 			}
 			warns = append(warns, w...)
 		case "Install":
+			if key == "Also" {
+				if cfg.installAlso = append(cfg.installAlso, strings.Fields(val)...); val == "" {
+					cfg.installAlso = nil
+				}
+			}
 			warns = append(warns, applyInstallKey(cfg, key, val)...)
 		}
 	}

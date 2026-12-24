@@ -350,7 +350,9 @@ when the units are loaded, see **slinit**(8)); **Requisite** becomes
 (*foo.socket*, or those **Sockets=** names, or a socket unit of another
 name that its **Requires=**, **BindsTo=** or **Wants=** names and whose
 **Service=** is this service) is read beside it and
-becomes **socket-listen** and the other **socket-** settings, as when
+becomes **socket-listen** and the other **socket-** settings (one with an
+**[Install]** section that nothing enables too, with a warning since
+4.24.0), as when
 **slinit**(8) loads the unit; the conversion notes say which listeners
 and settings it left out, and a **SocketUser=**/**SocketGroup=** name
 is written as the number it has on the converting host. Its timer

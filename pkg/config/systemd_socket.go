@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -239,6 +240,9 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 			continue
 		}
 		cfg.socketsRead = append(cfg.socketsRead, name)
+		if !explicit && !pulled[name] && cfg.svcType == "process" { // or it is not opened
+			warns = append(warns, warnSocketNotEnabled(cfg, name, path, s, dirs)...)
+		}
 		if pulled[name] {
 			warns = append(warns, cfg.dropSocketRef(name, dirs)...)
 		}
@@ -682,6 +686,84 @@ type sdSocket struct {
 	listens []string
 	opts    sdSocketOpts
 	fdname  string // FileDescriptorName=, "" for the unit's name
+	install bool   // [Install] has a WantedBy=, RequiredBy= or UpheldBy=
+}
+
+// warnSocketNotEnabled says that slinit opens a socket of the service's
+// name which systemd may leave alone: the unit is one to enable
+// (systemctl enable), and nothing that does was found. mariadb.socket,
+// shipped so, listens on TCP port 3306 of every address.
+func warnSocketNotEnabled(cfg *SystemdConfig, name, path string, s *sdSocket, dirs []string) []SystemdWarning {
+	if !s.install || len(s.listens) == 0 || slices.Contains(cfg.socketPulls, name) ||
+		slices.Contains(cfg.installAlso, name) || unitEnabled(name, path, dirs) {
+		return nil
+	}
+	var far []string
+	for _, l := range s.listens {
+		if listensBeyondHost(l) {
+			far = append(far, l)
+		}
+	}
+	msg := "nothing found that enables " + name + "; systemd may not open it, slinit does, as it is the service's own"
+	if len(far) > 0 {
+		msg += ", with " + strings.Join(far, " ") + ", which other hosts can reach"
+	}
+	dir := "/etc/systemd/system"
+	if cfg.scope.IsUser() {
+		dir = "~/.config/systemd/user"
+	}
+	return []SystemdWarning{{"WARN", msg + fmt.Sprintf("; mask it (ln -s /dev/null %s/%s) if the service should not have it", dir, name)}}
+}
+
+// unitEnabled reports whether a .wants, .requires or .upholds directory of
+// dirs has a link for the unit name, read from path, by that name or by an
+// alias. A link to /dev/null masks the one of its name in a later directory.
+func unitEnabled(name, path string, dirs []string) bool {
+	unit, _ := os.Stat(path)
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		entries, _ := os.ReadDir(dir) // most often there is none
+		for _, e := range entries {
+			if !slices.Contains([]string{".wants", ".requires", ".upholds"}, filepath.Ext(e.Name())) {
+				continue
+			}
+			links, _ := os.ReadDir(filepath.Join(dir, e.Name()))
+			for _, l := range links {
+				key, p := e.Name()+"/"+l.Name(), filepath.Join(dir, e.Name(), l.Name())
+				if filepath.Ext(l.Name()) != ".socket" || seen[key] {
+					continue
+				}
+				seen[key] = true
+				if systemdUnitMasked(p) {
+					continue
+				}
+				if l.Name() == name {
+					return true
+				}
+				// The instances of a template are one file, and not each
+				// other's alias.
+				if st, err := os.Stat(p); err == nil && unit != nil && os.SameFile(st, unit) && !strings.Contains(name, "@") {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// listensBeyondHost reports whether the socket-listen value l is a TCP or
+// UDP address that is not a loopback one.
+func listensBeyondHost(l string) bool {
+	proto, addr, _ := strings.Cut(l, ":")
+	if !slices.Contains([]string{"tcp", "tcp4", "tcp6", "udp", "udp4", "udp6"}, proto) {
+		return false
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return host != "localhost" && (ip == nil || !ip.IsLoopback())
 }
 
 // sdSocketIgnored are [Socket] settings left out without a word, as they
@@ -768,6 +850,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 	v6only := false // BindIPv6Only=ipv6-only
 	flush, removeOnStop := false, false
 	limits := map[string]string{} // sdSocketLimits
+	installs := map[string]bool{} // [Install]'s
 	for _, text := range texts {
 		section := ""
 		for _, raw := range joinSystemdLines(text) {
@@ -787,6 +870,10 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 			if section == "Unit" && key == "OnFailure" && val != "" {
 				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: OnFailure=%s not carried: slinit opens the socket as part of "+
 					"the service's start (set on-failure on the service)", name, val)})
+			}
+			if section == "Install" && (key == "WantedBy" || key == "RequiredBy" || key == "UpheldBy") {
+				installs[key] = val != "" // an empty one resets it
+				s.install = installs["WantedBy"] || installs["RequiredBy"] || installs["UpheldBy"]
 			}
 			if section != "Socket" {
 				continue

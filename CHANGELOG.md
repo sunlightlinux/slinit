@@ -170,6 +170,12 @@ verified with `git tag -v`.
   `sshd-keygen.target` for `sshd.service`. slinit has no targets and does
   not start them; that was not said.
 
+- systemd units: a warning says when nothing is found that enables the
+  socket unit of a service's name. slinit opens it with the service all the
+  same, where systemd may not: `mariadb.socket`, as packaged, listens on TCP
+  port 3306 of every address. The warning names the addresses other hosts
+  can reach.
+
 ### Fixed
 
 - `slinit-journald` marks a journal file it opens again as in use on the disk
