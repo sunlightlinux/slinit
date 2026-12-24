@@ -165,3 +165,68 @@ func partOfRoundADependency(t *testing.T, mode RestartMode) {
 		wantState(t, v, StateStarted)
 	}
 }
+
+// stoppingDep is a dependency of app that is on its way down, and has been
+// asked to come back by a start of app, which waits for it. It is part of
+// all.
+func stoppingDep(t *testing.T, pinned string) (set *ServiceSet, all, dep, app *testSvc) {
+	t.Helper()
+	set, _ = newTestSet()
+	svcs := addTestSvcs(t, set, "all", "dep", "app")
+	all, dep, app = svcs[0], svcs[1], svcs[2]
+	dep.Record().SetPartOf([]string{"all"})
+	app.Record().AddDep(dep, DepRegular)
+	dep.autoStop = false
+	set.StartService(all)
+	set.StartService(app)
+	set.StopService(dep)
+	wantState(t, dep, StateStopping)
+	wantState(t, app, StateStopped)
+	set.StartServiceUnlessShuttingDown(app, pinned == "app")
+	if pinned == "dep" {
+		set.StartServiceUnlessShuttingDown(dep, true)
+	}
+	wantState(t, app, StateStarting)
+	return
+}
+
+// A stop of all calls the start of dep off, which app's pin keeps from app:
+// app has nothing to wait for once it is unpinned, before or after dep is
+// down.
+func TestUnpinStopsAStartWhoseDependencyWasStopped(t *testing.T) {
+	for _, down := range []bool{true, false} {
+		t.Run(map[bool]string{true: "down", false: "going down"}[down], func(t *testing.T) {
+			set, all, dep, app := stoppingDep(t, "app")
+			set.StopService(all)
+			if down {
+				stoppedNow(set, dep)
+				wantState(t, dep, StateStopped)
+			}
+			wantState(t, app, StateStarting) // pinned
+			set.UnpinService(app)
+			wantState(t, app, StateStopped)
+			if !down {
+				stoppedNow(set, dep)
+			}
+			wantState(t, dep, StateStopped)
+			if n := set.CountActiveServices(); n != 0 {
+				t.Errorf("%d services active, want 0", n)
+			}
+		})
+	}
+}
+
+// One that is started by hand only is waited for all the same.
+func TestUnpinKeepsAStartThatWaitsForAManualService(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "dep", "app")
+	dep, app := svcs[0], svcs[1]
+	app.Record().AddDep(dep, DepRegular)
+	dep.Record().SetManualStart(true)
+	set.StartServiceUnlessShuttingDown(app, true)
+	wantState(t, app, StateStarting)
+	set.UnpinService(app)
+	wantState(t, app, StateStarting)
+	set.StartService(dep)
+	wantState(t, app, StateStarted)
+}

@@ -611,6 +611,10 @@ verified with `git tag -v`.
   it comes up again after a crash. The two restarted each other for ever; so
   did services linked by `part-of` one way and `prepared-by` the other.
 
+- A service pinned while it starts, whose dependency is stopped meanwhile
+  along with a service that one is `part-of`, is stopped when it is unpinned.
+  It stayed STARTING, waiting for that dependency.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

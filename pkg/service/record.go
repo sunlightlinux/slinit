@@ -6059,9 +6059,12 @@ func (sr *ServiceRecord) Started() {
 //
 // A start pin puts the stop off (doStop), so the unpin calls this again
 // (Unpin, the dept-pin recompute in DoPropagation): forgotten there, the
-// dependency stayed STOPPING for good.
+// dependency stayed STOPPING for good. Or this service is STARTING, and
+// waits for one that was to start again once stopped, until a stop for good
+// (part-of) called that off.
 func (sr *ServiceRecord) followStoppingDependency() bool {
-	if sr.state.Load() != StateStarted {
+	st := sr.state.Load()
+	if st != StateStarted && !(st == StateStarting && sr.waitingForDeps) {
 		return false
 	}
 	for _, dep := range sr.dependsOn {
@@ -6069,7 +6072,11 @@ func (sr *ServiceRecord) followStoppingDependency() bool {
 			continue
 		}
 		dr := dep.To.Record()
-		if dr.state.Load() != StateStopping || !dr.waitingForDeps {
+		if st == StateStarting {
+			if !dep.WaitingOn || !dr.staysDown() {
+				continue
+			}
+		} else if dr.state.Load() != StateStopping || !dr.waitingForDeps {
 			continue
 		}
 		if dr.desired.Load() == StateStarted {
@@ -6087,6 +6094,15 @@ func (sr *ServiceRecord) followStoppingDependency() bool {
 		return true
 	}
 	return false
+}
+
+// staysDown reports whether the service was stopped for good, or is being,
+// so that who waits for it to start waits for nothing. Not one that is
+// started by hand only (manual, a down file): that may still come.
+func (sr *ServiceRecord) staysDown() bool {
+	st := sr.state.Load()
+	return (st == StateStopped || st == StateStopping) && sr.desired.Load() == StateStopped &&
+		!sr.propStart && !sr.markedDown && (!sr.manualStart || sr.startExplicit)
 }
 
 // notifyWaitingDependents tells the dependents waiting for this service
