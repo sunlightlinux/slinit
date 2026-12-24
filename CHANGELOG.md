@@ -744,6 +744,10 @@ verified with `git tag -v`.
   reported ready after the signal to go, stayed for good: its readiness
   cancelled the final kill.
 
+- The final kill of a shutdown takes the pid of a scripted service and
+  whether it is its `stop-command`'s at one moment. A `stop-command` that
+  began just then could be killed at once instead of having its grace.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

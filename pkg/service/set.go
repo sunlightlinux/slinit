@@ -1349,9 +1349,12 @@ func (ss *ServiceSet) KillActiveServices() {
 		// workload. No other service type does that: ProcessService
 		// reports its main process and BGProcessService its daemon, and
 		// both keep the stop-command's pid out of PID() entirely.
-		if sc, ok := svc.(*ScriptedService); ok && sc.runningStopCommand() {
-			cleaning = append(cleaning, sc)
-			continue
+		sc, _ := svc.(*ScriptedService)
+		if sc != nil {
+			if _, stopCommand := sc.publishedPID(); stopCommand {
+				cleaning = append(cleaning, sc)
+				continue
+			}
 		}
 		// A hook a transition is waiting on (pre-start, pre-stop,
 		// control-command, finish-command) runs off the lock with its
@@ -1361,6 +1364,13 @@ func (ss *ServiceSet) KillActiveServices() {
 			h.cancelStateHook()
 		}
 		pid := svc.PID()
+		if sc != nil {
+			var stopCommand bool
+			if pid, stopCommand = sc.publishedPID(); stopCommand { // begun just now
+				cleaning = append(cleaning, sc)
+				continue
+			}
+		}
 		if pid > 0 {
 			killFunc(pid, syscall.SIGKILL)
 		}

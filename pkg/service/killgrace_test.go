@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -189,18 +190,46 @@ func TestRunningStopCommand(t *testing.T) {
 	set, _ := newTestSet()
 	svc := NewScriptedService(set, "svc")
 
-	if svc.runningStopCommand() {
+	runningStopCommand := func() bool { _, is := svc.publishedPID(); return is }
+	if runningStopCommand() {
 		t.Error("idle service reported a stop-command")
 	}
 
 	svc.startPID = 100
 	svc.stopPID = 200
-	if svc.runningStopCommand() {
+	svc.publishPID()
+	if runningStopCommand() {
 		t.Error("service with a live start command reported a stop-command")
 	}
 
 	svc.startPID = 0
-	if !svc.runningStopCommand() {
+	svc.publishPID()
+	if !runningStopCommand() {
 		t.Error("service running only a stop-command did not report one")
+	}
+	if pid := svc.PID(); pid != 200 {
+		t.Errorf("PID() = %d, want the stop-command's, 200", pid)
+	}
+}
+
+// The final kill reads the pids beside a stop that is under way.
+func TestFinalKillReadsAScriptedStopCleanly(t *testing.T) {
+	swapVar(t, &killFunc, func(int, syscall.Signal) error { return nil })
+	set, _ := newTestSet()
+	var all []*ScriptedService
+	for i := range 20 {
+		s := NewScriptedService(set, fmt.Sprint("job", i))
+		s.SetStopCommand([]string{"/bin/true"})
+		set.AddService(s)
+		set.StartService(s)
+		awaitState(t, s, StateStarted)
+		all = append(all, s)
+	}
+	for _, s := range all {
+		set.StopService(s)
+	}
+	set.KillActiveServices() // the race detector is the judge
+	for _, s := range all {
+		awaitState(t, s, StateStopped)
 	}
 }

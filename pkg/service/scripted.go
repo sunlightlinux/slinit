@@ -253,29 +253,26 @@ func (s *ScriptedService) SetStopTimeout(d time.Duration) { s.stopTimeout = d }
 func (s *ScriptedService) PID() int {
 	// See ProcessService.PID() — same reentrancy rationale, and the same
 	// atomic mirror rather than a bare read of startPID/stopPID.
-	return int(s.pidPublished.Load())
+	pid, _ := s.publishedPID()
+	return pid
+}
+
+// publishedPID is what publishPID published last: the pid, and whether it is
+// the stop command's. Both of one moment: with each read for itself, the
+// stop command begun in between was killed as the workload.
+func (s *ScriptedService) publishedPID() (pid int, stopCommand bool) {
+	v := int(s.pidPublished.Load())
+	return max(v, -v), v < 0
 }
 
 // publishPID keeps the mirror in step with whichever pid PID() should
-// report: the start command's, else the stop command's.
+// report: the start command's, else the stop command's, negative.
 func (s *ScriptedService) publishPID() {
 	if s.startPID > 0 {
 		s.pidPublished.Store(int64(s.startPID))
 		return
 	}
-	s.pidPublished.Store(int64(s.stopPID))
-}
-
-// runningStopCommand reports whether this service's current PID belongs
-// to a stop-command rather than to its own workload — the condition
-// under which PID() reports the stop-command (see PID above).
-//
-// Read without queueMu for the same reason PID() gives: the callers run
-// inside locks that make taking it unsafe, and a stale answer is
-// harmless here. Reading true a moment after the command exited costs a
-// signal to a pid that killStopCommand will then decline to send.
-func (s *ScriptedService) runningStopCommand() bool {
-	return s.startPID <= 0 && s.stopPID > 0
+	s.pidPublished.Store(int64(-s.stopPID))
 }
 
 // killStopCommand SIGKILLs a stop-command that is still running when its
