@@ -504,6 +504,12 @@ verified with `git tag -v`.
 - slinit no longer keeps the name of every systemd unit it has ever loaded, such
   as the instances of a template, once the service is unloaded.
 
+- systemd units: `ConditionKernelVersion=` and `ConditionVersion=` (and the
+  assertions) read quotes as systemd does: `">=5.4" "<7"` is two comparisons
+  that must both hold. With more than one quoted word the check was left out
+  with a warning, and an assertion refused the unit. `>`, `<=` and `!=` with
+  a version of one or two numbers, and `*`, are checked too.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

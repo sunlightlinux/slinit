@@ -651,6 +651,8 @@ var sdKeepQuotes = map[string]bool{
 	"RequiresMountsFor": true, "WantsMountsFor": true,
 
 	"RestrictNetworkInterfaces": true, // mapRestrictInterfaces
+	// ">=5.4" "<7": sdCondVersion.
+	"ConditionKernelVersion": true, "AssertKernelVersion": true, "ConditionVersion": true, "AssertVersion": true,
 }
 
 var lineEnds = strings.NewReplacer("\r\n", "\n", "\n\r", "\n", "\r", "\n", "\x00", "\n")

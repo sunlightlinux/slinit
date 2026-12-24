@@ -183,7 +183,10 @@ func sdRegisterUnit() {
 // list (conditions and assertions are two lists), "|" makes the check a
 // triggering one, "!" negates it, and specifiers are expanded.
 func (cfg *SystemdConfig) applyCondition(key, val string, k sdCondKind, assert bool) []SystemdWarning {
-	v := strings.TrimSpace(trimQuotes(val))
+	v := strings.TrimSpace(val)
+	if !sdKeepQuotes[key] {
+		v = strings.TrimSpace(trimQuotes(val))
+	}
 	if v == "" {
 		cfg.resetConditions(assert)
 		return nil
@@ -730,12 +733,13 @@ func ucParseSize(s string) (uint64, error) {
 // against a version of at most three numbers that gives systemd's answer
 // for every kernel release, which has three; for ">" and "<=" it does
 // not: "6.12.0-1" is newer than "6.12.0" to systemd and equal to slinit.
-// "=" and "!=" compare whole strings in systemd.
+// "=" and "!=" compare whole strings in systemd. Against one or two
+// numbers, which no release is, "<=" is "<" and ">" is ">=".
 var sdNumericVersion = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}$`) })
 
 func sdCondVersion(v string, negate bool) ([]sdPred, []SystemdWarning, error) {
-	if strings.ContainsAny(v, "'\"\\") {
-		return nil, nil, errors.New("slinit's kernel-version takes no quoting")
+	if strings.Contains(v, `\`) {
+		return nil, nil, errors.New("slinit reads no backslash in a version check")
 	}
 	word := v
 	if i := strings.IndexAny(v, "!<=>$ \t"); i >= 0 {
@@ -747,39 +751,64 @@ func sdCondVersion(v string, negate bool) ([]sdPred, []SystemdWarning, error) {
 	case "kernel":
 		v = v[len(word):]
 	}
-	fields := strings.Fields(v)
 	var preds []sdPred
-	for i := 0; i < len(fields); i++ {
-		f := fields[i]
-		var op string
+	for first := true; ; first = false {
+		// Quotes group: ">= 5.4" "<7" are two expressions.
+		f, rest, found, err := extractSystemdWord(v, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !found {
+			break
+		}
+		f = strings.TrimSpace(f)
+		op := ""
 		for _, o := range []string{"$=", "!$=", "<>", "<=", ">=", "<", ">", "==", "=", "!="} {
 			if strings.HasPrefix(f, o) {
-				op, f = o, f[len(o):]
+				op, f = o, strings.TrimSpace(f[len(o):])
 				break
 			}
 		}
-		if op == "" {
-			return nil, nil, errors.New("a version with no operator is a glob match on the release, which slinit cannot do")
-		}
 		if f == "" {
-			// systemd allows a blank after the first operator only.
-			if i != 0 || i+1 == len(fields) {
+			// systemd allows a blank after the first operator only, and
+			// takes the word after it as it stands, quotes included.
+			next := strings.Fields(rest)
+			if !first || len(next) == 0 {
 				return nil, nil, fmt.Errorf("%q has no version after %s", v, op)
 			}
-			i++
-			f = fields[i]
+			f = next[0]
+			rest = strings.TrimSpace(rest)[len(f):]
 		}
-		if op != ">=" && op != "<" {
-			return nil, nil, fmt.Errorf("slinit compares versions as systemd does only with >= and <, not %s", op)
+		v = rest
+		if op == "" || op == "$=" {
+			if f != "*" { // which every release matches
+				return nil, nil, errors.New("a version with no operator is a glob match on the release, which slinit cannot do")
+			}
+			continue
 		}
 		if !sdNumericVersion().MatchString(f) {
 			return nil, nil, fmt.Errorf("slinit compares only versions of up to three numbers, not %q", f)
+		}
+		// A release has three numbers, so none is one or two: "=" is ruled
+		// out, and what is left of the operator is one slinit has.
+		if strings.Count(f, ".") < 2 {
+			switch op {
+			case "<=":
+				op = "<"
+			case ">":
+				op = ">="
+			case "!=", "<>":
+				continue // always holds
+			}
+		}
+		if op != ">=" && op != "<" {
+			return nil, nil, fmt.Errorf("slinit compares versions as systemd does only with >= and <, not %s %s", op, f)
 		}
 		preds = append(preds, sdPred{op + f, negate})
 	}
 	if len(preds) == 0 {
 		if negate {
-			return nil, nil, errors.New("an empty version check always holds, and slinit cannot negate that")
+			return nil, nil, errors.New("a version check that always holds is one slinit cannot negate")
 		}
 		return nil, nil, nil
 	}
