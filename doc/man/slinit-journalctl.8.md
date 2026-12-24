@@ -90,7 +90,8 @@ Arguments that are not options are matches, as in **journalctl**(1)
 
 The fields and their values are those **-o export** prints: **PRIORITY**
 (the number, **PRIORITY=3**, not **err**), **MESSAGE**,
-**SYSLOG_IDENTIFIER**, **_TRANSPORT**, **_SLINIT_UNIT**, **_PID**,
+**SYSLOG_IDENTIFIER**, **_TRANSPORT**, **_SLINIT_UNIT**,
+**_SLINIT_USER_UNIT** (since 4.24.0), **_PID**,
 **_UID**, **_GID**, **_COMM**, **_EXE**, **_CMDLINE**, **_HOSTNAME**,
 **_BOOT_ID**, **_MACHINE_ID**, **_NAMESPACE**, and the entry's own fields
 (**SLINIT_EVENT**, **SLINIT_INVOCATION_ID**, ...). A kernel message a
@@ -160,7 +161,14 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     refused.
 
 **-U**, **--user-unit=**\ *NAME*
-:   Filter by user-scope unit. Also forces **--user**. Note that in
+:   Filter by user-scope unit. Also forces **--user**. In journal files
+    (**--file**, **--directory**) it takes the entries of the services of
+    a user instance: root's go to the system journal, where **-u** shows
+    them with the system's of the same name (since 4.24.0; before,
+    **--user-unit** was the same as **-u** there). They carry
+    **_SLINIT_USER_UNIT** beside **_SLINIT_UNIT**. Entries a release
+    before 4.24.0 recorded do not say which they are, and are shown
+    unless PID 1 or the kernel sent them. Note that in
     **journalctl**(1) **-U** is **--until**; here **--until** has no
     short form.
 

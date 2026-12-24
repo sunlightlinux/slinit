@@ -1023,8 +1023,22 @@ func parseArgs(args []string) (options, error) {
 // slinit names services without it, and a PID 1 older than 4.18.0
 // compares the names exactly.
 func wireUnits(opts options) []string {
+	return bothSpellings(append(append([]string{}, opts.units...), opts.userUnitFilters...))
+}
+
+// fileFilter is the filter for journal files. The system's hold the
+// entries of root's user instance too, so --user-unit is kept apart from
+// -u there; a live query of a user instance needs no such thing.
+func fileFilter(opts options) journal.QueryFilter {
+	f := buildRequest(opts).ToFilter()
+	f.Units, f.UserUnits = bothSpellings(opts.units), bothSpellings(opts.userUnitFilters)
+	return f
+}
+
+// bothSpellings adds the bare form of the names that end in ".service".
+func bothSpellings(names []string) []string {
 	var units []string
-	for _, u := range append(append([]string{}, opts.units...), opts.userUnitFilters...) {
+	for _, u := range names {
 		units = append(units, u)
 		if base, ok := strings.CutSuffix(u, ".service"); ok && base != "" &&
 			!strings.ContainsAny(u, "*?[\\") {
@@ -1886,7 +1900,7 @@ var knownFields = []string{
 	"MESSAGE", "PRIORITY", "SYSLOG_IDENTIFIER", "TRANSPORT",
 	"UNIT", "TS_NSEC", "MTS_NSEC",
 	"_PID", "_UID", "_GID", "_COMM", "_EXE", "_CMDLINE",
-	"_HOSTNAME", "_BOOT_ID", "_MACHINE_ID", "_TRANSPORT", "_SLINIT_UNIT", "_NAMESPACE",
+	"_HOSTNAME", "_BOOT_ID", "_MACHINE_ID", "_TRANSPORT", "_SLINIT_UNIT", "_SLINIT_USER_UNIT", "_NAMESPACE",
 	// Slinit-native metadata a service can inject via
 	// pkg/service/journal_emit.go.
 	"SLINIT_EVENT", "SLINIT_SERVICE_STATE", "SLINIT_TARGET_PID",
@@ -1963,6 +1977,8 @@ func extractField(e *journal.Event, name string) string {
 		return string(e.Transport)
 	case "UNIT", "_SLINIT_UNIT":
 		return e.Unit
+	case "_SLINIT_USER_UNIT":
+		return e.UserUnit
 	case "TS_NSEC":
 		return strconv.FormatInt(e.Ts, 10)
 	case "MTS_NSEC":
@@ -2009,7 +2025,7 @@ func extractField(e *journal.Event, name string) string {
 // rather than render.
 func loadFileEvents(opts options) ([]*journal.Event, error) {
 	all, err := readJournalFile(opts.sourceFile)
-	filter := buildRequest(opts).ToFilter()
+	filter := fileFilter(opts)
 	if cerr := filter.CompileGrep(); cerr != nil {
 		return nil, fmt.Errorf("--grep: %w", cerr)
 	}
@@ -2359,7 +2375,7 @@ func selectFromSet(set *fileSet, opts options) ([]entryRef, error) {
 		}
 	}
 
-	filter := buildRequest(opts).ToFilter()
+	filter := fileFilter(opts)
 	if err := filter.CompileGrep(); err != nil {
 		return nil, fmt.Errorf("--grep: %w", err)
 	}
@@ -4969,6 +4985,7 @@ type jsonEvent struct {
 	BootID           string            `json:"_boot_id,omitempty"`
 	MachineID        string            `json:"_machine_id,omitempty"`
 	Hostname         string            `json:"_hostname,omitempty"`
+	UserUnit         string            `json:"_user_unit,omitempty"`
 }
 
 // jsonView is e as the JSON modes print it. Under --output-fields it has
@@ -4982,7 +4999,7 @@ func (ro renderOpts) jsonView(e *journal.Event) *jsonEvent {
 		Namespace: e.Namespace, SyslogIdentifier: e.SyslogIdentifier,
 		Fields: e.Fields, Transport: e.Transport, Pid: e.Pid,
 		Comm: e.Comm, Exe: e.Exe, Cmdline: e.Cmdline,
-		BootID: e.BootID, MachineID: e.MachineID, Hostname: e.Hostname,
+		BootID: e.BootID, MachineID: e.MachineID, Hostname: e.Hostname, UserUnit: e.UserUnit,
 	}
 	if n := e.UIDNum(); n >= 0 {
 		v.Uid = &n
@@ -5018,6 +5035,9 @@ func (ro renderOpts) jsonView(e *journal.Event) *jsonEvent {
 	}
 	if drop("_SLINIT_UNIT", "UNIT") {
 		v.Unit = ""
+	}
+	if drop("_SLINIT_USER_UNIT") {
+		v.UserUnit = ""
 	}
 	if drop("_PID") {
 		v.Pid = 0
@@ -5071,6 +5091,7 @@ func renderVerbose(out io.Writer, e *journal.Event, ro renderOpts) error {
 	writeFieldFiltered(out, ro, "PRIORITY", e.Prio.String())
 	writeFieldFiltered(out, ro, "TRANSPORT", string(e.Transport))
 	writeFieldFiltered(out, ro, "UNIT", e.Unit)
+	writeFieldFiltered(out, ro, "_SLINIT_USER_UNIT", e.UserUnit)
 	writeFieldFiltered(out, ro, "SYSLOG_IDENTIFIER", e.SyslogIdentifier)
 	if e.Pid > 0 {
 		writeFieldFiltered(out, ro, "_PID", strconv.Itoa(e.Pid))

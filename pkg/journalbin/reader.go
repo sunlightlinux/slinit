@@ -528,6 +528,8 @@ func applyKV(evt *journal.Event, kv string) {
 		evt.Transport = journal.Transport(value)
 	case "_SLINIT_UNIT":
 		evt.Unit = value
+	case "_SLINIT_USER_UNIT":
+		evt.UserUnit = value
 	case "_PID":
 		if n, err := strconv.Atoi(value); err == nil {
 			evt.Pid = n

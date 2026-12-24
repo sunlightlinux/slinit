@@ -260,7 +260,7 @@ func TestMatchesFromFile(t *testing.T) {
 // selects the entry: what grep finds in export, a match finds.
 func TestExportLinesAreMatches(t *testing.T) {
 	e := &journal.Event{Ts: 5e9, Mts: 7e9, Msg: "hello world", Prio: journal.PriorityWarning,
-		SyslogIdentifier: "id", Unit: "u.service", Transport: journal.TransportNative,
+		SyslogIdentifier: "id", Unit: "u.service", UserUnit: "u.service", Transport: journal.TransportNative,
 		Pid: 42, Uid: 1000, Gid: 100, Comm: "c", Exe: "/bin/c", Cmdline: "c -x",
 		Hostname: "h", BootID: testBoot1, MachineID: "m",
 		Fields: map[string]string{"SLINIT_EVENT": "x", "ZED": "y"}}
@@ -283,8 +283,8 @@ func TestExportLinesAreMatches(t *testing.T) {
 			t.Errorf("export prints %q, the match does not select the entry (%v)", line, err)
 		}
 	}
-	if n != 16 {
-		t.Errorf("export printed %d fields, want 16:\n%s", n, out.String())
+	if n != 17 {
+		t.Errorf("export printed %d fields, want 17:\n%s", n, out.String())
 	}
 }
 

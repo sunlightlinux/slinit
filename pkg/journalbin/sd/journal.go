@@ -264,6 +264,11 @@ func (j *Journal) GetData(field string) (string, error) {
 		return string(evt.Transport), nil
 	case "_SLINIT_UNIT":
 		return evt.Unit, nil
+	case "_SLINIT_USER_UNIT":
+		if evt.UserUnit == "" {
+			return "", fmt.Errorf("sd: field %q absent on current entry", field)
+		}
+		return evt.UserUnit, nil
 	case "_PID":
 		if evt.Pid == 0 {
 			return "", fmt.Errorf("sd: field %q absent on current entry", field)
@@ -525,6 +530,11 @@ func getFieldValue(evt *journal.Event, field string) (string, error) {
 		return string(evt.Transport), nil
 	case "_SLINIT_UNIT":
 		return evt.Unit, nil
+	case "_SLINIT_USER_UNIT":
+		if evt.UserUnit == "" {
+			return "", fmt.Errorf("sd: field %q absent on current entry", field)
+		}
+		return evt.UserUnit, nil
 	case "_HOSTNAME":
 		return evt.Hostname, nil
 	case "_BOOT_ID":

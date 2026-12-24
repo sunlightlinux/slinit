@@ -182,6 +182,11 @@ type Event struct {
 	MachineID string `json:"_machine_id,omitempty"`
 	// Hostname is captured at emit time from unix.Uname.Nodename.
 	Hostname string `json:"_hostname,omitempty"`
+	// UserUnit repeats Unit when a user instance (slinit --user) sent the
+	// event: root's go to the system journal, where Unit alone reads like
+	// a system service's. Empty for the system instance and in what a
+	// release before 4.24.0 recorded.
+	UserUnit string `json:"_user_unit,omitempty"`
 }
 
 // Now sets Ts + Mts to the current time. Called by emit before send,
@@ -312,6 +317,7 @@ func (e *Event) StripTrusted() {
 	e.BootID = ""
 	e.MachineID = ""
 	e.Hostname = ""
+	e.UserUnit = ""
 }
 
 // Various errors returned by the package. Kept as sentinels so callers
@@ -332,7 +338,7 @@ var (
 func (e *Event) ClientAssertUntrusted() error {
 	if e.Transport != "" || e.Pid != 0 || e.Uid != 0 || e.Gid != 0 ||
 		e.Comm != "" || e.Exe != "" || e.Cmdline != "" ||
-		e.BootID != "" || e.MachineID != "" || e.Hostname != "" {
+		e.BootID != "" || e.MachineID != "" || e.Hostname != "" || e.UserUnit != "" {
 		return ErrTrustedFieldSet
 	}
 	for k := range e.Fields {

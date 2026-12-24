@@ -45,6 +45,7 @@ var exportFields = []coreField{
 	{"SYSLOG_IDENTIFIER", func(e *Event) string { return e.SyslogIdentifier }, nil},
 	{"_TRANSPORT", func(e *Event) string { return string(e.Transport) }, nil},
 	{"_SLINIT_UNIT", func(e *Event) string { return e.Unit }, nil},
+	{"_SLINIT_USER_UNIT", func(e *Event) string { return e.UserUnit }, nil},
 	{"_PID", func(e *Event) string { return idText(e.pidNum()) }, (*Event).pidNum},
 	{"_UID", func(e *Event) string { return idText(e.UIDNum()) }, (*Event).UIDNum},
 	{"_GID", func(e *Event) string { return idText(e.GIDNum()) }, (*Event).GIDNum},

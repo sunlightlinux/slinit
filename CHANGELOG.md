@@ -50,6 +50,16 @@ verified with `git tag -v`.
   is missing there now, and fails the start unless it has a `-` before it.
   `slinit` and `slinit-runner` have to be of the same version.
 
+- The entries of a user instance's services carry `_SLINIT_USER_UNIT`
+  (`_user_unit` in JSON). Those of root's user instance go to the system
+  journal, where nothing told them from a system service of the same name;
+  now `slinit-journalctl --user-unit=NAME` picks them in journal files, and
+  `_SLINIT_USER_UNIT=NAME` matches them. Compat: `-u` shows both, as before;
+  `--user-unit` with `--file` or `--directory` no longer shows what PID 1
+  recorded. Entries, daemons and clients of older releases work with new
+  ones: what they recorded has no such field, and an older client shows it
+  as one more field of an entry in a binary file.
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,

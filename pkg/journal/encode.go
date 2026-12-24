@@ -41,6 +41,7 @@ func (e *Event) appendJSON(dst []byte) []byte {
 	dst = appendStringField(dst, `,"_boot_id":`, e.BootID)
 	dst = appendStringField(dst, `,"_machine_id":`, e.MachineID)
 	dst = appendStringField(dst, `,"_hostname":`, e.Hostname)
+	dst = appendStringField(dst, `,"_user_unit":`, e.UserUnit)
 	return append(dst, '}')
 }
 

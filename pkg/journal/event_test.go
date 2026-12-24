@@ -127,6 +127,7 @@ func TestClientAssertUntrusted(t *testing.T) {
 		func(e *Event) { e.Hostname = "sunlight" },
 		func(e *Event) { e.Comm = "foo" },
 		func(e *Event) { e.Exe = "/bin/foo" },
+		func(e *Event) { e.UserUnit = "foo" },
 	}
 	for i, set := range trusted {
 		e := &Event{Ts: 1, Msg: "x"}
@@ -161,11 +162,12 @@ func TestStripTrusted(t *testing.T) {
 		BootID:    "abc",
 		MachineID: "def",
 		Hostname:  "sunlight",
+		UserUnit:  "foo",
 	}
 	e.StripTrusted()
 
 	if e.Transport != "" || e.Pid != 0 || e.Comm != "" ||
-		e.Exe != "" || e.BootID != "" || e.Hostname != "" {
+		e.Exe != "" || e.BootID != "" || e.Hostname != "" || e.UserUnit != "" {
 		t.Errorf("StripTrusted should zero all daemon-injected fields, got %+v", e)
 	}
 

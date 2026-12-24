@@ -141,6 +141,12 @@ type QueryFilter struct {
 	Units []string
 	// units is Units prepared by CompileUnits.
 	units *unitSet
+	// UserUnits is the set of a user instance's unit names to include, in
+	// a journal that holds the system's entries too. An event passes when
+	// Units or UserUnits has it. It does not travel in a query.
+	UserUnits []string
+	// userUnits is UserUnits prepared by CompileUnits.
+	userUnits *unitSet
 	// MinPriority is the highest priority value to include (numerically
 	// higher is less urgent, so MinPriority=3 keeps emerg..err and drops
 	// warn..debug). -1 means no priority filter.
@@ -206,6 +212,29 @@ type QueryFilter struct {
 	matchGroups []matchGroup
 }
 
+// matchUnits matches unit against names, by set when they were compiled.
+func matchUnits(set *unitSet, names []string, unit string) bool {
+	if set != nil {
+		return set.match(unit)
+	}
+	for _, n := range names {
+		if unitMatches(n, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+// userUnit is the unit --user-unit compares, "" for none. An event without
+// UserUnit may have been recorded before 4.24.0 by a user instance, unless
+// PID 1 sent it or relayed it from the kernel.
+func (e *Event) userUnit() string {
+	if e.UserUnit != "" || e.Pid == 1 || e.Transport == TransportKernel {
+		return e.UserUnit
+	}
+	return e.Unit
+}
+
 // hasMinPriority is a sentinel test that distinguishes "priority
 // filter disabled" from "keep only PriorityEmergency" (both look like
 // 0 in the zero-value case). We use MinPriority < 0 as the disabled
@@ -218,19 +247,9 @@ func (q QueryFilter) hasMinPriority() bool { return q.MinPriority >= 0 }
 // everything, which lets slinit-journalctl short-circuit the
 // slow path when no filters were passed.
 func (q QueryFilter) Match(e *Event) bool {
-	if len(q.Units) > 0 {
-		ok := false
-		if q.units != nil {
-			ok = q.units.match(e.Unit)
-		} else {
-			for _, u := range q.Units {
-				if unitMatches(u, e.Unit) {
-					ok = true
-					break
-				}
-			}
-		}
-		if !ok {
+	if len(q.Units) > 0 || len(q.UserUnits) > 0 {
+		if !matchUnits(q.units, q.Units, e.Unit) &&
+			!matchUnits(q.userUnits, q.UserUnits, e.userUnit()) {
 			return false
 		}
 	}
@@ -419,21 +438,28 @@ func (s *unitSet) match(unit string) bool {
 	return v
 }
 
-// CompileUnits checks Units against MaxUnitNames and MaxUnitNameLen and
-// prepares the names for Match. A filter left uncompiled still matches, judging each name
-// per event.
-func (q *QueryFilter) CompileUnits() error {
-	q.units = nil
-	if len(q.Units) == 0 {
-		return nil
+// CompileUnits checks Units and UserUnits against MaxUnitNames and
+// MaxUnitNameLen and prepares the names for Match. A filter left
+// uncompiled still matches, judging each name per event.
+func (q *QueryFilter) CompileUnits() (err error) {
+	if q.units, err = compileUnitSet(q.Units); err != nil {
+		return err
 	}
-	if len(q.Units) > MaxUnitNames {
-		return fmt.Errorf("%d unit names (max %d)", len(q.Units), MaxUnitNames)
+	q.userUnits, err = compileUnitSet(q.UserUnits)
+	return err
+}
+
+func compileUnitSet(names []string) (*unitSet, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	if len(names) > MaxUnitNames {
+		return nil, fmt.Errorf("%d unit names (max %d)", len(names), MaxUnitNames)
 	}
 	s := &unitSet{exact: make(map[string]bool), verdicts: make(map[string]bool)}
-	for _, u := range q.Units {
+	for _, u := range names {
 		if len(u) > MaxUnitNameLen {
-			return fmt.Errorf("unit name of %d bytes (max %d)", len(u), MaxUnitNameLen)
+			return nil, fmt.Errorf("unit name of %d bytes (max %d)", len(u), MaxUnitNameLen)
 		}
 		base, svc := strings.CutSuffix(u, ".service")
 		if !strings.ContainsAny(u, "*?[") {
@@ -452,8 +478,7 @@ func (q *QueryFilter) CompileUnits() error {
 			s.globs = append(s.globs, u+".service")
 		}
 	}
-	q.units = s
-	return nil
+	return s, nil
 }
 
 // unitMatches reports whether a unit name given to -u names unit, as
@@ -491,7 +516,7 @@ func unitMatches(name, unit string) bool {
 // slice field so we can't compare with ==; the check is per-field
 // but still cheap.
 func (q QueryFilter) isEmpty() bool {
-	return len(q.Units) == 0 &&
+	return len(q.Units) == 0 && len(q.UserUnits) == 0 &&
 		!q.hasMinPriority() && q.PriorityFrom <= 0 &&
 		q.Since == 0 && q.Until == 0 &&
 		len(q.Transports) == 0 &&

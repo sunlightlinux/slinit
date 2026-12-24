@@ -679,6 +679,7 @@ func main() {
 	shutdown.SetBeforeFreshImage(func() { stopCatchAllForExec(cal) })
 	shutdown.SetBeforeReboot(func() { cal.Flush(2 * time.Second) })
 	journalEmitter := journal.NewEmitter(journalBuf, journal.SocketPath)
+	journalEmitter.SetUserInstance(!systemMode)
 	journal.SetGlobal(journalEmitter)
 	defer journalEmitter.Close()
 	// slinit's own messages go to the journal too, from here on (the few

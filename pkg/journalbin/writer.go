@@ -969,6 +969,7 @@ func eventFields(evt *journal.Event) [][]byte {
 	appendKV("SYSLOG_IDENTIFIER", evt.SyslogIdentifier)
 	appendKV("_TRANSPORT", string(evt.Transport))
 	appendKV("_SLINIT_UNIT", evt.Unit)
+	appendKV("_SLINIT_USER_UNIT", evt.UserUnit)
 	appendKVInt("_PID", evt.Pid)
 	appendKVInt("_UID", evt.Uid)
 	appendKVInt("_GID", evt.Gid)

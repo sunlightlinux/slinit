@@ -71,7 +71,7 @@ func TestAppendJSONCoversEveryField(t *testing.T) {
 		"namespace,omitempty", "syslog_identifier,omitempty", "fields,omitempty",
 		"_transport,omitempty", "_pid,omitempty", "_uid,omitempty", "_gid,omitempty",
 		"_comm,omitempty", "_exe,omitempty", "_cmdline,omitempty",
-		"_boot_id,omitempty", "_machine_id,omitempty", "_hostname,omitempty",
+		"_boot_id,omitempty", "_machine_id,omitempty", "_hostname,omitempty", "_user_unit,omitempty",
 	}
 	typ := reflect.TypeOf(Event{})
 	var tags []string
@@ -91,7 +91,7 @@ func FuzzAppendJSONMatchesMarshal(f *testing.F) {
 			Ts: ts, Mts: ts / 3, Msg: msg, Prio: Priority(n), Unit: unit,
 			Namespace: s, SyslogIdentifier: v2, Transport: Transport(k1),
 			Pid: n, Uid: -n, Gid: n * 7, Comm: v1, Exe: k2, Cmdline: s + msg,
-			BootID: unit, MachineID: k1, Hostname: s,
+			BootID: unit, MachineID: k1, Hostname: s, UserUnit: msg,
 		}
 		switch n & 3 {
 		case 1:

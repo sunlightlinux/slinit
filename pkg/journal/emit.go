@@ -62,6 +62,9 @@ type Emitter struct {
 	// were a fifth of an emit's cost.
 	pid, uid, gid int
 
+	// userInstance: see SetUserInstance.
+	userInstance bool
+
 	// socketPath is the target address. Configurable so tests can
 	// point at a fixture socket without touching /run/slinit.
 	socketPath string
@@ -122,6 +125,10 @@ func NewEmitter(buf *EventBuffer, socketPath string) *Emitter {
 		gid:        os.Getgid(),
 	}
 }
+
+// SetUserInstance marks every unit's events as a user instance's
+// (Event.UserUnit). It is called before the first Emit.
+func (e *Emitter) SetUserInstance(on bool) { e.userInstance = on }
 
 // Emit publishes an event through both the in-process buffer and the
 // Unix socket. Timestamps and daemon-injected metadata are stamped
@@ -285,6 +292,11 @@ func (e *Emitter) stampTrusted(evt *Event) {
 		evt.Pid = e.pid
 		evt.Uid = e.uid
 		evt.Gid = e.gid
+	}
+
+	evt.UserUnit = ""
+	if e.userInstance {
+		evt.UserUnit = evt.Unit
 	}
 
 	// Boot ID + machine ID + hostname always come from the cache
