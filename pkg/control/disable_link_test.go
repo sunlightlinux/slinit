@@ -40,3 +40,40 @@ func TestDisableReportsLinkNotRemoved(t *testing.T) {
 		t.Errorf("%d dependencies left, want the runtime one removed", n)
 	}
 }
+
+// A "from" handle that names no service is refused. The request was carried
+// out on the boot service instead.
+func TestEnableDisableRefuseABadFromHandle(t *testing.T) {
+	server, sockPath := setupTestServer(t)
+	defer server.Stop()
+	ss := server.services
+	boot := service.NewInternalService(ss, "boot")
+	enabled, other := service.NewInternalService(ss, "enabled"), service.NewInternalService(ss, "other")
+	for _, s := range []service.Service{boot, enabled, other} {
+		ss.AddService(s)
+	}
+	ss.SetBootServiceName("boot")
+	boot.Record().AddDep(enabled, service.DepWaitsFor)
+
+	conn := connectTest(t, sockPath)
+	defer conn.Close()
+	for _, c := range []struct {
+		cmd uint8
+		svc string
+	}{
+		{CmdEnableService, "other"}, {CmdEnableServiceV7, "other"},
+		{CmdDisableService, "enabled"}, {CmdDisableServiceV7, "enabled"},
+	} {
+		h := EncodeHandle(findHandle(t, conn, c.svc))
+		for _, from := range [][]byte{{0xff, 0xff, 0xff, 0x7f}, {1, 0}} {
+			if rply, _ := request(t, conn, c.cmd, append(h[:4:4], from...)); rply != RplyBadReq {
+				t.Errorf("command %d, from %v: reply %d, want BADREQ", c.cmd, from, rply)
+			}
+			ss.WithGraphLock(func() {
+				if deps := boot.Record().Dependencies(); len(deps) != 1 || deps[0].To != enabled {
+					t.Errorf("command %d, from %v: the boot service's dependencies changed", c.cmd, from)
+				}
+			})
+		}
+	}
+}

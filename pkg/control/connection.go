@@ -2410,9 +2410,15 @@ func (c *Connection) handleEnableService(payload []byte, v7 bool) error {
 
 	// Determine "from" service: explicit handle → enable-via → boot service
 	var fromSvc service.Service
-	if len(payload) >= 8 {
-		fromHandle := binary.LittleEndian.Uint32(payload[4:])
-		fromSvc = c.getService(fromHandle)
+	if len(payload) > 4 {
+		// One that names nothing is an error, as in dinit: the boot
+		// service is not what the client asked for.
+		if fromHandle, err := DecodeHandle(payload[4:]); err == nil {
+			fromSvc = c.getService(fromHandle)
+		}
+		if fromSvc == nil {
+			return c.writePacket(RplyBadReq, nil)
+		}
 	}
 	if fromSvc == nil {
 		// Check @meta enable-via on the target service. Read under the
@@ -2509,9 +2515,15 @@ func (c *Connection) handleDisableService(payload []byte, v7 bool) error {
 
 	// Determine "from" service: explicit handle → enable-via → boot service
 	var fromSvc service.Service
-	if len(payload) >= 8 {
-		fromHandle := binary.LittleEndian.Uint32(payload[4:])
-		fromSvc = c.getService(fromHandle)
+	if len(payload) > 4 {
+		// One that names nothing is an error, as in dinit: the boot
+		// service is not what the client asked for.
+		if fromHandle, err := DecodeHandle(payload[4:]); err == nil {
+			fromSvc = c.getService(fromHandle)
+		}
+		if fromSvc == nil {
+			return c.writePacket(RplyBadReq, nil)
+		}
 	}
 	if fromSvc == nil {
 		// Check @meta enable-via on the target service. Read under the
