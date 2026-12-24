@@ -386,6 +386,11 @@ verified with `git tag -v`.
   was ended as soon as the launcher was. A start before that takes the stop
   back and keeps the daemon.
 
+- A reload of every service (`slinitctl reload-all`) no longer takes the
+  square of their number when they are ordered after one another, as systemd
+  units are: 2000 services with ten `after:` each took 1.0 s, now 0.1 s, and
+  8000 took 23 s, now 0.4 s.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

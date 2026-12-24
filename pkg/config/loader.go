@@ -170,7 +170,12 @@ type DirLoader struct {
 	systemdLoaded map[string]bool
 	// touched collects the services a LoadService call loaded, for the
 	// start-order cycle check once the whole tree is installed.
-	touched     []service.Service
+	touched []service.Service
+	// loopFreeSays is loopFree's answer for the graph loopFreeGen
+	// (loopfree.go).
+	loopFreeKnown, loopFreeSays bool
+	loopFreeGen                 uint64
+
 	curDepth    int           // current recursion depth during loading
 	platformSys platform.Type // detected (or overridden) platform for keyword filtering
 	vttyDir     string        // vtty attach socket dir; see SetVTTYDir
@@ -1359,6 +1364,7 @@ func (dl *DirLoader) checkResolvedCycle(svc service.Service, deps []resolvedDep)
 func (dl *DirLoader) checkCycleOf(svc service.Service, queue []string, follow func(service.DependencyType) bool) error {
 	// BFS: check if any transitive dependency leads back to svc
 	visited := map[string]bool{}
+	named := queue
 	for len(queue) > 0 {
 		depName := queue[0]
 		queue = queue[1:]
@@ -1374,6 +1380,11 @@ func (dl *DirLoader) checkCycleOf(svc service.Service, queue []string, follow fu
 			continue
 		}
 		visited[depName] = true
+		// With no edge that is not there already, and no loop now, there
+		// is none after.
+		if len(visited) == smallSearch && dl.hasEdges(svc, named, follow) && dl.loopFree() {
+			return nil
+		}
 
 		depSvc := dl.set.FindService(depName, false)
 		if depSvc != nil {

@@ -7009,6 +7009,7 @@ func (sr *ServiceRecord) AddDep(to Service, depType DependencyType) *ServiceDep 
 		sr.dependsOn = make([]*ServiceDep, 0, 4)
 	}
 	sr.dependsOn = append(sr.dependsOn, dep)
+	sr.graphChanged()
 	toRec := to.Record()
 	if toRec.dependents == nil {
 		toRec.dependents = make([]*ServiceDep, 0, 4)
@@ -7035,6 +7036,13 @@ func (sr *ServiceRecord) AddDep(to Service, depType DependencyType) *ServiceDep 
 	return dep
 }
 
+// graphChanged notes a change of the edges, for GraphGen.
+func (sr *ServiceRecord) graphChanged() {
+	if sr.services != nil {
+		sr.services.graphGen.Add(1)
+	}
+}
+
 // RmDep removes a dependency of the given type to the given service.
 func (sr *ServiceRecord) RmDep(to Service, depType DependencyType) bool {
 	for i, dep := range sr.dependsOn {
@@ -7049,6 +7057,7 @@ func (sr *ServiceRecord) RmDep(to Service, depType DependencyType) bool {
 func (sr *ServiceRecord) rmDepByIndex(i int) {
 	dep := sr.dependsOn[i]
 	toRec := dep.To.Record()
+	sr.graphChanged()
 
 	// Remove from target's dependents
 	for j, d := range toRec.dependents {
@@ -7092,10 +7101,12 @@ func (sr *ServiceRecord) rmDepByIndex(i int) {
 // SetDependents replaces the dependents slice (used during reload to transfer dependents).
 func (sr *ServiceRecord) SetDependents(deps []*ServiceDep) {
 	sr.dependents = deps
+	sr.graphChanged()
 }
 
 // ClearDependencies removes all dependencies without updating the target's dependents.
 func (sr *ServiceRecord) ClearDependencies() {
+	sr.graphChanged()
 	sr.dependsOn = nil
 	sr.depsStartedFrom = 0
 }
@@ -7123,6 +7134,7 @@ func (sr *ServiceRecord) PrepareForUnload() {
 	// holding — GetActiveServiceInfo would no longer be able to name it
 	// as a blocker, since it is about to stop being a record at all.
 	sr.abandonPendingRestart()
+	sr.graphChanged()
 
 	// Remove ourselves from each dependency's dependents list
 	for _, dep := range sr.dependsOn {

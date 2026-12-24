@@ -190,7 +190,7 @@ func (dl *DirLoader) breakOrderingCycles(roots []service.Service) {
 		// Each pass removes one edge, so the loop ends; the bound is a
 		// guard against a graph changing under us.
 		for i := 0; i < 1024; i++ {
-			path := findStartCycle(r)
+			path := findCycleUnless(r, service.DependencyType.Waits, dl.loopFree)
 			if path == nil {
 				break
 			}
@@ -269,12 +269,25 @@ func findStartCycle(r service.Service) []*service.ServiceDep {
 
 // findCycle is findStartCycle along the edges of the types follow admits.
 func findCycle(r service.Service, follow func(service.DependencyType) bool) []*service.ServiceDep {
+	return findCycleUnless(r, follow, func() bool { return false })
+}
+
+// findCycleUnless is findCycle, which stops if none, asked once the search
+// has gone on for a while, says that there is no loop.
+func findCycleUnless(r service.Service, follow func(service.DependencyType) bool, none func() bool) []*service.ServiceDep {
 	visited := map[service.Service]bool{}
+	over := false
 	var path []*service.ServiceDep
 	var dfs func(s service.Service) bool
 	dfs = func(s service.Service) bool {
 		visited[s] = true
+		if len(visited) == smallSearch && none() {
+			over = true
+		}
 		for _, d := range s.Record().Dependencies() {
+			if over {
+				return false
+			}
 			if !follow(d.DepType) {
 				continue
 			}

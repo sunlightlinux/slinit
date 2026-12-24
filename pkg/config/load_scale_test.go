@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -85,5 +87,135 @@ func TestOnCycleAgreesWithFindCycle(t *testing.T) {
 	}
 	if loops < graphs/5 || loops > 2*graphs*4/5 {
 		t.Fatalf("%d loops in %d graphs: the test looks at one answer only", loops, graphs)
+	}
+}
+
+// Reloading every service of a set whose services are ordered after others
+// searched most of the graph for each: the square of its size.
+func TestReloadAllCostLinear(t *testing.T) {
+	setup := func(n int) (*DirLoader, []service.Service) {
+		dir := t.TempDir()
+		boot := "type = internal\n"
+		for i := range n {
+			body := "type = internal\n"
+			for j := max(0, i-5); j < i; j++ {
+				body += fmt.Sprintf("after = s%d\n", j)
+			}
+			boot += fmt.Sprintf("waits-for = s%d\n", i)
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("s%d", i)), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "boot"), []byte(boot), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		set := service.NewServiceSet(&testReloadLogger{})
+		dl := NewDirLoader(set, []string{dir})
+		set.SetLoader(dl)
+		if _, err := dl.LoadService("boot"); err != nil {
+			t.Fatal(err)
+		}
+		return dl, set.ListServices()
+	}
+	run := func(dl *DirLoader, all []service.Service) time.Duration {
+		begin := time.Now()
+		for _, s := range all {
+			if _, err := dl.ReloadService(s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return time.Since(begin)
+	}
+	const n = 500
+	dlSmall, allSmall := setup(n)
+	dlBig, allBig := setup(4 * n)
+	small, big := time.Duration(1<<62), time.Duration(1<<62)
+	for range 5 {
+		small = min(small, run(dlSmall, allSmall))
+		big = min(big, run(dlBig, allBig))
+	}
+	if ratio := float64(big) / float64(small); ratio > 8 {
+		t.Errorf("4 times the services cost %.1f times the reload, want about 4", ratio)
+	}
+}
+
+// The short way out of a search for a loop gives the answer of the whole
+// search, on graphs that change between two reloads as well.
+func TestLoopFreeAgreesWithTheSearch(t *testing.T) {
+	was := smallSearch
+	defer func() { smallSearch = was }()
+	rnd := rand.New(rand.NewSource(2))
+	types := []service.DependencyType{service.DepRegular, service.DepWaitsFor, service.DepSoft,
+		service.DepAfter, service.DepBefore}
+	loops, short := 0, 0
+	for g := range 1500 {
+		set := service.NewServiceSet(&testReloadLogger{})
+		dl := NewDirLoader(set, nil)
+		all := make([]service.Service, 3+rnd.Intn(6))
+		for i := range all {
+			all[i] = service.NewInternalService(set, fmt.Sprintf("s%d", i))
+			set.AddService(all[i])
+			dl.noteSystemd(all[i].Name(), rnd.Intn(3) == 0)
+		}
+		type edge struct {
+			from, to service.Service
+			t        service.DependencyType
+		}
+		var edges []edge
+		for step := range 12 {
+			switch k := rnd.Intn(8); {
+			case k < 4:
+				// Mostly down the list, so that many graphs have no loop.
+				i, j := rnd.Intn(len(all)), rnd.Intn(len(all))
+				if i < j && rnd.Intn(8) > 0 {
+					i, j = j, i
+				}
+				e := edge{all[i], all[j], types[rnd.Intn(len(types))]}
+				e.from.Record().AddDep(e.to, e.t)
+				edges = append(edges, e)
+			case k < 6 && len(edges) > 0:
+				i := rnd.Intn(len(edges))
+				edges[i].from.Record().RmDep(edges[i].to, edges[i].t)
+				edges = append(edges[:i], edges[i+1:]...)
+			}
+			svc := all[rnd.Intn(len(all))]
+			desc := &ServiceDescription{}
+			name := func(s service.Service, dt service.DependencyType) {
+				switch dt {
+				case service.DepRegular:
+					desc.DependsOn = append(desc.DependsOn, s.Name())
+				case service.DepWaitsFor:
+					desc.WaitsFor = append(desc.WaitsFor, s.Name())
+				case service.DepSoft:
+					desc.Wants = append(desc.Wants, s.Name())
+				case service.DepAfter:
+					desc.After = append(desc.After, s.Name())
+				}
+			}
+			for _, d := range svc.Record().Dependencies() {
+				name(d.To, d.DepType)
+			}
+			if rnd.Intn(3) == 0 {
+				name(all[rnd.Intn(len(all))], types[rnd.Intn(len(types))])
+			}
+			smallSearch = 1 << 30
+			want, wantPath := dl.checkCycle(svc, desc) != nil, findStartCycle(svc) != nil
+			smallSearch = 1
+			got := dl.checkCycle(svc, desc) != nil
+			gotPath := findCycleUnless(svc, service.DependencyType.Waits, dl.loopFree) != nil
+			if got != want || gotPath != wantPath {
+				t.Fatalf("graph %d, step %d, %s: refused %v and loop %v, the whole search says %v and %v",
+					g, step, svc.Name(), got, gotPath, want, wantPath)
+			}
+			if want {
+				loops++
+			}
+			if dl.loopFree() {
+				short++
+			}
+		}
+	}
+	if loops < 1000 || short < 1000 {
+		t.Fatalf("%d loops, %d graphs without: the test looks at one answer only", loops, short)
 	}
 }

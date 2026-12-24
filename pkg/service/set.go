@@ -51,6 +51,7 @@ type ServiceSet struct {
 	mu             sync.RWMutex
 	records        map[string]Service
 	aliases        map[string]Service // provides → service mapping
+	graphGen       atomic.Uint64      // see GraphGen
 	activeServices int
 
 	// clientRestarts counts restarts a client is in the middle of: it
@@ -412,6 +413,7 @@ func (ss *ServiceSet) ReplaceService(oldSvc, newSvc Service) bool {
 		}
 	}
 	ss.records[oldSvc.Name()] = newSvc
+	ss.graphGen.Add(1)
 	ss.indexRelationsLocked(newSvc)
 	// Register new alias
 	if alias := newSvc.Record().Provides(); alias != "" {
@@ -420,12 +422,17 @@ func (ss *ServiceSet) ReplaceService(oldSvc, newSvc Service) bool {
 	return true
 }
 
+// GraphGen changes whenever a dependency edge is added or removed, or a
+// service joins the set, leaves it or takes another's place.
+func (ss *ServiceSet) GraphGen() uint64 { return ss.graphGen.Load() }
+
 // AddService adds a service to the set. If the service has a provides
 // alias, it is also registered for lookup by alias name.
 func (ss *ServiceSet) AddService(svc Service) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	ss.records[svc.Name()] = svc
+	ss.graphGen.Add(1)
 	ss.indexRelationsLocked(svc)
 	if alias := svc.Record().Provides(); alias != "" {
 		ss.aliases[alias] = svc
@@ -470,6 +477,7 @@ func (ss *ServiceSet) RemoveService(svc Service) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	delete(ss.records, svc.Name())
+	ss.graphGen.Add(1)
 	ss.unindexRelationsLocked(svc.Name())
 	// Every alias naming it: none may outlive the service.
 	for a, s := range ss.aliases {
