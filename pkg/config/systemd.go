@@ -1499,6 +1499,10 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	case "WorkingDirectory":
 		cfg.workingDir = val
 	case "RootDirectory":
+		if val != "" && val[0] != '/' && val[0] != '%' { // a specifier may be left as written
+			cfg.refuseForGood(key, val, "the path must be absolute")
+			break
+		}
 		cfg.chroot = val
 	case "EnvironmentFile":
 		// systemd reads every file listed, later ones overriding; so does

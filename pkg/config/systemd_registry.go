@@ -225,8 +225,16 @@ func (cfg *SystemdConfig) takeBackRefusals(directives ...string) {
 	})
 }
 
+// refuseForGood refuses the unit for a line on which systemd stops reading it
+// (-ENOEXEC): no later line takes that back.
+func (cfg *SystemdConfig) refuseForGood(key, val, why string) {
+	cfg.errs = append(cfg.errs, fmt.Sprintf("%s=%s: %s; systemd refuses the unit too", key, val, why))
+}
+
 // sdConfineResets are the confining directives whose empty assignment
-// starts them over, with every spelling of the same setting.
+// starts them over, with every spelling of the same setting. User= and Group=
+// are not here: what is refused of them is no name, for which systemd fails
+// the unit there and then.
 var sdConfineResets = map[string][]string{
 	"DeviceAllow": {"DeviceAllow"}, "IPAddressDeny": {"IPAddressDeny"}, "SocketBindDeny": {"SocketBindDeny"},
 	"RestrictNetworkInterfaces": {"RestrictNetworkInterfaces"}, "BindNetworkInterface": {"BindNetworkInterface"},
@@ -239,7 +247,7 @@ var sdConfineResets = map[string][]string{
 	"BindReadOnlyPaths":       {"BindPaths", "BindReadOnlyPaths"},
 	"TemporaryFileSystem":     {"TemporaryFileSystem"},
 	"NetworkNamespacePath":    {"NetworkNamespacePath"}, "IPCNamespacePath": {"IPCNamespacePath"},
-	"User": {"User"}, "Group": {"Group"}, "RootDirectory": {"RootDirectory"},
+	"RootDirectory":           {"RootDirectory"},
 	"SystemCallArchitectures": {"SystemCallArchitectures"},
 	"CapabilityBoundingSet":   {"CapabilityBoundingSet"}, "AmbientCapabilities": {"AmbientCapabilities"},
 	"RestrictAddressFamilies": {"RestrictAddressFamilies"}, "SystemCallFilter": {"SystemCallFilter"},

@@ -79,6 +79,20 @@ func TestSystemdQuotedEmptyAlone(t *testing.T) {
 	}
 }
 
+// systemd stops reading the unit at such a line, so no later one undoes it:
+// taken back by an empty User=, the service ran as root.
+func TestSystemdFatalLineStays(t *testing.T) {
+	for _, l := range []string{`User=""`, "User=a:b", `Group=""`, "Group=a:b", `RootDirectory=""`, "RootDirectory=srv", `SupplementaryGroups=""`, `WorkingDirectory=""`} {
+		key, _, _ := strings.Cut(l, "=")
+		if got, ok := convertServiceLines(t, l+"\n"+key+"=\n"); ok {
+			t.Errorf("%s, then %s=: taken\n%s", l, key, got)
+		}
+		if got, ok := convertServiceLines(t, key+"=\n"+l+"\n"+key+"=/x\n"); ok {
+			t.Errorf("%s, then %s=/x: taken\n%s", l, key, got)
+		}
+	}
+}
+
 // Conditions: systemd drops one on a path that is not absolute, and takes
 // any other as a check of the quotes, which fails. Neither empties the list.
 func TestSystemdQuotedEmptyCondition(t *testing.T) {

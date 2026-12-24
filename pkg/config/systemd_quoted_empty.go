@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"slices"
 	"strings"
 )
@@ -74,7 +73,7 @@ func (cfg *SystemdConfig) applyQuotedEmpty(section, key, val string) (warns []Sy
 	case "User", "Group", "SupplementaryGroups", "DynamicUser", "RootDirectory", "WorkingDirectory":
 		// systemd fails the unit. Taken for an empty one, or left out, the
 		// service ran as root, or outside the directory.
-		secRefuse(cfg, key, val, errors.New("a pair of quotes with nothing in it"))
+		cfg.refuseForGood(key, val, "a pair of quotes with nothing in it")
 		return nil, true
 	default:
 		if strings.HasPrefix(key, "Exec") && !slices.Contains([]string{"ExecPaths", "ExecSearchPath"}, key) {

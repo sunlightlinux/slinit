@@ -568,6 +568,11 @@ verified with `git tag -v`.
   nobody but root connect (it is written as `01000`: `socket-permissions = 0`
   leaves the mode to the umask, which is what it was opened with).
 
+- A systemd unit with a `User=""`, a `Group=""`, a name with a `:` in one of
+  them, a `RootDirectory=""` or one that is not absolute is refused
+  whatever comes after it, as in systemd. A later empty line of the same
+  setting made the unit load without the user or the directory.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

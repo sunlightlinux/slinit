@@ -108,7 +108,7 @@ func TestSystemdWhatConvertsLoads(t *testing.T) {
 		{name: "errno per syscall, allow", service: "SystemCallFilter=@system-service\nSystemCallFilter=uname:EPERM\n", refused: "SystemCallFilter"},
 		{name: "chroot oneshot", service: "Type=oneshot\nRootDirectory=/srv/jail\n", refused: "RootDirectory=/srv/jail confines the service"},
 		{name: "chroot forking", service: "Type=forking\nRootDirectory=/srv/jail\n", refused: "RootDirectory=/srv/jail confines the service"},
-		{name: "chroot relative", service: "RootDirectory=srv/jail\n", refused: "RootDirectory=srv/jail confines the service"},
+		{name: "chroot relative", service: "RootDirectory=srv/jail\n", refused: "RootDirectory=srv/jail: the path must be absolute"},
 		{name: "chroot simple", service: "RootDirectory=/srv/jail\n", want: []string{"chroot = /srv/jail"}},
 		{name: "arch known", service: "SystemCallArchitectures=native\n", want: []string{"system-call-architectures = native"}, quiet: true},
 		{name: "arch one unknown", service: "SystemCallArchitectures=native s390x\n",
