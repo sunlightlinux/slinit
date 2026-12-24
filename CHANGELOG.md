@@ -672,6 +672,10 @@ verified with `git tag -v`.
   forgotten, with nothing to undo it, and the service did not wait for its
   dependents.
 
+- A `READY=1` is not lost when slinit gets no CPU for a tenth of a second
+  while it takes the message up. The service was then never ready, whatever
+  it sent after, and its start timed out.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

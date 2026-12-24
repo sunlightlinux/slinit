@@ -1704,7 +1704,7 @@ func (s *ProcessService) SetReadyNotificationSD(on bool) { s.readySD = on }
 // sdNotify turns sd_notify READY=1 and WATCHDOG=1 into lines on the
 // readiness pipe. READY=1 is the first line, the readiness signal; a
 // WATCHDOG=1 is a keepalive only once the service is ready, since a line
-// before it would read as readiness. The write is bounded: a pipe the
+// before it would read as readiness. The write does not wait: a pipe the
 // watchdog does not drain must not hold up the listener.
 // resetRestartBackoff is RESTART_RESET=1: a service that knows it has
 // recovered (it served for a while, or reconnected) asks for its next
@@ -1875,13 +1875,29 @@ func (s *ProcessService) sdNotify(ready, watchdog bool) {
 	if s.sdPipeW == nil {
 		return
 	}
-	if ready && !s.sdReady {
-		s.sdReady = true
-	} else if !(watchdog && s.sdReady) {
+	first := ready && !s.sdReady
+	if !first && !(watchdog && s.sdReady) {
 		return
 	}
-	_ = s.sdPipeW.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
-	_, _ = s.sdPipeW.Write([]byte{'\n'})
+	// One attempt, without a deadline: a deadline that passes before the
+	// write (slinit had no CPU for that long) ended it unwritten, and the
+	// service was never ready. The pipe is empty for the first line, and
+	// one that is full holds keepalives enough.
+	var err error
+	rc, cerr := s.sdPipeW.SyscallConn()
+	if cerr != nil {
+		return
+	}
+	cerr = rc.Write(func(fd uintptr) bool {
+		for {
+			if _, err = unix.Write(int(fd), []byte{'\n'}); err != unix.EINTR {
+				return true
+			}
+		}
+	})
+	if first && cerr == nil && err == nil {
+		s.sdReady = true
+	}
 }
 
 // setSDPipe installs (or, with nil, closes) the write end slinit keeps
