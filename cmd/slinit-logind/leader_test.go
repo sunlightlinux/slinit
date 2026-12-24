@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"syscall"
@@ -55,9 +57,10 @@ func TestWaitForPidExitDeadPid(t *testing.T) {
 
 	err := waitForPidExit(pid)
 	if err != unix.ESRCH {
-		// A recycled pid would make this flaky, but the window is one
-		// exec wide and the kernel hands out pids sequentially.
-		t.Skipf("pid %d not reported as gone (%v) — likely recycled", pid, err)
+		if _, serr := os.Stat(fmt.Sprintf("/proc/%d", pid)); serr == nil {
+			t.Skipf("pid %d is in use again", pid)
+		}
+		t.Errorf("pid %d is gone, got %v, want ESRCH", pid, err)
 	}
 }
 
