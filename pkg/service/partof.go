@@ -100,8 +100,11 @@ func (ss *ServiceSet) propagatePartOfRestart(svc Service, wave bool) {
 	}
 	for _, m := range ss.partOfMembers(svc) {
 		r := m.Record()
-		if r.partOfGen == gen || r.state.Load() != StateStarted {
-			continue
+		if r.partOfGen >= gen || r.state.Load() != StateStarted {
+			continue // of this wave already, or of a later one
+		}
+		if r.IsStartPinned() {
+			continue // its next restart is another
 		}
 		ss.logger.Info("Service '%s': restarting, as it is part of '%s'", m.Name(), svc.Name())
 		r.partOfGen = gen
@@ -120,7 +123,7 @@ func (ss *ServiceSet) propagatePartOfRestart(svc Service, wave bool) {
 // a pin keeps up: its next restart is another. Caller holds queueMu.
 func (sr *ServiceRecord) passPartOfWave(to *ServiceRecord) {
 	if sr.inPartOfWave && !to.IsStartPinned() {
-		to.partOfGen = sr.partOfGen
+		to.partOfGen = max(to.partOfGen, sr.partOfGen)
 		to.inPartOfWave = true
 	}
 }

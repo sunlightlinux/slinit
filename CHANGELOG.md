@@ -609,7 +609,10 @@ verified with `git tag -v`.
 
 - A service with a `restart-delay` that requires a service which is `part-of`
   it comes up again after a crash. The two restarted each other for ever; so
-  did services linked by `part-of` one way and `prepared-by` the other.
+  did services linked by `part-of` one way and `prepared-by` the other. Two
+  restarts at once in a ring of `part-of` end too, and a service kept up by a
+  pin, or by a start that took its stop back, restarts what is part of it at
+  its next restart.
 
 - A service pinned while it starts, whose dependency is stopped meanwhile
   along with a service that one is `part-of`, is stopped when it is unpinned.

@@ -6052,6 +6052,7 @@ func (sr *ServiceRecord) Started() {
 	// unrelated stop uninterruptible (CanInterruptStop) and kept the fd
 	// store through a final stop.
 	sr.restarting = false
+	sr.inPartOfWave = false // likewise: its next restart is another
 
 	sr.notifyWaitingDependents()
 }

@@ -287,3 +287,87 @@ func TestPinnedDependencyThatStoppedStopsWhoWaitsForIt(t *testing.T) {
 		t.Errorf("%d services active, want 0", n)
 	}
 }
+
+// The wave a service was given goes when it comes up without the restart, or
+// when a pin kept it up: its own next restart restarts what is part of it.
+func TestPartOfWaveDoesNotOutliveItsRestart(t *testing.T) {
+	t.Run("stop taken back", func(t *testing.T) {
+		set, _ := newTestSet()
+		svcs := addTestSvcs(t, set, "x", "s", "app", "q")
+		x, s, app, q := svcs[0], svcs[1], svcs[2], svcs[3]
+		s.Record().SetPartOf([]string{"x"})
+		app.Record().AddDep(s, DepRegular)
+		q.Record().SetPartOf([]string{"x", "app"})
+		set.StartService(x)
+		set.StartService(s)
+		set.StartService(q)
+		app.autoStart, app.interruptible = false, false
+		set.StartService(app)
+		wantState(t, app, StateStarting)
+		set.RestartService(x)
+		set.StartService(s) // takes its stop back, which waits for app
+		startedNow(set, app)
+		wantState(t, app, StateStarted)
+		app.autoStart = true
+		n := q.upCount
+		set.RestartService(app)
+		wantState(t, app, StateStarted)
+		if q.upCount != n+1 {
+			t.Errorf("a restart of app restarted q %d times, want once", q.upCount-n)
+		}
+	})
+	t.Run("pinned", func(t *testing.T) {
+		set, _ := newTestSet()
+		svcs := addTestSvcs(t, set, "x", "m", "q")
+		x, m, q := svcs[0], svcs[1], svcs[2]
+		m.Record().SetPartOf([]string{"x"})
+		q.Record().SetPartOf([]string{"x", "m"})
+		for _, s := range svcs {
+			set.StartService(s)
+		}
+		set.PinStartService(m)
+		set.RestartService(x)
+		set.UnpinService(m)
+		n, up := q.upCount, m.upCount
+		set.RestartService(m)
+		if m.upCount != up+1 || q.upCount != n+1 {
+			t.Errorf("m restarted %d and q %d times, want once each", m.upCount-up, q.upCount-n)
+		}
+	})
+}
+
+// Two restarts at once on one ring of part-of come to rest.
+func TestTwoPartOfWavesOnARingEnd(t *testing.T) {
+	set, _ := newTestSet()
+	names := []string{"a", "b", "c", "d", "e", "f"}
+	svcs := addTestSvcs(t, set, names...)
+	for i, s := range svcs {
+		s.Record().SetPartOf([]string{names[(i+5)%6]})
+	}
+	for _, s := range svcs {
+		set.StartService(s)
+		s.autoStop = false
+	}
+	set.RestartService(svcs[0])
+	set.RestartService(svcs[3])
+	for round := 0; ; round++ {
+		if round == 50 {
+			t.Fatal("the restarts go round for ever")
+		}
+		var down []*testSvc
+		for _, s := range svcs {
+			if s.State() == StateStopping {
+				down = append(down, s)
+			}
+		}
+		if len(down) == 0 {
+			break
+		}
+		for _, s := range down {
+			stoppedNow(set, s)
+		}
+	}
+	for _, s := range svcs {
+		wantState(t, s, StateStarted)
+	}
+}
