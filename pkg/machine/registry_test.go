@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -427,5 +428,38 @@ func TestStateDeadAndHidden(t *testing.T) {
 	m = &Machine{Name: "hidden", PID: os.Getpid(), StartTime: 5}
 	if s := m.State(); s != StateUnknown {
 		t.Errorf("State(hidden pid) = %v, want unknown", s)
+	}
+}
+
+// A machine that is registered under the name just as the one before it
+// goes keeps its entry, whichever comes first.
+func TestUnregisterOwnRace(t *testing.T) {
+	defer withTempDir(t)()
+	lost := 0
+	for i := 0; i < 3000; i++ {
+		if err := Register(Machine{Name: "web", PID: 4242, StartTime: 7}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if err := Register(Machine{Name: "web", PID: 4343, StartTime: 8}); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Go(func() {
+			if err := UnregisterOwn("web", 4242, 7); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Wait()
+		if m, err := Lookup("web"); err != nil || m == nil || m.PID != 4343 {
+			lost++
+		}
+	}
+	if lost > 0 {
+		t.Errorf("the new machine's entry was lost %d times in 3000", lost)
+	}
+	if ents, _ := os.ReadDir(Dir()); len(ents) != 1 {
+		t.Errorf("files left behind: %v", ents)
 	}
 }

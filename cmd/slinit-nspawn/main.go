@@ -310,7 +310,7 @@ func runParent(p childPayload) error {
 		fmt.Fprintf(os.Stderr, "slinit-nspawn: registry write failed: %v\n", err)
 	}
 	defer func() {
-		if err := unregisterOwn(p.Name, childPid, startTime); err != nil {
+		if err := machine.UnregisterOwn(p.Name, childPid, startTime); err != nil {
 			fmt.Fprintf(os.Stderr, "slinit-nspawn: registry cleanup failed: %v\n", err)
 		}
 	}()
@@ -358,17 +358,6 @@ func runParent(p childPayload) error {
 		return fmt.Errorf("wait: %w", err)
 	}
 	return nil
-}
-
-// unregisterOwn removes the registry entry of this launcher's container.
-// One that names another process stays: a container started later under
-// the same name has replaced the entry, and is still running.
-func unregisterOwn(name string, pid int, startTime uint64) error {
-	m, err := machine.Lookup(name)
-	if err == nil && m != nil && (m.PID != pid || m.StartTime != startTime) {
-		return nil
-	}
-	return machine.Unregister(name)
 }
 
 // ownsTerminal reports whether fd is a terminal whose foreground

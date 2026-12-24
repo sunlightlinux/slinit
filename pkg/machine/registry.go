@@ -323,6 +323,43 @@ func Unregister(name string) error {
 	return nil
 }
 
+// UnregisterOwn removes the entry of the machine registered with pid and
+// startTime. One that names another process stays: a machine started later
+// under the same name has replaced the entry, and is still running.
+func UnregisterOwn(name string, pid int, startTime uint64) error {
+	p, err := path(name)
+	if err != nil {
+		return err
+	}
+	other := func(file string) bool {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return false
+		}
+		m, err := parseEntry(name, string(data))
+		return err == nil && (m.PID != pid || m.StartTime != startTime)
+	}
+	if other(p) {
+		return nil
+	}
+	// The other may be registered right now. What is taken out of place
+	// first can be looked at, and put back, without removing a later one.
+	tmp := filepath.Join(currentDir, fmt.Sprintf(".%s.gone.%d", name, pid))
+	if err := os.Rename(p, tmp); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("machine: remove %s: %w", p, err)
+	}
+	if other(tmp) {
+		if err := os.Link(tmp, p); err != nil && !errors.Is(err, fs.ErrExist) {
+			// A file system without hard links.
+			return os.Rename(tmp, p)
+		}
+	}
+	return os.Remove(tmp)
+}
+
 // Lookup returns the registered Machine for `name`. Returns
 // (nil, nil) when the name is unknown so callers can distinguish
 // "not registered" from "registry unreadable". A file that is not a
