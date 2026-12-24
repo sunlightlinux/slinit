@@ -130,6 +130,13 @@ verified with `git tag -v`.
   service that keeps restarting, and again after a start or restart that
   was asked for.
 
+- A converted or directly loaded systemd unit with `Restart=` and
+  `Type=notify`, `notify-reload`, `forking`, `exec` or `dbus` gets a note
+  that slinit does not try again a start that fails before the service is
+  ready, where systemd does. Nothing said so before. It is a note, not a
+  warning: `slinit-systemd-convert --verbose` prints it, and the log has it
+  at level info.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

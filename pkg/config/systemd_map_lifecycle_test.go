@@ -917,3 +917,43 @@ func TestSystemdOnWatchdogForcedSignalReset(t *testing.T) {
 		t.Errorf("on-failure restarts after SIGABRT anyway, and was warned about: %v", warns)
 	}
 }
+
+// restart does not cover a failed start, and a unit whose start can fail
+// after the exec is told so, in either order of the lines.
+func TestLifecycleStartRetryNote(t *testing.T) {
+	const part = "does not try again a start"
+	for _, typ := range []string{"notify", "notify-reload", "forking", "exec", "dbus", "simple", "idle", "oneshot", ""} {
+		for _, restart := range []string{"always", "on-failure", "on-abnormal", "on-abort", "on-success", "on-watchdog", "no", ""} {
+			lines := []string{}
+			if typ != "" {
+				lines = append(lines, "Type="+typ)
+			}
+			if typ == "dbus" {
+				lines = append(lines, "BusName=org.example.Lc")
+			}
+			if restart != "" {
+				lines = append(lines, "Restart="+restart)
+			}
+			if typ == "oneshot" && (restart == "always" || restart == "on-success") {
+				continue // refused
+			}
+			want := slices.Contains([]string{"notify", "notify-reload", "forking", "exec", "dbus"}, typ) &&
+				slices.Contains([]string{"always", "on-failure", "on-abnormal", "on-abort"}, restart)
+			_, warns, _ := lcConvert(t, strings.Join(lines, "\n"))
+			if got := lcWarned(warns, "NOTE", part); got != want {
+				t.Errorf("Type=%s Restart=%s: noted %v, want %v (%v)", typ, restart, got, want, warns)
+			}
+			if lcWarned(warns, "WARN", part) {
+				t.Errorf("Type=%s Restart=%s: a warning, want a note", typ, restart)
+			}
+			slices.Reverse(lines)
+			if _, warns, _ = lcConvert(t, strings.Join(lines, "\n")); lcWarned(warns, "NOTE", part) != want {
+				t.Errorf("Type=%s Restart=%s, lines reversed: noted %v, want %v", typ, restart, !want, want)
+			}
+		}
+	}
+	// A BusName= alone makes the type dbus.
+	if _, warns, _ := lcConvert(t, "BusName=org.example.Lc\nRestart=always"); !lcWarned(warns, "NOTE", part) {
+		t.Errorf("no Type=, with a BusName=: %v", warns)
+	}
+}

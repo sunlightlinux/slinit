@@ -138,7 +138,13 @@ timeout, which **on-abnormal** does in systemd; and after the watchdog
 or **runtime-max-sec** it restarts under **on-abort** too. A
 **Type=forking** daemon is not slinit's child, so how it ended is not
 known: it is restarted after any end, an exit code included, and
-gets no **normal-exit** line). slinit runs one
+gets no **normal-exit** line). In slinit **restart** is for a service
+that had started: a start that fails, the first one or that of an
+automatic restart, is not tried again, where systemd applies **Restart**
+to it too. A note says so (since 4.24.0) for **Type=notify**,
+**notify-reload**, **forking**, **exec** and **dbus**, whose start can
+fail before the service is ready; a **Type=oneshot** gets a warning, as
+its **Restart** has no effect at all. slinit runs one
 command per service, so of several **ExecStart** lines (a oneshot) only
 the last is kept, with a warning naming the ones dropped. Several
 **ExecStartPre**, **ExecStartPost**, **ExecStop**, **ExecReload** or

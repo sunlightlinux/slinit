@@ -364,6 +364,7 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 	warns = append(warns, lcFinishBusName(cfg, st)...)
 	warns = append(warns, lcFinishRestartSteps(cfg, st)...)
 	warns = append(warns, lcFinishOneshotRestart(cfg)...)
+	warns = append(warns, lcFinishStartRetry(cfg)...)
 	return warns
 }
 
@@ -384,6 +385,27 @@ func lcFinishOneshotRestart(cfg *SystemdConfig) []SystemdWarning {
 	cfg.restart = "no"
 	return []SystemdWarning{{"WARN", "Restart=" + cfg.restartRaw + " not carried: slinit does not run a Type=oneshot " +
 		"(scripted) service's command again when it fails"}}
+}
+
+// lcFinishStartRetry says that restart does not cover a start that fails
+// (ServiceRecord.failedToStart ends the activation), where systemd takes
+// Restart= for it too. Only for the types that report when they are ready
+// or started, whose start can fail long after the exec. A NOTE, as nothing
+// is wrong with such a unit and most daemons are one. on-success and
+// on-watchdog do not retry a failed start in systemd either.
+func lcFinishStartRetry(cfg *SystemdConfig) []SystemdWarning {
+	switch cfg.unitType {
+	case "notify", "notify-reload", "forking", "exec", "dbus":
+	default:
+		return nil
+	}
+	switch cfg.restartRaw {
+	case "always", "on-failure", "on-abnormal", "on-abort":
+	default:
+		return nil
+	}
+	return []SystemdWarning{{"NOTE", "Restart=" + cfg.restartRaw + " on Type=" + cfg.unitType + ": slinit does not try again a start " +
+		"that fails before the service is ready, at an automatic restart either; systemd applies Restart= to it too"}}
 }
 
 // lcFinishRestartSteps maps RestartSteps= and RestartMaxDelaySec= onto
