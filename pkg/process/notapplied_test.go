@@ -53,3 +53,24 @@ func TestStartSaysWhatIsNotApplied(t *testing.T) {
 		}
 	}
 }
+
+// The text of a refusal is the same at each start: the service's log is
+// kept from repeating it by that.
+func TestNotAppliedTextHasNoPid(t *testing.T) {
+	bad := 5000 // out of range, for root too
+	var got []string
+	for range 2 {
+		_, ch, err := StartProcess(ExecParams{
+			Command:     []string{"/bin/sleep", "0.2"},
+			OOMScoreAdj: &bad,
+			NotApplied:  func(m string) { got = append(got, m) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-ch
+	}
+	if len(got) != 2 || got[0] != got[1] || !strings.Contains(got[0], "oom_score_adj(5000)") {
+		t.Errorf("messages: %q, want the same one twice", got)
+	}
+}

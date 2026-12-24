@@ -111,6 +111,12 @@ func applyOOMScoreAdj(pid, adj int) error {
 	if errors.Is(err, os.ErrNotExist) {
 		return syscall.ESRCH // the process is gone
 	}
+	// Without the path: the pid in it makes each start's text a new one,
+	// and the service's log takes a text it has had once an hour.
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
 	return err
 }
 
