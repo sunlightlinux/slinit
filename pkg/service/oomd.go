@@ -373,6 +373,9 @@ func writeCgroupKill(cgPath string) error {
 	})
 }
 
+// readOomdProcs is a variable for the tests, which have no threaded cgroup.
+var readOomdProcs = os.ReadFile
+
 // sigkillCgroupProcs SIGKILLs every pid listed in a cgroup.procs of the
 // subtree at root and reports how many it found. Never pid 1 or slinit
 // itself, which a cgroup of the service's own cannot hold anyway.
@@ -394,9 +397,12 @@ func sigkillCgroupProcs(root string) (int, error) {
 		if dirs++; dirs > oomdMaxCgroups {
 			return filepath.SkipAll
 		}
-		data, rerr := os.ReadFile(filepath.Join(p, "cgroup.procs"))
+		data, rerr := readOomdProcs(filepath.Join(p, "cgroup.procs"))
 		if rerr != nil {
-			if !errors.Is(rerr, fs.ErrNotExist) {
+			// A threaded cgroup's processes are in the list of the one
+			// above it that is not threaded; its own cannot be read. Of
+			// root nothing above is read here.
+			if !errors.Is(rerr, fs.ErrNotExist) && (p == root || !errors.Is(rerr, syscall.EOPNOTSUPP)) {
 				lastErr = rerr
 			}
 			return nil

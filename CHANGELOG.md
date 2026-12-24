@@ -414,6 +414,9 @@ verified with `git tag -v`.
   boot is over. `set-property` resets `CPUWeight=`, `IOWeight=`,
   `AllowedCPUs=` and `AllowedMemoryNodes=` given empty.
 
+- `managed-oom` on a kernel without `cgroup.kill` (before 5.14) no longer logs
+  an error for a service with threaded cgroups it has killed.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
