@@ -697,6 +697,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 		}
 		return nil, []SystemdWarning{{"WARN", fmt.Sprintf("%s: %v — the service is started without it", name, err)}}
 	}
+	refused := "" // the assignment for which systemd fails the socket unit
 	accept, writable := false, false
 	v6only := false // BindIPv6Only=ipv6-only
 	flush, removeOnStop := false, false
@@ -722,6 +723,14 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					"the service's start (set on-failure on the service)", name, val)})
 			}
 			if section != "Socket" {
+				continue
+			}
+			if raw := strings.TrimSpace(m[2]); quotedEmpty(raw) && !strings.HasPrefix(key, "Exec") {
+				if key == "SocketUser" || key == "SocketGroup" {
+					refused = key + "=" + raw // -ENOEXEC, as for User=
+					continue
+				}
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s ignored, as systemd ignores it", name, key, raw)})
 				continue
 			}
 			switch key {
@@ -918,6 +927,9 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 				}
 			}
 		}
+	}
+	if refused != "" {
+		return nil, append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s names nobody: systemd refuses the socket unit, and none of its sockets is opened", name, refused)})
 	}
 	for i, l := range s.listens {
 		s.listens[i] = sdListenFamily(l, v6only)

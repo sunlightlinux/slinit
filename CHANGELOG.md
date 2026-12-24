@@ -74,6 +74,19 @@ verified with `git tag -v`.
   moved at most once a day, and an age rule took a file in use for one
   nobody reads.
 
+- systemd units: a pair of quotes with nothing in it (`SystemCallFilter=""`)
+  is not an empty value, as in systemd. It emptied the list of the lines
+  before it, or took back a setting: the system call and address family
+  filters, the lists of paths, `IPAddressDeny=`, `DeviceAllow=`, conditions,
+  a socket's `ListenStream=` and the rest. Such a line is now ignored with a
+  warning, as there.
+  Compat: `User=""`, `Group=""`, `SupplementaryGroups=""`,
+  `DynamicUser=""`, `RootDirectory=""` and `WorkingDirectory=""` refuse the
+  unit, as systemd refuses it; the service ran as root, or without the
+  directory. A socket unit with `SocketUser=""` or `SocketGroup=""` opens no
+  socket, as there. To empty a list or go back to the default, write nothing
+  after the `=`.
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,

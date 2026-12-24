@@ -787,7 +787,7 @@ func permissionsStartOnly(files []string) bool {
 				continue
 			}
 			v := trimQuotes(strings.TrimSpace(m[2]))
-			if v == "" {
+			if v == "" && !quotedEmpty(strings.TrimSpace(m[2])) {
 				on = false
 			} else if b, err := systemdBool(v); err == nil {
 				on = b
@@ -818,6 +818,12 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 		}
 		key := m[1]
 		val := strings.TrimSpace(m[2])
+		if (section == "Unit" || section == "Service") && quotedEmpty(val) {
+			if w, done := cfg.applyQuotedEmpty(section, key, val); done {
+				warns = append(warns, w...)
+				continue
+			}
+		}
 		// Strip surrounding double quotes if present (single-quote
 		// isn't standard here but be tolerant). Not on an Exec*= line:
 		// there quotes group words (parseExecLine), and

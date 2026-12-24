@@ -56,6 +56,10 @@ func readTriggerUnit(cfg *SystemdConfig, unitDirs []string, suffix, section stri
 			if m == nil {
 				continue
 			}
+			if raw := strings.TrimSpace(m[2]); quotedEmpty(raw) && (sec == "Unit" || sec == section) {
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s ignored: quotes with nothing in them", tu.name, m[1], raw)})
+				continue
+			}
 			if sec == "Unit" && (strings.HasPrefix(m[1], "Condition") || strings.HasPrefix(m[1], "Assert")) {
 				if strings.TrimSpace(trimQuotes(strings.TrimSpace(m[2]))) == "" {
 					// An empty one empties the unit's list of its kind
