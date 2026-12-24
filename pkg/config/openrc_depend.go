@@ -17,6 +17,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -120,6 +121,12 @@ type depend >/dev/null 2>&1 && depend 2>/dev/null
 // an accidental infinite loop and would stall the loader otherwise.
 const dependParseTimeout = 2 * time.Second
 
+// dependParseGrace and runDependParse are variables for the tests.
+var (
+	dependParseGrace = process.KilledChildGrace
+	runDependParse   = process.RunAdhoc
+)
+
 // ParseOpenRCDepend executes the sandbox with scriptPath as the
 // script under analysis. Errors from the shell itself are non-fatal
 // as long as at least one directive line was emitted — partial parses
@@ -141,7 +148,12 @@ func ParseOpenRCDepend(scriptPath string) (*OpenRCDepend, error) {
 	// the sandbox.
 	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
 
-	err := process.RunAdhoc(cmd)
+	run := runDependParse // read here: the run may outlive the wait
+	err := process.UntilKilled(ctx, dependParseGrace, func() error { return run(cmd) })
+	if errors.Is(err, process.ErrUnkillable) {
+		// Not with its output, which it may still write to.
+		return nil, fmt.Errorf("openrc depend() parse, after %s: %w", dependParseTimeout, err)
+	}
 	// A non-zero exit is fine if the script errored after emitting
 	// some lines; report the error only when there's nothing to
 	// return.

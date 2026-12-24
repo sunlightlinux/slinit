@@ -2103,7 +2103,7 @@ func (s *ProcessService) runHookCommandCtx(parent context.Context, cmd []string,
 	c.Dir = s.workingDir
 	c.Env = s.hookCmdEnv()
 	s.services.logger.Info("Service '%s': running %s", s.serviceName, label)
-	return annotateHookTimeout(process.RunAdhoc(c), ctx, timeout)
+	return annotateHookTimeout(runHook(ctx, c), ctx, timeout)
 }
 
 // effectiveHookTimeout returns the configured hook-timeout, or the
@@ -2773,7 +2773,7 @@ func (s *ProcessService) runEnvGenerator(parent context.Context) (map[string]str
 	s.applyRunAs(cmd)
 	out := &cappedBuffer{max: envGeneratorMaxOutput}
 	cmd.Stdout = out
-	if err := annotateHookTimeout(process.RunAdhoc(cmd), ctx, timeout); err != nil {
+	if err := annotateHookTimeout(runHook(ctx, cmd), ctx, timeout); err != nil {
 		return nil, err
 	}
 	if out.overflow {
@@ -4231,7 +4231,7 @@ func (s *ProcessService) prepareFinishCommand(parent context.Context, exit proce
 	return func() error {
 		defer cancel()
 		s.services.logger.Info("Service '%s': running finish-command", s.serviceName)
-		err := annotateHookTimeout(process.RunAdhoc(cmd), ctx, timeout)
+		err := annotateHookTimeout(runHook(ctx, cmd), ctx, timeout)
 		if err != nil && !isECHILDErr(err) {
 			// RunAdhoc registers the child with the exit router, so the
 			// PID-1 reaper claiming the zombie first no longer turns a
@@ -4293,7 +4293,8 @@ func (s *ProcessService) watchReadyCheck(ch chan bool, done chan struct{}, start
 	// below — if we return here on success, all good; if the command
 	// fails, fall through to the polling loop which will also serve
 	// any pending doneCh signal.
-	if s.runReadyCheck(ctx) {
+	var left leftBehind
+	if s.runReadyCheck(ctx, &left) {
 		ch <- true
 		return
 	}
@@ -4307,7 +4308,7 @@ func (s *ProcessService) watchReadyCheck(ch chan bool, done chan struct{}, start
 			ch <- false
 			return
 		case <-ticker.C:
-			if s.runReadyCheck(ctx) {
+			if s.runReadyCheck(ctx, &left) {
 				ch <- true
 				return
 			}
@@ -4324,15 +4325,15 @@ func init() { readyCheckAttemptTimeout.Store(30 * time.Second) }
 // runReadyCheckOnce executes the configured ready-check-command exactly
 // once and reports whether it exited 0.
 func (s *ProcessService) runReadyCheckOnce() bool {
-	return s.runReadyCheck(context.Background())
+	return s.runReadyCheck(context.Background(), new(leftBehind))
 }
 
 // runReadyCheck runs one ready-check attempt, ended by ctx (the end of
 // the watch or the start-timeout's deadline) with its process group
 // killed, and by readyCheckAttemptTimeout. The immediate first check and
 // the polling loop share it. hook-timeout does not bound it: a slow check
-// is still a check.
-func (s *ProcessService) runReadyCheck(ctx context.Context) bool {
+// is still a check. left is the watch's.
+func (s *ProcessService) runReadyCheck(ctx context.Context, left *leftBehind) bool {
 	// Each attempt also has a bound of its own, well above hook-timeout,
 	// so one attempt that hangs (a stalled connect) is retried instead of
 	// holding the whole watch: with no start-timeout it would otherwise
@@ -4343,7 +4344,7 @@ func (s *ProcessService) runReadyCheck(ctx context.Context) bool {
 	cmd.Dir = s.workingDir
 	cmd.Env = s.hookCmdEnv()
 	s.applyRunAs(cmd)
-	return process.RunAdhoc(cmd) == nil
+	return left.run(ctx, hookKillGrace.Load(), func() error { return runHookAdhoc(cmd) }) == nil
 }
 
 // execPreStopHook runs the pre-stop-hook synchronously, with a timeout.
@@ -4376,7 +4377,7 @@ func (s *ProcessService) preparePreStopHook(parent context.Context) func() error
 	return func() error {
 		defer cancel()
 		s.services.logger.Info("Service '%s': running pre-stop-hook", s.serviceName)
-		err := annotateHookTimeout(process.RunAdhoc(cmd), ctx, timeout)
+		err := annotateHookTimeout(runHook(ctx, cmd), ctx, timeout)
 		if err != nil {
 			s.services.logger.Error("Service '%s': pre-stop-hook failed: %v",
 				s.serviceName, err)
@@ -4423,7 +4424,7 @@ func (s *ProcessService) prepareControlCommandCtx(parent context.Context, sigNam
 	return func() error {
 		defer cancel()
 		s.services.logger.Info("Service '%s': running control-command-%s", s.serviceName, sigName)
-		err := annotateHookTimeout(process.RunAdhoc(cmd), ctx, timeout)
+		err := annotateHookTimeout(runHook(ctx, cmd), ctx, timeout)
 		if err != nil {
 			s.services.logger.Error("Service '%s': control-command-%s failed: %v",
 				s.serviceName, sigName, err)

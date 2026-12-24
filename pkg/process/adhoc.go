@@ -293,7 +293,7 @@ func waitAdhoc(cmd *exec.Cmd) error {
 const KilledChildGrace = 5 * time.Second
 
 // ErrUnkillable is UntilKilled's error for a child that outlives its kill.
-var ErrUnkillable = errors.New("killed at its time limit, but it does not end (stuck in the kernel?); left behind")
+var ErrUnkillable = errors.New("killed, but it does not end (stuck in the kernel?); left behind")
 
 // UntilKilled runs wait, which waits for a child that is killed when ctx
 // ends, and gives up grace after that. A kill does not end a process in an

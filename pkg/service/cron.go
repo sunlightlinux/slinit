@@ -64,6 +64,9 @@ type CronRunner struct {
 	accuracy   time.Duration
 	persistent bool
 	lastRun    time.Time
+	// left is a run that did not end when it was killed. Only the loop
+	// uses it.
+	left leftBehind
 
 	// fixedRandomDelay pins the jitter offset for the life of the host
 	// instead of redrawing it. fixedOffset caches the derived value;
@@ -166,6 +169,9 @@ func init() {
 	cronStopWait.Store(time.Minute)
 	cronStopGrace.Store(10 * time.Second)
 }
+
+// runCronCommand is process.RunAdhocStarted. For tests.
+var runCronCommand = process.RunAdhocStarted
 
 // atomicDuration is a time.Duration safe for concurrent Load and Store.
 type atomicDuration struct{ v atomic.Int64 }
@@ -615,6 +621,10 @@ func (cr *CronRunner) executeCommand() error {
 	if len(cr.command) == 0 {
 		return nil
 	}
+	if cr.left.stuck() {
+		cr.logger.Error("Service '%s': cron-command skipped: %v", cr.svc.Name(), errLeftBehind)
+		return nil
+	}
 
 	ctx, cancel := cr.fireContext()
 	defer cancel()
@@ -656,15 +666,19 @@ func (cr *CronRunner) executeCommand() error {
 	// the zombie before os/exec's own wait sees it, and the exit code
 	// gates on-error=stop. RunAdhoc registers the child so the reaper
 	// hands the real status back instead.
-	pid := 0
-	err := process.RunAdhocStarted(cmd, func(p int) {
-		pid = p
-		if out != nil {
-			out.pid.Store(int64(p))
-		}
+	var started atomic.Int64
+	run := runCronCommand // read here: the run may outlive the wait
+	err := cr.left.run(ctx, cmd.WaitDelay+hookKillGrace.Load(), func() error {
+		return run(cmd, func(p int) {
+			started.Store(int64(p))
+			if out != nil {
+				out.pid.Store(int64(p))
+			}
+		})
 	})
-	if ctx.Err() != nil && cmd.Process != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	pid := int(started.Load())
+	if ctx.Err() != nil && pid > 0 {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
 	}
 	if out != nil {
 		out.finish()

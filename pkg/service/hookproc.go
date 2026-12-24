@@ -2,9 +2,14 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
+	"sync/atomic"
 	"syscall"
+	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // newHookCmd builds the exec.Cmd for a command slinit runs on a
@@ -43,4 +48,71 @@ func setHookProcessGroup(cmd *exec.Cmd) {
 		}
 		return err
 	}
+}
+
+// hookKillGrace is how long a command run for a service has to end after it
+// was killed. A process stuck in the kernel, on a disk that does not answer
+// say, does not, and the service hung in STARTING or STOPPING with it: it is
+// left behind then. Nothing of it runs any more but the one call it is in.
+// Atomic, as hookRun, so that a test can change it while a hook of an
+// earlier one still runs.
+var hookKillGrace atomicDuration
+
+func init() { hookKillGrace.Store(process.KilledChildGrace) }
+
+// hookRun stands in for process.RunAdhoc in a test.
+var hookRun atomic.Pointer[func(*exec.Cmd) error]
+
+func runHookAdhoc(cmd *exec.Cmd) error {
+	if run := hookRun.Load(); run != nil {
+		return (*run)(cmd)
+	}
+	return process.RunAdhoc(cmd)
+}
+
+// runHook runs cmd, which is killed when ctx ends, and does not wait for
+// one that does not end then (process.ErrUnkillable). What cmd writes to is
+// then still in use.
+func runHook(ctx context.Context, cmd *exec.Cmd) error {
+	return new(leftBehind).run(ctx, hookKillGrace.Load(), func() error { return runHookAdhoc(cmd) })
+}
+
+// leftBehind keeps account of a command that is run again and again. While
+// a run of it is left behind there must be no other: they would pile up, one
+// for each interval.
+type leftBehind struct {
+	ended chan struct{} // closed when the run left behind ends
+}
+
+// errLeftBehind is a run's error while an earlier one is left behind.
+var errLeftBehind = errors.New("an earlier run was killed and does not end (stuck in the kernel?)")
+
+// stuck reports whether a run left behind has not ended yet.
+func (l *leftBehind) stuck() bool {
+	if l.ended != nil {
+		select {
+		case <-l.ended:
+			l.ended = nil
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// run is process.UntilKilled for one run, wait; errLeftBehind, without it,
+// where stuck.
+func (l *leftBehind) run(ctx context.Context, grace time.Duration, wait func() error) error {
+	if l.stuck() {
+		return errLeftBehind
+	}
+	ended := make(chan struct{})
+	err := process.UntilKilled(ctx, grace, func() error {
+		defer close(ended)
+		return wait()
+	})
+	if errors.Is(err, process.ErrUnkillable) {
+		l.ended = ended
+	}
+	return err
 }
