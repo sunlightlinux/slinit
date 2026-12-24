@@ -284,16 +284,14 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	// socket-permissions to 0600: a socket unit that relies on the
 	// default (cups.socket, polkit-agent-helper.socket) is for clients
 	// that are not root, which 0600 would turn away.
-	if opts.mode == "" {
-		opts.mode = "0666"
-	}
-	cfg.setMapped("socket-permissions", opts.mode)
-	if opts.uid != "" {
-		cfg.setMapped("socket-uid", opts.uid)
-	}
-	if opts.gid != "" {
-		cfg.setMapped("socket-gid", opts.gid)
-	}
+	onFile := func(l string) bool { return service.SymlinkTarget(l) != "" }
+	// An abstract socket has no mode or owner either, but what the unit
+	// asks for it is what the loader's warning is about.
+	owned := func(l string) bool { return onFile(l) || service.SocketListenAbstract(l) }
+	mapPerListener(cfg, "socket-permissions", "0666", true, read, owned, func(o *sdSocketOpts) string { return o.mode })
+	mapPerListener(cfg, "socket-uid", "-1", false, read, owned, func(o *sdSocketOpts) string { return o.uid })
+	mapPerListener(cfg, "socket-gid", "-1", false, read, owned, func(o *sdSocketOpts) string { return o.gid })
+	mapPerListener(cfg, "socket-directory-mode", "0755", false, read, onFile, func(o *sdSocketOpts) string { return o.dirMode })
 	if opts.reusePort {
 		cfg.setMapped("socket-reuseport", "yes")
 	}
@@ -438,6 +436,48 @@ func sdNoteSharedOpts(units []sdReadSocket) []SystemdWarning {
 	return notes
 }
 
+// mapPerListener writes a setting each socket unit has for its own
+// listeners: one value when all the listeners it matters to have the same,
+// else one per socket-listen, in order. def is the value of a unit without
+// the setting; always writes it out, and otherwise nothing is written when no
+// unit sets it.
+func mapPerListener(cfg *SystemdConfig, setting, def string, always bool, units []sdReadSocket, matters func(string) bool, field func(*sdSocketOpts) string) {
+	var vals, all []string // of the listeners it matters to, and of all
+	set, setAny := always, false
+	for i := range units {
+		v := field(&units[i].opts)
+		given := v != ""
+		if !given {
+			v = def
+		}
+		setAny = setAny || given
+		for _, l := range units[i].listens {
+			all = append(all, v)
+			if matters(l) {
+				vals = append(vals, v)
+				set = set || given
+			}
+		}
+	}
+	if len(vals) == 0 {
+		vals, set = all[:1], set || setAny
+	}
+	if !set {
+		return
+	}
+	if len(slices.Compact(slices.Clone(vals))) == 1 {
+		cfg.setMapped(setting, vals[0])
+		return
+	}
+	for i, v := range all {
+		key := setting
+		if i > 0 {
+			key += "+"
+		}
+		cfg.mapped = append(cfg.mapped, kvPair{key, v})
+	}
+}
+
 // mapFDNames writes the listeners' names as socket-fdname: one value
 // when every listener has the same name, else one per socket-listen.
 func mapFDNames(cfg *SystemdConfig, names []string) {
@@ -517,9 +557,12 @@ func firstUnitEntry(name string, dirs []string) string {
 	return ""
 }
 
-// sdSocketOpts are the [Socket] settings that apply to every listener.
+// sdSocketOpts are the [Socket] settings of a socket unit. mode, uid, gid and
+// dirMode stay its own listeners'; the others apply to every listener of the
+// service.
 type sdSocketOpts struct {
 	mode, uid, gid string
+	dirMode        string
 	reusePort      bool
 	accept         bool
 	protocol       string
@@ -527,7 +570,7 @@ type sdSocketOpts struct {
 	// those settings ("" = not set).
 	passCred, passSec, passPktInfo, keepAlive string
 	rcvbuf, sndbuf, backlog                   string
-	dirMode, priority, timestamping           string
+	priority, timestamping                    string
 	symlinks                                  []string // Symlinks=, from every unit
 	maxConn, maxPerSource                     string   // for Accept=yes only
 	setEnv                                    []string // ExecStartPost=systemctl set-environment, from every unit
@@ -546,7 +589,6 @@ var sdSocketOptKeys = map[string]struct {
 	"ReceiveBuffer":   {"socket-receive-buffer", func(o *sdSocketOpts) *string { return &o.rcvbuf }},
 	"SendBuffer":      {"socket-send-buffer", func(o *sdSocketOpts) *string { return &o.sndbuf }},
 	"Backlog":         {"socket-backlog", func(o *sdSocketOpts) *string { return &o.backlog }},
-	"DirectoryMode":   {"socket-directory-mode", func(o *sdSocketOpts) *string { return &o.dirMode }},
 	"Priority":        {"socket-priority", func(o *sdSocketOpts) *string { return &o.priority }},
 	"Timestamping":    {"socket-timestamping", func(o *sdSocketOpts) *string { return &o.timestamping }},
 }
@@ -623,9 +665,6 @@ func (o *sdSocketOpts) merge(n sdSocketOpts, unit string, warns *[]SystemdWarnin
 			*warns = append(*warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s %s differs from an earlier socket unit's %s, which slinit applies to every listener", unit, what, v, *cur)})
 		}
 	}
-	pick("SocketMode", &o.mode, n.mode)
-	pick("SocketUser", &o.uid, n.uid)
-	pick("SocketGroup", &o.gid, n.gid)
 	pick("SocketProtocol", &o.protocol, n.protocol)
 	pick("MaxConnections", &o.maxConn, n.maxConn)
 	pick("MaxConnectionsPerSource", &o.maxPerSource, n.maxPerSource)
@@ -795,7 +834,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					s.opts.mode = "" // an empty assignment is the default again
 					continue
 				}
-				if _, err := strconv.ParseUint(val, 8, 32); err != nil {
+				if m, err := strconv.ParseUint(val, 8, 32); err != nil || m > 0o7777 {
 					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: SocketMode=%s is no octal mode — ignored, as systemd does", name, val)})
 					continue
 				}
@@ -850,7 +889,10 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 				}
 			case "PassCredentials", "PassSecurity", "PassPacketInfo", "KeepAlive",
 				"ReceiveBuffer", "SendBuffer", "Backlog", "DirectoryMode", "Priority", "Timestamping":
-				f := sdSocketOptKeys[key].field(&s.opts)
+				f := &s.opts.dirMode
+				if k, ok := sdSocketOptKeys[key]; ok {
+					f = k.field(&s.opts)
+				}
 				if val == "" {
 					*f = "" // an empty assignment is the default again
 					continue
@@ -989,6 +1031,11 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 	}
 	if len(s.listens) == 0 {
 		return nil, warns
+	}
+	if m, err := strconv.ParseUint(s.opts.mode, 8, 32); err == nil && m == 0 {
+		// socket-permissions = 0 leaves the mode to the umask. The sticky
+		// bit means nothing on a socket or a FIFO.
+		s.opts.mode = "01000"
 	}
 	warns = append(warns, sdSocketLimitNotes(name, limits, accept)...)
 	if flush && !accept { // systemd flushes no Accept=yes socket

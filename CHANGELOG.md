@@ -560,6 +560,14 @@ verified with `git tag -v`.
   For a moment it had the mode the umask left, or the asked mode with
   slinit's own group.
 
+- When several systemd socket units belong to a service, each one's
+  `SocketMode=`, `SocketUser=`, `SocketGroup=` and `DirectoryMode=` are for
+  its own listeners. The first unit's were for all of them, so that a
+  listener could have another mode than its unit asks for. A `SocketMode=`
+  past 7777 is ignored, as systemd ignores it, and `SocketMode=0000` lets
+  nobody but root connect (it is written as `01000`: `socket-permissions = 0`
+  leaves the mode to the umask, which is what it was opened with).
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

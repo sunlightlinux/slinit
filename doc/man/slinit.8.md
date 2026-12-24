@@ -812,7 +812,10 @@ rather than on the first connection; **socket-activation** =
 *on-demand* in an override gives the lazy start. Listeners slinit
 cannot open (message queues, USB FunctionFS) are left out with a
 warning. Without **SocketMode=** a Unix socket gets systemd's
-default, *0666*, not **socket-permissions**' *0600*. slinit also
+default, *0666*, not **socket-permissions**' *0600*. When a service has
+several socket units, each one's **SocketMode=**, **SocketUser=**,
+**SocketGroup=** and **DirectoryMode=** are for its own listeners (since
+4.24.0; before, the first unit's were for all of them). slinit also
 creates the directory of a Unix socket, as systemd does.
 
 A socket with **Accept=yes** is for a template, *foo@.service*, of

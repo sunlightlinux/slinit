@@ -1,0 +1,6 @@
+[Unit]
+Description=handed the sockets of two units
+Requires=test-608.socket test-608-admin.socket
+
+[Service]
+ExecStart=/bin/sh -c 'echo "$LISTEN_FDS $LISTEN_FDNAMES" > /run/test-608.fds; exec sleep 1000'

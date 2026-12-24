@@ -1,0 +1,6 @@
+[Socket]
+Service=test-608.service
+ListenStream=/run/test-608-admin/admin.sock
+SocketMode=0600
+SocketGroup=1
+DirectoryMode=0700
