@@ -124,6 +124,11 @@ verified with `git tag -v`.
   much time has gone by, and which restart `restart-limit-count` or
   `restart-max-consecutive` refuses. Also as JSON; needs no daemon.
 
+- `slinit-sysctl --save=NAME`, `--revert=NAME` and `--verify`, as in
+  systemd 262: keep the settings given in `/run/sysctl.d` for the runs to
+  come, take such a file away again, and read every value back after the
+  write, so that a value the kernel took but changed is an error.
+
 ### Fixed
 
 - `temporary-filesystem` (`TemporaryFileSystem=`): of `noatime`, `relatime`

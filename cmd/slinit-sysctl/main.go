@@ -53,10 +53,17 @@ func main() {
 		sysctlDirs = prefixDirs(opts.root, sysctlDirs)
 		legacySysctlConf = filepath.Join(opts.root, legacySysctlConf)
 		procSysRoot = filepath.Join(opts.root, procSysRoot)
+		runSysctlDir = filepath.Join(opts.root, runSysctlDir)
 		createMissing = true
 	}
 
-	keyPrefixes = opts.prefixes
+	keyPrefixes, verifyWrites, saveName = opts.prefixes, opts.verify, opts.save
+	if opts.revert != "" {
+		if err := revert(opts.revert); err != nil {
+			fmt.Fprintln(os.Stderr, "--revert:", err)
+			os.Exit(exitFailure)
+		}
+	}
 	paths := opts.files
 	if opts.catConfig || opts.tldr {
 		if err := confdir.Cat(os.Stdout, discover(sysctlDirs, legacySysctlConf), opts.tldr); err != nil {

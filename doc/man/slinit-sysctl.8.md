@@ -123,6 +123,31 @@ managers protect sysctls) is ignored silently (shown under
 :   Every *FILE* argument is a configuration line, not a file, as in
     **systemd-sysctl**. Messages name a line *(argument):N*.
 
+**--verify** (since 4.24.0)
+:   Read every value back after the write. One that cannot be read, or
+    is not the value written, is a failed write, and the value from
+    before is put back; **-** and **--strict** apply to it as to any
+    other failure. A value that is there already is not written. Off by
+    default, because the kernel gives some tunables back in another
+    form: *0x10* as *16*, a bitmap as ranges. Best used with *FILE*s or
+    **--inline** and settings known to read back as written. Whitespace
+    does not count, where **systemd-sysctl** compares the text and so
+    rejects *kernel.printk = 4 4 1 7*, which reads back with tabs.
+
+**--save**=*NAME* (since 4.24.0)
+:   Write the settings of the *FILE*s (or **--inline** lines) to
+    */run/sysctl.d/NAME.conf*, then apply them: a later run without
+    *FILE*s, or one that udev starts for a new interface, applies them
+    too, until the next boot. *NAME* is a file name, not a path; *.conf*
+    is added if it is missing. The file has all of the settings, also
+    those **--prefix** does not apply now. If it cannot be written,
+    nothing is applied.
+
+**--revert**=*NAME* (since 4.24.0)
+:   First remove */run/sysctl.d/NAME.conf*, which may be missing; then
+    go on as without the option. The tunables keep the values they have
+    unless a file that is left sets them.
+
 A *FILE* of **-** is read from standard input (since 4.23.0). Without
 *FILE* arguments, the credential **sysctl.extra** of
 **$CREDENTIALS_DIRECTORY**, if there is one, is read after the other

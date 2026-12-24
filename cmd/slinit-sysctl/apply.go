@@ -116,7 +116,7 @@ func underKeyPrefixes(key string) bool {
 
 // applySpec writes one literal (non-glob) assignment.
 func applySpec(s spec, strict bool) error {
-	path, err := writeKey(s.key, s.value)
+	path, err := writeVerified(s.key, s.value)
 	if err == nil {
 		return nil
 	}
@@ -202,7 +202,7 @@ func applyGlob(set *optionSet, s *spec, strict, verbose bool, res *applyResult) 
 			}
 			continue
 		}
-		path, err := writeKey(key, s.value)
+		path, err := writeVerified(key, s.value)
 		if err != nil {
 			err = classify(err, *s, path, strict)
 		}
@@ -306,8 +306,15 @@ func credentialPath() (string, error) {
 	return p, nil
 }
 
-// applySet writes the options of set, in the order they were given.
+// applySet writes the options of set, in the order they were given, after
+// saving them for --save.
 func applySet(set *optionSet, strict, verbose bool, res *applyResult) {
+	if saveName != "" {
+		if err := saveSet(set, res); err != nil {
+			res.errors = append(res.errors, fmt.Errorf("--save: %w, applying nothing", err))
+			return
+		}
+	}
 	for _, s := range set.ordered() {
 		if !s.hasValue {
 			continue // exclusion only

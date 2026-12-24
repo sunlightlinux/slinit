@@ -582,6 +582,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 604 | sysusers-member | an `m` line for a user who is in the group already runs no `gpasswd` (4.24.0) |
 | 605 | cgroup-values-told | every cgroup value a start could not set is in the log, an invalid cpuset partition too (4.24.0); `set-property CPUWeight=50` ends `cpu.idle`, and an empty value resets the weight |
 | 607 | analyze-restart-delays | `slinitctl analyze restart-delays` (4.24.0) shows the wait before each restart and the limit that ends them, and the service does the same |
+| 609 | sysctl-save-verify | `slinit-sysctl --save` (4.24.0) keeps settings for later runs, `--revert` takes them away, `--verify` fails for a value that reads back as another and puts the old one back |
 
 ## How It Works
 

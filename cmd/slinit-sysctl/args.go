@@ -16,6 +16,10 @@ type options struct {
 	// prefixes is --prefix: only keys under these (slashed, no leading
 	// slash), as udev runs systemd-sysctl for an interface that appears.
 	prefixes []string
+	// verify: read every value back. save, revert: a file of
+	// /run/sysctl.d to write or to remove, .conf included.
+	verify       bool
+	save, revert string
 }
 
 // parseArgs is the same getopt_long-lite walker as slinit-binfmt.
@@ -65,6 +69,21 @@ func parseArgs(args []string) (options, error) {
 			opts.tldr = true
 		case "--inline":
 			opts.inline = true
+		case "--verify":
+			opts.verify = true
+		case "--save", "--revert":
+			v, err := need(name, attached)
+			if err != nil {
+				return opts, err
+			}
+			if v, err = confFileName(name, v); err != nil {
+				return opts, err
+			}
+			if name == "--save" {
+				opts.save = v
+			} else {
+				opts.revert = v
+			}
 		case "-v", "--verbose":
 			opts.verbose = true
 		case "-p", "--prefix":
@@ -101,6 +120,9 @@ func parseArgs(args []string) (options, error) {
 	}
 	if opts.inline && len(opts.files) == 0 {
 		return opts, fmt.Errorf("--inline requires arguments")
+	}
+	if opts.save != "" && len(opts.files) == 0 {
+		return opts, fmt.Errorf("--save requires files, or --inline and lines")
 	}
 	return opts, nil
 }
@@ -139,6 +161,11 @@ Options:
       --cat-config print the files that would be read, then exit
       --tldr       as --cat-config, without comments and empty lines
       --inline     the arguments are configuration lines, not files
+      --verify     read every value back; one that differs is a failed write
+      --save=NAME  write the settings of FILE... to /run/sysctl.d/NAME.conf,
+                   then apply them
+      --revert=NAME
+                   remove /run/sysctl.d/NAME.conf first
 
 A FILE of "-" is read from standard input. Without FILEs, the credential
 sysctl.extra ($CREDENTIALS_DIRECTORY) is read after the other files.
