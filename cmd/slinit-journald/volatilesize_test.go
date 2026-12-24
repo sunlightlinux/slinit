@@ -60,3 +60,19 @@ func TestVolatileFileFitsItsLimit(t *testing.T) {
 		t.Errorf("persistent file size %d, want 5", n)
 	}
 }
+
+// With no size asked for, a large /run does not make the files larger than
+// the default either.
+func TestVolatileFileSizeWithoutLimit(t *testing.T) {
+	for _, c := range []struct{ asked, total, want int64 }{
+		{0, 4 << 30, journald.DefaultMaxSize},
+		{-1, 4 << 30, journald.DefaultMaxSize},
+		{0, 8 << 20, 1 << 20},
+		{0, 1 << 20, 512 << 10},
+		{256 << 20, 4 << 30, 256 << 20},
+	} {
+		if got := volatileFileSize(c.asked, c.total); got != c.want {
+			t.Errorf("-max-size %d, %d in all: %d, want %d", c.asked, c.total, got, c.want)
+		}
+	}
+}

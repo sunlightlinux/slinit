@@ -350,15 +350,19 @@ func (f sinkFactory) fullHook(dir string) (hook func(string) bool, start func(st
 // the total (512 KiB at least), as systemd-journald has it: a small /run was
 // full before the first rotation.
 func (f sinkFactory) maxFileSize(dir string) int64 {
-	n := f.fileOpts.MaxSize
 	if dir != f.volatileDir {
-		return n
+		return f.fileOpts.MaxSize
 	}
-	most := max(journald.RuntimeVacuumOptions(dir, f.vacuum).MaxTotalSize/8, 512<<10)
-	if n <= 0 {
-		return most
+	return volatileFileSize(f.fileOpts.MaxSize, journald.RuntimeVacuumOptions(dir, f.vacuum).MaxTotalSize)
+}
+
+// volatileFileSize is maxFileSize in the volatile directory, for a -max-size
+// of asked and a limit on the total. No limit asked for is the default one.
+func volatileFileSize(asked, total int64) int64 {
+	if asked <= 0 {
+		asked = journald.DefaultMaxSize
 	}
-	return min(n, most)
+	return min(asked, max(total/8, 512<<10))
 }
 
 // compressHook compresses each rotated file. One that could not be is kept
