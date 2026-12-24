@@ -50,6 +50,16 @@ func TestBinarySinkRotatesOnIOError(t *testing.T) {
 	if err := s.Handle(journalEvent(4, "")); err != nil {
 		t.Errorf("event a minute later: %v", err)
 	}
+	// Nor one a minute, for a file that has stored nothing.
+	s.ioRetryAt = time.Time{}
+	s.appendTo = func(*journalbin.Writer, *journal.Event) (uint64, error) { return 0, syscall.EIO }
+	for i := range 5 {
+		_ = s.Handle(journalEvent(i, ""))
+		s.ioRetryAt = time.Time{}
+	}
+	if n := s.Rotations(); n != 3 {
+		t.Errorf("%d rotations on a disk that fails for good, want one more than the 2 before", n)
+	}
 	s.Close()
 	if n := countBinaryEntries(t, dir); n != 5 {
 		t.Errorf("%d entries, want 5", n)

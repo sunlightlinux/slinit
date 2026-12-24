@@ -3939,7 +3939,7 @@ func runVerify(opts options) error {
 				fmt.Printf("; %d entries after its end, not sealed, are not in its header "+
 					"and are not shown, as a power cut can leave them", res.EntriesAfterTail)
 			case res.UnfinishedBytes > 0:
-				fmt.Printf("; %d bytes of an unfinished entry at its end are not part of it",
+				fmt.Printf("; the %d bytes after its end are not part of it",
 					res.UnfinishedBytes)
 			}
 			fmt.Println()

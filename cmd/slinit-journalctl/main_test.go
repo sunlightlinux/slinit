@@ -2034,7 +2034,7 @@ func TestRunVerifyTellsOfFileNotClosed(t *testing.T) {
 		return runVerify(options{sourceFile: dir + "/torn.journal", fssKeyPath: dir + "/key"})
 	})
 	if err != nil || !strings.Contains(out, "torn.journal: OK (1 tags") ||
-		!strings.Contains(out, "not closed") || !strings.Contains(out, "; 16 bytes of an unfinished entry") {
+		!strings.Contains(out, "not closed") || !strings.Contains(out, "; the 16 bytes after its end") {
 		t.Errorf("%q, %v", out, err)
 	}
 }

@@ -963,6 +963,13 @@ func (w *Writer) writeHeaderLocked() error {
 	return nil
 }
 
+// Entries is how many entries the file has.
+func (w *Writer) Entries() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.header.NEntries
+}
+
 // Flush forces an fsync of the current file. Callers that need
 // crash-consistency after N appends (journald's fsync-every-N policy)
 // invoke this.

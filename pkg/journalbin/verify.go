@@ -57,7 +57,7 @@ type VerifyResult struct {
 	// writer died: it is verified up to where its header says it ends.
 	NotClosed bool
 	// UnfinishedBytes is how many bytes lie after that end in such a
-	// file: an entry the writer did not finish, which no reader shows.
+	// file, which no reader shows: part of an entry, or more.
 	UnfinishedBytes uint64
 	// EntriesAfterTail is how many whole entries are among them. More than
 	// one is what a power cut leaves when the file's end was on the disk

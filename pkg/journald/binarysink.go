@@ -221,7 +221,8 @@ func (s *BinarySink) replaceDamagedLocked(cause error) bool {
 
 // ioRotateInterval is how often at most an I/O error has the file rotated:
 // on a disk that fails for good each rotation is one more file, and the
-// limit on their number would remove the good ones.
+// limit on their number would remove the good ones. A file that has stored
+// nothing is not rotated at all: another one would do no better.
 const ioRotateInterval = time.Minute
 
 // replaceUnwritableLocked starts a new file when the current one gives an
@@ -229,7 +230,7 @@ const ioRotateInterval = time.Minute
 // by every append, refused all events until the next rotation. It reports
 // whether there is a new file. Caller holds s.mu with s.w set.
 func (s *BinarySink) replaceUnwritableLocked(cause error) bool {
-	if !errors.Is(cause, syscall.EIO) || time.Now().Before(s.ioRetryAt) {
+	if !errors.Is(cause, syscall.EIO) || time.Now().Before(s.ioRetryAt) || s.w.Entries() == 0 {
 		return false
 	}
 	s.ioRetryAt = time.Now().Add(ioRotateInterval)
