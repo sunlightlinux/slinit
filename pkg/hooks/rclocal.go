@@ -160,8 +160,12 @@ func runRcLocalScript(path string, logger *logging.Logger) error {
 	if err != nil {
 		return err
 	}
-	err = process.WaitAdhoc(cmd)
+	wait := waitAdhoc // read here: the wait may outlive the caller
+	err = process.UntilKilled(ctx, killGrace, func() error { return wait(cmd) })
 	waitOutput(drained)
+	if errors.Is(err, process.ErrUnkillable) {
+		return fmt.Errorf("after %v: %w", rcLocalTimeout, err)
+	}
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return fmt.Errorf("timeout after %v", rcLocalTimeout)

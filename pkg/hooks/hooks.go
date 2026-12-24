@@ -161,6 +161,12 @@ func Run(point string, logger *logging.Logger) (ran, failed int) {
 	return ran, failed
 }
 
+// waitAdhoc and killGrace are variables for the tests.
+var (
+	waitAdhoc = process.WaitAdhoc
+	killGrace = process.KilledChildGrace
+)
+
 // runOne executes a single hook script with the per-script timeout.
 // stdout+stderr are captured line-by-line through slinit's logger at
 // Info level so the output doesn't race /dev/console with the
@@ -194,8 +200,12 @@ func runOne(point, path string, logger *logging.Logger) error {
 	if err != nil {
 		return err
 	}
-	err = process.WaitAdhoc(cmd)
+	wait := waitAdhoc // read here: the wait may outlive the caller
+	err = process.UntilKilled(ctx, killGrace, func() error { return wait(cmd) })
 	waitOutput(drained)
+	if errors.Is(err, process.ErrUnkillable) {
+		return fmt.Errorf("after %v: %w", perScriptTimeout, err)
+	}
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return fmt.Errorf("timeout after %v", perScriptTimeout)

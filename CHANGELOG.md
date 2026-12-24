@@ -424,6 +424,13 @@ verified with `git tag -v`.
   exec of the new init would have waited for it for good, with the old root
   gone; there is a shell on the console now, as for any switch that fails.
 
+- A hook that is killed at its time limit but stays stuck in the kernel, on a
+  disk that does not answer, no longer holds up the boot, a shutdown or a
+  suspend for good. slinit waited for its exit without a limit; it leaves it
+  behind after 5 more seconds and says so. This goes for the scripts of
+  `hooks.d`, `rc.local`, the `system-shutdown` and `system-sleep`
+  directories, the sleep hook, and `ifup`/`ifdown`.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

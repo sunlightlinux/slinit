@@ -466,36 +466,16 @@ func runSleepHook(phase, state string, logger *logging.Logger) {
 		logger.Notice("Running sleep hook: %s %s %s %s", hookPath, phase, op, state)
 	}
 
-	// Bounded as the shutdown hook is: the hook gets sleepHookTimeout,
-	// and WaitDelay stops a child it leaves running from holding the
-	// output pipe — Wait waits for EOF on it, so a background child
-	// otherwise held the suspend for as long as it lived.
-	ctx, cancel := context.WithTimeout(context.Background(), sleepHookTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, hookPath, phase, op, state)
-	ownProcessGroup(cmd)
-	cmd.Env = append(os.Environ(), "SYSTEMD_SLEEP_ACTION="+op)
-	cmd.WaitDelay = 2 * time.Second
-	var output bytes.Buffer
-	cmd.Stdout = &output
-	cmd.Stderr = &output
-	err := process.RunAdhoc(cmd)
-	if errors.Is(err, exec.ErrWaitDelay) {
-		// The hook itself exited 0; only its output pipe outlived it.
-		err = nil
-	} else if ctx.Err() != nil {
-		err = fmt.Errorf("killed after %s: %w", sleepHookTimeout, err)
-	}
-
+	r := runHookScript(hookPath, []string{phase, op, state}, sleepHookTimeout, "SYSTEMD_SLEEP_ACTION="+op)
 	if logger != nil {
-		for _, line := range bytes.Split(bytes.TrimSpace(output.Bytes()), []byte("\n")) {
+		for _, line := range bytes.Split(bytes.TrimSpace(r.output), []byte("\n")) {
 			if len(line) > 0 {
 				logger.Info("sleep-hook: %s", string(line))
 			}
 		}
-		if err != nil {
+		if r.err != nil {
 			logger.Error("Sleep hook %s failed: %v (continuing — a stuck "+
-				"suspend is worse than a failed script)", phase, err)
+				"suspend is worse than a failed script)", phase, r.err)
 		}
 	}
 }
@@ -602,9 +582,18 @@ type hookResult struct {
 	timedOut bool // killed at the timeout
 }
 
+// runAdhoc and killGrace are variables for the tests.
+var (
+	runAdhoc  = process.RunAdhoc
+	killGrace = process.KilledChildGrace
+)
+
 // runHookScript runs one hook with args, bounded by timeout; a failure
 // is never fatal to what it hooks. Logging is the caller's, so hooks run
 // side by side log in order.
+//
+// The bound holds for one that no kill ends too (process.UntilKilled), and
+// WaitDelay stops a child it leaves running from holding the output pipe.
 func runHookScript(path string, args []string, timeout time.Duration, env ...string) hookResult {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -617,7 +606,11 @@ func runHookScript(path string, args []string, timeout time.Duration, env ...str
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	cmd.Stderr = &output
-	err := process.RunAdhoc(cmd)
+	run := runAdhoc // read here: the run may outlive the caller
+	err := process.UntilKilled(ctx, killGrace, func() error { return run(cmd) })
+	if errors.Is(err, process.ErrUnkillable) {
+		return hookResult{nil, fmt.Errorf("after %s: %w", timeout, err), true}
+	}
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	} else if ctx.Err() != nil {

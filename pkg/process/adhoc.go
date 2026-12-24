@@ -2,6 +2,7 @@ package process
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -322,5 +323,39 @@ func waitAdhoc(cmd *exec.Cmd) error {
 				"none and none was routed within %s: %v\n",
 			pid, waitStatusGrace, res.err)
 		return res.err
+	}
+}
+
+// KilledChildGrace is what UntilKilled's callers give a child to end once it
+// was killed at its time limit. More than their WaitDelay, after which os/exec
+// closes the pipes of one that has ended.
+const KilledChildGrace = 5 * time.Second
+
+// ErrUnkillable is UntilKilled's error for a child that outlives its kill.
+var ErrUnkillable = errors.New("killed at its time limit, but it does not end (stuck in the kernel?); left behind")
+
+// UntilKilled runs wait, which waits for a child that is killed when ctx
+// ends, and gives up grace after that. A kill does not end a process in an
+// uninterruptible wait in the kernel, for a disk that does not answer say,
+// and a time limit that then goes on waiting for the exit is none: at boot
+// or in a shutdown, PID 1 waited for good.
+//
+// wait goes on, on a goroutine and without a thread, and reaps the child
+// should it end. On ErrUnkillable what the child writes to is still in use.
+func UntilKilled(ctx context.Context, grace time.Duration, wait func() error) error {
+	done := make(chan error, 1)
+	crashguard.Go("process.UntilKilled", func() { done <- wait() })
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	}
+	t := time.NewTimer(grace)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-t.C:
+		return ErrUnkillable
 	}
 }
