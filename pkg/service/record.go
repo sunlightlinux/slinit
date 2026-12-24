@@ -3686,7 +3686,7 @@ func (sr *ServiceRecord) callBringUp() {
 	if sr.services.IsCrashPaused() {
 		return
 	}
-	if sr.services.OnConfirmSpawn != nil && !sr.services.OnConfirmSpawn(sr.serviceName) {
+	if sr.services.OnConfirmSpawn != nil && !sr.runGoesOn() && !sr.services.OnConfirmSpawn(sr.serviceName) {
 		sr.services.logger.Info("Service '%s': skipped by confirm-spawn", sr.serviceName)
 		sr.state.Store(StateStopping)
 		sr.refuseStart(true)
@@ -3696,6 +3696,14 @@ func (sr *ServiceRecord) callBringUp() {
 		sr.state.Store(StateStopping)
 		sr.failedToStart(false, true)
 	}
+}
+
+// runGoesOn reports whether this start took back a stop and BringUp only
+// keeps the run there is. Nothing is spawned then, so there is nothing to
+// confirm; a "no" declared the service STOPPED with its process running.
+// Caller holds queueMu.
+func (sr *ServiceRecord) runGoesOn() bool {
+	return sr.self.PID() > 0 || sr.upWithoutProcess()
 }
 
 // upWithoutProcess reports whether the service is up by having started,

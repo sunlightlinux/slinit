@@ -163,6 +163,63 @@ func TestInterruptedStopOfSkippedStartLooksAgain(t *testing.T) {
 	waitForState(t, s, StateStopped, 10*time.Second)
 }
 
+// confirm-spawn asks before something is spawned: not for a run that goes
+// on, which a "no" cannot refuse. The service was declared STOPPED and its
+// process ran on.
+func TestInterruptedStopAsksNoConfirmation(t *testing.T) {
+	for _, typ := range []string{"process", "bgprocess", "scripted"} {
+		t.Run(typ, func(t *testing.T) {
+			set, _ := newTestSet()
+			var s Service
+			switch typ {
+			case "process":
+				ps := NewProcessService(set, "s")
+				ps.SetCommand([]string{"/bin/sleep", "60"})
+				s = ps
+			case "bgprocess":
+				bg := NewBGProcessService(set, "s")
+				pidFile := filepath.Join(t.TempDir(), "d.pid")
+				bg.SetCommand([]string{"/bin/sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $! > " + pidFile})
+				bg.SetPIDFile(pidFile)
+				s = bg
+			case "scripted":
+				sc := NewScriptedService(set, "s")
+				sc.SetStartCommand([]string{"/bin/true"})
+				s = sc
+			}
+			set.AddService(s)
+			release := stopHeldByDependent(t, set, s)
+			pid := s.PID()
+			t.Cleanup(func() { killIfAlive(pid) })
+			asked := 0
+			set.WithGraphLock(func() {
+				set.OnConfirmSpawn = func(string) bool { asked++; return false }
+			})
+			set.StartService(s)
+			wantState(t, s, StateStarted)
+			if s.PID() != pid {
+				t.Errorf("PID %d, want %d", s.PID(), pid)
+			}
+			release()
+			set.StopService(s)
+			if st := waitForState(t, s, StateStopped, 10*time.Second); st != StateStopped {
+				t.Fatalf("state %v, want STOPPED", st)
+			}
+			if pid > 0 && processAlive(pid) {
+				t.Errorf("STOPPED with its process %d still running", pid)
+			}
+			if asked != 0 {
+				t.Errorf("asked %d times with nothing to spawn", asked)
+			}
+			// A new run is asked for.
+			set.StartService(s)
+			if st := waitForState(t, s, StateStopped, 10*time.Second); st != StateStopped || asked != 1 {
+				t.Errorf("a new start: state %v, asked %d times", st, asked)
+			}
+		})
+	}
+}
+
 // The dependency of a service whose stop was taken back fails to come up
 // again: the service, still up, is brought down, not only declared so.
 func TestInterruptedStopThenDependencyFailureStopsTheProcess(t *testing.T) {
