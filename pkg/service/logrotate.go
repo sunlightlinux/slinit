@@ -142,6 +142,13 @@ type LogRotator struct {
 	// whose reader stopped reading holds mu (see Close).
 	openFiles [2]atomic.Pointer[os.File]
 
+	// See logturn.go. turn is set before StartReader.
+	turn    logTurn
+	phase   atomic.Int32
+	quit    chan struct{} // closed when phase becomes rotatorDropped
+	retired atomic.Bool
+	cutAt   atomic.Pointer[time.Time] // write deadline of openFiles, once retired
+
 	// State
 	file           *os.File
 	currentSize    int64
@@ -316,6 +323,7 @@ func NewLogRotator(cfg LogRotatorConfig) (*LogRotator, error) {
 		serviceName:  cfg.ServiceName,
 		getPID:       cfg.GetPID,
 		logger:       cfg.Logger,
+		quit:         make(chan struct{}),
 		lastRotate:   time.Now(),
 		rateInterval: cfg.RateInterval,
 		rateBurst:    cfg.RateBurst,
@@ -468,19 +476,24 @@ func (lr *LogRotator) StartReader() {
 	doneCh := lr.doneCh
 	lr.mu.Unlock()
 
-	// Start time-based rotation timer
-	if lr.rotateInt > 0 {
-		lr.rotateTimer = crashguard.AfterFunc("service.StartReader timer", lr.rotateInt, func() {
-			lr.mu.Lock()
-			defer lr.mu.Unlock()
-			lr.timedRotateLocked()
-			if lr.rotateTimer != nil {
-				lr.rotateTimer.Reset(lr.rotateInt)
-			}
-		})
-	}
+	crashguard.Go2("service.StartReader/readLoop", lr.readInTurn, pipeR, doneCh)
+}
 
-	crashguard.Go2("service.StartReader/readLoop", lr.readLoop, pipeR, doneCh)
+// startRotateTimer starts the time-based rotation, if there is one.
+func (lr *LogRotator) startRotateTimer() {
+	if lr.rotateInt <= 0 {
+		return
+	}
+	lr.mu.Lock()
+	defer lr.mu.Unlock()
+	lr.rotateTimer = crashguard.AfterFunc("service.StartReader timer", lr.rotateInt, func() {
+		lr.mu.Lock()
+		defer lr.mu.Unlock()
+		lr.timedRotateLocked()
+		if lr.rotateTimer != nil {
+			lr.rotateTimer.Reset(lr.rotateInt)
+		}
+	})
 }
 
 // readLoop reads lines from pipeR, filters them, and writes to the logfile.
@@ -507,6 +520,9 @@ func (lr *LogRotator) readLoop(pipeR *os.File, doneCh chan struct{}) {
 		// Nothing is left to send. Kept for the next start's Close, the
 		// UDP socket of a stopped service stayed open.
 		fwd.Close()
+		if lr.retired.Load() {
+			lr.rateFlush()
+		}
 		close(doneCh)
 	}()
 
@@ -524,9 +540,10 @@ func (lr *LogRotator) readLoop(pipeR *os.File, doneCh chan struct{}) {
 	// see the terminating '\n'. Guards against a runaway producer
 	// ballooning lineBuf beyond maxLineLen.
 	discarding := false
+	var src io.Reader = pipeR
 
 	for {
-		n, err := pipeR.Read(buf)
+		n, err := src.Read(buf)
 		if n > 0 {
 			data := buf[:n]
 			for len(data) > 0 {
@@ -579,6 +596,10 @@ func (lr *LogRotator) readLoop(pipeR *os.File, doneCh chan struct{}) {
 			lr.flushBatch()
 		}
 		if err != nil {
+			if src == pipeR && errors.Is(err, os.ErrDeadlineExceeded) {
+				src = buffered(pipeR) // retired
+				continue
+			}
 			// Flush remaining partial line (unless we're in discard mode
 			// and the producer died without ever emitting '\n').
 			if !discarding && len(lineBuf) > 0 {
@@ -803,6 +824,9 @@ func (lr *LogRotator) processLine(line []byte) {
 		pid := 0
 		if lr.getPID != nil {
 			pid = lr.getPID()
+		}
+		if lr.retired.Load() { // looked at after getPID, which may be the next run's
+			pid = lr.journalPID
 		}
 		if pid != lr.journalPID {
 			pidStr := ""
@@ -1083,7 +1107,7 @@ func (lr *LogRotator) writeAlertLocked(out []byte) {
 			_ = f.Chown(lr.fileUID, lr.fileGID)
 		}
 		lr.alertFile = f
-		lr.openFiles[1].Store(f)
+		lr.opened(1, f)
 	}
 	// Each line is tried, so the channel works again as soon as the file
 	// can be written; a line in the daemon log for each that could not
@@ -1106,9 +1130,8 @@ func (lr *LogRotator) writeAlertLocked(out []byte) {
 // os.Chown) closes the same TOCTOU window for the chown step.
 //
 // O_NONBLOCK: a FIFO at the path with no reader fails with ENXIO instead
-// of blocking the open with mu held, and with it Close, which a restart
-// calls under the service set's lock. The alert file is opened the same
-// way.
+// of blocking the open with mu held, and with it the rotators of the runs
+// that follow (logturn.go). The alert file is opened the same way.
 func (lr *LogRotator) openFileLocked() error {
 	f, err := openSafeFile(lr.filePath, unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_NONBLOCK, lr.filePerms)
 	if err != nil {
@@ -1134,7 +1157,7 @@ func (lr *LogRotator) openFileLocked() error {
 	}
 	lr.fileRegular = err == nil && info.Mode().IsRegular()
 	lr.file = f
-	lr.openFiles[0].Store(f)
+	lr.opened(0, f)
 	return nil
 }
 
@@ -1396,8 +1419,11 @@ func (lr *LogRotator) runProcessor(rotatedFile string) {
 	}
 }
 
-// Close stops the reader and cleans up resources.
+// Close stops the reader and cleans up resources. What the pipe still
+// holds is lost, and the reader's write in progress is waited for: for the
+// rotator of a run that has ended, use retire.
 func (lr *LogRotator) Close() {
+	lr.drop()
 	lr.rateFlush()
 	// The reader may be inside the forwarder's first-line lookup of a
 	// host name, holding lr.mu; Close runs under queueMu on a restart

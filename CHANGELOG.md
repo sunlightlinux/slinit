@@ -137,6 +137,16 @@ verified with `git tag -v`.
   warning: `slinit-systemd-convert --verbose` prints it, and the log has it
   at level info.
 
+- A service restarted at once no longer loses the end of its output. With a
+  `logfile` that is rotated, filtered or copied (or `log-type = journal`,
+  or a `stderr-logfile`) the new start closed the pipe of the run before
+  with what the process had written last still in it, up to 64 KiB. It is
+  written now, and before anything of the new run. A log-file that takes no
+  writes for a time, on a disk or a server that hangs, does not hold up the
+  start or slinit itself any more either. The output of at most 16 ended
+  runs is kept waiting, if a service restarts faster than its log can be
+  written; the log says when more is lost.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

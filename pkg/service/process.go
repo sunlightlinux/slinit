@@ -406,6 +406,8 @@ type ProcessService struct {
 	// very little more.
 	stderrLogFile string
 	stderrRotator *LogRotator
+	// logTurns: by log-file, what a new rotator on it has to follow.
+	logTurns map[string]logTurn
 
 	// stderr rotation overrides. Zero means "use the stdout stream's
 	// value", which is what stderr-logfile did on its own: it gave
@@ -3600,15 +3602,12 @@ func (s *ProcessService) startProcess() error {
 			// with its rotator. Stop the old logger first: until now it
 			// was overwritten below and leaked. Stopping it closes the
 			// pipe's read end, so a rotator write blocked on a logger
-			// that reads nothing fails with EPIPE, and Close() below —
-			// under queueMu — does not wait on that logger.
+			// that reads nothing fails with EPIPE.
 			if s.loggerSup != nil {
 				s.loggerSup.Stop()
 				s.loggerSup = nil
 			}
-			if s.logRotator != nil {
-				s.logRotator.Close()
-			}
+			s.retireRotator(&s.logRotator)
 			// Build the UDP forwarder before the rotator so we can
 			// bail out cleanly if the destination doesn't resolve.
 			// output-logger beside a logfile: the service writes to
@@ -3659,6 +3658,7 @@ func (s *ProcessService) startProcess() error {
 				s.dropStartOutput(nil, nil)
 				return fmt.Errorf("failed to create log rotator: %w", err)
 			}
+			s.logRotator.turn = s.logTurns[s.logFile]
 			var pipeErr error
 			outputPipe, pipeErr = s.logRotator.CreatePipe()
 			if pipeErr != nil {
@@ -3736,15 +3736,14 @@ func (s *ProcessService) startProcess() error {
 	// the two streams land in two files instead of interleaving in one.
 	var errorPipe *os.File
 	if (s.logType == LogToFile || s.logType == LogToJournal) && s.stderrLogFile != "" {
-		if s.stderrRotator != nil {
-			s.stderrRotator.Close()
-		}
+		s.retireRotator(&s.stderrRotator)
 		var rerr error
 		s.stderrRotator, rerr = NewLogRotator(s.rotatorConfigForStderr(s.stderrLogFile))
 		if rerr != nil {
 			s.dropStartOutput(outputPipe, nil)
 			return fmt.Errorf("stderr-logfile: %w", rerr)
 		}
+		s.stderrRotator.turn = s.logTurns[s.stderrLogFile]
 		errorPipe, rerr = s.stderrRotator.CreatePipe()
 		if rerr != nil {
 			s.dropStartOutput(outputPipe, nil)
@@ -4093,14 +4092,8 @@ func (s *ProcessService) dropStartOutput(outputPipe, errorPipe *os.File) {
 		s.loggerSup.Stop()
 		s.loggerSup = nil
 	}
-	if s.logRotator != nil {
-		s.logRotator.Close()
-		s.logRotator = nil
-	}
-	if s.stderrRotator != nil {
-		s.stderrRotator.Close()
-		s.stderrRotator = nil
-	}
+	s.retireRotator(&s.logRotator)
+	s.retireRotator(&s.stderrRotator)
 	s.stopLoggerCommands() // the stderr logger, the forwarder
 }
 
