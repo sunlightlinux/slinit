@@ -288,7 +288,7 @@ func TestFIFOListenRefusesPlantedDirLink(t *testing.T) {
 	base, victim := plantedLink(t)
 	s := NewProcessService(NewServiceSet(&fmtLogger{}), "fifo")
 	s.Record().SetSocketDetails(filepath.Join(base, "sub", "x.fifo"), 0, -1, -1)
-	if f, err := s.openFIFO(filepath.Join(base, "sub", "x.fifo")); err == nil {
+	if f, err := s.openFIFO(filepath.Join(base, "sub", "x.fifo"), s.listenerAttrs(0)); err == nil {
 		f.Close()
 		t.Error("openFIFO followed a service user's symlink")
 	}
@@ -302,7 +302,7 @@ func TestFIFOListenNoLink(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "d", "x.fifo")
 	s := NewProcessService(NewServiceSet(&fmtLogger{}), "fifo")
 	s.Record().SetSocketDetails(p, 0, -1, -1)
-	f, err := s.openFIFO(p)
+	f, err := s.openFIFO(p, s.listenerAttrs(0))
 	if err != nil {
 		t.Fatal(err)
 	}

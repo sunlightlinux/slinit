@@ -45,7 +45,7 @@ func TestSocketPermsNotRedirectedBySymlinkRace(t *testing.T) {
 	calls := 0
 	for ; time.Now().Before(deadline); calls++ {
 		os.Remove(sock) // the race needs a fresh bind each round
-		if f, err := s.openOneSocket(sock); err == nil {
+		if f, err := s.openOneSocket(sock, s.listenerAttrs(0)); err == nil {
 			f.Close()
 		}
 		if fi, _ := os.Stat(victim); fi.Mode().Perm() != 0o600 {
@@ -70,7 +70,7 @@ func TestSocketPermsAppliedToSocket(t *testing.T) {
 	set, _ := newTestSet()
 	s := NewProcessService(set, "sock")
 	s.SetSocketDetails(sock, 0o640, -1, -1)
-	f, err := s.openOneSocket(sock)
+	f, err := s.openOneSocket(sock, s.listenerAttrs(0))
 	if err != nil {
 		t.Fatal(err)
 	}

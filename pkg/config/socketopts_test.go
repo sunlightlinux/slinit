@@ -85,7 +85,7 @@ func TestSocketOptionsParse(t *testing.T) {
 		{name: "backlog 0", body: listen + "socket-backlog = 0\n", err: "socket-backlog: want a number"},
 		{name: "backlog past INT_MAX", body: listen + "socket-backlog = 2147483648\n", err: "socket-backlog"},
 		{name: "directory mode, priority, timestamping", body: listen + "socket-directory-mode = 0700\nsocket-priority = 6\nsocket-timestamping = us\nsocket-non-blocking = yes\n",
-			want: service.SocketOptions{DirectoryMode: 0o700, Priority: 7, Timestamping: "us", NonBlocking: true}},
+			want: service.SocketOptions{DirectoryModes: []uint32{0o700}, Priority: 7, Timestamping: "us", NonBlocking: true}},
 		{name: "priority 0 is one", body: listen + "socket-priority = 0\n", want: service.SocketOptions{Priority: 1}},
 		{name: "timestamping off", body: listen + "socket-timestamping = ns\nsocket-timestamping = off\n"},
 		{name: "directory mode 0", body: listen + "socket-directory-mode = 0000\n", err: "socket-directory-mode"},
@@ -267,3 +267,10 @@ func TestSocketSymlinksOldShapeWarns(t *testing.T) {
 		t.Errorf("one node, as systemd takes it: warned %q", got)
 	}
 }
+
+// sockMode, sockUID and sockGID are what the first listener gets.
+func sockMode(d *ServiceDescription) uint32 {
+	return listenerValue(d.SocketOpts.Modes, 0, defaultSocketMode)
+}
+func sockUID(d *ServiceDescription) int { return listenerValue(d.SocketOpts.UIDs, 0, -1) }
+func sockGID(d *ServiceDescription) int { return listenerValue(d.SocketOpts.GIDs, 0, -1) }

@@ -4538,7 +4538,8 @@ mlockall       = current+future
     **DirectoryMode=**. Default *0755*. *0700* keeps other users from the
     socket whatever its own mode. A directory that is already there keeps
     its mode, and slinit's umask (*0022* unless **slinit \--umask** says
-    otherwise) is taken off.
+    otherwise) is taken off. With `+=`, one mode per **socket-listen**, as
+    for **socket-permissions** (since 4.24.0).
 
 **socket-non-blocking**=*yes*|*no* (since 4.22.0)
 :   Pass the **socket-listen** descriptors with **O_NONBLOCK** set:
@@ -4767,8 +4768,28 @@ mlockall       = current+future
     Socket activation applies to **type**=*process* only.
 
 **socket-permissions**=*octal*, **socket-uid**=*N*, **socket-gid**=*N*
-:   Mode and ownership of the listening socket. Unix sockets only; both
-    ids default to *-1*, meaning slinit leaves ownership alone.
+:   Mode (default *0600*) and ownership of the listening socket: Unix
+    sockets and FIFOs in the file system only; both ids default to *-1*,
+    meaning slinit leaves ownership alone. One value is for every
+    **socket-listen**. With `+=` (since 4.24.0) give one value per
+    **socket-listen**, in the same order, as for **socket-fdname**; any
+    other count is a load error. A listener without a file, such as
+    *tcp:*, has its place in the list too, and *-1* stands for no owner:
+
+        socket-listen = /run/foo/public.sock
+        socket-listen += /run/foo/admin.sock
+        socket-permissions = 0666
+        socket-permissions += 0600
+
+    The file is never open to more users than that, not even right after
+    it is made (since 4.24.0): it is made for slinit's own user alone, and
+    then gets its group, its mode and its user. A mode of *0* is not a
+    mode: it leaves the file as slinit's umask makes it, *0755* for a socket
+    and *0644* for a FIFO under the default one. An open
+    socket keeps its mode and owner over a reload that changes them; they
+    are for the next time it is opened. **slinitctl show** has them as
+    *SocketMode*, *SocketUser* and *SocketGroup*, one value or one per
+    listener in the order of *SocketPaths* (since 4.24.0).
 
 ## PATH-BASED ACTIVATION
 

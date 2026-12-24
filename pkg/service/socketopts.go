@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,6 +24,15 @@ type SocketOptions struct {
 	// one name for all of them, or one per socket-listen, in order.
 	FDNames []string
 
+	// Modes, UIDs, GIDs and DirectoryModes are what socket-permissions,
+	// socket-uid, socket-gid and socket-directory-mode give: one value for
+	// every listener, or one per socket-listen, in order. Empty, the
+	// record's (SetSocketDetails), and 0755 for the directories. An id of
+	// -1 leaves the owner alone.
+	Modes          []uint32
+	UIDs, GIDs     []int
+	DirectoryModes []uint32
+
 	// PassCredentials, PassSecurity and PassPacketInfo turn on
 	// SO_PASSCRED, SO_PASSSEC and IP_PKTINFO / IPV6_RECVPKTINFO /
 	// NETLINK_PKTINFO.
@@ -39,9 +49,6 @@ type SocketOptions struct {
 	// the default, the kernel's somaxconn (systemd's SOMAXCONN, which
 	// the kernel caps at somaxconn too).
 	Backlog int
-	// DirectoryMode is the mode of the directories made for a Unix socket,
-	// a FIFO or a socket-symlink, less the umask; 0 is the default, 0755.
-	DirectoryMode uint32
 	// Priority is SO_PRIORITY plus one; 0 leaves the kernel's default.
 	Priority int64
 	// Timestamping is "us" (SO_TIMESTAMP) or "ns" (SO_TIMESTAMPNS); "" is off.
@@ -167,12 +174,78 @@ func (o *SocketOptions) apply(fd int) []socketOptionError {
 	return errs
 }
 
-// dirMode is the mode of the directories made for the sockets.
-func (o *SocketOptions) dirMode() uint32 {
-	if o.DirectoryMode != 0 {
-		return o.DirectoryMode
+// listenerAttrs are what one listener's file in the file system gets.
+type listenerAttrs struct {
+	mode     uint32
+	modeSet  bool // false leaves the mode bind(2) or mknod(2) gave it
+	uid, gid int  // -1 leaves it alone
+	dirMode  uint32
+}
+
+// perListener is listener i's value in list: the only one, which is every
+// listener's, or the one at its place.
+func perListener[T any](list []T, i int, none T) T {
+	switch {
+	case len(list) == 1:
+		return list[0]
+	case i >= 0 && i < len(list):
+		return list[i]
 	}
-	return 0o755
+	return none
+}
+
+// listenerAttrs returns the attributes of listener i.
+func (sr *ServiceRecord) listenerAttrs(i int) listenerAttrs {
+	o := &sr.socketOpts
+	mode := perListener(o.Modes, i, uint32(sr.socketPerms))
+	return listenerAttrs{
+		mode:    mode & 0o7777,
+		modeSet: mode != 0, // 0 has always left it as the umask made it
+		uid:     max(perListener(o.UIDs, i, sr.socketUID), -1),
+		gid:     max(perListener(o.GIDs, i, sr.socketGID), -1),
+		dirMode: perListener(o.DirectoryModes, i, 0o755),
+	}
+}
+
+// attrsNow returns the attributes to open again the listener opened at path
+// with a: those the configuration gives that path by now, as a reload may
+// have changed them, or a when it no longer lists the path.
+func (s *ProcessService) attrsNow(path string, a listenerAttrs) listenerAttrs {
+	if i := slices.Index(s.listenPaths(), path); i >= 0 {
+		return s.listenerAttrs(i)
+	}
+	return a
+}
+
+// showListenerAttrs lists the mode and owner of the listeners, one value for
+// all or one per listener in the order of SocketPaths, when one of them is a
+// file.
+func (sr *ServiceRecord) showListenerAttrs(p func(k, v string)) {
+	paths := sr.socketPaths
+	if len(paths) == 0 && sr.socketPath != "" {
+		paths = []string{sr.socketPath}
+	}
+	if !slices.ContainsFunc(paths, func(l string) bool { return SymlinkTarget(l) != "" }) {
+		return
+	}
+	list := func(key string, n int, val func(listenerAttrs) string) {
+		var vals []string
+		for i := range max(n, 1) {
+			vals = append(vals, val(sr.listenerAttrs(i)))
+		}
+		if slices.ContainsFunc(vals, func(v string) bool { return v != "0" && v != "-1" }) {
+			p(key, strings.Join(vals, " "))
+		}
+	}
+	o := &sr.socketOpts
+	list("SocketMode", len(o.Modes), func(a listenerAttrs) string {
+		if !a.modeSet {
+			return "0" // as in the setting: no mode is set
+		}
+		return fmt.Sprintf("%04o", a.mode)
+	})
+	list("SocketUser", len(o.UIDs), func(a listenerAttrs) string { return strconv.Itoa(a.uid) })
+	list("SocketGroup", len(o.GIDs), func(a listenerAttrs) string { return strconv.Itoa(a.gid) })
 }
 
 // nonBlockingFile returns f's descriptor with O_NONBLOCK set, as a new file,
@@ -254,8 +327,12 @@ func (o *SocketOptions) show(p func(k, v string)) {
 	if o.Backlog > 0 {
 		p("Backlog", strconv.Itoa(o.Backlog))
 	}
-	if o.DirectoryMode != 0 {
-		p("DirectoryMode", fmt.Sprintf("%04o", o.DirectoryMode))
+	if len(o.DirectoryModes) > 0 {
+		modes := make([]string, len(o.DirectoryModes))
+		for i, m := range o.DirectoryModes {
+			modes[i] = fmt.Sprintf("%04o", m)
+		}
+		p("DirectoryMode", strings.Join(modes, " "))
 	}
 	if o.Priority > 0 {
 		p("Priority", strconv.FormatInt(o.Priority-1, 10))
@@ -378,7 +455,11 @@ func (s *ProcessService) linkSocket() {
 	if target == "" || len(s.socketOpts.Symlinks) == 0 {
 		return
 	}
-	made, errs := createSocketSymlinks(target, s.socketOpts.Symlinks, s.socketOpts.dirMode())
+	// Their directories are made as the socket's own is.
+	paths := s.listenPaths()
+	link, _, _ := SymlinkTargetOf(paths)
+	at := slices.IndexFunc(paths, func(l string) bool { return SymlinkTarget(l) == link })
+	made, errs := createSocketSymlinks(target, s.socketOpts.Symlinks, s.listenerAttrs(at).dirMode)
 	s.socketLinks = append(s.socketLinks, made...)
 	for _, err := range errs {
 		s.services.logger.Error("Service '%s': socket-symlinks: %v", s.serviceName, err)

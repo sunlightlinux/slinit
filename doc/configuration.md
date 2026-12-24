@@ -336,8 +336,8 @@ accepted. List-valued settings accept `+=` to append.
 | `socket-listen` | path \| `tcp:host:port` \| `udp:host:port` \| `unix:@name` \| `unixgram:`, `unixpacket:` path or `@name` \| `fifo:path` \| `netlink:FAMILY [GROUP]` \| `special:path` \| `special-rw:path` | Listening socket, FIFO or special file passed to the child via `LISTEN_FDS`; repeat or `+=` for several (every form after `udp:` since 4.15.0) |
 | `socket-activation` | `immediate` \| `on-demand` | `immediate` (default) launches the process when the service starts; `on-demand` opens the socket, marks the service started, and launches the process on the first client — and again after it exits |
 | `socket-reuseport` | bool | Set `SO_REUSEPORT` on `tcp:` / `udp:` listeners so several instances can share a port — see the [operator's guide](operators-guide.md#scaling-a-hot-port-across-workers) |
-| `socket-permissions` | octal | Mode of a Unix socket file |
-| `socket-uid`, `socket-gid` | integer | Ownership of a Unix socket file |
+| `socket-permissions` | octal | Mode of a Unix socket or FIFO; `+=` for one per `socket-listen` (since 4.24.0) |
+| `socket-uid`, `socket-gid` | integer | Ownership of a Unix socket or FIFO; `+=` for one per `socket-listen` (since 4.24.0) |
 | `file-descriptor-store-max` | integer | Enable the `sd_notify` `FDSTORE=1` file-descriptor store across restarts |
 | `condition-*`, `assert-*` | predicate | systemd-style start predicates (13 kinds, `!` negates); a failed condition skips the start silently, a failed assertion fails it |
 

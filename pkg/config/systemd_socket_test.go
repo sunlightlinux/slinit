@@ -47,8 +47,8 @@ func TestSystemdSocketPairIsRead(t *testing.T) {
 	if !slices.Equal(desc.SocketPaths, want) {
 		t.Errorf("socket-listen %q, want %q", desc.SocketPaths, want)
 	}
-	if desc.SocketPerms != 0o660 || desc.SocketUID != 0 || desc.SocketGID != 0 {
-		t.Errorf("perms %o uid %d gid %d", desc.SocketPerms, desc.SocketUID, desc.SocketGID)
+	if sockMode(desc) != 0o660 || sockUID(desc) != 0 || sockGID(desc) != 0 {
+		t.Errorf("perms %o uid %d gid %d", sockMode(desc), sockUID(desc), sockGID(desc))
 	}
 	if sockWarned(warns, "FileDescriptorName") || sockWarned(warns, "Backlog") {
 		t.Errorf("notes: %v", warns)
@@ -232,8 +232,8 @@ func TestSystemdSocketDefaultMode(t *testing.T) {
 	dir := t.TempDir()
 	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/foo.sock\n")
 	desc, _ := sockConvert(t, dir, sockSvc)
-	if desc.SocketPerms != 0o666 {
-		t.Errorf("socket-permissions %o, want 0666", desc.SocketPerms)
+	if sockMode(desc) != 0o666 {
+		t.Errorf("socket-permissions %o, want 0666", sockMode(desc))
 	}
 }
 
@@ -553,7 +553,7 @@ func TestSystemdSocketOptions(t *testing.T) {
 	desc, warns := sockConvert(t, dir, sockSvc)
 	want := service.SocketOptions{FDNames: []string{"foo.socket"}, PassCredentials: true, PassSecurity: true,
 		PassPacketInfo: true, KeepAlive: true, ReceiveBuffer: 8 << 20, SendBuffer: 16 << 10, Backlog: 64,
-		DirectoryMode: 0o700, Priority: 7, Timestamping: "us"}
+		Modes: []uint32{0o666}, DirectoryModes: []uint32{0o700}, Priority: 7, Timestamping: "us"}
 	if !reflect.DeepEqual(desc.SocketOpts, want) {
 		t.Errorf("options %+v,\nwant %+v", desc.SocketOpts, want)
 	}
@@ -569,7 +569,7 @@ func TestSystemdSocketOptions(t *testing.T) {
 		"NoDelay=yes\nBindToDevice=eth0\n")
 	desc, warns = sockConvert(t, dir, sockSvc)
 	if desc.SocketOpts.ReceiveBuffer != 0 || desc.SocketOpts.Backlog != 0 || desc.SocketOpts.KeepAlive ||
-		desc.SocketOpts.PassCredentials || desc.SocketOpts.DirectoryMode != 0 || desc.SocketOpts.Priority != 0 ||
+		desc.SocketOpts.PassCredentials || desc.SocketOpts.DirectoryModes != nil || desc.SocketOpts.Priority != 0 ||
 		desc.SocketOpts.Timestamping != "" {
 		t.Errorf("refused or reset values carried: %+v", desc.SocketOpts)
 	}

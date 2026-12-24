@@ -494,10 +494,6 @@ type ServiceDescription struct {
 	// group after bind. A hostname is resolved; an explicit address must
 	// match the listener's family.
 	SocketMulticastGroup string
-	SocketPerms          int
-	SocketPermsSet       bool // socket-permissions given, not the default
-	SocketUID            int
-	SocketGID            int
 	SocketActivation     string // "immediate" (default) or "on-demand"
 	// SocketOpts are the socket-* options applied to every listener
 	// (socket-fdname and the rest; see socketopts.go).
@@ -1047,9 +1043,6 @@ func NewServiceDescription(name string) *ServiceDescription {
 		LogLevelMax:       -1,
 		SyslogLevel:       -1,
 		AlertLevel:        -1,
-		SocketPerms:       0600,
-		SocketUID:         -1,
-		SocketGID:         -1,
 		ReadyNotifyFD:     -1,
 		// Default sched-reset-on-fork=yes is intentional: an RT
 		// service that fork()s a shell or build script must NOT pass
@@ -3046,20 +3039,22 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		if err != nil {
 			return fmt.Errorf("invalid socket permissions: %w", err)
 		}
-		desc.SocketPerms = int(perms)
-		desc.SocketPermsSet = true
+		if op == OpPlusEqual && (perms < 0 || perms > 0o7777) {
+			return fmt.Errorf("invalid socket permissions: %s (expected octal 0000..7777)", value)
+		}
+		perListenerSetting(&desc.SocketOpts.Modes, op, uint32(perms))
 	case "socket-uid":
 		uid, err := strconv.Atoi(value)
 		if err != nil {
 			return fmt.Errorf("invalid socket uid: %w", err)
 		}
-		desc.SocketUID = uid
+		perListenerSetting(&desc.SocketOpts.UIDs, op, uid)
 	case "socket-gid":
 		gid, err := strconv.Atoi(value)
 		if err != nil {
 			return fmt.Errorf("invalid socket gid: %w", err)
 		}
-		desc.SocketGID = gid
+		perListenerSetting(&desc.SocketOpts.GIDs, op, gid)
 
 	// Chaining
 	case "chain-to":

@@ -782,6 +782,38 @@ func TestTypesStringRoundTrip(t *testing.T) {
 	}
 }
 
+// The mode and owner of the listeners, in the order of SocketPaths, when one
+// of them is a file.
+func TestRenderShowSocketModes(t *testing.T) {
+	for _, c := range []struct {
+		paths  []string
+		opts   SocketOptions
+		want   []string
+		absent []string
+	}{
+		{[]string{"/run/a", "fifo:/run/b"}, SocketOptions{Modes: []uint32{0o666, 0}, UIDs: []int{-1, 5}, DirectoryModes: []uint32{0o755, 0o700}},
+			[]string{"SocketMode=0666 0\n", "SocketUser=-1 5\n", "DirectoryMode=0755 0700\n"}, []string{"SocketGroup="}},
+		{[]string{"/run/a", "/run/b"}, SocketOptions{GIDs: []int{6}}, []string{"SocketMode=0600\n", "SocketGroup=6\n"}, []string{"SocketUser="}},
+		{[]string{"tcp:[::]:80"}, SocketOptions{Modes: []uint32{0o666}, UIDs: []int{5}}, nil, []string{"SocketMode=", "SocketUser="}},
+	} {
+		s := NewProcessService(NewServiceSet(&testLogger{}), "x")
+		s.Record().SetSocketDetails(c.paths[0], 0o600, -1, -1)
+		s.Record().SetSocketPaths(c.paths)
+		s.Record().SetSocketOptions(c.opts)
+		out := RenderShow(s)
+		for _, w := range c.want {
+			if !strings.Contains(out, "\n"+w) {
+				t.Errorf("%v: no %q in show", c.paths, w)
+			}
+		}
+		for _, w := range c.absent {
+			if strings.Contains(out, "\n"+w) {
+				t.Errorf("%v: %q in show", c.paths, w)
+			}
+		}
+	}
+}
+
 func TestRenderShowTonightsSettings(t *testing.T) {
 	set, _ := newTestSet()
 	s := NewProcessService(set, "p")

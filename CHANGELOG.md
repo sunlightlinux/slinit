@@ -146,6 +146,12 @@ verified with `git tag -v`.
   since systemd 263: `-t 'ssh*'`. A name with `*`, `?` or `[` in it was
   compared as it stands and matched nothing.
 
+- `socket-permissions`, `socket-uid`, `socket-gid` and
+  `socket-directory-mode` take one value per `socket-listen` with `+=`, in
+  the same order, as `socket-fdname` does; one value is for all of them, as
+  before. `slinitctl show` lists `SocketMode`, `SocketUser` and
+  `SocketGroup`.
+
 ### Fixed
 
 - `temporary-filesystem` (`TemporaryFileSystem=`): of `noatime`, `relatime`
@@ -548,6 +554,11 @@ verified with `git tag -v`.
   there is no *ctl.service*, does not load, as it does not start in systemd.
   With a *ctl.service*, with the service's own socket or with `Wants=`, it
   loads and the socket stays closed.
+
+- The file of a Unix socket or a FIFO that slinit opens is made for
+  slinit's own user alone and then gets its group, its mode and its user.
+  For a moment it had the mode the umask left, or the asked mode with
+  slinit's own group.
 
 ## [4.23.1] — 2026-12-20
 

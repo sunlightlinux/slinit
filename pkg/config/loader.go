@@ -2049,28 +2049,42 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 	// write), so that such a description hears that they do not. A
 	// mode that lets everyone in, such as the 0666 the converter writes
 	// for systemd's default SocketMode=, loses nothing and is not named.
-	if OnIgnoredSetting != nil && desc.SocketPerms&0o002 == 0 {
-		var abstract []string
-		for _, p := range desc.SocketPaths {
-			if service.SocketListenAbstract(p) {
-				abstract = append(abstract, p)
+	if OnIgnoredSetting != nil {
+		o := &desc.SocketOpts
+		var abstract, modes, uids, gids []string
+		add := func(list *[]string, v string) {
+			if !slices.Contains(*list, v) {
+				*list = append(*list, v)
 			}
 		}
-		if len(abstract) > 0 {
-			why := "an abstract socket has no mode or owner: any local user in the network namespace can connect to it, or bind the name first"
-			if len(abstract) == len(desc.SocketPaths) {
-				why = "every socket-listen is abstract (" + strings.Join(abstract, ", ") + "), and " + why
-			} else {
-				why = "for " + strings.Join(abstract, ", ") + ", not the other socket-listen values: " + why
+		for i, p := range desc.SocketPaths {
+			mode := listenerValue(o.Modes, i, defaultSocketMode)
+			if !service.SocketListenAbstract(p) || mode&0o002 != 0 {
+				continue
 			}
-			if desc.SocketPermsSet {
-				OnIgnoredSetting(name, "socket-permissions", fmt.Sprintf("%#o", desc.SocketPerms), why)
+			abstract = append(abstract, p)
+			if len(o.Modes) > 0 {
+				add(&modes, fmt.Sprintf("%#o", mode))
 			}
-			if desc.SocketUID >= 0 {
-				OnIgnoredSetting(name, "socket-uid", strconv.Itoa(desc.SocketUID), why)
+			if id := listenerValue(o.UIDs, i, -1); id >= 0 {
+				add(&uids, strconv.Itoa(id))
 			}
-			if desc.SocketGID >= 0 {
-				OnIgnoredSetting(name, "socket-gid", strconv.Itoa(desc.SocketGID), why)
+			if id := listenerValue(o.GIDs, i, -1); id >= 0 {
+				add(&gids, strconv.Itoa(id))
+			}
+		}
+		why := "an abstract socket has no mode or owner: any local user in the network namespace can connect to it, or bind the name first"
+		if len(abstract) == len(desc.SocketPaths) {
+			why = "every socket-listen is abstract (" + strings.Join(abstract, ", ") + "), and " + why
+		} else {
+			why = "for " + strings.Join(abstract, ", ") + ", not the other socket-listen values: " + why
+		}
+		for _, l := range []struct {
+			setting string
+			vals    []string
+		}{{"socket-permissions", modes}, {"socket-uid", uids}, {"socket-gid", gids}} {
+			if len(l.vals) > 0 {
+				OnIgnoredSetting(name, l.setting, strings.Join(l.vals, " "), why)
 			}
 		}
 	}
@@ -3154,7 +3168,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetReloadPropagation(desc.PropagatesReloadTo, desc.ReloadPropagatedFrom)
 	rec.SetStopPropagation(desc.PropagatesStopTo, desc.StopPropagatedFrom)
 	if desc.SocketPath != "" {
-		rec.SetSocketDetails(desc.SocketPath, desc.SocketPerms, desc.SocketUID, desc.SocketGID)
+		rec.SetSocketDetails(desc.SocketPath, defaultSocketMode, -1, -1)
 		rec.SetSocketPaths(desc.SocketPaths)
 	} else {
 		rec.SetSocketDetails("", 0, 0, 0)

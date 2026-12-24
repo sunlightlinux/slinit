@@ -15,7 +15,7 @@ func TestSocketProtocolMPTCP(t *testing.T) {
 	s := NewProcessService(set, "mp")
 
 	s.SetSocketProtocol("mptcp-auto")
-	f, err := s.openOneSocket("tcp4:127.0.0.1:0")
+	f, err := s.openOneSocket("tcp4:127.0.0.1:0", s.listenerAttrs(0))
 	if err != nil {
 		t.Fatalf("mptcp-auto: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestSocketProtocolMPTCP(t *testing.T) {
 	}
 
 	s.SetSocketProtocol("mptcp")
-	f, err = s.openOneSocket("tcp4:127.0.0.1:0")
+	f, err = s.openOneSocket("tcp4:127.0.0.1:0", s.listenerAttrs(0))
 	if kernelHas && err != nil {
 		t.Errorf("mptcp with MPTCP available: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestSocketProtocolMPTCP(t *testing.T) {
 	}
 
 	s.SetSocketProtocol("")
-	f, err = s.openOneSocket("tcp4:127.0.0.1:0")
+	f, err = s.openOneSocket("tcp4:127.0.0.1:0", s.listenerAttrs(0))
 	if err != nil {
 		t.Fatal(err)
 	}

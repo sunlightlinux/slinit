@@ -291,6 +291,9 @@ type ProcessService struct {
 	demandWake     *os.File   // write end of the watcher's wake pipe; closing it disarms
 	demandGen      uint64     // bumped on every arm/disarm; a stale watcher's activation is a no-op
 
+	// What each of socketOpened was opened with.
+	socketAttrs []listenerAttrs
+
 	// The socket-symlinks linkSocket made, which unlinkSocket removes.
 	socketLinks []socketLink
 	// The Unix socket files openSocketsAt bound, which closeSocket removes.
@@ -1927,8 +1930,10 @@ func (s *ProcessService) openSocketsAt(paths []string, group string) error {
 	}
 
 	s.socketOpened, s.socketGroup = slices.Clone(paths), group
+	s.socketAttrs = nil
 	for i, path := range paths {
-		fd, err := s.openListener(path)
+		s.socketAttrs = append(s.socketAttrs, s.listenerAttrs(i))
+		fd, err := s.openListener(path, s.socketAttrs[i])
 		if err != nil {
 			// Clean up already-opened sockets on failure
 			s.closeSocket()
@@ -1945,8 +1950,8 @@ func (s *ProcessService) openSocketsAt(paths []string, group string) error {
 }
 
 // openListener opens the socket-listen path and sets its options.
-func (s *ProcessService) openListener(path string) (*os.File, error) {
-	fd, err := s.openOneSocket(path)
+func (s *ProcessService) openListener(path string, attrs listenerAttrs) (*os.File, error) {
+	fd, err := s.openOneSocket(path, attrs)
 	if err != nil {
 		return nil, err
 	}
@@ -1977,7 +1982,8 @@ func (s *ProcessService) reopenDeadSockets() error {
 		path := s.socketOpened[i]
 		s.services.logger.Info("Service '%s': socket-listen %s was shut down, opening it again", s.serviceName, path)
 		(*slot).Close() // first, or a port is still taken
-		fd, err := s.openListener(path)
+		s.socketAttrs[i] = s.attrsNow(path, s.socketAttrs[i])
+		fd, err := s.openListener(path, s.socketAttrs[i])
 		if err != nil {
 			s.closeSocket()
 			return fmt.Errorf("socket-listen[%d] %q: %w", i, path, err)
@@ -2049,7 +2055,7 @@ func (s *ProcessService) reusePortConfig() *net.ListenConfig {
 // socket-reuseport applies to the tcp/udp forms only. On a Unix socket the
 // option is accepted by the kernel and does nothing, so applying it there
 // would only suggest a guarantee that is not being made.
-func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
+func (s *ProcessService) openOneSocket(path string, attrs listenerAttrs) (*os.File, error) {
 	// TCP socket
 	if strings.HasPrefix(path, "tcp:") || strings.HasPrefix(path, "tcp4:") || strings.HasPrefix(path, "tcp6:") {
 		parts := strings.SplitN(path, ":", 2)
@@ -2109,7 +2115,7 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 	// A FIFO, a netlink socket, a special file, an abstract or a
 	// non-stream Unix socket (socketlisten.go).
 	if rest, ok := strings.CutPrefix(path, "fifo:"); ok {
-		return s.openFIFO(rest)
+		return s.openFIFO(rest, attrs)
 	}
 	if rest, ok := strings.CutPrefix(path, "netlink:"); ok {
 		return openNetlink(rest)
@@ -2118,11 +2124,11 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 		return openSpecial(p, writable)
 	}
 	if network, addr, ok := unixListen(path); ok {
-		return s.openUnixSocket(network, addr)
+		return s.openUnixSocket(network, addr, attrs)
 	}
 
 	// Unix stream socket at a path.
-	return s.openUnixSocket("unix", path)
+	return s.openUnixSocket("unix", path, attrs)
 }
 
 // setSocketFileAttrs applies socket-permissions and socket-uid/gid to the
@@ -2137,7 +2143,7 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 // through that descriptor. A socket cannot be opened
 // for real, so the mode goes through fchmodat2(AT_EMPTY_PATH) where the
 // kernel has it (6.6+) and /proc/self/fd otherwise, as systemd does.
-func setSocketFileAttrsAt(dfd int, base, path string, dev, ino uint64, perms, uid, gid int) error {
+func setSocketFileAttrsAt(dfd int, base, path string, dev, ino uint64, a listenerAttrs) error {
 	pfd, err := unix.Openat(dfd, base, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("socket %s: %w", path, err)
@@ -2155,17 +2161,38 @@ func setSocketFileAttrsAt(dfd int, base, path string, dev, ino uint64, perms, ui
 		return fmt.Errorf("socket %s: replaced by another socket after bind; "+
 			"refusing to chmod/chown it", path)
 	}
-	if perms != 0 {
-		err := unix.Fchmodat(pfd, "", uint32(perms), unix.AT_EMPTY_PATH)
+	return a.set(func(mode uint32) error {
+		err := unix.Fchmodat(pfd, "", mode, unix.AT_EMPTY_PATH)
 		if err == unix.EOPNOTSUPP || err == unix.ENOSYS || err == unix.EINVAL {
-			err = unix.Chmod("/proc/self/fd/"+strconv.Itoa(pfd), uint32(perms))
+			err = unix.Chmod("/proc/self/fd/"+strconv.Itoa(pfd), mode)
 		}
-		if err != nil {
+		return err
+	}, func(uid, gid int) error {
+		return unix.Fchownat(pfd, "", uid, gid, unix.AT_EMPTY_PATH)
+	})
+}
+
+// newFileMode is the mode a listener's file is made with when it is to get
+// one of its own: nobody but slinit's own user has a use for it before the
+// mode and the owner are set.
+const newFileMode = 0o600
+
+// set gives a file just made the group, the mode and the user, in this
+// order: the mode's group bits are not for the group the file was made with,
+// and the mode is set while the file is still slinit's own.
+func (a listenerAttrs) set(chmod func(mode uint32) error, chown func(uid, gid int) error) error {
+	if a.gid != -1 {
+		if err := chown(-1, a.gid); err != nil {
+			return fmt.Errorf("chown: %w", err)
+		}
+	}
+	if a.modeSet {
+		if err := chmod(a.mode); err != nil {
 			return fmt.Errorf("chmod: %w", err)
 		}
 	}
-	if uid != -1 || gid != -1 {
-		if err := unix.Fchownat(pfd, "", uid, gid, unix.AT_EMPTY_PATH); err != nil {
+	if a.uid != -1 {
+		if err := chown(a.uid, -1); err != nil {
 			return fmt.Errorf("chown: %w", err)
 		}
 	}
@@ -2182,7 +2209,7 @@ func (s *ProcessService) closeSocket() {
 		fd.Close()
 	}
 	s.socketFDs = nil
-	s.socketOpened = nil
+	s.socketOpened, s.socketAttrs = nil, nil
 	s.unlinkSocket()
 	s.removeSocketFiles()
 }

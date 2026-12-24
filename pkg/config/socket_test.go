@@ -21,14 +21,14 @@ socket-gid = 1000
 	if desc.SocketPath != "/tmp/test.sock" {
 		t.Errorf("expected socket path '/tmp/test.sock', got '%s'", desc.SocketPath)
 	}
-	if desc.SocketPerms != 0660 {
-		t.Errorf("expected socket perms 0660, got %o", desc.SocketPerms)
+	if sockMode(desc) != 0660 {
+		t.Errorf("expected socket perms 0660, got %o", sockMode(desc))
 	}
-	if desc.SocketUID != 1000 {
-		t.Errorf("expected socket uid 1000, got %d", desc.SocketUID)
+	if sockUID(desc) != 1000 {
+		t.Errorf("expected socket uid 1000, got %d", sockUID(desc))
 	}
-	if desc.SocketGID != 1000 {
-		t.Errorf("expected socket gid 1000, got %d", desc.SocketGID)
+	if sockGID(desc) != 1000 {
+		t.Errorf("expected socket gid 1000, got %d", sockGID(desc))
 	}
 }
 
@@ -42,11 +42,11 @@ socket-listen = /tmp/test.sock
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if desc.SocketUID != -1 {
-		t.Errorf("expected default socket uid -1, got %d", desc.SocketUID)
+	if sockUID(desc) != -1 {
+		t.Errorf("expected default socket uid -1, got %d", sockUID(desc))
 	}
-	if desc.SocketGID != -1 {
-		t.Errorf("expected default socket gid -1, got %d", desc.SocketGID)
+	if sockGID(desc) != -1 {
+		t.Errorf("expected default socket gid -1, got %d", sockGID(desc))
 	}
 }
 

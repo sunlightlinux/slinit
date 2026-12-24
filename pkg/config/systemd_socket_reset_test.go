@@ -11,13 +11,13 @@ func TestSocketEmptyAssignmentResets(t *testing.T) {
 		"SocketMode=0600\nSocketMode=\nSocketUser=5\nSocketUser=\nSocketGroup=6\nSocketGroup=\n")
 	desc, _ := sockConvert(t, dir, sockSvc)
 	// systemd's default mode is 0666, which the loader writes explicitly.
-	if desc.SocketPerms != 0o666 {
-		t.Errorf("SocketMode= reset: perms %o, want 666", desc.SocketPerms)
+	if sockMode(desc) != 0o666 {
+		t.Errorf("SocketMode= reset: perms %o, want 666", sockMode(desc))
 	}
-	if desc.SocketUID == 5 {
+	if sockUID(desc) == 5 {
 		t.Errorf("SocketUser= reset: uid still 5")
 	}
-	if desc.SocketGID == 6 {
+	if sockGID(desc) == 6 {
 		t.Errorf("SocketGroup= reset: gid still 6")
 	}
 }

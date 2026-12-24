@@ -86,7 +86,7 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 		if *m == 0 {
 			return fmt.Errorf("socket-directory-mode: a directory of mode 000 is of no use")
 		}
-		o.DirectoryMode = *m
+		perListenerSetting(&o.DirectoryModes, op, *m)
 	case "socket-priority":
 		n, err := strconv.ParseUint(strings.TrimSpace(value), 10, 31)
 		if err != nil {
@@ -167,6 +167,30 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 	return nil
 }
 
+// defaultSocketMode is socket-permissions' default.
+const defaultSocketMode = 0o600
+
+// perListenerSetting puts v in list, the values of a setting that takes one
+// for every socket-listen (=) or, with +=, one per socket-listen, in order.
+func perListenerSetting[T any](list *[]T, op OperatorType, v T) {
+	if op != OpPlusEqual {
+		*list = nil
+	}
+	*list = append(*list, v)
+}
+
+// listenerValue is listener i's value in such a list, none where the setting
+// is not given.
+func listenerValue[T any](list []T, i int, none T) T {
+	switch {
+	case len(list) == 1:
+		return list[0]
+	case i < len(list):
+		return list[i]
+	}
+	return none
+}
+
 // validateSocketOptions checks the socket options against the
 // listeners they apply to, once the whole description is read.
 func validateSocketOptions(desc *ServiceDescription) error {
@@ -178,6 +202,18 @@ func validateSocketOptions(desc *ServiceDescription) error {
 		if n != 1 && n != len(desc.SocketPaths) {
 			return fmt.Errorf("socket-fdname gives %d names for %d socket-listen entries: "+
 				"give one name for all of them, or one per socket-listen", n, len(desc.SocketPaths))
+		}
+	}
+	for _, l := range []struct {
+		setting string
+		n       int
+	}{
+		{"socket-permissions", len(o.Modes)}, {"socket-uid", len(o.UIDs)},
+		{"socket-gid", len(o.GIDs)}, {"socket-directory-mode", len(o.DirectoryModes)},
+	} {
+		if l.n > 1 && l.n != len(desc.SocketPaths) {
+			return fmt.Errorf("%s gives %d values for %d socket-listen entries: "+
+				"give one for all of them, or one per socket-listen", l.setting, l.n, len(desc.SocketPaths))
 		}
 	}
 	if len(o.Symlinks) > 0 {

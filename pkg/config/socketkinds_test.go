@@ -32,8 +32,8 @@ SocketMode=0660
 	if !slices.Equal(desc.SocketPaths, want) {
 		t.Errorf("socket-listen %q, want %q", desc.SocketPaths, want)
 	}
-	if desc.SocketPerms != 0o660 {
-		t.Errorf("socket-permissions %o", desc.SocketPerms)
+	if sockMode(desc) != 0o660 {
+		t.Errorf("socket-permissions %o", sockMode(desc))
 	}
 	for _, w := range warns {
 		if strings.Contains(w.Msg, "left out") {
@@ -285,7 +285,7 @@ func TestSystemdFIFOKeepsSystemdMode(t *testing.T) {
 	if !slices.Equal(desc.SocketPaths, []string{"fifo:/run/foo.fifo"}) {
 		t.Fatalf("socket-listen %q", desc.SocketPaths)
 	}
-	if desc.SocketPerms != 0o666 || !desc.SocketPermsSet {
-		t.Errorf("socket-permissions %#o (set %v), want 0666 written out", desc.SocketPerms, desc.SocketPermsSet)
+	if sockMode(desc) != 0o666 || len(desc.SocketOpts.Modes) == 0 {
+		t.Errorf("socket-permissions %#o (set %v), want 0666 written out", sockMode(desc), len(desc.SocketOpts.Modes) > 0)
 	}
 }

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"net"
@@ -269,10 +270,14 @@ func SocketListenNoAccept(v string) bool {
 // of a socket path's directory and bind(2).
 var testHookBeforeBind func()
 
+// testHookAfterBind, when set (tests only), runs between bind(2) or mknod(2)
+// and the mode and owner a listener's file is given.
+var testHookAfterBind func()
+
 // openUnixSocket opens a Unix socket of the network (unix, unixgram or
 // unixpacket) at addr: a path, bound as a stream socket always was, or
 // an abstract @name.
-func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) {
+func (s *ProcessService) openUnixSocket(network, addr string, attrs listenerAttrs) (*os.File, error) {
 	abstract := strings.HasPrefix(addr, "@")
 	dfd := -1
 	var base string
@@ -285,7 +290,7 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 		// user planted on the path does not have root remove and replace
 		// a socket of the same name elsewhere (another daemon's).
 		var err error
-		dfd, base, err = safepath.MkdirParentFor(addr, s.socketOpts.dirMode(), pathSelf())
+		dfd, base, err = safepath.MkdirParentFor(addr, attrs.dirMode, pathSelf())
 		if err != nil {
 			return nil, fmt.Errorf("socket directory: %w", err)
 		}
@@ -315,7 +320,19 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 	if testHookBeforeBind != nil && !abstract {
 		testHookBeforeBind()
 	}
-	ua := &net.UnixAddr{Name: addr, Net: network}
+	// The file gets the mode of the socket's own inode, less the umask
+	// (unix_bind_bsd), so with that set first nobody finds it open between
+	// the bind and the mode it is to have.
+	lc := net.ListenConfig{}
+	if !abstract && attrs.modeSet {
+		lc.Control = func(_, _ string, c syscall.RawConn) error {
+			var cerr error
+			if err := c.Control(func(sfd uintptr) { cerr = unix.Fchmod(int(sfd), newFileMode) }); err != nil {
+				return err
+			}
+			return cerr
+		}
+	}
 	// record checks the file at base in dfd is the one the socket was
 	// bound to, and notes it for removal at the stop.
 	record := func(sc syscall.Conn) error {
@@ -337,10 +354,11 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 	var fd *os.File
 	var err error
 	if network == "unixgram" {
-		var c *net.UnixConn
-		if c, err = net.ListenUnixgram(network, ua); err != nil {
-			return nil, fmt.Errorf("%s listen: %w", network, err)
+		pc, lerr := lc.ListenPacket(context.Background(), network, addr)
+		if lerr != nil {
+			return nil, fmt.Errorf("%s listen: %w", network, lerr)
 		}
+		c := pc.(*net.UnixConn)
 		if err := record(c); err != nil {
 			c.Close()
 			return nil, err
@@ -348,10 +366,11 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 		fd, err = c.File()
 		c.Close()
 	} else {
-		var l *net.UnixListener
-		if l, err = net.ListenUnix(network, ua); err != nil {
-			return nil, fmt.Errorf("%s listen: %w", network, err)
+		ln, lerr := lc.Listen(context.Background(), network, addr)
+		if lerr != nil {
+			return nil, fmt.Errorf("%s listen: %w", network, lerr)
 		}
+		l := ln.(*net.UnixListener)
 		l.SetUnlinkOnClose(false)
 		if err := record(l); err != nil {
 			l.Close()
@@ -365,16 +384,12 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 	}
 
 	// Set permissions/ownership on a socket file; an abstract socket has none.
-	if !abstract && (s.socketPerms != 0 || s.socketUID >= 0 || s.socketGID >= 0) {
-		uid, gid := s.socketUID, s.socketGID
-		if uid < 0 {
-			uid = -1
-		}
-		if gid < 0 {
-			gid = -1
+	if !abstract && (attrs.modeSet || attrs.uid >= 0 || attrs.gid >= 0) {
+		if testHookAfterBind != nil {
+			testHookAfterBind()
 		}
 		f := s.socketFiles[len(s.socketFiles)-1]
-		if err := setSocketFileAttrsAt(dfd, base, addr, f.dev, f.ino, s.socketPerms, uid, gid); err != nil {
+		if err := setSocketFileAttrsAt(dfd, base, addr, f.dev, f.ino, attrs); err != nil {
 			fd.Close()
 			return nil, err
 		}
@@ -401,10 +416,10 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 // gid only and, with SocketUser= set, refuses its own FIFO at a restart
 // unless RemoveOnStop=yes; slinit does not, and the owner it accepts is
 // one an administrator named in the service.
-func (s *ProcessService) openFIFO(path string) (*os.File, error) {
+func (s *ProcessService) openFIFO(path string, attrs listenerAttrs) (*os.File, error) {
 	// Resolved and made, and the FIFO made and opened relative to its
 	// directory, under safepath's rule, as a socket's (openUnixSocket).
-	dfd, base, err := safepath.MkdirParentFor(path, s.socketOpts.dirMode(), pathSelf())
+	dfd, base, err := safepath.MkdirParentFor(path, attrs.dirMode, pathSelf())
 	if err != nil {
 		return nil, fmt.Errorf("fifo directory: %w", err)
 	}
@@ -412,18 +427,19 @@ func (s *ProcessService) openFIFO(path string) (*os.File, error) {
 	// systemd's default SocketMode=, which socket-permissions replaces;
 	// a new FIFO's mode goes through the umask unless it is named.
 	wantMode := uint32(0o666) &^ processUmask()
-	if s.socketPerms != 0 {
-		wantMode = uint32(s.socketPerms)
+	newMode := wantMode
+	if attrs.modeSet {
+		wantMode, newMode = attrs.mode, newFileMode
 	}
 	wantUID, wantGID := uint32(unix.Geteuid()), uint32(unix.Getegid())
-	if s.socketUID >= 0 {
-		wantUID = uint32(s.socketUID)
+	if attrs.uid >= 0 {
+		wantUID = uint32(attrs.uid)
 	}
-	if s.socketGID >= 0 {
-		wantGID = uint32(s.socketGID)
+	if attrs.gid >= 0 {
+		wantGID = uint32(attrs.gid)
 	}
 	created := true
-	if err := unix.Mknodat(dfd, base, unix.S_IFIFO|wantMode, 0); err != nil {
+	if err := unix.Mknodat(dfd, base, unix.S_IFIFO|newMode, 0); err != nil {
 		if err != unix.EEXIST {
 			return nil, fmt.Errorf("mkfifo: %w", err)
 		}
@@ -444,17 +460,13 @@ func (s *ProcessService) openFIFO(path string) (*os.File, error) {
 		return nil, fmt.Errorf("file exists and is not a FIFO: %s", path)
 	}
 	if created {
-		if s.socketPerms != 0 {
-			if err := unix.Fchmod(fd, wantMode); err != nil {
-				f.Close()
-				return nil, fmt.Errorf("chmod fifo: %w", err)
-			}
+		if testHookAfterBind != nil {
+			testHookAfterBind()
 		}
-		if s.socketUID >= 0 || s.socketGID >= 0 {
-			if err := unix.Fchown(fd, s.socketUID, s.socketGID); err != nil {
-				f.Close()
-				return nil, fmt.Errorf("chown fifo: %w", err)
-			}
+		if err := attrs.set(func(mode uint32) error { return unix.Fchmod(fd, mode) },
+			func(uid, gid int) error { return unix.Fchown(fd, uid, gid) }); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("fifo %s: %w", path, err)
 		}
 		return f, nil
 	}

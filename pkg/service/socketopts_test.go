@@ -509,16 +509,16 @@ func TestSocketDirectoryMode(t *testing.T) {
 	old := unix.Umask(0o022)
 	defer unix.Umask(old)
 	for _, tc := range []struct {
-		mode uint32
+		mode []uint32
 		want os.FileMode
-	}{{0o700, 0o700}, {0o711, 0o711}, {0, 0o755}} {
+	}{{[]uint32{0o700}, 0o700}, {[]uint32{0o711}, 0o711}, {nil, 0o755}} {
 		base := t.TempDir()
 		if err := os.Chmod(base, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		o := SocketOptions{DirectoryMode: tc.mode, Symlinks: []string{filepath.Join(base, "l/link")}}
+		o := SocketOptions{DirectoryModes: tc.mode, Symlinks: []string{filepath.Join(base, "l/link")}}
 		openWithOpts(t, o, filepath.Join(base, "a/b/s.sock"))
-		openWithOpts(t, SocketOptions{DirectoryMode: tc.mode}, "fifo:"+filepath.Join(base, "f/pipe"))
+		openWithOpts(t, SocketOptions{DirectoryModes: tc.mode}, "fifo:"+filepath.Join(base, "f/pipe"))
 		for _, d := range []string{"a", "a/b", "l", "f"} {
 			fi, err := os.Stat(filepath.Join(base, d))
 			if err != nil {

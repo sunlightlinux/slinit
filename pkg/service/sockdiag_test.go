@@ -179,7 +179,7 @@ func TestSetSocketFileAttrsAtChecksIdentity(t *testing.T) {
 	}
 	defer unix.Close(dfd)
 	if err := setSocketFileAttrsAt(dfd, "x.sock", filepath.Join(d, "x.sock"),
-		uint64(st.Dev), uint64(st.Ino), 0o666, -1, -1); err == nil {
+		uint64(st.Dev), uint64(st.Ino), listenerAttrs{mode: 0o666, modeSet: true, uid: -1, gid: -1}); err == nil {
 		t.Error("chmod'ed a socket file other than the one identified")
 	}
 	if got := lstatT(t, filepath.Join(d, "x.sock")).Mode & 0o777; got != 0o600 {
