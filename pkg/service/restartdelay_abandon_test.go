@@ -1,6 +1,7 @@
 package service
 
 import (
+	"syscall"
 	"testing"
 	"time"
 )
@@ -105,16 +106,21 @@ func TestRestartInsideDelayWindowCountsOnce(t *testing.T) {
 
 	svc := NewProcessService(set, "recounted")
 	svc.SetCommand([]string{"/bin/sleep", "3600"})
-	svc.SetRestartDelay(10 * time.Second)
+	svc.SetRestartDelay(time.Hour)
+	svc.SetTermSignal(syscall.SIGCONT) // its process ends when the test says
 	set.AddService(svc)
 
 	set.StartService(svc)
 	mustReachState(t, svc, StateStarted)
+	pid := svc.PID()
+	t.Cleanup(func() { killIfAlive(pid) })
 
 	// Park it on the restart-delay timer: stop, then start again while
 	// it is still STOPPING, exactly as `slinitctl restart` does.
 	set.StopService(svc)
 	set.StartService(svc)
+	wantState(t, svc, StateStopping)
+	killIfAlive(pid)
 	mustReachState(t, svc, StateStopped)
 
 	// A further start now lands on a service that is STOPPED but
@@ -126,6 +132,7 @@ func TestRestartInsideDelayWindowCountsOnce(t *testing.T) {
 	}
 
 	set.StopAllServices(ShutdownHalt)
+	killIfAlive(svc.PID()) // the start above did not wait for the delay
 	mustReachState(t, svc, StateStopped)
 	if got := set.CountActiveServices(); got != 0 {
 		t.Errorf("active count after shutdown = %d, want 0", got)
@@ -157,7 +164,8 @@ func TestAbandonedRestartWithDependentReleasesActiveCount(t *testing.T) {
 
 			svc := NewProcessService(set, "delayed")
 			svc.SetCommand([]string{"/bin/sleep", "3600"})
-			svc.SetRestartDelay(10 * time.Second)
+			svc.SetRestartDelay(time.Hour)
+			svc.SetTermSignal(syscall.SIGCONT) // its process ends when the test says
 			dept := NewInternalService(set, "dependent")
 			set.AddService(svc)
 			set.AddService(dept)
@@ -165,11 +173,15 @@ func TestAbandonedRestartWithDependentReleasesActiveCount(t *testing.T) {
 
 			set.StartService(svc)
 			mustReachState(t, svc, StateStarted)
+			pid := svc.PID()
+			t.Cleanup(func() { killIfAlive(pid) })
 
 			// The dependent starts while the service is stopping: its
 			// acquisition wants the service back, after the delay.
 			set.StopService(svc)
 			set.StartService(dept)
+			wantState(t, svc, StateStopping)
+			killIfAlive(pid)
 			mustReachState(t, svc, StateStopped)
 
 			set.StopService(svc) // calls the restart off
@@ -200,7 +212,8 @@ func TestAbandonedRestartStopsHardDependentWaitingForIt(t *testing.T) {
 	set, _ := newTestSet()
 	svc := NewProcessService(set, "delayed")
 	svc.SetCommand([]string{"/bin/sleep", "3600"})
-	svc.SetRestartDelay(10 * time.Second)
+	svc.SetRestartDelay(time.Hour)
+	svc.SetTermSignal(syscall.SIGCONT) // its process ends when the test says
 	dept := NewInternalService(set, "dependent")
 	set.AddService(svc)
 	set.AddService(dept)
@@ -208,8 +221,12 @@ func TestAbandonedRestartStopsHardDependentWaitingForIt(t *testing.T) {
 
 	set.StartService(svc)
 	mustReachState(t, svc, StateStarted)
+	pid := svc.PID()
+	t.Cleanup(func() { killIfAlive(pid) })
 	set.StopService(svc)
-	set.StartService(dept)
+	set.StartService(dept) // while svc is stopping: it is to come back
+	wantState(t, svc, StateStopping)
+	killIfAlive(pid)
 	mustReachState(t, svc, StateStopped)
 	if st := dept.State(); st != StateStarting {
 		t.Fatalf("dependent is %v, want STARTING (waiting for the restart)", st)
