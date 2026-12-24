@@ -24,7 +24,7 @@ func TestSoftRebootSnapshotDropsOld(t *testing.T) {
 	}
 
 	// The name of the temporary file is taken: the write fails.
-	if err := os.Mkdir(path+".tmp", 0o755); err != nil {
+	if err := os.MkdirAll(path+".tmp/x", 0o755); err != nil {
 		t.Fatal(err)
 	}
 	saveSoftRebootSnapshot(path, set, logger)
@@ -32,7 +32,7 @@ func TestSoftRebootSnapshotDropsOld(t *testing.T) {
 		t.Errorf("the old snapshot is still there (%v)", err)
 	}
 
-	if err := os.Remove(path + ".tmp"); err != nil {
+	if err := os.RemoveAll(path + ".tmp"); err != nil {
 		t.Fatal(err)
 	}
 	saveSoftRebootSnapshot(path, set, logger)

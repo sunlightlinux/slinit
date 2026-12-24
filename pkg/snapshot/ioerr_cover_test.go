@@ -3,7 +3,9 @@ package snapshot
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // A Write that cannot finish leaves the previous snapshot as it was and
@@ -17,7 +19,7 @@ func TestWriteFailureKeepsOldSnapshot(t *testing.T) {
 	}
 
 	// The temp name is taken by a directory: the create fails.
-	if err := os.Mkdir(path+".tmp", 0o755); err != nil {
+	if err := os.MkdirAll(path+".tmp/x", 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := Write(path, &Snapshot{Services: []ServiceSnapshot{{Name: "new"}}}); err == nil {
@@ -65,5 +67,42 @@ func TestReadCorrupt(t *testing.T) {
 	}
 	if _, err := Read(path); err == nil {
 		t.Fatal("Read accepted a truncated snapshot")
+	}
+}
+
+// PID 1 reads the snapshot before its event loop runs and writes it on the
+// way down: a FIFO at either name must not hold it.
+func TestFifoDoesNotBlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.json")
+	for _, p := range []string{path, path + ".tmp"} {
+		if err := syscall.Mkfifo(p, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	within := func(what string, f func() error) error {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- f() }()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(10 * time.Second):
+			for _, p := range []string{path, path + ".tmp"} {
+				if f, err := os.OpenFile(p, os.O_RDWR, 0); err == nil {
+					defer f.Close() // lets the open finish
+				}
+			}
+			t.Fatalf("%s does not return", what)
+			return nil
+		}
+	}
+	if err := within("Read", func() error { _, err := Read(path); return err }); err == nil {
+		t.Error("a FIFO was read as a snapshot")
+	}
+	if err := within("Write", func() error { return Write(path, &Snapshot{SoftReboots: 3}) }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Read(path); err != nil || got.SoftReboots != 3 {
+		t.Errorf("read back %+v, %v", got, err)
 	}
 }

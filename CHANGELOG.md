@@ -271,6 +271,9 @@ verified with `git tag -v`.
   that cannot be used is logged, and one that is not a regular file no longer
   holds up the boot; nor does such a `/run/systemd/reboot-param` a reboot.
 
+- The snapshot of a soft reboot is read and written without waiting for a
+  FIFO at its name, or following a link at its temporary one.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
