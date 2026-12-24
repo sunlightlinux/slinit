@@ -640,6 +640,9 @@ type ServiceRecord struct {
 	// run-as value that did not resolve at load; resolved at start.
 	runAsSpec string
 
+	// hooksLeft has the *leftBehind of each hook and command (leftHook).
+	hooksLeft sync.Map
+
 	// file-descriptor-store (systemd #14). When fdStoreMax > 0 a
 	// $NOTIFY_SOCKET is created at BringUp and the parent listens for
 	// sd_notify FDSTORE=1 messages. Stored fds are kept across
