@@ -1079,6 +1079,10 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 		// launcher's status, the start has already been settled.
 		s.cancelTimer()
 		s.stopIssued = false
+		if s.waitingForDeps {
+			s.launcherEndedStopWaitsLocked(clean)
+			return
+		}
 		if clean {
 			// It may have forked the daemon before giving up. Look for
 			// it as a start would, and adopt it only to bring it down.
@@ -1197,6 +1201,37 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 
 	// PIDResultOK - daemon is running
 	s.finishPIDDiscoveryLocked(pid)
+}
+
+// launcherEndedStopWaitsLocked handles the end of a smooth recovery's
+// launcher while a stop still waits for the dependents: the daemon it left
+// is theirs until they are down, and BringDown ends it then. With none
+// there, only a restart goes on without them, as when a daemon dies then
+// (handleDaemonTermination). Caller holds queueMu.
+func (s *BGProcessService) launcherEndedStopWaitsLocked(clean bool) {
+	if clean && (s.pidFile != "" || s.Record().GuessMainPID()) {
+		pid, result, err := s.readMainPID(s.pidFile)
+		switch {
+		case result == process.PIDResultOK:
+			s.daemonPID = pid
+			s.publishPID()
+			if s.HasUtmp() {
+				s.services.utmpCreate(s.inittabID, s.inittabLine, s.Record().UtmpMode(), pid)
+			}
+			crashguard.Go("service.launcherEndedStopWaitsLocked/monitorDaemon", s.monitorDaemon)
+			return
+		case result == process.PIDResultTerminated && pid == s.lastDaemonPID,
+			result == process.PIDResultFailed && pidFileStillComing(err):
+			// Not written yet: BringDown looks for it.
+			s.recoveryPoll = true
+			return
+		}
+	}
+	if s.desired.Load() == StateStarted && !s.pinnedStopped && !s.restartLimitExhausted {
+		s.stopReason = ReasonTerminated
+		s.Stopped()
+	}
+	s.services.processQueuesLocked()
 }
 
 // adoptFollowedPID starts a follow-pid service: read the pid file, attach

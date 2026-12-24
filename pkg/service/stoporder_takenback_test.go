@@ -1,6 +1,10 @@
 package service
 
-import "testing"
+import (
+	"os"
+	"testing"
+	"time"
+)
 
 // backUp returns with dep <- s <- a STARTING again, each waiting for the
 // one before: they were up, a stop of all of them waited for top, and a
@@ -79,5 +83,130 @@ func TestStopWaitsForADependentThatIsUpAgain(t *testing.T) {
 				t.Errorf("%d services counted active, want 0", n)
 			}
 		})
+	}
+}
+
+// The launcher of a smooth recovery ends while a stop waits for a
+// dependent: its daemon runs on until that has stopped.
+func TestStopDuringBGRecoveryWaitsForDependents(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		t.Run(map[bool]string{false: "launcher", true: "pid file"}[late], func(t *testing.T) {
+			set, _ := newTestSet()
+			s, launches, _, goOn := smoothBG(t, set, late)
+			app := addTestSvcs(t, set, "app")[0]
+			app.Record().AddDep(s, DepRegular)
+			set.StartService(s)
+			set.StartService(app)
+			waitState(t, s, StateStarted, 10*time.Second)
+			app.autoStop = false
+			killIfAlive(s.PID())
+			waitUntil(t, "the recovery", func() bool {
+				set.queueMu.Lock()
+				defer set.queueMu.Unlock()
+				return linesIn(launches) == 2 && (late && s.recoveryPoll || !late && s.launcherPID > 0)
+			})
+			set.StopService(s)
+			if err := os.WriteFile(goOn, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			pid := 0
+			if !late {
+				waitUntil(t, "the launcher's end", func() bool {
+					set.queueMu.Lock()
+					defer set.queueMu.Unlock()
+					pid = s.daemonPID
+					return s.launcherPID == 0
+				})
+				if pid <= 0 {
+					t.Fatal("the daemon was not found")
+				}
+				t.Cleanup(func() { killIfAlive(pid) })
+			}
+			set.WithGraphLock(func() {
+				if s.state.Load() != StateStopping || s.stopIssued {
+					t.Errorf("state %v, told to stop %v; its dependent is up", s.state.Load(), s.stopIssued)
+				}
+			})
+			stoppedNow(set, app)
+			waitState(t, s, StateStopped, 10*time.Second)
+			if pid > 0 && processAlive(pid) {
+				t.Errorf("daemon %d outlived the stop", pid)
+			}
+		})
+	}
+}
+
+// ... and one that ends without a daemon does not end the stop under the
+// dependent.
+func TestFailedBGRecoveryStopWaitsForDependents(t *testing.T) {
+	set, _ := newTestSet()
+	s, launches, _, goOn := smoothBG(t, set, false)
+	s.command[2] += "; [ $n = 1 ]" // the recovery's launcher fails
+	app := addTestSvcs(t, set, "app")[0]
+	app.Record().AddDep(s, DepRegular)
+	set.StartService(s)
+	set.StartService(app)
+	waitState(t, s, StateStarted, 10*time.Second)
+	app.autoStop = false
+	killIfAlive(s.PID())
+	waitUntil(t, "the recovery", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		return linesIn(launches) == 2 && s.launcherPID > 0
+	})
+	set.StopService(s)
+	if err := os.WriteFile(goOn, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the launcher's end", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		return s.launcherPID == 0
+	})
+	wantState(t, s, StateStopping)
+	stoppedNow(set, app)
+	waitState(t, s, StateStopped, 10*time.Second)
+}
+
+// A start that comes once the recovery's daemon is there takes the stop
+// back and keeps that daemon.
+func TestStopDuringBGRecoveryTakenBackKeepsTheDaemon(t *testing.T) {
+	set, _ := newTestSet()
+	s, launches, _, goOn := smoothBG(t, set, false)
+	app := addTestSvcs(t, set, "app")[0]
+	app.Record().AddDep(s, DepRegular)
+	set.StartService(s)
+	set.StartService(app)
+	waitState(t, s, StateStarted, 10*time.Second)
+	app.autoStop = false
+	killIfAlive(s.PID())
+	waitUntil(t, "the recovery", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		return linesIn(launches) == 2 && s.launcherPID > 0
+	})
+	set.StopService(s)
+	if err := os.WriteFile(goOn, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pid := 0
+	waitUntil(t, "the recovery's daemon", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		pid = s.daemonPID
+		return s.launcherPID == 0 && pid > 0
+	})
+	t.Cleanup(func() { killIfAlive(pid) })
+	set.StartService(s)
+	wantState(t, s, StateStarted)
+	if s.PID() != pid || linesIn(launches) != 2 {
+		t.Errorf("PID %d after %d launches, want %d after 2", s.PID(), linesIn(launches), pid)
+	}
+	stoppedNow(set, app)
+	// It is watched: its end is noticed.
+	set.StopService(s)
+	waitState(t, s, StateStopped, 10*time.Second)
+	if processAlive(pid) {
+		t.Errorf("daemon %d outlived the stop", pid)
 	}
 }

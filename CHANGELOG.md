@@ -378,6 +378,11 @@ verified with `git tag -v`.
   stop of its own having been taken back and its dependencies being on their
   way up. The service was stopped while that dependent still ran.
 
+- A `bgprocess` service stopped during a smooth recovery keeps the daemon its
+  launcher leaves until its dependents have stopped, as any other daemon. It
+  was ended as soon as the launcher was. A start before that takes the stop
+  back and keeps the daemon.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
