@@ -82,16 +82,9 @@ func (dl *DirLoader) managedOOMCgroupProblem(name string, desc *ServiceDescripti
 		return fmt.Sprintf("%s on cgroup = %s, which is or holds the daemon's shared default cgroup, would kill "+
 			"every service without a cgroup of its own", what, desc.CgroupPath)
 	}
-	for _, s := range dl.set.ListServices() {
-		if s.Name() == name {
-			continue
-		}
-		for _, ep := range s.Record().CgroupPaths() {
-			if holds(ep) {
-				return fmt.Sprintf("%s on cgroup = %s would kill service '%s' too, whose cgroup is %s; "+
-					"give this service a cgroup of its own", what, desc.CgroupPath, s.Name(), filepath.Clean(ep))
-			}
-		}
+	if s, ep := dl.set.CgroupClaimedBy(p, name); s != nil {
+		return fmt.Sprintf("%s on cgroup = %s would kill service '%s' too, whose cgroup is %s; "+
+			"give this service a cgroup of its own", what, desc.CgroupPath, s.Name(), ep)
 	}
 	return ""
 }

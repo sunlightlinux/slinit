@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -217,5 +218,41 @@ func TestLoopFreeAgreesWithTheSearch(t *testing.T) {
 	}
 	if loops < 1000 || short < 1000 {
 		t.Fatalf("%d loops, %d graphs without: the test looks at one answer only", loops, short)
+	}
+}
+
+// A service with a cgroup of its own and a filter, or managed-oom, is refused
+// when another's cgroup is in there: loading each looked at all the others.
+func TestLoadSharedCgroupCheckCostLinear(t *testing.T) {
+	run := func(setting string, n int) time.Duration {
+		set := service.NewServiceSet(&testReloadLogger{})
+		dl := NewDirLoader(set, nil)
+		begin := time.Now()
+		for i := range n {
+			name := fmt.Sprintf("s%d", i)
+			desc, err := Parse(strings.NewReader(fmt.Sprintf(
+				"type = process\ncommand = /bin/true\ncgroup = /sys/fs/cgroup/z/%s\n%s\n", name, setting)), name, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if msg := dl.cgroupFilterShared(name, desc) + dl.managedOOMCgroupProblem(name, desc); msg != "" {
+				t.Fatal(msg)
+			}
+			s := service.NewProcessService(set, name)
+			s.Record().SetCgroupPath(desc.CgroupPath)
+			set.AddService(s)
+		}
+		return time.Since(begin)
+	}
+	for _, setting := range []string{"device-policy = closed", "managed-oom-memory-pressure = kill"} {
+		const n = 500
+		small, big := time.Duration(1<<62), time.Duration(1<<62)
+		for range 5 {
+			small = min(small, run(setting, n))
+			big = min(big, run(setting, 4*n))
+		}
+		if ratio := float64(big) / float64(small); ratio > 9 {
+			t.Errorf("%s: 4 times the services cost %.1f times the check, want about 4", setting, ratio)
+		}
 	}
 }

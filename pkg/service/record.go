@@ -3501,7 +3501,12 @@ func (sr *ServiceRecord) SetNice(n *int)             { sr.nice = n }
 func (sr *ServiceRecord) SetOOMScoreAdj(n *int)      { sr.oomScoreAdj = n }
 func (sr *ServiceRecord) SetNoNewPrivs(v bool)       { sr.noNewPrivs = v }
 func (sr *ServiceRecord) SetIOPrio(class, level int) { sr.ioPrioClass = class; sr.ioPrioLevel = level }
-func (sr *ServiceRecord) SetCgroupPath(p string)     { sr.cgroupPath = p }
+func (sr *ServiceRecord) SetCgroupPath(p string) {
+	if p != sr.cgroupPath {
+		sr.cgroupPath = p
+		sr.cgroupChanged()
+	}
+}
 
 // CarryFilterState takes over from the record a type-change reload
 // replaced whether a device or IP filter was ever configured, so one
@@ -3536,7 +3541,12 @@ func (sr *ServiceRecord) SetIfaceFilter(restrict []string, bind string) {
 func (sr *ServiceRecord) SetDeviceFilter(policy string, allow []string) {
 	sr.devicePolicy, sr.deviceAllow = policy, allow
 }
-func (sr *ServiceRecord) SetSlice(s string) { sr.slice = s }
+func (sr *ServiceRecord) SetSlice(s string) {
+	if s != sr.slice {
+		sr.slice = s
+		sr.cgroupChanged()
+	}
+}
 
 // SetCgroupImplied marks the slice as one slinit added on its own.
 func (sr *ServiceRecord) SetCgroupImplied(b bool) { sr.cgroupImplied = b }
@@ -4428,28 +4438,10 @@ func (sr *ServiceRecord) EffectiveCgroupPath() string {
 // service, running or not, puts processes directly into a cgroup, its own
 // or the daemon's shared default one (--cgroup-path). A cgroup cannot both
 // hold processes and hand controllers down, so a start of this service
-// enables none there: that service's own start would fail. The services
-// are gone through once, when first asked.
+// enables none there: that service's own start would fail.
 func (sr *ServiceRecord) cgroupHolders() func(dir string) string {
-	holders := sync.OnceValue(func() map[string]*ServiceRecord {
-		svcs := sr.services.ListServices()
-		m := make(map[string]*ServiceRecord, len(svcs))
-		for _, s := range svcs {
-			switch s.Type() {
-			case TypeProcess, TypeBGProcess, TypeScripted:
-			default:
-				continue // runs nothing in a cgroup
-			}
-			if r := s.Record(); r != sr {
-				for _, dir := range r.spawnCgroups() {
-					m[dir] = r
-				}
-			}
-		}
-		return m
-	})
 	return func(dir string) string {
-		if r := holders()[dir]; r != nil {
+		if r := sr.services.cgroupSpawner(dir, sr); r != nil {
 			return "service '" + r.serviceName + "'"
 		}
 		if dir == sr.sharedCgroup() {

@@ -52,6 +52,7 @@ type ServiceSet struct {
 	records        map[string]Service
 	aliases        map[string]Service // provides → service mapping
 	graphGen       atomic.Uint64      // see GraphGen
+	cgroups        cgroupIndex
 	activeServices int
 
 	// clientRestarts counts restarts a client is in the middle of: it
@@ -413,6 +414,8 @@ func (ss *ServiceSet) ReplaceService(oldSvc, newSvc Service) bool {
 		}
 	}
 	ss.records[oldSvc.Name()] = newSvc
+	ss.cgroups.note(oldSvc)
+	ss.cgroups.note(newSvc)
 	ss.graphGen.Add(1)
 	ss.indexRelationsLocked(newSvc)
 	// Register new alias
@@ -431,7 +434,11 @@ func (ss *ServiceSet) GraphGen() uint64 { return ss.graphGen.Load() }
 func (ss *ServiceSet) AddService(svc Service) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
+	if old := ss.records[svc.Name()]; old != nil {
+		ss.cgroups.note(old)
+	}
 	ss.records[svc.Name()] = svc
+	ss.cgroups.note(svc)
 	ss.graphGen.Add(1)
 	ss.indexRelationsLocked(svc)
 	if alias := svc.Record().Provides(); alias != "" {
@@ -476,6 +483,9 @@ func (ss *ServiceSet) dropAliasLocked(alias string, svc Service) {
 func (ss *ServiceSet) RemoveService(svc Service) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
+	if old := ss.records[svc.Name()]; old != nil {
+		ss.cgroups.note(old)
+	}
 	delete(ss.records, svc.Name())
 	ss.graphGen.Add(1)
 	ss.unindexRelationsLocked(svc.Name())

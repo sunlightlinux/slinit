@@ -4170,16 +4170,9 @@ func (dl *DirLoader) cgroupFilterShared(name string, desc *ServiceDescription) s
 		return fmt.Sprintf("a device or IP filter on cgroup = %s, which is or holds the daemon's shared default cgroup, would confine "+
 			"every service without a cgroup of its own", desc.CgroupPath)
 	}
-	for _, s := range dl.set.ListServices() {
-		if s.Name() == name {
-			continue
-		}
-		for _, ep := range s.Record().CgroupPaths() {
-			if ep = filepath.Clean(ep); ep != "." && (ep == p || strings.HasPrefix(ep, p+"/")) {
-				return fmt.Sprintf("a device or IP filter on cgroup = %s would confine service '%s', whose cgroup is %s; "+
-					"give this service a cgroup of its own", desc.CgroupPath, s.Name(), ep)
-			}
-		}
+	if s, ep := dl.set.CgroupClaimedBy(p, name); s != nil {
+		return fmt.Sprintf("a device or IP filter on cgroup = %s would confine service '%s', whose cgroup is %s; "+
+			"give this service a cgroup of its own", desc.CgroupPath, s.Name(), ep)
 	}
 	return ""
 }

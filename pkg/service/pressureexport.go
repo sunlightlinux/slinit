@@ -132,19 +132,13 @@ func (sr *ServiceRecord) exclusiveCgroup() bool {
 	if p == "/sys/fs/cgroup" || strings.HasSuffix(filepath.Base(p), ".slice") {
 		return false
 	}
-	holds := func(other string) bool {
-		other = filepath.Clean(other)
-		return other != "." && (other == p || strings.HasPrefix(other, p+"/"))
-	}
-	if d := sr.services.DefaultCgroupPath(); d != "" && holds(d) {
+	if cgroupCovers(p, sr.services.DefaultCgroupPath()) {
 		return false
 	}
-	for _, s := range sr.services.ListServices() {
-		if r := s.Record(); r != sr && r.EffectiveCgroupPath() != "" && holds(r.EffectiveCgroupPath()) {
-			return false
-		}
-	}
-	return true
+	other, _ := sr.services.cgroupClaimed(p, sr.serviceName, func(r *ServiceRecord) []string {
+		return []string{r.EffectiveCgroupPath()}
+	})
+	return other == nil
 }
 
 // pressureUnset are the pressure variables unset-environment names.

@@ -463,6 +463,12 @@ verified with `git tag -v`.
 - A journal file that is closed after its disk was full no longer ends in
   part of an entry, for which `slinit-journalctl --verify` failed it.
 
+- Loading, reloading and starting services that have a cgroup of their own no
+  longer looks at every other service for each: with a device or IP filter,
+  managed-oom, a pressure watch, or cgroup values. 2000 services with
+  `managed-oom-memory-pressure = kill` and a `cgroup` each loaded in 0.7 s,
+  and 8000 in 18 s, now 0.3 s.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
