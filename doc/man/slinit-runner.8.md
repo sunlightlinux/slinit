@@ -286,7 +286,7 @@ and **\--syscall-filter** carries **system-call-filter**).
 
 **\--syscall-arch**=*ARCH*
 :   Additional accepted architecture for the seccomp filter (e.g.
-    `native`, `x86-64`, `x86`, `arm64`, `arm`). Repeatable.
+    `native`, `x86-64`, `x86`, `arm64`, `arm`, `riscv64`). Repeatable.
 
 **\--syscall-log**=*ITEM*
 :   Add a syscall (or **@**-group) that is always logged via

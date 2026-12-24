@@ -107,7 +107,7 @@ func TestCompileRestrictFileSystems(t *testing.T) {
 }
 
 // A rule whose syscall the native table cannot resolve must fail the
-// compile, not be skipped: on a build without a syscall table (every
+// compile, not be skipped: on a build without a syscall table (once every
 // arch but amd64) each restrict-* filter compiled to "allow all", and
 // the hardening deny list to an empty denylist, so the service ran
 // unprotected. Only a syscall listed as absent on this arch — one that
@@ -124,8 +124,8 @@ func TestUnresolvedSyscallFailsClosed(t *testing.T) {
 		t.Error("Compile accepted a denylist entry it cannot resolve")
 	}
 
-	absentSyscalls[bogus] = true
-	defer delete(absentSyscalls, bogus)
+	defer func(old target) { native = old }(native)
+	native.absent = []string{bogus}
 	if _, err := compileRules([]rule{{syscall: bogus, action: errEPERM}}, nil); err != nil {
 		t.Errorf("a syscall absent on this arch must be skipped: %v", err)
 	}

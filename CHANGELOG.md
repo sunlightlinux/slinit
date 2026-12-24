@@ -24,6 +24,14 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Changed
+
+- On arm64 and riscv64, `memory-deny-write-execute` also refuses attaching
+  a System V shared memory segment as executable, as on x86-64.
+
+- `@known` holds the newest system calls too (`listns`, `rseq_slice_yield`,
+  `fchroot`, `uprobe`), and those four can be named in a filter.
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,
@@ -35,6 +43,20 @@ verified with `git tag -v`.
   *ListUsers* left the field out, though the daemon has started
   *user-manager@UID* since 4.8.0. Both now give that name, running or not,
   as systemd-logind gives *user@UID.service*.
+
+- System call filters on arm64 and riscv64. slinit knew the system call
+  numbers of x86-64 only, so on the other two a service with
+  `system-call-filter`, `system-call-log`, `lock-personality`, one of the
+  `restrict-*` options, `protect-kernel-tunables`, `protect-kernel-modules`,
+  `protect-kernel-logs`, `protect-clock` or `protect-hostname` did not
+  start; nor did one with `system-call-architectures` on riscv64. It has
+  all three tables now, made by
+  `tools/seccompgroups` from golang.org/x/sys and systemd's lists, which
+  must agree. A name only another of the three has (`open` and `fork` on
+  arm64, `riscv_hwprobe` on x86-64) is accepted and does nothing, as in
+  systemd; a name none has is still an error. `system-call-architectures`
+  takes `riscv64`. The filters were tested in a BPF interpreter, not yet on
+  arm64 or riscv64 machines.
 
 ### Fixed
 

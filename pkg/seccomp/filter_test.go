@@ -7,17 +7,19 @@ import (
 )
 
 // TestGroupsResolve ensures every entry in every predefined group has a
-// matching syscall number in the table. A typo here is silently broken
-// — the group expansion succeeds but the BPF builder drops the unknown
-// name, leaving a gap in the filter. This test is the safety net.
+// syscall number on every architecture with a table, or is known to be
+// absent there. The compiler refuses a name that is neither, so a typo
+// here would fail every service that names the group.
 func TestGroupsResolve(t *testing.T) {
-	for name, members := range syscallGroups {
-		for _, m := range members {
-			if _, ok := syscallNumbers[m]; !ok {
-				t.Errorf("%s lists %q which is not in syscallNumbers", name, m)
+	eachArch(t, func(t *testing.T) {
+		for name, members := range syscallGroups {
+			for _, m := range members {
+				if !KnownSyscall(m) {
+					t.Errorf("%s lists %q, which the tables do not know", name, m)
+				}
 			}
 		}
-	}
+	})
 }
 
 // TestExpandGroupSystemService spot-checks the broad default group.

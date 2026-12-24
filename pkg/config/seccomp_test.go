@@ -169,3 +169,18 @@ func TestParseIOUringFilterDirective(t *testing.T) {
 		t.Errorf("an empty assignment must reset the list, got %q", f)
 	}
 }
+
+// A system call that only another architecture has (riscv_hwprobe, or open
+// on arm64) may be named, as under systemd: one description serves all.
+func TestSystemCallFilterForeignCallAccepted(t *testing.T) {
+	for _, key := range []string{"system-call-filter", "system-call-log"} {
+		in := "type = process\ncommand = /bin/true\n" + key + " = open riscv_hwprobe\n"
+		if _, err := Parse(strings.NewReader(in), "svc", "test"); err != nil {
+			t.Errorf("%s: %v", key, err)
+		}
+	}
+	in := "type = process\ncommand = /bin/true\nsystem-call-architectures = native riscv64\n"
+	if _, err := Parse(strings.NewReader(in), "svc", "test"); err != nil {
+		t.Error(err)
+	}
+}

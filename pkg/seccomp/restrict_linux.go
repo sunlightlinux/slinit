@@ -30,7 +30,7 @@ const (
 // loadArgLow32 emits an LD.W.ABS that pulls the low 32 bits of
 // seccomp_data.args[i] into the accumulator. seccomp_data.args is at
 // offset 16, each entry 8 bytes; little-endian so the low word is the
-// first 4 bytes.
+// first 4 bytes on every architecture slinit has a syscall table for.
 func loadArgLow32(i int) unix.SockFilter {
 	return unix.SockFilter{
 		Code: bpfLD | bpfW | bpfABS,
@@ -153,11 +153,11 @@ func appendExcept(prog []unix.SockFilter, nr int, r exceptRule) []unix.SockFilte
 }
 
 // compileRules builds one filter from rules and exceptRules. A syscall the
-// native table does not know fails the compile, unless absentSyscalls
-// lists it: a call that does not exist on this arch (the legacy open,
-// chmod, mkdir, creat, mknod on arm64) cannot be made. Unknown calls used
-// to be skipped, and on a build without a table every rule was, so each
-// filter allowed everything.
+// native table does not know fails the compile, unless syscallAbsent knows
+// it: a call that does not exist on this arch (the legacy open, chmod,
+// mkdir, creat, mknod on arm64) cannot be made. Unknown calls used to be
+// skipped, and on a build without a table every rule was, so each filter
+// allowed everything.
 func compileRules(rules []rule, excepts []exceptRule) ([]unix.SockFilter, error) {
 	prog := archHeader()
 	for _, r := range excepts {
@@ -191,7 +191,7 @@ func resolveRule(name string) (nr int, ok bool, err error) {
 	if nr, ok := SyscallNumber(name); ok {
 		return nr, true, nil
 	}
-	if absentSyscalls[name] {
+	if syscallAbsent(name) {
 		return 0, false, nil
 	}
 	return 0, false, fmt.Errorf("seccomp: syscall %q unknown on %s, refusing to filter without it", name, NativeArch())
@@ -384,6 +384,18 @@ func CompileRestrictFileSystems() ([]unix.SockFilter, error) {
 // shmExec is SHM_EXEC, shmat(2)'s flag for an executable mapping.
 const shmExec = 0o100000
 
+// compatShmat is shmat(2) in the 32-bit ABI a 64-bit kernel also takes
+// calls through, by native architecture: PR_SET_MDWE holds for such a
+// process too and leaves the same gap. The numbers are the kernel's
+// arch/arm/tools/syscall.tbl and asm-generic/unistd.h.
+var compatShmat = map[string]struct {
+	arch uint32
+	nr   int
+}{
+	"arm64":   {auditArchARM, 305},
+	"riscv64": {auditArchRISCV32, 196},
+}
+
 // CompileDenyExecutableShm builds the half of memory-deny-write-execute
 // the kernel's PR_SET_MDWE leaves open: a SysV segment written through one
 // mapping and attached again with SHM_EXEC is never writable and
@@ -392,7 +404,8 @@ const shmExec = 0o100000
 //
 // Unlike the filters above it lets a foreign-ABI call through instead of
 // killing: memory-deny-write-execute never limited a service to the native
-// ABI. An x32 shmat is the same call and is refused too; i386 reaches it
+// ABI. An x32 shmat is the same call and is refused too, and so is that of
+// the 32-bit ABI of arm64 and riscv64 (compatShmat); i386 reaches it
 // through ipc(2) as well, and is left alone, as systemd leaves it.
 //
 // It returns no program on an architecture without a syscall table, where
@@ -402,15 +415,22 @@ func CompileDenyExecutableShm() []unix.SockFilter {
 	if !ok {
 		return nil
 	}
-	prog := []unix.SockFilter{
-		loadArch(),
-		{Code: bpfJMP | bpfJEQ | bpfK, K: archNumber(NativeArch()), Jt: 1, Jf: 0},
+	shmat := func(prog []unix.SockFilter, nr int) []unix.SockFilter {
+		return append(appendRule(prog, nr, rule{syscall: "shmat", conds: []cond{bitsSet(2, shmExec)}, action: errEPERM}),
+			retInsn(ActionAllow))
+	}
+	prog := []unix.SockFilter{loadArch()}
+	if c, ok := compatShmat[NativeArch()]; ok {
+		block := shmat([]unix.SockFilter{loadNR()}, c.nr)
+		prog = append(append(prog, jne(c.arch, uint8(len(block)))), block...)
+	}
+	prog = append(prog,
+		unix.SockFilter{Code: bpfJMP | bpfJEQ | bpfK, K: archNumber(NativeArch()), Jt: 1, Jf: 0},
 		retInsn(ActionAllow),
 		loadNR(),
-	}
+	)
 	if NativeArch() == "x86-64" {
 		prog = append(prog, aluAnd(^uint32(x32SyscallBit)))
 	}
-	prog = appendRule(prog, nr, rule{syscall: "shmat", conds: []cond{bitsSet(2, shmExec)}, action: errEPERM})
-	return append(prog, retInsn(ActionAllow))
+	return shmat(prog, nr)
 }

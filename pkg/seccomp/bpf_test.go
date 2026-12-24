@@ -14,7 +14,7 @@ import (
 // format regressions (jt/jf miscounts, wrong opcodes) by inspecting
 // the emitted instructions.
 func TestCompileAllowMode(t *testing.T) {
-	f, err := Build([]string{"read", "write"}, ModeAllow, []string{"x86-64"}, ActionKill, nil)
+	f, err := Build([]string{"read", "write"}, ModeAllow, []string{"native"}, ActionKill, nil)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -52,8 +52,8 @@ func TestCompileAllowMode(t *testing.T) {
 			killCount++
 		}
 	}
-	if allowCount != len(f.Syscalls) {
-		t.Errorf("expected %d ALLOW returns (one per syscall), got %d", len(f.Syscalls), allowCount)
+	if want := len(f.SortedSyscallNumbers()); allowCount != want {
+		t.Errorf("expected %d ALLOW returns (one per syscall), got %d", want, allowCount)
 	}
 	if want := 2 + x32Kills(); killCount != want {
 		t.Errorf("expected %d KILL returns (arch + default + x32), got %d", want, killCount)
@@ -63,7 +63,7 @@ func TestCompileAllowMode(t *testing.T) {
 // TestCompileDenyModeFlipsDefault verifies that ModeDeny flips the
 // trailing default to ALLOW and uses KILL per matched syscall.
 func TestCompileDenyModeFlipsDefault(t *testing.T) {
-	f, err := Build([]string{"~ptrace"}, ModeAllow, []string{"x86-64"}, ActionKill, nil)
+	f, err := Build([]string{"~ptrace"}, ModeAllow, []string{"native"}, ActionKill, nil)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

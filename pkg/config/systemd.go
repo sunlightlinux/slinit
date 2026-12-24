@@ -1601,7 +1601,7 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		}
 		if len(left) > 0 {
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-				"SystemCallArchitectures=%s: %s is no architecture slinit filters (native, x86-64, x86, arm64, arm), left out: "+
+				"SystemCallArchitectures=%s: %s is no architecture slinit filters (native, x86-64, x86, arm64, arm, riscv64), left out: "+
 					"the service may use fewer architectures than in systemd", val, strings.Join(left, " "))})
 		}
 		if len(kept) == 0 {

@@ -84,7 +84,8 @@ func TestHardeningSpecNeedsMountNS(t *testing.T) {
 // has no number for. lock-personality listed "personality" for months
 // while the table lacked it, so the filter it installed refused nothing
 // and every test still saw seccomp mode 2. Every name the runner denies
-// must resolve.
+// must resolve, or be known not to exist on this architecture (iopl on
+// arm64).
 func TestDenyListNamesAreKnown(t *testing.T) {
 	all := hardeningSpec{
 		protectKernelTunables: true, protectKernelModules: true,
@@ -93,7 +94,7 @@ func TestDenyListNamesAreKnown(t *testing.T) {
 		lockPersonality: true,
 	}
 	for _, name := range collectDenyList(all) {
-		if _, ok := seccomp.SyscallNumber(name); !ok {
+		if !seccomp.KnownSyscall(name) {
 			t.Errorf("deny list names %q, which the syscall table does not know: the filter would skip it", name)
 		}
 	}

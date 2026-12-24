@@ -102,7 +102,7 @@ func TestSeccompDenies(t *testing.T) {
 		os.Exit(0)
 	}
 	if runtime.GOARCH != "amd64" {
-		t.Skip("pkg/seccomp has a system call table for amd64 only")
+		t.Skip("modify_ldt, one of the calls probed, is x86 only")
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestSeccompDenies$")
 	cmd.Env = append(os.Environ(), "_NSPAWN_SECCOMP_HELPER=1")
@@ -129,9 +129,6 @@ func TestSeccompDenies(t *testing.T) {
 // (CAP_DAC_READ_SEARCH is kept), and the module, raw I/O and clock
 // calls systemd-nspawn also filters.
 func TestSeccompDenyListCoversNspawn(t *testing.T) {
-	if runtime.GOARCH != "amd64" {
-		t.Skip("pkg/seccomp has a system call table for amd64 only")
-	}
 	f, err := seccomp.Build(seccompDeny, seccomp.ModeDeny, nil, seccomp.ErrnoAction(unix.EPERM), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +139,9 @@ func TestSeccompDenyListCoversNspawn(t *testing.T) {
 	for _, call := range []string{"kexec_load", "kexec_file_load", "open_by_handle_at",
 		"init_module", "finit_module", "delete_module", "iopl", "ioperm",
 		"settimeofday", "clock_settime", "swapon", "bpf", "perf_event_open"} {
+		if _, ok := seccomp.SyscallNumber(call); !ok && runtime.GOARCH != "amd64" {
+			continue // iopl and ioperm are x86 calls
+		}
 		if !slices.Contains(f.Syscalls, call) {
 			t.Errorf("%s is not in the container's seccomp deny list", call)
 		}

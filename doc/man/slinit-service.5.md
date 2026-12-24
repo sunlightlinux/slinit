@@ -3030,14 +3030,27 @@ seccomp install. The runner compiles the resolved list into BPF via
 the internal **seccomp** package and installs it via the
 **seccomp**(2) syscall; an install failure aborts the start.
 
+slinit has the system call numbers of x86-64 and, since 4.24.0, of arm64
+and riscv64. On any other architecture a filter that names a system call,
+here or in the next section, fails the start rather than run the service
+without it.
+
 **system-call-filter**=*item*...
-:   Each *item* is one of: a syscall name (e.g. *openat*; every x86_64
-    syscall is known), a group token (e.g. *@system-service*), or a
+:   Each *item* is one of: a syscall name (e.g. *openat*; every
+    syscall of x86-64, arm64 and riscv64 is known), a group token (e.g. *@system-service*), or a
     leading **~** prefix *only on the first item* to switch from
     allowlist (default) to denylist mode. The list is composable with
     `+=` across multiple lines. Unknown syscall names or groups are
     rejected at parse time. Equivalent to systemd's
     **SystemCallFilter=**.
+
+    A name that one of those architectures has and the running one has not
+    (*open*, *fork*, *stat* and *poll* on arm64 and riscv64,
+    *riscv_hwprobe* elsewhere) is accepted, alone or in a group, and does
+    nothing, as under systemd (since 4.24.0). Mind what that means for a
+    list written on x86-64: denying *open* alone refuses nothing on arm64,
+    where programs call **openat**, and an allowlist with *open* but not
+    *openat* lets them open no file. The groups hold both.
 
     The groups are systemd's, generated from its *seccomp-util.c*
     (since 3.10.0; before, slinit kept twelve of its own whose members
@@ -3071,12 +3084,12 @@ the internal **seccomp** package and installs it via the
 **system-call-architectures**=*name*...
 :   Architectures the filter accepts: *native* (default — the running
     arch), *x86-64* / *amd64*, *x86* / *i386*, *arm64* / *aarch64*,
-    *arm*. Syscalls issued from any other architecture take the kill
+    *arm*, *riscv64* (since 4.24.0). Syscalls issued from any other architecture take the kill
     action, mirroring systemd's **SystemCallArchitectures=**. Unlike
     systemd, which filters each listed architecture with that
     architecture's own syscall numbers, slinit filters only the native
     one: a call through another listed architecture (*x86* on an x86-64
-    host) is refused with the **system-call-error-number** action,
+    host, *arm* on an arm64 one) is refused with the **system-call-error-number** action,
     whatever **system-call-filter** says, so a 32-bit program cannot run
     under the filter. Before 4.0.3 such a call was matched against the
     native numbers, where it means a different call (i386 **mount** is
@@ -3145,12 +3158,13 @@ caller is meant to fall back to an older call that can be checked
 process, which took down any program that probes and copes without the
 call — under **restrict-namespaces**, every threaded program, since
 glibc's **pthread_create**(3) tries **clone3** first. A syscall made
-through a foreign ABI (a 32-bit or, since 4.0.3, an x32 call on x86-64)
-is still killed.
+through a foreign ABI (a 32-bit call on x86-64, arm64 or riscv64 or, since
+4.0.3, an x32 call on x86-64) is still killed.
 **system-call-error-number** does not apply to these filters. slinit
-knows syscall numbers on x86-64 only: on another architecture a knob
-that installs a seccomp filter fails the start rather than run the
-service unprotected (since 4.0.3; before, the filter refused nothing).
+knows syscall numbers on x86-64, arm64 and riscv64 (before 4.24.0, on
+x86-64 only): on another architecture a knob that installs a seccomp
+filter fails the start rather than run the service unprotected (since
+4.0.3; before, the filter refused nothing).
 The mount-based knobs (**protect-kernel-tunables**,
 **protect-kernel-modules**, **protect-control-groups**,
 **protect-kernel-logs**) additionally auto-imply *CLONE_NEWNS* so the
@@ -3284,7 +3298,8 @@ these hide or make read-only that do not exist are skipped.
     Kernel 6.3+ required; older kernels return *EINVAL* and slinit
     fail-closes to match the operator's stated intent. Since 4.22.0 a
     seccomp filter also refuses **shmat**(2) with *SHM_EXEC* (*EPERM*),
-    which the kernel check does not cover; it applies on x86-64 only,
+    which the kernel check does not cover; it applies on x86-64 and,
+    since 4.24.0, on arm64 and riscv64, there through the 32-bit ABI too,
     and does not limit the service to the native ABI.
 
 Runner-side ordering: **memory-deny-write-execute** and the shared

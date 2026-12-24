@@ -830,7 +830,7 @@ type ServiceDescription struct {
 	//   entry to flip into deny mode). The parser preserves them as
 	//   given so '+=' across multiple lines composes naturally.
 	// SystemCallArchitectures: list of canonical arch names (native,
-	//   x86-64, x86, arm64, arm). Defaults to the running arch.
+	//   x86-64, x86, arm64, arm, riscv64). Defaults to the running arch.
 	// SystemCallErrorNumber: action for non-allowed syscalls. Empty
 	//   means KILL; otherwise "log" / "trap" / errno name / number.
 	// SystemCallLog: syscall names / @groups that always trigger
@@ -1583,8 +1583,8 @@ const mountOnRootRefused = "a mount on the root directory is not supported " +
 	"(it would not replace the service's root; chroot gives a service another root)"
 
 // validateSeccompItems checks that every system-call-filter /
-// system-call-log entry is one of: a known syscall name on this arch,
-// a recognised @group, or — only as the very first item across the
+// system-call-log entry is one of: a syscall name (of any architecture
+// slinit has a table for), a recognised @group, or — only as the very first item across the
 // merged list — the '~' deny-mode prefix. Errors here surface at parse
 // time so a typo can never produce a silently-empty filter at boot.
 func validateSeccompItems(setting string, items []string) error {
@@ -1608,8 +1608,8 @@ func validateSeccompItems(setting string, items []string) error {
 			}
 			continue
 		}
-		if _, ok := seccomp.SyscallNumber(it); !ok {
-			return fmt.Errorf("%s: unknown syscall %q on this arch", setting, it)
+		if !seccomp.KnownSyscall(it) {
+			return fmt.Errorf("%s: unknown syscall %q", setting, it)
 		}
 	}
 	return nil

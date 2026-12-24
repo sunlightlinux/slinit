@@ -111,7 +111,8 @@ func errnoByName(s string) (int, bool) {
 
 // Filter is a fully-resolved seccomp specification ready to compile to
 // BPF and install. All group expansion and validation has already
-// happened — every Syscalls entry is a known syscall name on this arch.
+// happened — every Syscalls entry is a syscall of this arch, or one known
+// to be absent from it, which gets no branch in the program.
 type Filter struct {
 	Mode          Mode
 	Syscalls      []string
@@ -171,7 +172,7 @@ func Build(items []string, mode Mode, archs []string, def Action, logList []stri
 		if it == "" {
 			continue
 		}
-		if _, ok := syscallNumbers[it]; !ok {
+		if !KnownSyscall(it) {
 			if expansion, gOK := syscallGroups[it]; gOK {
 				_ = expansion // expand below
 			} else {
@@ -223,8 +224,8 @@ func appendItem(it string, seen map[string]struct{}, out *[]string) error {
 		}
 		return nil
 	}
-	if _, ok := syscallNumbers[it]; !ok {
-		return fmt.Errorf("seccomp: unknown syscall %q on this arch", it)
+	if !KnownSyscall(it) {
+		return fmt.Errorf("seccomp: unknown syscall %q", it)
 	}
 	if _, dup := seen[it]; dup {
 		return nil
@@ -258,7 +259,7 @@ func expandList(items []string) ([]string, error) {
 			}
 			continue
 		}
-		if _, ok := syscallNumbers[it]; !ok {
+		if !KnownSyscall(it) {
 			return nil, fmt.Errorf("unknown syscall %q", it)
 		}
 		if _, dup := seen[it]; dup {
@@ -278,7 +279,7 @@ func (f *Filter) SortedSyscallNumbers() []int {
 	seen := make(map[int]struct{}, len(f.Syscalls))
 	var out []int
 	for _, name := range f.Syscalls {
-		n, ok := syscallNumbers[name]
+		n, ok := SyscallNumber(name)
 		if !ok {
 			continue
 		}
@@ -297,7 +298,7 @@ func (f *Filter) SortedLogNumbers() []int {
 	seen := make(map[int]struct{}, len(f.LogSyscalls))
 	var out []int
 	for _, name := range f.LogSyscalls {
-		n, ok := syscallNumbers[name]
+		n, ok := SyscallNumber(name)
 		if !ok {
 			continue
 		}

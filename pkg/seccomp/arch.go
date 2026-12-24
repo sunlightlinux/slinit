@@ -15,7 +15,6 @@ package seccomp
 
 import (
 	"fmt"
-	"runtime"
 	"strings"
 )
 
@@ -28,14 +27,15 @@ const (
 	auditArchX86     uint32 = 0x40000003
 	auditArchARM64   uint32 = 0xC00000B7
 	auditArchARM     uint32 = 0x40000028
+	auditArchRISCV64 uint32 = 0xC00000F3
+	auditArchRISCV32 uint32 = 0x400000F3
 	auditArchAARCH64        = auditArchARM64 // common alias
 )
 
 // archAliases maps the operator-facing arch strings (matching systemd's
 // SystemCallArchitectures= and ConditionArchitecture= naming) onto the
-// canonical name used by archNumber.
+// canonical name used by archNumber. "native" is ResolveArch's own.
 var archAliases = map[string]string{
-	"native":  nativeArch(),
 	"x86-64":  "x86-64",
 	"x86_64":  "x86-64",
 	"amd64":   "x86-64",
@@ -45,24 +45,7 @@ var archAliases = map[string]string{
 	"arm64":   "arm64",
 	"aarch64": "arm64",
 	"arm":     "arm",
-}
-
-// nativeArch returns the canonical arch name of the running binary so
-// "native" can be resolved without a runtime syscall. The set of
-// supported targets here matches the arches slinit ships binaries for.
-func nativeArch() string {
-	switch runtime.GOARCH {
-	case "amd64":
-		return "x86-64"
-	case "386":
-		return "x86"
-	case "arm64":
-		return "arm64"
-	case "arm":
-		return "arm"
-	default:
-		return runtime.GOARCH
-	}
+	"riscv64": "riscv64",
 }
 
 // ResolveArch translates a user-supplied arch name into the canonical
@@ -70,9 +53,13 @@ func nativeArch() string {
 // system-call-architectures= fails at parse time instead of silently
 // excluding the running arch (which would kill every syscall).
 func ResolveArch(name string) (string, error) {
-	canon, ok := archAliases[strings.ToLower(strings.TrimSpace(name))]
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "native" {
+		return NativeArch(), nil
+	}
+	canon, ok := archAliases[name]
 	if !ok {
-		return "", fmt.Errorf("unknown architecture %q (try native|x86-64|x86|arm64|arm)", name)
+		return "", fmt.Errorf("unknown architecture %q (try native|x86-64|x86|arm64|arm|riscv64)", name)
 	}
 	return canon, nil
 }
@@ -90,6 +77,8 @@ func archNumber(canon string) uint32 {
 		return auditArchARM64
 	case "arm":
 		return auditArchARM
+	case "riscv64":
+		return auditArchRISCV64
 	default:
 		return 0
 	}
@@ -98,4 +87,4 @@ func archNumber(canon string) uint32 {
 // NativeArch is the canonical name of the arch this binary was built
 // for. Exported so callers can default to it without re-implementing
 // the GOARCH switch.
-func NativeArch() string { return nativeArch() }
+func NativeArch() string { return native.arch }

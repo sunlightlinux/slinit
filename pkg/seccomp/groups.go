@@ -4,7 +4,9 @@ package seccomp
 // by tools/seccompgroups from systemd's seccomp-util.c, so the names and
 // their members are systemd's and a unit's SystemCallFilter= ports
 // verbatim. Regenerate rather than edit; filter_test.go checks every
-// member resolves in the syscall table.
+// member is known on every architecture with a table. A group holds the
+// syscalls of all of them; one the native architecture lacks is skipped
+// when the filter is compiled.
 
 // ExpandGroup returns the syscall name list for a single @group token.
 // ok is false when the name is unknown so the parser can surface a

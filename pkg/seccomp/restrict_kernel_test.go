@@ -276,7 +276,7 @@ func TestRestrictAddressFamiliesOnKernel(t *testing.T) {
 // PR_SET_MDWE lets a written SysV segment be attached again as
 // executable; the filter that goes with it must not.
 func TestDenyExecutableShmOnKernel(t *testing.T) {
-	if NativeArch() != "x86-64" {
+	if _, ok := SyscallNumber("shmat"); !ok {
 		t.Skip("no syscall table, no filter")
 	}
 	runRestrictChild(t, "shm-exec")
@@ -286,7 +286,7 @@ func TestDenyExecutableShmOnKernel(t *testing.T) {
 // call passes, and an x32 one is held to the same rule as a native one.
 func TestDenyExecutableShmForeignABI(t *testing.T) {
 	if NativeArch() != "x86-64" {
-		t.Skip("no syscall table, no filter")
+		t.Skip("the ABIs tested are x86's; TestDenyExecutableShmCompat has the others")
 	}
 	prog := CompileDenyExecutableShm()
 	nr, _ := SyscallNumber("shmat")
@@ -330,13 +330,12 @@ func TestRestrictFileSystemsOnKernel(t *testing.T) {
 	}, "SLINIT_TEST_DIR="+t.TempDir())
 }
 
-// Every syscall a restrict-* rule names must resolve on amd64: an unknown
-// name fails the compile, so a typo here would refuse to start every
-// service using that knob.
+// Every syscall a restrict-* rule names must resolve on amd64, which has
+// them all (elsewhere an absent one is skipped): an unknown name fails the
+// compile, so a typo here would refuse to start every service using that
+// knob.
 func TestRestrictRuleNamesResolve(t *testing.T) {
-	if NativeArch() != "x86-64" {
-		t.Skip("names checked against the amd64 table")
-	}
+	onArch(t, "x86-64")
 	var names []string
 	// CompileRestrictNamespaces builds its rules per call; these are
 	// the calls they name.

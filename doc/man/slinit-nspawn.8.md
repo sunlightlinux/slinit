@@ -127,9 +127,8 @@ ones, and the clock, module, raw I/O, **mlock**(2), **acct**(2),
 **syslog**(2) and **bpf**(2) calls nspawn allows only with a capability
 the container does not keep. Everything else is allowed. The filter
 knows only the native architecture: a system call made through another
-one, such as by a 32-bit x86 binary, kills the process. Where
-**slinit-nspawn** has no system call table for the architecture (it
-has one for x86-64 only) the container runs without a filter and a
+one, such as by a 32-bit x86 binary, kills the process. On other
+architectures than x86-64 the container runs without a filter and a
 warning is printed. **no_new_privs** is not set, as under
 **systemd-nspawn**(1): the container's setuid binaries must work.
 

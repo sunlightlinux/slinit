@@ -963,12 +963,12 @@ var seccompDeny = []string{
 // installSeccomp installs the seccompDeny filter on the calling thread,
 // which must be the one that execs the init. The filter only knows the
 // native architecture: a call through another (a 32-bit binary in the
-// container) kills the process rather than slipping past it. Where
-// pkg/seccomp has no system call table for this architecture the
-// container runs unfiltered, with a warning.
+// container) kills the process rather than slipping past it. On any
+// architecture but x86-64 the container runs unfiltered, with a warning:
+// 32-bit ARM containers run on arm64 hosts, and the filter would kill them.
 func installSeccomp() error {
-	if _, ok := seccomp.SyscallNumber("kexec_load"); !ok {
-		fmt.Fprintf(os.Stderr, "slinit-nspawn (child): no system call table for %s, running without a seccomp filter\n", seccomp.NativeArch())
+	if seccomp.NativeArch() != "x86-64" {
+		fmt.Fprintf(os.Stderr, "slinit-nspawn (child): no filter for %s containers, running without a seccomp filter\n", seccomp.NativeArch())
 		return nil
 	}
 	f, err := seccomp.Build(seccompDeny, seccomp.ModeDeny, nil, seccomp.ErrnoAction(unix.EPERM), nil)

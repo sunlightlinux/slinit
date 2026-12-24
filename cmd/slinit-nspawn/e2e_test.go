@@ -284,7 +284,7 @@ exec "$NSPAWN" --name t8 --boot "$ROOTFS" --machine-dir "$DIR/machines" --init /
 // refuses).
 func TestContainerSeccomp(t *testing.T) {
 	if runtime.GOARCH != "amd64" {
-		t.Skip("pkg/seccomp has a system call table for amd64 only")
+		t.Skip("slinit-nspawn has a filter on x86-64 only")
 	}
 	dir := t.TempDir()
 	out, code := runInUserns(t, dir, `mkdir -p "$DIR/machines"

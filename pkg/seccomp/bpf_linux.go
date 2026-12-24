@@ -91,7 +91,7 @@ func Compile(f *Filter) ([]unix.SockFilter, error) {
 	// allowed. Build checks names already, but the hardening and
 	// io_uring filters are built directly.
 	for _, name := range f.Syscalls {
-		if _, ok := SyscallNumber(name); !ok && !absentSyscalls[name] {
+		if !KnownSyscall(name) {
 			return nil, fmt.Errorf("seccomp: syscall %q unknown on %s, refusing to filter without it", name, NativeArch())
 		}
 	}
@@ -115,7 +115,9 @@ func Compile(f *Filter) ([]unix.SockFilter, error) {
 		// empty allowlist used to refuse every syscall, so
 		// system-call-architectures=native killed the service at its
 		// first call.
-		if len(syscalls) == 0 {
+		// f.Syscalls, not syscalls: a list naming only calls this arch
+		// lacks is still a list.
+		if len(f.Syscalls) == 0 {
 			defaultAction = ActionAllow
 		}
 	case ModeDeny:
@@ -184,7 +186,7 @@ func Compile(f *Filter) ([]unix.SockFilter, error) {
 		// With no filter list nothing is being refused, natively or
 		// otherwise: system-call-architectures alone only limits which
 		// arches may call at all, as systemd installs it.
-		if len(syscalls) == 0 {
+		if len(f.Syscalls) == 0 {
 			refuseAction = ActionAllow
 		}
 		prog = append(prog, retInsn(refuseAction))

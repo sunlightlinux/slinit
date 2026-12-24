@@ -1,0 +1,4 @@
+type = process
+command = /bin/sh /run/583-probe.sh
+system-call-filter = ~riscv_hwprobe mkdir mkdirat
+system-call-error-number = EPERM
