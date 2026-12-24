@@ -239,6 +239,9 @@ func (s *FileSink) Handle(evt *journal.Event) error {
 		if err := s.flushLocked(); err != nil {
 			return err
 		}
+		if err := s.replaceRemovedLocked(); err != nil {
+			return err
+		}
 	}
 	if s.shouldRotateLocked() {
 		// The event is in the file whatever the rotation did, and a
@@ -314,7 +317,12 @@ func (s *FileSink) rotateLocked() error {
 	var rotErr error
 	renamed := false
 	if err := os.Rename(oldPath, newJsonl); err != nil {
-		rotErr = fmt.Errorf("journald: rotate rename jsonl: %w", err)
+		if os.IsNotExist(err) {
+			// Removed: nothing to rotate, only a new file to start.
+			_ = os.Remove(oldIdx)
+		} else {
+			rotErr = fmt.Errorf("journald: rotate rename jsonl: %w", err)
+		}
 	} else {
 		renamed = true
 		// idx may not exist yet if the sink took zero events since
@@ -349,7 +357,40 @@ func (s *FileSink) rotateLocked() error {
 func (s *FileSink) Flush() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.flushLocked()
+	if err := s.flushLocked(); err != nil {
+		return err
+	}
+	return s.replaceRemovedLocked()
+}
+
+// replaceRemovedLocked starts a new file when the one being written was
+// removed, renamed or replaced by someone else (logrotate): what is written to it is not found
+// under the journal's directory any more. Its index goes with it, as its
+// offsets mean nothing in the new file; a renamed one's is rebuilt. Checked
+// after each flush. Caller holds s.mu.
+func (s *FileSink) replaceRemovedLocked() error {
+	if s.f == nil {
+		return nil
+	}
+	st, err := os.Stat(s.curPath)
+	if err == nil {
+		if mine, ferr := s.f.Stat(); ferr != nil || os.SameFile(st, mine) {
+			return nil
+		}
+	} else if !os.IsNotExist(err) {
+		return nil
+	}
+	_ = s.f.Close()
+	if s.idxF != nil {
+		_ = s.idxF.Close()
+	}
+	s.f, s.bw, s.idxF = nil, nil, nil
+	_ = os.Remove(idxPath(s.curPath))
+	if err := s.openCurrent(); err != nil {
+		s.retryAt = s.now().Add(reopenInterval)
+		return err
+	}
+	return nil
 }
 
 // Rotate forces an immediate rotation regardless of size/age triggers.

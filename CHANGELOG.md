@@ -305,6 +305,11 @@ verified with `git tag -v`.
   a file is now rotated at an eighth of the limit on the total, 512 KiB at
   least, as in systemd-journald.
 
+- `slinit-journald` starts a new file when the one it writes was renamed and
+  another put in its place, as logrotate does, and with `--format=jsonl`
+  also when it was removed or only renamed. The events went on into the old
+  file for up to a day.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
