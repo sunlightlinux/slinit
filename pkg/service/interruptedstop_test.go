@@ -163,6 +163,63 @@ func TestInterruptedStopOfSkippedStartLooksAgain(t *testing.T) {
 	waitForState(t, s, StateStopped, 10*time.Second)
 }
 
+// confirm-spawn asks before something is spawned: not for a run that goes
+// on, which a "no" cannot refuse. The service was declared STOPPED and its
+// process ran on.
+func TestInterruptedStopAsksNoConfirmation(t *testing.T) {
+	for _, typ := range []string{"process", "bgprocess", "scripted"} {
+		t.Run(typ, func(t *testing.T) {
+			set, _ := newTestSet()
+			var s Service
+			switch typ {
+			case "process":
+				ps := NewProcessService(set, "s")
+				ps.SetCommand([]string{"/bin/sleep", "60"})
+				s = ps
+			case "bgprocess":
+				bg := NewBGProcessService(set, "s")
+				pidFile := filepath.Join(t.TempDir(), "d.pid")
+				bg.SetCommand([]string{"/bin/sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $! > " + pidFile})
+				bg.SetPIDFile(pidFile)
+				s = bg
+			case "scripted":
+				sc := NewScriptedService(set, "s")
+				sc.SetStartCommand([]string{"/bin/true"})
+				s = sc
+			}
+			set.AddService(s)
+			release := stopHeldByDependent(t, set, s)
+			pid := s.PID()
+			t.Cleanup(func() { killIfAlive(pid) })
+			asked := 0
+			set.WithGraphLock(func() {
+				set.OnConfirmSpawn = func(string) bool { asked++; return false }
+			})
+			set.StartService(s)
+			wantState(t, s, StateStarted)
+			if s.PID() != pid {
+				t.Errorf("PID %d, want %d", s.PID(), pid)
+			}
+			release()
+			set.StopService(s)
+			if st := waitForState(t, s, StateStopped, 10*time.Second); st != StateStopped {
+				t.Fatalf("state %v, want STOPPED", st)
+			}
+			if pid > 0 && processAlive(pid) {
+				t.Errorf("STOPPED with its process %d still running", pid)
+			}
+			if asked != 0 {
+				t.Errorf("asked %d times with nothing to spawn", asked)
+			}
+			// A new run is asked for.
+			set.StartService(s)
+			if st := waitForState(t, s, StateStopped, 10*time.Second); st != StateStopped || asked != 1 {
+				t.Errorf("a new start: state %v, asked %d times", st, asked)
+			}
+		})
+	}
+}
+
 // The dependency of a service whose stop was taken back fails to come up
 // again: the service, still up, is brought down, not only declared so.
 func TestInterruptedStopThenDependencyFailureStopsTheProcess(t *testing.T) {
@@ -346,4 +403,91 @@ func TestNewRunAskedThenDependencyFailureRunsStopCommand(t *testing.T) {
 	if n := linesIn(downs); n != 1 {
 		t.Errorf("stop command ran %d times, want 1", n)
 	}
+}
+
+// "No" to such a new run: the stop goes on. It waits for the dependents,
+// and the run there was is undone.
+func TestNewRunRefusedGoesOnWithTheStop(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	ups, downs := filepath.Join(dir, "up"), filepath.Join(dir, "down")
+	s := NewScriptedService(set, "job")
+	s.SetStartCommand([]string{"/bin/sh", "-c", "echo x >> " + ups})
+	s.SetStopCommand([]string{"/bin/sh", "-c", "echo x >> " + downs})
+	set.AddService(s)
+	release := stopHeldByDependent(t, set, s)
+	asked := 0
+	set.WithGraphLock(func() {
+		set.OnConfirmSpawn = func(string) bool { asked++; return false }
+	})
+	set.StartOnPath(s, "/y", func() {})
+	if asked != 1 {
+		t.Errorf("asked %d times, want 1", asked)
+	}
+	wantState(t, s, StateStopping)
+	if n := linesIn(downs); n != 0 {
+		t.Error("stop command run before the dependent stopped")
+	}
+	release()
+	waitState(t, s, StateStopped, 10*time.Second)
+	if u, d := linesIn(ups), linesIn(downs); u != 1 || d != 1 {
+		t.Errorf("start command ran %d times, stop command %d times, want 1 and 1", u, d)
+	}
+}
+
+// An operator's start after that "no", with the dependents still stopping,
+// takes the stop back: the run there is goes on, with no question and no
+// second start command.
+func TestStartAfterRefusedNewRunKeepsTheRun(t *testing.T) {
+	for _, by := range []string{"path", "timer"} {
+		t.Run(by, func(t *testing.T) {
+			set, _ := newTestSet()
+			dir := t.TempDir()
+			ups, downs := filepath.Join(dir, "up"), filepath.Join(dir, "down")
+			s := NewScriptedService(set, "job")
+			s.SetStartCommand([]string{"/bin/sh", "-c", "echo x >> " + ups})
+			s.SetStopCommand([]string{"/bin/sh", "-c", "echo x >> " + downs})
+			set.AddService(s)
+			release := stopHeldByDependent(t, set, s)
+			asked, answer := 0, false
+			set.WithGraphLock(func() {
+				set.OnConfirmSpawn = func(string) bool { asked++; return answer }
+			})
+			if by == "path" {
+				set.StartOnPath(s, "/y", func() {})
+			} else {
+				set.timerFire(s, "a timer", func(*ServiceRecord) bool { return true })
+			}
+			wantState(t, s, StateStopping)
+			answer = true
+			set.StartService(s)
+			waitState(t, s, StateStarted, 10*time.Second)
+			if asked != 1 {
+				t.Errorf("asked %d times, want 1", asked)
+			}
+			release()
+			set.StopService(s)
+			waitState(t, s, StateStopped, 10*time.Second)
+			if u, d := linesIn(ups), linesIn(downs); u != 1 || d != 1 {
+				t.Errorf("start command ran %d times, stop command %d times, want 1 and 1", u, d)
+			}
+		})
+	}
+}
+
+// The same for exit-type = cgroup when only its cgroup's processes are left.
+func TestInterruptedStopOfADrainingServiceAsksNoConfirmation(t *testing.T) {
+	set, svc, worker, done, empty := drainFixture(t, nil)
+	release := stopHeldByDependent(t, set, svc)
+	set.WithGraphLock(func() { set.OnConfirmSpawn = func(string) bool { return false } })
+	set.StartService(svc)
+	wantState(t, svc, StateStarted)
+	release()
+	if !processAlive(worker.Process.Pid) {
+		t.Error("the process left in the cgroup is gone")
+	}
+	set.StopService(svc)
+	<-done
+	empty()
+	mustReachState(t, svc, StateStopped)
 }

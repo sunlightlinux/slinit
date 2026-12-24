@@ -519,6 +519,12 @@ verified with `git tag -v`.
   unit are about the socket unit, as `%n` was: `ListenStream=/run/%N.sock` in
   *foo-extra.socket* is */run/foo-extra.sock*, not */run/foo.sock*.
 
+- Kernel option `slinit.confirm-spawn`: no question for a start that only
+  takes back a stop still waiting for the dependents. Nothing is spawned
+  then; a "no" declared the service stopped while its process ran on. A "no"
+  to the new run a timer or a watched path asks for in that time lets the
+  stop go on, with the `stop-command`.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

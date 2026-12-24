@@ -5826,9 +5826,21 @@ func (sr *ServiceRecord) callBringUp() {
 	if sr.services.IsCrashPaused() {
 		return
 	}
-	if sr.services.OnConfirmSpawn != nil && !sr.services.OnConfirmSpawn(sr.serviceName) {
+	if sr.services.OnConfirmSpawn != nil && !sr.runGoesOn() && !sr.services.OnConfirmSpawn(sr.serviceName) {
 		sr.services.logger.Info("Service '%s': skipped by confirm-spawn", sr.serviceName)
 		sr.state.Store(StateStopping)
+		if sr.runUp {
+			// A run asked for by a timer or a watched path that took back
+			// a stop: the one before is up still, and that stop goes on,
+			// with its stop-command and after the dependents (as for
+			// propFailure in DoPropagation). The new run is refused, so
+			// a start that takes the stop back now keeps the one there is.
+			sr.runAnew = false
+			sr.refuseStart(false)
+			sr.waitingForDeps = !sr.stopCheckDependents()
+			sr.services.AddTransitionQueue(sr.self)
+			return
+		}
 		sr.refuseStart(true)
 		return
 	}
@@ -5838,6 +5850,17 @@ func (sr *ServiceRecord) callBringUp() {
 		sr.state.Store(StateStopping)
 		sr.failedToStart(false, true)
 	}
+}
+
+// runGoesOn reports whether this start took back a stop and BringUp only
+// keeps the run there is. Nothing is spawned then, so there is nothing to
+// confirm; a "no" declared the service STOPPED with its process running.
+// Caller holds queueMu.
+func (sr *ServiceRecord) runGoesOn() bool {
+	if ps, ok := sr.self.(*ProcessService); ok && ps.drain != nil {
+		return true // exit-type = cgroup, its main process gone
+	}
+	return sr.self.PID() > 0 || sr.upWithoutProcess()
 }
 
 // upWithoutProcess reports whether the service is up by having started,
