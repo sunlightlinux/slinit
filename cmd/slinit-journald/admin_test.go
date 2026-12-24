@@ -65,3 +65,48 @@ func TestAdminDatagramCarriesSender(t *testing.T) {
 		t.Errorf("uid %d allowed", other)
 	}
 }
+
+// One failed read ended the loop, and no command was taken any more.
+func TestAdminSocketReadsOnAfterAnError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "admin.ctl")
+	conn, err := listenAdminSocket(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := make(chan int, 1)
+	n, done := 0, make(chan struct{})
+	go func() {
+		defer close(done)
+		serveAdmin(conn, &guardedSink{}, func(c *net.UnixConn, buf, oob []byte) (int, uint32, error) {
+			if n++; n == 1 {
+				return 0, 0, syscall.ENOMEM
+			}
+			got, uid, err := readAdminDatagram(c, buf, oob)
+			if err == nil {
+				reads <- got
+			}
+			return got, uid, err
+		})
+	}()
+	c, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: path, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte("nothing")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-reads:
+	case <-done:
+		t.Error("the loop ended")
+	case <-time.After(20 * time.Second):
+		t.Error("the command was not read")
+	}
+	conn.Close()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Error("the loop goes on after the socket was closed")
+	}
+}

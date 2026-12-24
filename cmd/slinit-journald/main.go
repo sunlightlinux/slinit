@@ -776,15 +776,31 @@ func runAdminSocket(path string, g *guardedSink) {
 	}
 	defer conn.Close()
 	fmt.Fprintf(os.Stderr, "slinit-journald: admin socket listening on %s\n", path)
+	serveAdmin(conn, g, readAdminDatagram)
+}
 
+// serveAdmin runs the commands that read, readAdminDatagram but in a test,
+// takes from conn, until conn is closed.
+func serveAdmin(conn *net.UnixConn, g *guardedSink, read func(*net.UnixConn, []byte, []byte) (int, uint32, error)) {
+	failing := false
 	buf := make([]byte, 128)
 	oob := make([]byte, syscall.CmsgSpace(syscall.SizeofUcred))
 	for {
-		n, uid, err := readAdminDatagram(conn, buf, oob)
-		if err != nil {
-			// Socket closed on shutdown — exit quietly.
+		n, uid, err := read(conn, buf, oob)
+		if errors.Is(err, net.ErrClosed) {
 			return
 		}
+		if err != nil {
+			// The kernel had no memory, say. Ending here lost every
+			// later command.
+			if !failing {
+				failing = true
+				fmt.Fprintf(os.Stderr, "slinit-journald: admin: %v; trying again\n", err)
+			}
+			time.Sleep(journal.ReadRetryDelay)
+			continue
+		}
+		failing = false
 		if !adminSenderAllowed(uid) {
 			fmt.Fprintf(os.Stderr, "slinit-journald: admin: refused command from uid %d\n", uid)
 			continue

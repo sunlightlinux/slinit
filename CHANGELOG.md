@@ -432,6 +432,10 @@ verified with `git tag -v`.
   directories, the sleep hook, `ifup`/`ifdown`, and the `mount -a` of rescue
   mode, whose shell never came up then.
 
+- `slinit-journald` goes on taking commands (`--flush`, `--relinquish-var`)
+  after a failed read from its admin socket, as after a moment without
+  memory. It took none until it was restarted.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
