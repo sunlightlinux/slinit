@@ -43,6 +43,14 @@ verified with `git tag -v`.
   as did the first login of a lingering user, while the *Timestamp* of the
   user's D-Bus object stayed. It is now that same time, as in systemd.
 
+- **slinit-logind: the user at the seat may open */dev/snd/seq* and
+  */dev/snd/timer* before their modules are loaded.** These nodes exist
+  from boot so that opening one loads its module, but the access list was
+  set only on devices already there, so a MIDI program run by a user
+  outside the *audio* group was refused until something else had loaded
+  the module. The static nodes udev lists as **uaccess** now follow the
+  user at *seat0* like the rest, as with systemd-logind and elogind.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

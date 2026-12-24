@@ -251,6 +251,60 @@ func TestApplyDeviceAccessXaccess(t *testing.T) {
 	}
 }
 
+// The static nodes udev lists for a module not loaded yet (snd/seq,
+// snd/timer) go to the seat's user too: opening one is what loads the
+// module, so no device of theirs is in the tag index until somebody could.
+func TestApplyDeviceAccessStaticNodes(t *testing.T) {
+	f := newFakeUdev(t)
+	dir := filepath.Join(f.dir, "static_node-tags", "uaccess")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(f.dir, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{
+		`snd\x2fseq`:   "/dev/null", // stands in for a node with no device
+		`snd\x2ftimer`: "/dev/zero", // one whose module has been loaded
+		"file":         file,
+		"gone":         filepath.Join(f.dir, "gone"),
+	} {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	devNodePathFunc = func(kind byte, maj, min string) (string, error) {
+		if kind == 'c' && maj == "1" && min == "3" { // /dev/null
+			return "", os.ErrNotExist
+		}
+		return "/dev/" + string(kind) + maj + ":" + min, nil
+	}
+	want := func(step string, writes int, uids ...uint32) {
+		t.Helper()
+		got, ok := f.set["/dev/null"]
+		if !ok || len(got) != len(uids) || (len(uids) > 0 && !reflect.DeepEqual(got, uids)) {
+			t.Errorf("%s: the static node has %v (set: %v), want %v", step, got, ok, uids)
+		}
+		if len(f.set) != 1 || f.writes != writes {
+			t.Errorf("%s: %d writes, nodes %v; want %d writes, of the static node alone", step, f.writes, f.set, writes)
+		}
+	}
+	applySeatAccess("seat0", 0, false)
+	want("startup", 1)
+	applySeatAccess("seat0", 1000, true)
+	want("login", 2, 1000)
+	applySeatAccess("seat0", 1000, true)
+	want("no change", 2, 1000)
+	applySeatAccess("seat0", 1001, true)
+	want("another user", 3, 1001)
+	// Static nodes name no seat; they are seat0's.
+	applySeatAccess("seat1", 1002, true)
+	want("another seat", 3, 1001)
+	applySeatAccess("seat0", 0, false)
+	want("logout", 4)
+}
+
 // What the daemon does on a login and a logout, end to end through the
 // records it writes: rewriteCompatAggregates grants, the session record
 // carries EXTRA_DEVICE_ACCESS in the quoting envFileValue gives it, and

@@ -201,6 +201,57 @@ func applyDeviceAccess(seats map[string]int64, grants []xaccessGrant, withGrants
 			fmt.Fprintf(os.Stderr, "slinit-logind: uaccess %s: %v\n", d.path, err)
 		}
 	}
+	if !changedSeats["seat0"] {
+		return
+	}
+	for _, path := range staticAccessNodes() {
+		d := deviceInfo{path: path, seat: "seat0", uaccess: true}
+		if err := applyDeviceUsers(path, deviceUsers(d, uaccessUser["seat0"], nil)); err != nil && !errors.Is(err, unix.ENOENT) {
+			fmt.Fprintf(os.Stderr, "slinit-logind: uaccess %s: %v\n", path, err)
+		}
+	}
+}
+
+// staticAccessNodes lists the static nodes tagged uaccess that no device
+// is behind yet: /dev/snd/seq and /dev/snd/timer, which are there from
+// boot so that opening one loads its module. The tag index lists devices,
+// so they are not in it before that, and only their group could open
+// them. udev links them, by a rule's static_node= option, under
+// static_node-tags/<tag>. One whose module is loaded is a device like any
+// other, on the seat its entry names, and is left to accessDevices. A
+// static node names no seat and goes to seat0's user.
+func staticAccessNodes() []string {
+	dir := filepath.Join(udevRunDir, "static_node-tags", "uaccess")
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		path, err := os.Readlink(filepath.Join(dir, e.Name()))
+		if err != nil || !filepath.IsAbs(path) {
+			continue
+		}
+		var st unix.Stat_t
+		if unix.Stat(path, &st) != nil {
+			continue
+		}
+		var kind byte
+		switch st.Mode & unix.S_IFMT {
+		case unix.S_IFCHR:
+			kind = 'c'
+		case unix.S_IFBLK:
+			kind = 'b'
+		default:
+			continue
+		}
+		maj, min := unix.Major(uint64(st.Rdev)), unix.Minor(uint64(st.Rdev))
+		_, err = devNodePathFunc(kind, strconv.FormatUint(uint64(maj), 10), strconv.FormatUint(uint64(min), 10))
+		if errors.Is(err, os.ErrNotExist) {
+			out = append(out, path)
+		}
+	}
+	return out
 }
 
 // grantsDiff names the xaccess IDs whose set of users differs between

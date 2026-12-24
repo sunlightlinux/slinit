@@ -185,6 +185,11 @@ and elogind (since 4.0.1). The devices are the nodes listed under
 unset). Root needs no entry and gets none; with nobody at the seat the
 nodes are back to their mode bits.
 
+The static nodes udev lists under */run/udev/static_node-tags/uaccess*
+(*/dev/snd/seq* and */dev/snd/timer*), which are there before their module
+is, so that opening one loads it, go to the user at *seat0* in the same
+way (since 4.24.0).
+
 A device plugged in later is handled by udev (since 4.3.0): slinit's
 *73-slinit-seat-late.rules* runs **slinit-logind uaccess-device** for
 it, which reads the seat's *ACTIVE_UID* from */run/systemd/seats* and
