@@ -257,6 +257,9 @@ type ServiceRecord struct {
 	socketGID       int
 	stopReason      StoppedReason
 	chainTo         string // service to start when this one completes
+	// runUp: the service came up (Started, not by a false condition) and
+	// has not stopped since. See keepRun.
+	runUp bool
 
 	// Service alias (alternative name for lookup)
 	provides string
@@ -2829,6 +2832,9 @@ func (sr *ServiceRecord) IsFundamentallyStopped() bool {
 // restart`, a dinitctl restart). dinit's restart() forces the stop for
 // the same reason.
 func (sr *ServiceRecord) CanInterruptStop() bool {
+	if h, ok := sr.self.(interface{ stopHasProcess() bool }); ok && h.stopHasProcess() {
+		return false
+	}
 	return sr.waitingForDeps && !sr.forceStop && !sr.restarting && !stateHookBusy(sr.self)
 }
 
@@ -3280,8 +3286,18 @@ func (sr *ServiceRecord) DoPropagation() {
 	if sr.propFailure {
 		sr.propFailure = false
 		sr.stopReason = ReasonDepFailed
-		sr.state.Store(StateStopped)
-		sr.failedToStart(true, true)
+		if sr.runUp {
+			// This start took back a stop, and the service is up still:
+			// it is stopped as any that is up, once its dependents are
+			// down. Declared STOPPED here, its process ran on with
+			// nothing supervising it.
+			sr.failedToStart(true, false)
+			sr.waitingForDeps = !sr.stopCheckDependents()
+			sr.services.AddTransitionQueue(sr.self)
+		} else {
+			sr.state.Store(StateStopped)
+			sr.failedToStart(true, true)
+		}
 	}
 
 	if sr.propStart {
@@ -3682,6 +3698,32 @@ func (sr *ServiceRecord) callBringUp() {
 	}
 }
 
+// upWithoutProcess reports whether the service is up by having started,
+// with no process to tell by: a scripted, internal or triggered one that
+// came up and has not stopped since. Caller holds queueMu.
+func (sr *ServiceRecord) upWithoutProcess() bool {
+	switch sr.recordType {
+	case TypeScripted, TypeInternal, TypeTriggered:
+		return sr.runUp
+	}
+	return false
+}
+
+// keepRun is BringUp for a service that is up already: this start took
+// back a stop which still waited for the dependents and had not touched
+// the service (doStart). The run goes on; a scripted service's
+// start-command is not run a second time with no stop-command between
+// (dinit 5433c9e). A process service does the same by its pid. Reports
+// whether there was one. Caller holds queueMu.
+func (sr *ServiceRecord) keepRun() bool {
+	if !sr.upWithoutProcess() {
+		return false
+	}
+	sr.services.logger.Info("Service '%s': stop cancelled, it is still up", sr.serviceName)
+	sr.Started()
+	return true
+}
+
 // Started is called when the service has successfully started.
 func (sr *ServiceRecord) Started() {
 	// Idempotent: multiple Started() calls per session (races between
@@ -3694,6 +3736,7 @@ func (sr *ServiceRecord) Started() {
 		return
 	}
 	sr.startedEmitted = true
+	sr.runUp = !sr.startSkipped
 
 	// The run of each PREPARED_BY dependency this start came up with:
 	// see the restart of them in Stopped.
@@ -3994,6 +4037,7 @@ func (sr *ServiceRecord) Stopped() {
 		dep.To.Record().dependentStopped()
 	}
 
+	sr.runUp = false
 	sr.state.Store(StateStopped)
 
 	if willRestart {
@@ -4384,8 +4428,14 @@ func (sr *ServiceRecord) stopCheckDependents() bool {
 		// WaitingOn still means restarting: the flag is cleared when we
 		// stop and is only set again if the dependent tries to come back
 		// up, so such a dependent counts as stopped for this decision.
-		if dept.IsHard() && !dept.WaitingOn &&
-			dept.From.Record().state.Load() != StateStopped {
+		// Not one that took a stop back, and so is up still, once its
+		// start has failed: it stops, and waits for nothing of ours.
+		// While it is STARTING it waits for us, and to wait for it
+		// would hold both for good.
+		dr := dept.From.Record()
+		st := dr.state.Load()
+		failing := dr.runUp && (st == StateStopping || dr.propFailure)
+		if dept.IsHard() && (!dept.WaitingOn || failing) && st != StateStopped {
 			return false
 		}
 	}

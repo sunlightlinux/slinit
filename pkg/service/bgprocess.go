@@ -137,6 +137,10 @@ type BGProcessService struct {
 	// a later one, and would otherwise act on its behalf.
 	recoveryPollGen uint64
 
+	// forkedPoll is set while pollForForkedDaemon looks for the daemon a
+	// stop has to end.
+	forkedPoll bool
+
 	// lastDaemonPID is the daemon that last died while tracked. A smooth
 	// recovery that reads it back from the pid file is reading the file
 	// that daemon left behind, not one the new daemon has written.
@@ -398,6 +402,17 @@ func (s *BGProcessService) BringUp() bool {
 		return false
 	}
 
+	// This start took back a stop that still waited for the dependents:
+	// the daemon it would have ended is there, and goes on. Launching
+	// another left the first running with nothing supervising it. A
+	// smooth recovery, which calls this too, has no daemon.
+	if s.daemonPID > 0 {
+		s.services.logger.Info("Service '%s': stop cancelled, keeping process %d",
+			s.serviceName, s.daemonPID)
+		s.Started()
+		return true
+	}
+
 	if err := s.Record().resolveDeferredRunAs(); err != nil {
 		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
 		return false
@@ -429,6 +444,7 @@ func (s *BGProcessService) BringUp() bool {
 
 	s.lastStartTime = time.Now()
 	s.stopIssued = false
+	s.forkedPoll = false
 	// The deadline of an earlier interrupted start is not this run's.
 	s.interruptedStopBy = time.Time{}
 	s.exitStatus = ExitStatus{}
@@ -791,6 +807,16 @@ func (s *BGProcessService) execStopCommand() bool {
 	}()
 
 	return true
+}
+
+// stopHasProcess reports that a stop, though it waits for the dependents
+// still, has a run to end that is not a plain daemon a start could keep:
+// a smooth recovery's launcher, or its daemon not found yet, or one told
+// to stop. A second launch beside it left a daemon nobody supervised. As
+// with a state hook, the start comes once the stop has ended
+// (CanInterruptStop). Caller holds queueMu.
+func (s *BGProcessService) stopHasProcess() bool {
+	return s.launcherPID > 0 || s.recoveryPoll || s.forkedPoll || s.stopIssued || s.stopPID > 0
 }
 
 // CanInterruptStart returns true if the starting process can be interrupted.
@@ -1488,6 +1514,7 @@ func (s *BGProcessService) bringDownForkedDaemonLocked(pid int) {
 // not one the new daemon has written: keep waiting on it as on an absent
 // file (pollForPIDFile does the same in a smooth recovery).
 func (s *BGProcessService) pollForForkedDaemon() {
+	s.forkedPoll = true
 	stalePID := s.lastDaemonPID
 	deadline := s.startTimeout
 	if deadline <= 0 {
@@ -1515,6 +1542,7 @@ func (s *BGProcessService) pollForForkedDaemon() {
 			}
 
 			s.services.queueMu.Lock()
+			s.forkedPoll = false
 			// Still this stop, and nothing adopted meanwhile.
 			if s.state.Load() == StateStopping && s.launcherPID == 0 && s.daemonPID == 0 {
 				if result == process.PIDResultOK {

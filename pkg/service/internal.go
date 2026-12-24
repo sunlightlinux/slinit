@@ -34,6 +34,9 @@ func NewInternalService(set *ServiceSet, name string) *InternalService {
 
 // BringUp for an internal service just marks it as started immediately.
 func (s *InternalService) BringUp() bool {
+	if s.keepRun() {
+		return true
+	}
 	// condition-*/assert-* apply here too, as systemd's conditions do on
 	// a target: a false condition skips the milestone (STARTED, marked
 	// skipped, so dependents proceed), a false assert fails it. Until

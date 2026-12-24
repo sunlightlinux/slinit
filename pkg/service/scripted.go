@@ -270,6 +270,9 @@ func (s *ScriptedService) killStopCommand(grace time.Duration) {
 
 // BringUp runs the start command.
 func (s *ScriptedService) BringUp() bool {
+	if s.keepRun() {
+		return true
+	}
 	if len(s.startCommand) == 0 {
 		// No start command = started immediately (like internal)
 		s.Started()

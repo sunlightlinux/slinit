@@ -19,6 +19,9 @@ func NewTriggeredService(set *ServiceSet, name string) *TriggeredService {
 // BringUp starts the triggered service. If already triggered, transitions to
 // STARTED immediately. Otherwise, stays in STARTING state until triggered.
 func (s *TriggeredService) BringUp() bool {
+	if s.keepRun() {
+		return true
+	}
 	// Predicates first, as for every other type since 3.7.0: a false
 	// condition skips the service at once (STARTED, marked skipped)
 	// rather than leaving it waiting for a trigger, a false assert fails
