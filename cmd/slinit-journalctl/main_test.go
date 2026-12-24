@@ -2000,6 +2000,45 @@ func TestRunVerifyFailsUnsealedFile(t *testing.T) {
 	}
 }
 
+// A killed daemon leaves the file open and part of an entry at its end:
+// what is sealed is checked, and the state is told.
+func TestRunVerifyTellsOfFileNotClosed(t *testing.T) {
+	dir := t.TempDir()
+	key, err := journalbin.NewFSSKey(0, 60_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journalbin.SaveFSSKey(dir+"/key", key); err != nil {
+		t.Fatal(err)
+	}
+	w, err := journalbin.NewWriterWithOptions(dir+"/live.journal", journalbin.WriterOptions{FSSKey: key, TagEvery: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	for i := range int64(2) {
+		if _, err := w.Append(&journal.Event{Ts: 1000 + i, Msg: "m"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := os.ReadFile(dir + "/live.journal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The head of a DATA object of 100 bytes.
+	b = append(b, 1, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0)
+	if err := os.WriteFile(dir+"/torn.journal", b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := captureStdout(t, func() error {
+		return runVerify(options{sourceFile: dir + "/torn.journal", fssKeyPath: dir + "/key"})
+	})
+	if err != nil || !strings.Contains(out, "torn.journal: OK (1 tags") ||
+		!strings.Contains(out, "not closed") || !strings.Contains(out, "; 16 bytes of an unfinished entry") {
+		t.Errorf("%q, %v", out, err)
+	}
+}
+
 // --update-catalog --root wrote into the image with MkdirAll and
 // os.Create, both of which follow the image's symlinks: a var/lib, or a
 // catalog.compiled.tmp, pointing at a host path had root write there.

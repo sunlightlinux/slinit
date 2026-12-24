@@ -3914,6 +3914,15 @@ func runVerify(opts options) error {
 			fmt.Printf("%s: note: %d bytes after the last tag are unsealed and "+
 				"cannot be verified\n", opts.sourceFile, res.UnsealedTailBytes)
 		}
+		if res.NotClosed {
+			fmt.Printf("%s: note: the file was not closed (it is being written, or its "+
+				"daemon was killed)", opts.sourceFile)
+			if res.UnfinishedBytes > 0 {
+				fmt.Printf("; %d bytes of an unfinished entry at its end are not part of it",
+					res.UnfinishedBytes)
+			}
+			fmt.Println()
+		}
 		return nil
 	}
 	// Hidden entries are not a bad HMAC: every tag can verify while an

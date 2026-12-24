@@ -50,6 +50,12 @@ type VerifyResult struct {
 	// before its closing TAG leaves such a tail — so they are
 	// reportable, not verifiable.
 	UnsealedTailBytes uint64
+	// NotClosed is true when the file is still being written, or its
+	// writer died: it is verified up to where its header says it ends.
+	NotClosed bool
+	// UnfinishedBytes is how many bytes lie after that end in such a
+	// file: an entry the writer did not finish, which no reader shows.
+	UnfinishedBytes uint64
 }
 
 // OK returns true when the file is sealed, every TAG verified cleanly,
@@ -83,6 +89,11 @@ func (v VerifyResult) OK() bool {
 // returned every entry, tampered ones included. Like systemd's
 // journal-verify, the tail offset and the object and entry counts
 // must then agree with what the walk found.
+//
+// A file that was not closed may have part of one entry after that tail,
+// torn wherever the writer died; the readers stop at the tail there, and so
+// does the walk. More than one entry there is no unfinished append: the
+// header is older than the file, or was edited.
 func Verify(path string, key *FSSKey) (VerifyResult, error) {
 	if key == nil {
 		return VerifyResult{}, fmt.Errorf("journalbin: verify needs an FSS key")
@@ -93,6 +104,9 @@ func Verify(path string, key *FSSKey) (VerifyResult, error) {
 	}
 	defer f.Close()
 
+	// The size before the header: were the file being written, entries
+	// finished in between are then in the header, not after its tail.
+	fs := uint64(fileSize(f))
 	hdrBuf := make([]byte, HeaderSize)
 	if _, err := f.ReadAt(hdrBuf, 0); err != nil {
 		return VerifyResult{}, fmt.Errorf("journalbin: verify read header: %w", err)
@@ -119,7 +133,19 @@ func Verify(path string, key *FSSKey) (VerifyResult, error) {
 	var pendingEntries, sealedEntries []uint64
 	walked := map[uint64]struct{}{}
 	var nObjects, nEntries uint64
-	fs := uint64(fileSize(f))
+	linked := ^uint64(0) // up to where the ENTRY_ARRAY chain is followed
+	if h.State == StateOnline && h.TailObjectOffset >= HeaderSize && h.TailObjectOffset <= uint64(fileSize(f)) {
+		res.NotClosed = true
+		tail := h.TailObjectOffset
+		if fs > tail {
+			res.UnfinishedBytes = fs - tail
+			if n := wholeEntries(f, tail, fs); n > 1 {
+				return res, fmt.Errorf("journalbin: verify: the file was not closed, and %d entries follow the tail object offset %d of its header",
+					n, tail)
+			}
+		}
+		fs, linked = tail, tail
+	}
 	for off < fs {
 		var ohBuf [ObjectHeaderSize]byte
 		if _, err := f.ReadAt(ohBuf[:], int64(off)); err != nil {
@@ -202,7 +228,7 @@ func Verify(path string, key *FSSKey) (VerifyResult, error) {
 	// is no ENTRY of the walk was linked in the same way.
 	res.EntriesSealed = len(sealedEntries)
 	reachable := make(map[uint64]struct{}, res.EntriesSealed)
-	if err := walkEntryOffsets(f, h.EntryArrayOffset, ^uint64(0), func(eo uint64) bool {
+	if err := walkEntryOffsets(f, h.EntryArrayOffset, linked, func(eo uint64) bool {
 		reachable[eo] = struct{}{}
 		if _, ok := walked[eo]; !ok {
 			res.ForeignEntries++
@@ -220,6 +246,26 @@ func Verify(path string, key *FSSKey) (VerifyResult, error) {
 		}
 	}
 	return res, nil
+}
+
+// wholeEntries counts the ENTRY objects in [from..to), up to the first
+// object that is not whole.
+func wholeEntries(f *os.File, from, to uint64) (n int) {
+	for off := from; off < to; {
+		var ohBuf [ObjectHeaderSize]byte
+		if _, err := f.ReadAt(ohBuf[:], int64(off)); err != nil {
+			break
+		}
+		oh, err := DecodeObjectHeader(ohBuf[:])
+		if err != nil || oh.Size < ObjectHeaderSize || oh.Size > to-off {
+			break
+		}
+		if oh.Type == ObjectEntry {
+			n++
+		}
+		off += AlignUp(oh.Size)
+	}
+	return n
 }
 
 // collectHMACInput reads objects in [from..to) and returns the

@@ -440,6 +440,10 @@ verified with `git tag -v`.
   current one gives an I/O error, as systemd-journald does. A bad place in
   the file that every event needs refused them all until the next rotation.
 
+- `slinit-journalctl --verify` checks a file whose daemon was killed in the
+  middle of an entry up to that entry, and says that the file was not
+  closed. It failed with "claims size past file end", as for a damaged one.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

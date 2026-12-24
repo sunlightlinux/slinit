@@ -532,6 +532,11 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     before writing its closing TAG. A clean verify prints how many such
     bytes there are rather than leaving "OK" to imply they were checked.
 
+    A file that was not closed, as it is still being written or its daemon
+    was killed, is checked up to where its header says it ends, which is
+    where reading it stops too, and a note says so (since 4.24.0). It fails
+    when more than one entry follows that place.
+
 **--fss-key=**\ *PATH*
 :   FSS key file for **--verify** (default */etc/slinit/journal-key*).
 
