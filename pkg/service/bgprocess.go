@@ -1552,8 +1552,8 @@ func (s *BGProcessService) stoppedWithoutDaemonLocked() {
 // first, whose pid file is not written yet. Reading it once and calling
 // the stop done left that daemon running with nothing supervising it.
 // Wait for the file as a start would, but no longer than the stop-timeout
-// armed by the interrupt, so the stop cannot hang on a file that never
-// comes.
+// (from the interrupt on, if one armed it), so the stop cannot hang on a
+// file that never comes.
 //
 // A file that names the daemon which last died is the one it left behind,
 // not one the new daemon has written: keep waiting on it as on an absent
@@ -1566,8 +1566,13 @@ func (s *BGProcessService) pollForForkedDaemon() {
 		deadline = defaultStartTimeout
 	}
 	expiry := time.Now().Add(deadline)
-	if !s.interruptedStopBy.IsZero() && s.interruptedStopBy.Before(expiry) {
-		expiry = s.interruptedStopBy
+	stopBy := s.interruptedStopBy
+	if stopBy.IsZero() && s.stopTimeout > 0 {
+		// The stop of a smooth recovery: no start was interrupted.
+		stopBy = time.Now().Add(s.stopTimeout)
+	}
+	if !stopBy.IsZero() && stopBy.Before(expiry) {
+		expiry = stopBy
 	}
 	pidFile := s.pidFile
 
