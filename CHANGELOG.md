@@ -30,6 +30,12 @@ verified with `git tag -v`.
   count the IPv6 clients of one prefix, such as a /64, as one source. The
   default, 128, counts each address on its own, as before.
 
+- **slinit-logind: a user's *Service* names their service manager.** The
+  property of the user's D-Bus object was always empty and the Varlink
+  *ListUsers* left the field out, though the daemon has started
+  *user-manager@UID* since 4.8.0. Both now give that name, running or not,
+  as systemd-logind gives *user@UID.service*.
+
 ### Fixed
 
 - `temporary-filesystem` (`TemporaryFileSystem=`): of `noatime`, `relatime`

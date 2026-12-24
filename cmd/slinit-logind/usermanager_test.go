@@ -521,3 +521,16 @@ func TestStopWithoutATemplateIsNoError(t *testing.T) {
 		}
 	}
 }
+
+// The user's object names their service manager, as systemd-logind's
+// names user@UID.service.
+func TestUserObjectService(t *testing.T) {
+	origState := stateRoot
+	stateRoot = t.TempDir()
+	t.Cleanup(func() { stateRoot = origState })
+	m := &manager{}
+	p := m.userPropsSpec(UserRecord{UID: 1000, Name: "nobody-by-this-name"})[userIface]["Service"]
+	if p == nil || p.Value != "user-manager@1000" {
+		t.Errorf("Service is %+v, want user-manager@1000", p)
+	}
+}

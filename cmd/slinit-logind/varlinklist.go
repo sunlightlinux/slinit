@@ -18,9 +18,8 @@
 //
 // Where this differs from systemd-logind:
 //
-//   - A user's Service is never sent (no per-user service manager
-//     unit name), and a session's State is "active" or "online", never
-//     "closing": a session is gone once released.
+//   - A session's State is "active" or "online", never "closing": a
+//     session is gone once released.
 //   - ListUsers by PID finds the user through the process's session;
 //     systemd reads the owner of its cgroup, so a process of the user's
 //     outside every session (its service manager) is found there and
@@ -93,6 +92,7 @@ type vlUserContext struct {
 	GID         uint32 `json:"GID"`
 	Name        string `json:"Name"`
 	Linger      bool   `json:"Linger"`
+	Service     string `json:"Service,omitempty"`
 	Slice       string `json:"Slice,omitempty"`
 	RuntimePath string `json:"RuntimePath,omitempty"`
 }
@@ -299,6 +299,7 @@ func (x *vlListCtx) user(u UserRecord, recs []SessionRecord) vlUser {
 			GID:         lookupGID(u.UID),
 			Name:        name,
 			Linger:      userLingers(name),
+			Service:     userManagerService(u.UID),
 			Slice:       u.Slice,
 			RuntimePath: u.RuntimePath,
 		},

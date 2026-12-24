@@ -702,6 +702,11 @@ while one is starts nothing more, and once it has returned starts the
 manager again (one that died comes back), as in systemd. Starts still
 waiting when the daemon exits are not made.
 
+The user object's *Service* property and the *Service* of *ListUsers*
+over Varlink name *user-manager@UID* (since 4.24.0; the property was
+empty and the field left out). As with systemd's *user@UID.service* it is
+the name alone: it is there whether or not the manager runs.
+
 What *user-manager@UID* runs is the system's to provide, as the service
 file *user-manager* (a template's file is its base name, as in dinit;
 *user* would collide with the *user* directories below). Without one
@@ -1828,8 +1833,7 @@ the limits are:
     (*org.varlink.service.ExpectedMore* otherwise): every reply but the
     last carries *continues*, and an empty list is a single empty reply.
     *ListInhibitors* takes no parameters and always needs *more*.
-    Never sent, as this daemon does not have it: a user's *Service*; a
-    session's *State* is *active* or *online*; a seat's *CanTTY* and *CanGraphical* are as on D-Bus (**What a seat
+    A session's *State* is *active* or *online*; a seat's *CanTTY* and *CanGraphical* are as on D-Bus (**What a seat
     can do**); and
     *ListUsers* by *PID* finds the user through the process's session,
     or, for a process in none, by its own uid when that user is logged

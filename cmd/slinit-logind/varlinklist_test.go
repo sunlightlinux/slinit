@@ -227,7 +227,7 @@ func TestVarlinkListUsers(t *testing.T) {
 		}
 	}
 	if alice["Name"] != "alice" || alice["Slice"] != "user-2001.slice" || alice["RuntimePath"] != "/run/user/2001" ||
-		alice["Linger"] != false || alice["GID"] == nil || alice["Service"] != nil {
+		alice["Linger"] != false || alice["GID"] == nil || alice["Service"] != "user-manager@2001" {
 		t.Errorf("alice context %v", alice)
 	}
 	// c1 has no class, which is user, and goes before the user-early c2

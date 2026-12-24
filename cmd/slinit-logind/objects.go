@@ -393,7 +393,7 @@ func (m *manager) userPropsSpec(rec UserRecord) map[string]map[string]*prop.Prop
 			"Timestamp":              {Value: createdAtUS(rec.CreatedAt), Emit: prop.EmitConst},
 			"TimestampMonotonic":     {Value: createdAtMonotonic(rec.CreatedAt, rec.CreatedMono), Emit: prop.EmitConst},
 			"RuntimePath":            {Value: rec.RuntimePath, Emit: prop.EmitConst},
-			"Service":                {Value: "", Emit: prop.EmitConst},
+			"Service":                {Value: userManagerService(rec.UID), Emit: prop.EmitConst},
 			"Slice":                  {Value: rec.Slice, Emit: prop.EmitConst},
 			"Display":                {Value: userDisplayTuple(loadSessionRecords(), rec.UID), Emit: prop.EmitTrue},
 			"State":                  {Value: userState(loadSessionRecords(), rec.UID, userLingers(rec.Name)), Emit: prop.EmitTrue},
