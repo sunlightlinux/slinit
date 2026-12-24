@@ -637,6 +637,14 @@ verified with `git tag -v`.
   slinit's `hook-timeout`, and a database that sets its files up in
   `ExecStartPre=` at its first start (mariadb, postgresql) failed to start.
 
+- The same goes for the commands of a service: `pre-start-command`,
+  `env-generator`, `exec-condition`, `ready-check-command`, `pre-stop-hook`,
+  the `control-command`s, `finish-command`, `healthcheck-command`,
+  `unhealthy-command` and `cron-command`. One that was stuck in the kernel
+  kept its service in STARTING or STOPPING for good. It counts as failed now;
+  a check and a `cron-command` are not run again while the old run is still
+  there. Reading the dependencies of an OpenRC script is bounded so too.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -513,7 +513,7 @@ func checkExecConditionCtx(parent context.Context, cmdline string, prep func(*ex
 	if parent.Done() != nil {
 		setHookProcessGroup(cmd)
 	}
-	if err := process.RunAdhoc(cmd); err != nil {
+	if err := runHook(ctx, cmd); err != nil {
 		if parent.Err() != nil {
 			return false, fmt.Sprintf("exec-condition %q: ended: %v", cmdline, parent.Err())
 		}

@@ -134,7 +134,7 @@ func (sr *ServiceRecord) prepareFinishCommand(parent context.Context, argv []str
 	return func() error {
 		defer cancel()
 		logger.Info("Service '%s': running finish-command", name)
-		err := annotateHookTimeout(process.RunAdhoc(cmd), ctx, timeout)
+		err := annotateHookTimeout(runHook(ctx, cmd), ctx, timeout)
 		if err != nil && !isECHILDErr(err) && !success.CleanRun(ctx, err) {
 			// RunAdhoc registers the child with the exit router, so the
 			// PID-1 reaper claiming the zombie first no longer turns a

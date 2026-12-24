@@ -38,6 +38,9 @@ type HealthChecker struct {
 	// notRunLogged is when that was last logged. Only the loop uses them.
 	notRun       int
 	notRunLogged time.Time
+	// left and unhealthyLeft are a check and an unhealthy-command that did
+	// not end when they were killed. Likewise.
+	left, unhealthyLeft leftBehind
 	// cancel ends the loop and kills a check under way; doneCh is
 	// closed once the loop has exited. Both are nil while none runs.
 	cancel context.CancelFunc
@@ -214,7 +217,8 @@ func (hc *HealthChecker) checkOnce(ctx context.Context) bool {
 	}
 	noUser := err != nil
 	if !noUser {
-		err = runHealthCheck(cmd)
+		run := runHealthCheck // read here: the run may outlive the check
+		err = hc.left.run(checkCtx, hookKillGrace.Load(), func() error { return run(cmd) })
 	}
 	if ctx.Err() != nil {
 		return false // stopped: the check was cut short, not failed
@@ -296,6 +300,10 @@ func (hc *HealthChecker) runUnhealthyCmd(ctx context.Context) {
 	if len(hc.unhealthyCmd) == 0 {
 		return
 	}
+	if hc.unhealthyLeft.stuck() {
+		hc.logger.Error("Service '%s': unhealthy-command not run: %v", hc.svc.Name(), errLeftBehind)
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -307,7 +315,7 @@ func (hc *HealthChecker) runUnhealthyCmd(ctx context.Context) {
 		}
 		return
 	}
-	if err := process.RunAdhoc(cmd); err != nil {
+	if err := hc.unhealthyLeft.run(ctx, hookKillGrace.Load(), func() error { return runHookAdhoc(cmd) }); err != nil {
 		hc.logger.Info("Service '%s': unhealthy-command failed: %v", hc.svc.Name(), err)
 	}
 }
