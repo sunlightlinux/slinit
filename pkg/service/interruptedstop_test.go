@@ -1,12 +1,16 @@
 package service
 
 import (
+	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/nss"
 )
 
 // dinit 5433c9e (test_interrupted_stop): a start that takes back a stop
@@ -490,4 +494,105 @@ func TestInterruptedStopOfADrainingServiceAsksNoConfirmation(t *testing.T) {
 	<-done
 	empty()
 	mustReachState(t, svc, StateStopped)
+}
+
+// A new run that ended before its command ran, for a dependency that failed
+// or a stop, is not asked for any more: a plain start after it, with the
+// dependents still stopping, keeps the run there is.
+func TestStartAfterEndedNewRunKeepsTheRun(t *testing.T) {
+	for _, by := range []string{"failed dependency", "stop"} {
+		t.Run(by, func(t *testing.T) {
+			set, _ := newTestSet()
+			dir := t.TempDir()
+			ups, downs := filepath.Join(dir, "up"), filepath.Join(dir, "down")
+			dep := addTestSvcs(t, set, "dep")[0]
+			s := NewScriptedService(set, "job")
+			s.SetStartCommand([]string{"/bin/sh", "-c", "echo x >> " + ups})
+			s.SetStopCommand([]string{"/bin/sh", "-c", "echo x >> " + downs})
+			s.Record().AddDep(dep, DepRegular)
+			set.AddService(s)
+			release := stopHeldByDependent(t, set, s)
+			dep.autoStart = false
+			set.StartOnPath(s, "/y", func() {})
+			wantState(t, s, StateStarting)
+			if by == "stop" {
+				set.StopService(s)
+			}
+			set.WithGraphLock(func() {
+				if by != "stop" {
+					dep.failedToStart(false, false)
+				}
+				dep.downReqd = true
+				dep.Stopped()
+				set.processQueuesLocked()
+				dep.autoStart = true
+			})
+			wantState(t, s, StateStopping)
+			// The operator brings the dependency up, and then the service.
+			set.StartService(dep)
+			set.StartService(s)
+			if st := waitState(t, s, StateStarted, 10*time.Second); st != StateStarted {
+				t.Fatalf("state %v, want STARTED", st)
+			}
+			release()
+			set.StopService(s)
+			if st := waitState(t, s, StateStopped, 10*time.Second); st != StateStopped {
+				t.Fatalf("state %v, want STOPPED", st)
+			}
+			if u, d := linesIn(ups), linesIn(downs); u != 1 || d != 1 {
+				t.Errorf("start command ran %d times, stop command %d times, want 1 and 1", u, d)
+			}
+		})
+	}
+}
+
+// The same for a stop while a name is looked up, which is before the command
+// runs too, with a plain start after it and without.
+func TestStartAfterNewRunEndedInNameLookup(t *testing.T) {
+	for _, again := range []bool{true, false} {
+		t.Run(fmt.Sprintf("started again: %t", again), func(t *testing.T) { newRunEndedInNameLookup(t, again) })
+	}
+}
+
+func newRunEndedInNameLookup(t *testing.T, again bool) {
+	asked, answer := make(chan bool, 9), make(chan bool)
+	swapVar(t, &nss.LookupUser, func(string) (*user.User, error) {
+		asked <- true
+		<-answer
+		return nil, user.UnknownUserError("x")
+	})
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	ups, downs := filepath.Join(dir, "up"), filepath.Join(dir, "down")
+	s := NewScriptedService(set, "job")
+	s.SetStartCommand([]string{"/bin/sh", "-c", "echo x >> " + ups})
+	s.SetStopCommand([]string{"/bin/sh", "-c", "echo x >> " + downs})
+	set.AddService(s)
+	release := stopHeldByDependent(t, set, s)
+	addPredicate(s, Predicate{Kind: PredUser, Param: "slinit-test-new-run"})
+	set.StartOnPath(s, "/y", func() {})
+	<-asked
+	wantState(t, s, StateStarting)
+	set.StopService(s)
+	wantState(t, s, StateStopping)
+	s.Record().SetPredicates(nil)
+	close(answer)
+	waitUntil(t, "the end of the look-up", func() (over bool) {
+		set.WithGraphLock(func() { over = !stateHookBusy(s) })
+		return over
+	})
+	if again {
+		set.StartService(s)
+		if st := waitState(t, s, StateStarted, 10*time.Second); st != StateStarted {
+			t.Fatalf("state %v, want STARTED", st)
+		}
+	}
+	release()
+	set.StopService(s)
+	if st := waitState(t, s, StateStopped, 10*time.Second); st != StateStopped {
+		t.Fatalf("state %v, want STOPPED", st)
+	}
+	if u, d := linesIn(ups), linesIn(downs); u != 1 || d != 1 {
+		t.Errorf("start command ran %d times, stop command %d times, want 1 and 1", u, d)
+	}
 }

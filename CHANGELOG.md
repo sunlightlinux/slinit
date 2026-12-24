@@ -581,6 +581,14 @@ verified with `git tag -v`.
   whatever comes after it, as in systemd. A later empty line of the same
   setting made the unit load without the user or the directory.
 
+- A scripted service whose stop waits for its dependents runs its command
+  again when a timer or a watched path starts it in that time. If that start
+  ended before the command ran, as a dependency failed or the service was
+  stopped, the next plain start still ran the command, with no
+  `stop-command` between. It keeps the run there is now, and its
+  `stop-command` runs when the service stops: a stop during the look-up of
+  a user or group left that out.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

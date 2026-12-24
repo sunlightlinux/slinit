@@ -5337,7 +5337,9 @@ func (sr *ServiceRecord) DoPropagation() {
 			// This start took back a stop, and the service is up still:
 			// it is stopped as any that is up, once its dependents are
 			// down. Declared STOPPED here, its process ran on with
-			// nothing supervising it.
+			// nothing supervising it. The new run it may have been is
+			// not asked for any more (wantNewRun).
+			sr.runAnew = false
 			sr.failedToStart(true, false)
 			sr.waitingForDeps = !sr.stopCheckDependents()
 			sr.services.AddTransitionQueue(sr.self)
@@ -6751,6 +6753,9 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 				sr.dropStartSlot()
 			}
 
+			// Its command has not run: a new run it may have been
+			// (wantNewRun) is not asked for any more.
+			sr.runAnew = false
 			sr.notifyListeners(EventStartCancelled)
 		} else {
 			return

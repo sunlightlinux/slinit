@@ -487,8 +487,9 @@ func (s *ScriptedService) BringDown() {
 		return // the hook's completion goes on with the stop
 	}
 	// A start a condition skipped, or one called off before it ran
-	// anything, leaves nothing for the stop command to undo.
-	if len(s.stopCommand) == 0 || s.startSkipped || s.startCalledOff {
+	// anything, leaves nothing for the stop command to undo, unless it was
+	// a new run (wantNewRun) and the one before is still up.
+	if len(s.stopCommand) == 0 || s.startSkipped || s.startCalledOff && !s.runUp {
 		// No stop command = stopped immediately
 		s.Stopped()
 		return
