@@ -37,6 +37,7 @@ type BinarySink struct {
 	mu        sync.Mutex
 	w         *journalbin.Writer
 	curPath   string
+	curInfo   os.FileInfo // of the open file; nil when unknown
 	openedAt  time.Time
 	unflushed int
 	// closed is set by Close: only then is a nil w final. A writer lost
@@ -267,6 +268,7 @@ func (s *BinarySink) openCurrent() error {
 	}
 	s.w = w
 	s.curPath = path
+	s.curInfo, _ = os.Stat(path)
 	s.openedAt = time.Now()
 	s.unflushed = 0
 	return nil
@@ -305,10 +307,11 @@ func (s *BinarySink) maybeRotateLocked() error {
 		return nil // a rotation just failed; give it a moment
 	}
 	st, err := os.Stat(s.curPath)
-	if os.IsNotExist(err) {
+	if os.IsNotExist(err) || err == nil && s.curInfo != nil && !os.SameFile(st, s.curInfo) {
 		// The file being written was removed (a vacuum that did not
-		// know it was current): every event since went to an
-		// unlinked inode. Start a new file under the current name.
+		// know it was current), or logrotate put another in its
+		// place: every event since went to an inode with no name, or
+		// another one. Start a new file under the current name.
 		_ = s.w.Close()
 		s.w = nil
 		if err := s.openCurrent(); err != nil {
