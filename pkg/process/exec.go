@@ -120,12 +120,6 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		ownCreds = credDir != ""
 	}
 	params.credentialsDir = credDir
-	if params.Cloneflags&syscall.CLONE_NEWNS != 0 && os.Geteuid() == 0 {
-		// There before the runner covers it: made later, for another
-		// service, it would be uncovered in this one's namespace. Where
-		// it cannot be made no service gets credentials either.
-		_ = os.Mkdir(credentialsRoot, 0o755)
-	}
 
 	// Everything acquired from here until the child is started is
 	// released by undo if StartProcess returns without starting it.
@@ -218,7 +212,18 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			"cgroup %s is under another user's control: no cgroup namespace can be made in it", params.CgroupPath)}
 	}
 	wrapped := (needsRunnerWrap(params) || hasPostForkAttrs(params)) && params.RunnerPath != ""
-	execReported := !wrapped && runAsNeedsRunner(params)
+	execReported := !wrapped && (runAsNeedsRunner(params) || ipcNeedsRunner(params))
+	// Here and not in the loader: a service that would not start through
+	// slinit-runner, or not as it did, goes without.
+	if wrapped || execReported {
+		params.implyMountNS()
+	}
+	if params.Cloneflags&syscall.CLONE_NEWNS != 0 && os.Geteuid() == 0 {
+		// There before the runner covers it: made later, for another
+		// service, it would be uncovered in this one's namespace. Where
+		// it cannot be made no service gets credentials either.
+		_ = os.Mkdir(credentialsRoot, 0o755)
+	}
 	if execReported {
 		if err := resolveForRunner(&params); err != nil {
 			return 0, nil, &ExecError{Stage: StageDoExec, Err: err}
@@ -248,7 +253,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	// mlockall, NUMA policy, THP, coredump filters, debug=yes — is reported
 	// loudly and skipped, since refusing to boot over a lost performance
 	// knob would be the larger harm.
-	if needsRunnerWrap(params) && params.RunnerPath == "" {
+	if (needsRunnerWrap(params) || ImpliesMountNS(params.Cloneflags, params.HostMounts)) && params.RunnerPath == "" {
 		if missing := runnerSecurityFeatures(params); len(missing) > 0 {
 			return 0, nil, fmt.Errorf(
 				"service asks for %s but slinit-runner was not found: refusing to "+
@@ -256,7 +261,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 					"binary, or in /sbin)", strings.Join(missing, ", "))
 		}
 		msg := "slinit-runner not found — mlockall/NUMA/THP/debug " +
-			"options, LISTEN_PID and a private network's loopback were skipped; the service starts without them " +
+			"options, LISTEN_PID, a private network's loopback and /sys and a private IPC namespace's /dev/mqueue were skipped; the service starts without them " +
 			"(a socket-activated daemon will not find its sockets)"
 		if params.Warn != nil {
 			params.Warn(msg)
@@ -1804,6 +1809,23 @@ func passesListenFDs(p ExecParams) bool {
 	return false
 }
 
+// ImpliesMountNS reports whether the clone flags ask for a network or IPC
+// namespace of the service's own, which brings a mount namespace for the
+// /sys and /dev/mqueue that show it, as systemd's PrivateNetwork= and
+// PrivateIPC= do. hostMounts is an explicit namespace-mount = no.
+func ImpliesMountNS(cloneflags uintptr, hostMounts bool) bool {
+	return !hostMounts && cloneflags&(syscall.CLONE_NEWNET|syscall.CLONE_NEWIPC) != 0
+}
+
+// implyMountNS adds that mount namespace to a service that goes through
+// the runner.
+func (p *ExecParams) implyMountNS() {
+	if p.Cloneflags&syscall.CLONE_NEWNS == 0 && ImpliesMountNS(p.Cloneflags, p.HostMounts) {
+		p.Cloneflags |= syscall.CLONE_NEWNS
+		p.mountNSImplied = true
+	}
+}
+
 func needsRunnerWrap(p ExecParams) bool {
 	return passesListenFDs(p) || p.MlockallFlags != 0 || p.NumaMempolicySet ||
 		p.AppArmorProfile != "" || p.SELinuxContext != "" ||
@@ -1921,6 +1943,9 @@ func wrapWithRunner(p ExecParams) []string {
 	// one the runner would remount the host's /.
 	if p.Cloneflags&syscall.CLONE_NEWNS != 0 {
 		args = append(args, "--private-mounts")
+		if p.mountNSImplied {
+			args = append(args, "--private-mounts-optional")
+		}
 		// The other services' credentials are hidden there, as under
 		// systemd, unless the description names one of them: the runner
 		// tells, which can look the paths up.
@@ -1940,6 +1965,16 @@ func wrapWithRunner(p ExecParams) []string {
 	// up, as systemd's loopback_setup does for PrivateNetwork=.
 	if p.Cloneflags&syscall.CLONE_NEWNET != 0 {
 		args = append(args, "--loopback-up")
+	}
+	// The /sys and /dev/mqueue of the namespaces made for the service, in
+	// its mount namespace. A joined one (below) brings its own.
+	if p.Cloneflags&syscall.CLONE_NEWNS != 0 {
+		if p.Cloneflags&syscall.CLONE_NEWNET != 0 && p.NetworkNamespacePath == "" {
+			args = append(args, "--private-sys")
+		}
+		if p.Cloneflags&syscall.CLONE_NEWIPC != 0 && p.IPCNamespacePath == "" {
+			args = append(args, "--private-mqueue")
+		}
 	}
 	// Filesystem sandbox flags. These are applied inside the child's
 	// fresh mount namespace (CLONE_NEWNS, auto-implied by the loader) by

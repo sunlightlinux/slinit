@@ -33,6 +33,11 @@ type sandboxSpec struct {
 	bindPaths           []string // "src:dst" entries, writable
 	bindROPaths         []string // "src:dst" entries, read-only
 	temporaryFilesystem []string // "path[:opts]" entries
+
+	// The API file systems of namespaces the runner was cloned into
+	// (netns.go). Alone they ask for no sandbox: see active.
+	privateSys    bool
+	privateMqueue bool
 }
 
 // active reports whether any sandbox knob is set. Used by main() to
@@ -122,6 +127,10 @@ func applySandbox(s sandboxSpec) (err error) {
 		if err := joinNetworkNamespace(s.netnsPath); err != nil {
 			return err
 		}
+	} else if s.privateSys {
+		if err := mountOwnSys(); err != nil {
+			return err
+		}
 	}
 
 	// Order matches systemd's documented application order: replace
@@ -144,6 +153,8 @@ func applySandbox(s sandboxSpec) (err error) {
 		if err := joinIPCNamespace(s.ipcnsPath); err != nil {
 			return err
 		}
+	} else if s.privateMqueue {
+		mountOwnMqueue()
 	}
 
 	// canon maps a configured path to the link-free path it resolved to

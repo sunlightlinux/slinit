@@ -135,6 +135,10 @@ type ServiceDescription struct {
 	NamespaceUser   bool // CLONE_NEWUSER
 	NamespaceCgroup bool // CLONE_NEWCGROUP
 
+	// NamespaceMountOff is an explicit "namespace-mount = no": a private
+	// network or IPC namespace brings no mount namespace then.
+	NamespaceMountOff bool
+
 	// PrivatePIDs is private-pids, systemd's PrivatePIDs=: a PID
 	// namespace and a /proc that shows only its processes.
 	PrivatePIDs bool
@@ -1887,7 +1891,7 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		if err != nil {
 			return err
 		}
-		desc.NamespaceMount = b
+		desc.NamespaceMount, desc.NamespaceMountOff = b, !b
 	case "namespace-net":
 		b, err := parseBool(value)
 		if err != nil {

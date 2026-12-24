@@ -32,6 +32,24 @@ verified with `git tag -v`.
 - `@known` holds the newest system calls too (`listns`, `rseq_slice_yield`,
   `fchroot`, `uprobe`), and those four can be named in a filter.
 
+- A service with `namespace-net` or `namespace-ipc` (`PrivateNetwork=`,
+  `PrivateIPC=`) gets a `/sys` and a `/dev/mqueue` of those namespaces, as
+  under systemd. It found the host's interfaces in `/sys/class/net` and the
+  host's message queues as files. What is mounted below `/sys` is kept.
+  Compat: such a service now has a mount namespace of its own, so what it
+  mounts no longer appears on the host and the other services' credentials
+  are hidden from it. One that mounts for the host needs
+  `namespace-mount = no`, which gives it back the host's mounts, `/sys` and
+  `/dev/mqueue` (a unit: `PrivateMounts=no`, which counts for
+  `PrivateNetwork=` only, as in systemd). Where the new file systems cannot
+  be mounted, or no mount is allowed at all, as in many containers, or
+  without `slinit-runner`, the reason is logged and the service starts as
+  before. Where no mount namespace can be made at all
+  (`user.max_mnt_namespaces = 0`) it does not start. An interface of the
+  host under `/sys` named in `read-only-paths`, or as the source of a bind,
+  is missing there now, and fails the start unless it has a `-` before it.
+  `slinit` and `slinit-runner` have to be of the same version.
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,
@@ -150,6 +168,10 @@ verified with `git tag -v`.
   start or slinit itself any more either. The output of at most 16 ended
   runs is kept waiting, if a service restarts faster than its log can be
   written; the log says when more is lost.
+
+- A service with `run-as` whose command is a bare name found only in the
+  service's own `PATH` starts. It failed as not found, where the same
+  service without `run-as` started.
 
 ## [4.23.1] — 2026-12-20
 

@@ -29,16 +29,27 @@ const ExecStatusEnv = "SLINIT_RUNNER_EXEC_STATUS_FD"
 // runAsNeedsRunner reports whether the command goes through the runner for
 // its user alone.
 func runAsNeedsRunner(p ExecParams) bool {
-	if p.RunnerPath == "" || !otherUser(p.RunAsUID) || !rootInUserNS(p) {
-		return false
-	}
+	return p.RunnerPath != "" && otherUser(p.RunAsUID) && rootInUserNS(p) && runnerReports(p)
+}
+
+// ipcNeedsRunner reports whether the command goes through the runner only
+// for the /dev/mqueue of its IPC namespace. Not where the runner could not
+// mount it, nor in a chroot, whose /dev only mount-api-vfs mounts.
+func ipcNeedsRunner(p ExecParams) bool {
+	return p.RunnerPath != "" && p.Cloneflags&syscall.CLONE_NEWIPC != 0 && !p.HostMounts &&
+		p.Chroot == "" && rootInUserNS(p) && (p.PrivateUsers == "" || os.Geteuid() == 0) && runnerReports(p)
+}
+
+// runnerReports reports whether the runner is there, fits in the cgroup and
+// says when its exec failed.
+func runnerReports(p ExecParams) bool {
 	if r := lookAtRunner(p.RunnerPath); !r.reports {
 		if p.Warn != nil && !r.warned.Swap(true) {
 			why := " is missing or older than slinit"
 			if r.unread != nil {
 				why = " cannot be read (" + r.unread.Error() + ")"
 			}
-			p.Warn(p.RunnerPath + why + ": what runs as another user is started without it")
+			p.Warn(p.RunnerPath + why + ": what runs as another user, or has namespace-ipc alone, is started without it")
 		}
 		return false
 	}
@@ -119,6 +130,10 @@ func lookAtRunner(path string) *runnerFile {
 // runner is given a path and the command the name it had.
 func resolveForRunner(p *ExecParams) error {
 	cmd := exec.Command(p.Command[0])
+	if p.Chroot == "" {
+		cmd.Env = InheritedEnv(p.Env, p.InheritEnv)
+		findInOwnPath(cmd, p.Command[0])
+	}
 	if cmd.Err != nil {
 		return cmd.Err
 	}

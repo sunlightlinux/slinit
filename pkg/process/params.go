@@ -703,6 +703,14 @@ type ExecParams struct {
 	// OR'd into SysProcAttr.Cloneflags (e.g. syscall.CLONE_NEWPID).
 	Cloneflags uintptr
 
+	// HostMounts is an explicit namespace-mount = no: CLONE_NEWNET and
+	// CLONE_NEWIPC imply no mount namespace (ImpliesMountNS).
+	HostMounts bool
+
+	// mountNSImplied: StartProcess added CLONE_NEWNS for that reason alone,
+	// so a mount that is not allowed does not fail the start.
+	mountNSImplied bool
+
 	// UidMappings and GidMappings are used when CLONE_NEWUSER is set.
 	// If empty and CLONE_NEWUSER is set, a default 1:1 mapping is created.
 	UidMappings []syscall.SysProcIDMap

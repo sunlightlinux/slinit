@@ -210,6 +210,14 @@ func TestSystemdSecNamespaces(t *testing.T) {
 		{name: "mountflags bogus", service: "MountFlags=rshared\n", refused: "MountFlags=rshared confines the service"},
 		// The other order, and the last assignment of each deciding.
 		{name: "no then mountflags", service: "PrivateMounts=no\nMountFlags=slave\n", want: []string{"namespace-mount = yes"}},
+		// PrivateNetwork= brings a mount namespace, which PrivateMounts=no
+		// takes back; PrivateIPC= and MountFlags= make one all the same.
+		{name: "net", service: "PrivateNetwork=yes\n", want: []string{"namespace-net = yes"}, absent: []string{"namespace-mount"}, quiet: true},
+		{name: "net, mounts no", service: "PrivateNetwork=yes\nPrivateMounts=no\n", want: []string{"namespace-mount = no"}, quiet: true},
+		{name: "mounts no, net", service: "PrivateMounts=no\nPrivateNetwork=yes\n", want: []string{"namespace-mount = no"}, quiet: true},
+		{name: "net, mounts auto again", service: "PrivateNetwork=yes\nPrivateMounts=no\nPrivateMounts=\n", absent: []string{"namespace-mount"}, quiet: true},
+		{name: "net, ipc, mounts no", service: "PrivateNetwork=yes\nPrivateIPC=yes\nPrivateMounts=no\n", absent: []string{"namespace-mount"}, quiet: true},
+		{name: "net, mounts no, mountflags", service: "PrivateNetwork=yes\nPrivateMounts=no\nMountFlags=slave\n", want: []string{"namespace-mount = yes"}},
 		{name: "mounts yes then no", service: "PrivateMounts=yes\nPrivateMounts=no\n", absent: []string{"namespace-mount"}},
 		{name: "mounts yes then auto", service: "PrivateMounts=yes\nPrivateMounts=\n", absent: []string{"namespace-mount"}},
 		{name: "mounts no in a drop-in", service: "PrivateMounts=yes\n", dropin: "PrivateMounts=no\n",

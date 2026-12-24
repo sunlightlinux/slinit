@@ -344,3 +344,27 @@ func TestLoaderRefusesChrootWithSandbox(t *testing.T) {
 		t.Errorf("chroot with non-mount options: %v", err)
 	}
 }
+
+// namespace-mount = no, written out, keeps the host's mounts for a
+// service with a network or IPC namespace; left out, it does not.
+func TestLoaderNamespaceMountOff(t *testing.T) {
+	dir := t.TempDir()
+	const body = "type = process\ncommand = /bin/true\nnamespace-net = yes\nnamespace-ipc = yes\n"
+	writeNSServiceFile(t, dir, "auto", body)
+	writeNSServiceFile(t, dir, "off", body+"namespace-mount = no\n")
+	writeNSServiceFile(t, dir, "on", body+"namespace-mount = no\nnamespace-mount = yes\n")
+	ss := service.NewServiceSet(&testServiceLogger{})
+	loader := NewDirLoader(ss, []string{dir})
+	ss.SetLoader(loader)
+	for name, want := range map[string]bool{"auto": false, "off": true, "on": false} {
+		svc, err := loader.LoadService(name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var params process.ExecParams
+		svc.Record().ApplyProcessAttrs(&params)
+		if params.HostMounts != want {
+			t.Errorf("%s: HostMounts = %v, want %v", name, params.HostMounts, want)
+		}
+	}
+}

@@ -3336,13 +3336,21 @@ kernel stacks filters and takes the most restrictive result.
     (**network-namespace-path**) leaves its *lo* as it is. Since 4.15.0;
     before, *lo* stayed down and the service could not reach itself.
 
-    **namespace-net** and **namespace-ipc** alone leave the host's */sys*
-    and */dev/mqueue* in place, where systemd's **PrivateNetwork=** and
-    **PrivateIPC=** mount new ones: the service still finds the host's
-    interfaces in */sys/class/net* and the host's message queues as files.
-    **protect-kernel-tunables** makes */sys* read-only for it. A namespace
-    joined with **network-namespace-path** or **ipc-namespace-path** has
-    its own.
+    Since 4.24.0 **namespace-net** and **namespace-ipc** bring a mount
+    namespace too, as **namespace-mount** makes it, in which
+    **slinit-runner** mounts a new */sys* (what is mounted below the
+    host's, the cgroup tree among it, is kept) and a new */dev/mqueue*
+    (where that directory exists), as systemd's **PrivateNetwork=** and
+    **PrivateIPC=** do. Before, the service found the host's interfaces
+    in */sys/class/net* and the host's message queues as files, and what
+    it mounted was mounted on the host. Where the environment allows
+    neither mount, as in many containers, the reason is logged and the
+    service starts with the host's; so it does without the runner, and
+    with **namespace-ipc** in a **namespace-user** whose map has no ID 0. A
+    **chroot** gets the new ones through **mount-api-vfs**. A service that
+    has to mount for the host says **namespace-mount = no**: it then keeps
+    the host's mounts, */sys* and */dev/mqueue*, unless a sandbox or
+    **protect-\*** setting needs a mount namespace anyway.
 
     In the mount namespace of **namespace-mount**, **slinit-runner**(8)
     makes */* a slave before anything is mounted, then shared again
@@ -5311,8 +5319,9 @@ binary, then on *PATH*, then in */usr/sbin*, */sbin* and
   fixes.
 * the rest — **mlockall**, **numa-mempolicy**, **memory-thp**, **debug**,
   **coredump-filter**, **timer-slack-nsec**, **memory-ksm**,
-  **personality**, **ignore-sigpipe** and bringing up the loopback
-  interface of **namespace-net** — are **skipped with a message on the
+  **personality**, **ignore-sigpipe**, bringing up the loopback
+  interface of **namespace-net** and the */sys* and */dev/mqueue* of
+  **namespace-net** and **namespace-ipc** — are **skipped with a message on the
   console**, and the service starts. Losing a performance knob is not worth
   refusing to boot over.
 

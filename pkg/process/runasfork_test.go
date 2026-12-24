@@ -157,13 +157,14 @@ func TestRunAsThroughTheRunnerIsTheSame(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, p := range map[string]ExecParams{
-		"a script":             {Command: []string{script, "a", "b c"}},
-		"a name in the PATH":   {Command: []string{"sh", "-c", show, "x"}},
-		"the name it is given": {Command: []string{"cat", "/proc/self/cmdline"}},
-		"argv[0]":              {Command: []string{"/bin/sh", "-c", "cat /proc/self/cmdline; echo $0"}, Argv0: "other"},
-		"a directory":          {Command: []string{script}, WorkingDir: dir},
-		"a relative path":      {Command: []string{"./show"}, WorkingDir: dir},
-		"groups":               {Command: []string{script}, SupplementaryGIDs: []uint32{3, 4}},
+		"a script":               {Command: []string{script, "a", "b c"}},
+		"a name in the PATH":     {Command: []string{"sh", "-c", show, "x"}},
+		"a name in its own PATH": {Command: []string{"show", "x"}, Env: []string{"PATH=" + dir + ":/usr/bin:/bin"}},
+		"the name it is given":   {Command: []string{"cat", "/proc/self/cmdline"}},
+		"argv[0]":                {Command: []string{"/bin/sh", "-c", "cat /proc/self/cmdline; echo $0"}, Argv0: "other"},
+		"a directory":            {Command: []string{script}, WorkingDir: dir},
+		"a relative path":        {Command: []string{"./show"}, WorkingDir: dir},
+		"groups":                 {Command: []string{script}, SupplementaryGIDs: []uint32{3, 4}},
 		"a user namespace": {Command: []string{script}, Cloneflags: syscall.CLONE_NEWUSER,
 			UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: 0, Size: 1}, {ContainerID: 1, HostID: 1, Size: 100}},
 			GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: 0, Size: 1}, {ContainerID: 1, HostID: 1, Size: 100}}},

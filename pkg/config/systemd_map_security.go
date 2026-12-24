@@ -428,6 +428,13 @@ func secFinishNamespaces(cfg *SystemdConfig, s *secState) []SystemdWarning {
 		// PrivateMounts= with MountFlags= unset or shared: what
 		// namespace-mount does.
 		cfg.setMapped("namespace-mount", "yes")
+	case s.mounts.key != "" && !s.ipc.on:
+		// PrivateNetwork= implies a mount namespace unless
+		// PrivateMounts=no; PrivateIPC= makes one all the same
+		// (exec_needs_mount_namespace).
+		if _, ok := cfg.hasMapped("namespace-net"); ok {
+			cfg.setMapped("namespace-mount", "no")
+		}
 	}
 	return warns
 }

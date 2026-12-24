@@ -243,6 +243,29 @@ and **\--syscall-filter** carries **system-call-filter**).
     starts anyway, as under systemd. slinit passes it for
     **namespace-net**, never for a joined namespace.
 
+**\--private-mounts-optional** (since 4.24.0)
+:   With **\--private-mounts**: where the namespace's mounts cannot be
+    kept off the host, as in a container that allows no mount, print the
+    reason, ignore **\--private-sys**, **\--private-mqueue** and
+    **\--private-credentials**, and start the service; credentials that
+    cannot be hidden are no error either. slinit passes it when only
+    **namespace-net** or **namespace-ipc** brought the mount namespace.
+
+**\--private-sys** (since 4.24.0)
+:   Replace */sys* with a sysfs of the network namespace the runner was
+    cloned into, the mounts below the old one bound into it; one that was
+    read-only stays so. Before the other mounts of the sandbox and the
+    hardening, and before **\--mount-api-vfs** binds */sys* into a jail.
+    Where it cannot be mounted the reason is printed and the service
+    starts with the */sys* there is. Needs **\--private-mounts**. slinit
+    passes it for **namespace-net**.
+
+**\--private-mqueue** (since 4.24.0)
+:   Mount the POSIX message queues of the IPC namespace the runner was
+    cloned into at */dev/mqueue*, where that directory exists. A failure
+    is printed, as above. Needs **\--private-mounts**. slinit passes it
+    for **namespace-ipc**.
+
 **\--private-pids** (since 4.10.0)
 :   Mount a */proc* of the PID namespace the runner was cloned into,
     in a mount namespace of its own. slinit passes it for

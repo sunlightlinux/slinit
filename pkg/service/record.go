@@ -631,6 +631,7 @@ type ServiceRecord struct {
 	// keyringMode is keyring-mode: "", private or shared.
 	keyringMode string
 
+	hostMounts  bool                   // namespace-mount = no, written out
 	cloneflags  uintptr                // namespace clone flags (CLONE_NEWPID, CLONE_NEWNS, etc.)
 	uidMappings []syscall.SysProcIDMap // user namespace UID mappings
 	gidMappings []syscall.SysProcIDMap // user namespace GID mappings
@@ -4100,6 +4101,7 @@ func (sr *ServiceRecord) SetNumaMempolicy(mode uint32, set bool) {
 func (sr *ServiceRecord) SetNumaNodes(nodes []uint) { sr.numaNodes = nodes }
 
 func (sr *ServiceRecord) SetCloneflags(flags uintptr)             { sr.cloneflags = flags }
+func (sr *ServiceRecord) SetHostMounts(on bool)                   { sr.hostMounts = on }
 func (sr *ServiceRecord) Cloneflags() uintptr                     { return sr.cloneflags }
 func (sr *ServiceRecord) SetUidMappings(m []syscall.SysProcIDMap) { sr.uidMappings = m }
 func (sr *ServiceRecord) SetGidMappings(m []syscall.SysProcIDMap) { sr.gidMappings = m }
@@ -4577,6 +4579,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.SocketAccept = sr.socketAccept
 	sr.socketOpts.applySocketParams(params)
 	params.Cloneflags = sr.cloneflags
+	params.HostMounts = sr.hostMounts
 	params.UidMappings = sr.uidMappings
 	params.GidMappings = sr.gidMappings
 	params.PrivateTmp = sr.sandbox.PrivateTmp

@@ -430,7 +430,8 @@ installed for any service that uses these directives.
 | `exec-paths` | path… | Executable again below a `no-exec-paths` entry; the deeper path wins |
 | `network-namespace-path` | path | Join an existing network namespace (`/run/netns/NAME`, `/proc/PID/ns/net`), with a matching `/sys` |
 | `ipc-namespace-path` | path | Join an existing IPC namespace |
-| `namespace-net` | bool | Own network namespace, with its loopback interface up (since 4.15.0) |
+| `namespace-net` | bool | Own network namespace, with its loopback interface up (since 4.15.0) and a `/sys` of its own (since 4.24.0) |
+| `namespace-ipc` | bool | Own IPC namespace, with a `/dev/mqueue` of its own (since 4.24.0) |
 | `namespace-mount` | bool | Own mount namespace; its mounts no longer propagate to the host (since 4.15.0) |
 
 A service that may run only programs under `/usr` (nothing it could

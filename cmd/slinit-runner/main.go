@@ -251,6 +251,12 @@ func run() error {
 		"slinit cloned the runner into a user namespace made for the service: an owner its ID map leaves out may be any local user, and is not trusted as a container's host root is")
 	loopbackUp := fs.Bool("loopback-up", false,
 		"the runner was cloned into a network namespace of its own: bring its lo up, as systemd's PrivateNetwork= does; a failure is logged, not fatal")
+	privateMountsOptional := fs.Bool("private-mounts-optional", false,
+		"with --private-mounts: only another setting brought the mount namespace; where its mounts cannot be kept off the host, log it, mount none of the --private-* file systems and start")
+	privateSys := fs.Bool("private-sys", false,
+		"mount a sysfs of the network namespace the runner was cloned into on /sys, with what is mounted below the old one; a failure is logged, not fatal")
+	privateMqueue := fs.Bool("private-mqueue", false,
+		"mount the message queues of the IPC namespace the runner was cloned into on /dev/mqueue; a failure is logged, not fatal")
 	privatePIDs := fs.Bool("private-pids", false,
 		"mount a /proc of the PID namespace the runner was cloned into, in a mount namespace of its own")
 	mountAPIFS := fs.Bool("mount-api-vfs", false,
@@ -375,6 +381,12 @@ func run() error {
 		bindPaths:           bindPaths,
 		bindROPaths:         bindROPaths,
 		temporaryFilesystem: tmpfsPaths,
+		privateSys:          *privateSys,
+		privateMqueue:       *privateMqueue,
+	}
+	// Both are mounts: never in the host's namespace.
+	if (*privateSys || *privateMqueue) && !*privateMounts {
+		return fmt.Errorf("--private-sys and --private-mqueue need --private-mounts")
 	}
 	// The sandbox and the hardening mounts name host paths, and the
 	// jail is entered after them, so with chroot they would protect the
@@ -395,7 +407,15 @@ func run() error {
 	// service's namespace reaches the host's.
 	if *privateMounts {
 		if err := applyPrivateMounts(); err != nil {
-			return err
+			if !*privateMountsOptional {
+				return err
+			}
+			// namespace-net or namespace-ipc brought the namespace, for the
+			// mounts below. A container may allow no mount at all (AppArmor,
+			// seccomp), and there such a service started before 4.24.0 too.
+			// Nothing is mounted then: it could show on the host.
+			fmt.Fprintf(os.Stderr, "slinit-runner: %v; /sys, /dev/mqueue and the services' credentials stay the host's\n", err)
+			*privateCreds, spec.privateSys, spec.privateMqueue = "", false, false
 		}
 	}
 	// Before the credential drop (CAP_NET_ADMIN) and the seccomp filters
@@ -422,6 +442,12 @@ func run() error {
 	// this instance, and restrict-namespaces and restrict-file-systems
 	// install seccomp filters that refuse the unshare and the mounts
 	// made here. systemd builds the namespace before its seccomp too.
+	if *chrootDir != "" {
+		// Before the jail's /sys and /dev are bound from these.
+		if err := mountOwnAPIFS(spec.privateSys, spec.privateMqueue); err != nil {
+			return err
+		}
+	}
 	switch {
 	case *chrootDir != "" && *mountAPIFS:
 		if err := mountAPIVFS(*chrootDir); err != nil {
@@ -436,12 +462,22 @@ func run() error {
 	// /proc it starts with (procSelf), which must be that one.
 	if *privateCreds != "" {
 		if err := applyPrivateCredentials(*privateCreds, *chrootDir, spec.credentialPaths()); err != nil {
-			return fmt.Errorf("private credentials: %w", err)
+			if !*privateMountsOptional {
+				return fmt.Errorf("private credentials: %w", err)
+			}
+			fmt.Fprintf(os.Stderr, "slinit-runner: private credentials: %v; those of other services may stay visible\n", err)
 		}
 	}
 	if spec.active() {
 		if err := applySandbox(spec); err != nil {
 			return fmt.Errorf("sandbox: %w", err)
+		}
+	} else if *chrootDir == "" {
+		// The sandbox does it itself, between its other mounts. After the
+		// private /proc, as above, and before protect-kernel-tunables and
+		// protect-control-groups, which act on the /sys they find.
+		if err := mountOwnAPIFS(spec.privateSys, spec.privateMqueue); err != nil {
+			return err
 		}
 	}
 
@@ -493,7 +529,7 @@ func run() error {
 	// Without --chdir the service keeps the working directory slinit had,
 	// and that was entered before the mounts above: see reenterWorkingDir.
 	if *chdirDir == "" && *chrootDir == "" &&
-		(spec.active() || *pkTun || *pCG || *pkLog || *pkMod || *pHost || *privatePIDs) {
+		(spec.active() || *pkTun || *pCG || *pkLog || *pkMod || *pHost || *privatePIDs || spec.privateSys) {
 		if err := reenterWorkingDir(); err != nil {
 			return err
 		}

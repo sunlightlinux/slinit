@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/seccomp"
 	"golang.org/x/sys/unix"
 )
@@ -443,7 +444,8 @@ func RenderShow(s Service) string {
 	// asked for a namespace is reflected here. Matches systemd's per-
 	// namespace booleans.
 	if sr.cloneflags != 0 || sr.privatePIDs || sr.privateUsers != "" {
-		pb("PrivateMounts", sr.cloneflags&uintptr(syscall.CLONE_NEWNS) != 0)
+		pb("PrivateMounts", sr.cloneflags&uintptr(syscall.CLONE_NEWNS) != 0 ||
+			process.ImpliesMountNS(sr.cloneflags, sr.hostMounts))
 		pb("PrivateUsers", sr.cloneflags&uintptr(syscall.CLONE_NEWUSER) != 0 || sr.privateUsers != "")
 		pb("PrivatePIDs", sr.cloneflags&uintptr(syscall.CLONE_NEWPID) != 0 || sr.privatePIDs)
 		pb("PrivateIPC", sr.cloneflags&uintptr(syscall.CLONE_NEWIPC) != 0)

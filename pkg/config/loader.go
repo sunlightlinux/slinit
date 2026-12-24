@@ -3437,6 +3437,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 		}
 	}
 	rec.SetCloneflags(cloneflags)
+	rec.SetHostMounts(desc.NamespaceMountOff)
 	rec.SetPrivateUsers(desc.PrivateUsers)
 
 	// User namespace UID/GID mappings

@@ -96,7 +96,8 @@ warning) and, since 4.0.3,
 **ReadOnlyPaths**, **ReadWritePaths**, **InaccessiblePaths**,
 **BindReadOnlyPaths**, **TemporaryFileSystem**, **ProtectProc**,
 **ProcSubset**, **PrivateNetwork** (→ **namespace-net**; its loopback
-interface is brought up, as systemd does, since 4.15.0), **CapabilityBoundingSet** (with **~**; empty,
+interface is brought up, as systemd does, since 4.15.0, and with
+**PrivateMounts=no** it gets **namespace-mount = no**), **CapabilityBoundingSet** (with **~**; empty,
 it is *none*, which drops every capability, since 4.15.0) and
 **AmbientCapabilities** (→ **capabilities**). A path with the **-**
 prefix keeps it, and is skipped if it does not exist when the service
