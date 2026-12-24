@@ -298,7 +298,12 @@ long options may be written with one or two leading dashes.
     started: a pinned-stopped service that boot itself pulls in comes
     up with boot and stays up, with the pin recorded. It looks again at
     the end of the boot, for a *dir* on a file system that the boot
-    mounts, and applies what is new there (since 4.24.0). Empty
+    mounts, and applies what is new there (since 4.24.0). A pin or an
+    unpin made before that file system is mounted, in rescue mode or
+    early in the boot, changes the files under the mount point, which
+    are read first at every boot: repeat it once the file system is
+    mounted, and delete what is left underneath, which `mount \--bind
+    / /mnt` shows below */mnt*. Empty
     (default) disables the feature — every hook site short-circuits
     so runtime cost is zero when unused. Recommended value:
     */var/lib/slinit/intent*. Inspired by s6-supervise's *wantup*/

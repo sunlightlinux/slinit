@@ -70,7 +70,7 @@ func (ss *ServiceSet) WhenBooted(fn func()) {
 					ss.bootWaitMu.Lock()
 					defer ss.bootWaitMu.Unlock()
 					if len(ss.bootWait) > 0 && ss.logger != nil {
-						ss.logger.Info("The boot is not over after %v: what waited for its file systems (the records of timers, the pins) goes on without them", limit)
+						ss.logger.Info("The boot is not over after %v: what waited for its file systems (the records of timers, the pins) goes on without them. The pins are looked for once more when it is over", limit)
 					}
 					ss.runBootWaitLocked()
 				})
