@@ -183,6 +183,8 @@ type SystemdConfig struct {
 	stopTo      []string // propagates-stop-to: X
 	stopFrom    []string // stop-propagated-from: X
 	socketUnits []string // Sockets=: the socket units to read (systemd_socket.go)
+	unitDirs    []string // where the units it names are looked up (noteSocketOwners)
+	socketOwner map[string]string // noteSocketOwners
 	socketPulls []string // .socket units Requires=, BindsTo= or Wants= name: read when they are for this service
 	socketsRead []string // the socket units applySystemdSockets read
 	before      []string // before: X (ordering only)
@@ -577,12 +579,19 @@ func convertSystemdUnit(cfg *SystemdConfig, abs, name string, unitDirs []string)
 		return nil, nil, fmt.Errorf("read: %w", err)
 	}
 	applied := read[1:]
-	cfg.svcName, cfg.unitPath = name, abs
+	cfg.svcName, cfg.unitPath, cfg.unitDirs = name, abs, unitDirs
 	cfg.svcType = "process" // default; overridden by Type=
 	cfg.restart = "no"      // systemd default is Restart=no
 
 	warns := append(readWarns, parseSystemdUnit(cfg, texts[0], texts[1:]...)...)
 	warns = append(warns, applySystemdSockets(cfg, unitDirs)...)
+	if !cfg.live { // the loader knows more services than the units
+		cfg.depends = requireSocketOwners(cfg.depends, cfg.socketOwner, func(name string) bool {
+			dirs := append(slices.Clone(unitDirs), filepath.Dir(abs))
+			prefix, _, inst := cutInstance(name)
+			return findUnitFile(name+".service", dirs) != "" || inst && findUnitFile(prefix+"@.service", dirs) != ""
+		})
+	}
 	if !cfg.acceptTmpl {
 		warns = append(warns, applySystemdTimer(cfg, unitDirs)...)
 		warns = append(warns, applySystemdPath(cfg, unitDirs)...)
@@ -1140,6 +1149,7 @@ func applyUnitKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		// RequiresOverridable= is obsolete; systemd reads it as Requires=.
 		deps, targets, self := splitUnitRefs(val, cfg.svcName)
 		cfg.depends = append(cfg.depends, deps...)
+		noteSocketOwners(cfg, val)
 		warns = append(warns, noteDroppedTargets(key, targets, self)...)
 	case "Requisite", "RequisiteOverridable":
 		// NOT the same directive as Requires=, though this used to map
@@ -3780,7 +3790,7 @@ func systemdToDescription(cfg *SystemdConfig, warns []SystemdWarning, err error,
 		desc.sliceImplied = true
 	}
 	if err == nil {
-		desc.sources = cfg.sources
+		desc.sources, desc.socketOwner = cfg.sources, cfg.socketOwner
 	}
 	if err != nil {
 		// The converter produced something slinit cannot load. That is a
@@ -3814,6 +3824,9 @@ func (dl *DirLoader) dropMissingSystemdRefs(desc *ServiceDescription, name, unit
 			}
 		}
 		return out
+	}
+	if len(desc.socketOwner) > 0 {
+		desc.DependsOn = requireSocketOwners(desc.DependsOn, desc.socketOwner, dl.descriptionExists)
 	}
 	desc.WaitsFor = keep("waits-for:", desc.WaitsFor)
 	// One that also stops this service was a Requires= (finishPulledInBefore):

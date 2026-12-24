@@ -235,6 +235,11 @@ verified with `git tag -v`.
   longer counts against `restart-limit-count` each time: the pin refuses the
   stop, and there is no restart.
 
+- systemd units: a `Requires=` or `BindsTo=` on a socket unit whose `Service=`
+  names another service (`Requires=virtlogd-admin.socket`, which belongs to
+  `virtlogd.service`) is a dependency on that service. It was one on a service
+  of the socket's own name, and the unit did not load.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

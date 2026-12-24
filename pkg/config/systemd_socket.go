@@ -94,6 +94,73 @@ func sdSocketIsFor(cfg *SystemdConfig, path, name string, unitDirs []string) boo
 	return unit == cfg.svcName+".service"
 }
 
+// noteSocketOwners records, for the socket units of a Requires= or
+// BindsTo= line, the service their Service= names when it is neither their
+// namesake nor this service. X.socket stands for the service X elsewhere
+// (splitUnitRefs), and Requires=virtlogd-admin.socket, whose Service= is
+// virtlogd.service, asked for a service virtlogd-admin that there is none
+// of, which failed the load.
+//
+// Wants=, After= and Before= are not here: a socket that nothing starts is
+// no reason to start its service, and systemd has a unit wait for the
+// socket, not for the service, so that the two may name each other.
+func noteSocketOwners(cfg *SystemdConfig, val string) {
+	dirs := append(slices.Clone(cfg.unitDirs), filepath.Dir(cfg.unitPath))
+	for _, n := range strings.Fields(val) {
+		base, ok := strings.CutSuffix(n, ".socket")
+		if !ok {
+			continue
+		}
+		cfg.sources.ownUnits(n, dirs)
+		path := findOwnUnit(n, func(n string) string { return findUnitFile(n, dirs) })
+		if path == "" {
+			continue
+		}
+		texts, _, _, err := readUnitAndDropins(cfg.sources, cfg.scope, path, cfg.unitDirs, n)
+		if err != nil {
+			continue
+		}
+		owner := ""
+		// The socket's own %n, %i, %p, not this service's.
+		self := &SystemdConfig{svcName: base, specUnit: n, scope: cfg.scope, live: cfg.live}
+		for _, t := range texts {
+			for _, v := range unitValues(t, "Socket", "Service") {
+				u, _ := expandSpecifiers(self, "Service", v)
+				if v == "" || strings.HasSuffix(u, ".service") { // else systemd ignores it
+					owner = u
+				}
+			}
+		}
+		if owner == "" {
+			continue
+		}
+		if id, _, err := systemdUnitNames(dirs, owner); err == nil {
+			owner = id
+		}
+		if owner = strings.TrimSuffix(owner, ".service"); owner != cfg.svcName && owner != base {
+			if cfg.socketOwner == nil {
+				cfg.socketOwner = map[string]string{}
+			}
+			cfg.socketOwner[base] = owner
+		}
+	}
+}
+
+// requireSocketOwners has depends, the services a unit requires, name the
+// owner of a socket where the socket's namesake is no service (exists).
+func requireSocketOwners(depends []string, owner map[string]string, exists func(string) bool) []string {
+	var out []string
+	for _, d := range depends {
+		if o := owner[d]; o != "" && !exists(d) && exists(o) {
+			d = o
+		}
+		if !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // findUnitFile returns the first file named name in dirs (in priority
 // order), or "".
 func findUnitFile(name string, dirs []string) string {
