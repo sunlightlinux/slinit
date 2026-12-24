@@ -8,7 +8,7 @@ connection, with the connected socket on stdio (inetd `nowait`)
 ## SYNOPSIS
 
 **slinit-inetd** [**\--max-concurrent** *N*] [**\--max-per-source** *N*]
-[**\--fds** *stdio*|*listen-fds*] [**\--quiet**] **\--**
+[**\--per-source-ipv6-prefix** *LENGTH*] [**\--fds** *stdio*|*listen-fds*] [**\--quiet**] **\--**
 *PROGRAM* [*ARGS*...]
 
 ## DESCRIPTION
@@ -77,6 +77,21 @@ path.
     without an IP address, such as those of a **unix:** listener, are
     not counted. **socket-max-connections-per-source** in
     **slinit-service**(5) sets it for a service.
+
+**\--per-source-ipv6-prefix** *LENGTH* (since 4.24.0)
+:   With **\--max-per-source**, count all IPv6 clients whose addresses
+    begin with the same *LENGTH* bits as one source. A host or a
+    subscriber is usually given a whole */64*, or more, and can connect
+    from as many of its addresses as it likes, so a limit counted per
+    address does not hold it back; *64* counts such a network as one.
+    It also counts together all the hosts of one local */64*. IPv4
+    clients, those of an IPv6 listener included, are still counted per
+    address, and link-local ones are grouped per interface. *LENGTH*
+    is from 1 to 128; the default, *128*, counts each address on its
+    own, as systemd's *MaxConnectionsPerSource* does. There is no
+    service setting for it: give it on a **command** that runs
+    **slinit-inetd** itself, with **socket-listen** and without
+    **socket-accept**.
 
 **\--fds** *stdio*|*listen-fds* (since 4.18.0)
 :   Where each instance of *PROGRAM* gets its connection. *stdio*, the

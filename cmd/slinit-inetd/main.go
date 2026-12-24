@@ -109,6 +109,9 @@ func main() {
 		"maximum simultaneous connection handlers; further connections wait")
 	maxPerSource := flag.Int("max-per-source", 0,
 		"maximum simultaneous connections from one remote IP; further ones are closed (0 = unlimited)")
+	v6Prefix := flag.Int("per-source-ipv6-prefix", 128,
+		"with --max-per-source, count the IPv6 clients of one prefix of this `length` together, "+
+			"such as 64 (128 = each address on its own)")
 	quiet := flag.Bool("quiet", false, "do not log accepted connections")
 	fdsFlag := flag.String("fds", string(fdsStdio),
 		"where an instance gets its connection: stdio, listen-fds (fd 3, LISTEN_FDS=1, as systemd's Accept=yes)")
@@ -138,6 +141,14 @@ func main() {
 	}
 	if *maxPerSource < 0 {
 		fmt.Fprintln(os.Stderr, "slinit-inetd: --max-per-source must not be negative")
+		os.Exit(2)
+	}
+	if *v6Prefix < 1 || *v6Prefix > 128 {
+		fmt.Fprintln(os.Stderr, "slinit-inetd: --per-source-ipv6-prefix must be from 1 to 128")
+		os.Exit(2)
+	}
+	if *v6Prefix != 128 && *maxPerSource == 0 {
+		fmt.Fprintln(os.Stderr, "slinit-inetd: --per-source-ipv6-prefix needs --max-per-source")
 		os.Exit(2)
 	}
 	mode := fdsMode(*fdsFlag)
@@ -174,6 +185,7 @@ func main() {
 	var perSource *sourceLimiter
 	if *maxPerSource > 0 {
 		perSource = newSourceLimiter(*maxPerSource)
+		perSource.v6Prefix = *v6Prefix
 	}
 
 	var wg sync.WaitGroup
@@ -287,7 +299,7 @@ func serve(ln net.Listener, h handler, sem chan struct{}, perSource *sourceLimit
 			return
 		}
 		backoff = 0
-		src := sourceOf(conn)
+		src := perSource.sourceOf(conn)
 		if !perSource.acquire(src) {
 			if !quiet {
 				fmt.Fprintf(os.Stderr, "slinit-inetd: connection from %s refused: "+
@@ -310,9 +322,12 @@ func serve(ln net.Listener, h handler, sem chan struct{}, perSource *sourceLimit
 // sourceLimiter counts live connections per remote IP. Its methods
 // are safe on a nil receiver, which limits nothing.
 type sourceLimiter struct {
-	max  int
-	mu   sync.Mutex
-	live map[string]int
+	max int
+	// v6Prefix, from 1 to 127, is how many leading bits of an IPv6
+	// address name a source; otherwise the whole address does.
+	v6Prefix int
+	mu       sync.Mutex
+	live     map[string]int
 }
 
 func newSourceLimiter(max int) *sourceLimiter {
@@ -347,13 +362,26 @@ func (l *sourceLimiter) release(src string) {
 	}
 }
 
-// sourceOf names the remote IP a connection comes from, or "" when it
-// has none.
-func sourceOf(conn net.Conn) string {
-	if a, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+// sourceOf names what a connection is counted under: the remote IP, or
+// with v6Prefix the prefix an IPv6 one is in, written address/length;
+// "" when the peer has no IP. An IPv4 peer of an IPv6 listener
+// (::ffff:192.0.2.1) is an IPv4 address and is never grouped: all of
+// IPv4 shares that IPv6 prefix.
+func (l *sourceLimiter) sourceOf(conn net.Conn) string {
+	a, ok := conn.RemoteAddr().(*net.TCPAddr)
+	if !ok {
+		return ""
+	}
+	if l == nil || l.v6Prefix < 1 || l.v6Prefix > 127 || a.IP.To4() != nil || len(a.IP) != net.IPv6len {
 		return a.IP.String()
 	}
-	return ""
+	mask := net.CIDRMask(l.v6Prefix, 128)
+	src := (&net.IPNet{IP: a.IP.Mask(mask), Mask: mask}).String()
+	// fe80::/64 is every interface's: keep the links apart.
+	if a.Zone != "" {
+		src += "%" + a.Zone
+	}
+	return src
 }
 
 // isResourceExhaustion reports whether accept failed for want of a

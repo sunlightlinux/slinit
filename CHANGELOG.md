@@ -24,6 +24,12 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,
+  count the IPv6 clients of one prefix, such as a /64, as one source. The
+  default, 128, counts each address on its own, as before.
+
 ### Fixed
 
 - `temporary-filesystem` (`TemporaryFileSystem=`): of `noatime`, `relatime`

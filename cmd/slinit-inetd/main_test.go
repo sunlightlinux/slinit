@@ -818,3 +818,90 @@ func TestResolveSelf(t *testing.T) {
 		}
 	}
 }
+
+// sourcedConn is a connection that says it comes from remote.
+type sourcedConn struct {
+	*net.UnixConn
+	remote net.Addr
+}
+
+func (c sourcedConn) RemoteAddr() net.Addr { return c.remote }
+
+// chanListener accepts what is sent on conns.
+type chanListener struct{ conns chan net.Conn }
+
+func (l chanListener) Accept() (net.Conn, error) {
+	if c, ok := <-l.conns; ok {
+		return c, nil
+	}
+	return nil, net.ErrClosed
+}
+func (l chanListener) Close() error   { return nil }
+func (l chanListener) Addr() net.Addr { return &net.TCPAddr{} }
+
+// TestPerSourceIPv6Prefix: counted per address, a client with a /64 to
+// pick from passed --max-per-source by using another address each time.
+// With a prefix length the addresses of one prefix share the limit, and
+// IPv4 clients, those of an IPv6 listener included, stay apart.
+func TestPerSourceIPv6Prefix(t *testing.T) {
+	ln := chanListener{make(chan net.Conn)}
+	limit := newSourceLimiter(1)
+	limit.v6Prefix = 64
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		serve(ln, handler{argv: []string{"/bin/cat"}, mode: fdsStdio, quiet: true},
+			make(chan struct{}, 16), limit)
+	}()
+	defer func() { close(ln.conns); <-done }()
+
+	// served connects from ip and reports whether an instance echoed;
+	// the connection stays open, so it keeps its slot.
+	served := func(ip, zone string) bool {
+		t.Helper()
+		fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn := func(fd int) *net.UnixConn {
+			f := os.NewFile(uintptr(fd), "pair")
+			defer f.Close()
+			c, err := net.FileConn(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return c.(*net.UnixConn)
+		}
+		peer, ours := conn(fds[0]), conn(fds[1])
+		t.Cleanup(func() { peer.Close() })
+		ln.conns <- sourcedConn{ours, &net.TCPAddr{IP: net.ParseIP(ip), Port: 1, Zone: zone}}
+		peer.SetDeadline(time.Now().Add(10 * time.Second))
+		peer.Write([]byte("x")) // fails if refused already
+		n, err := peer.Read(make([]byte, 1))
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("%s: neither served nor closed", ip)
+		}
+		return n == 1
+	}
+
+	for _, tc := range []struct {
+		ip, zone string
+		want     bool
+	}{
+		{"2001:db8::1", "", true},
+		{"2001:db8::2", "", false}, // same /64
+		{"2001:db8::ffff:ffff:ffff:ffff", "", false},
+		{"2001:db8:0:1::1", "", true}, // the next one
+		{"192.0.2.1", "", true},
+		{"192.0.2.2", "", true}, // ::ffff:/64 is not one source
+		{"::ffff:192.0.2.3", "", true},
+		{"192.0.2.1", "", false},
+		{"fe80::1", "eth0", true},
+		{"fe80::2", "eth0", false},
+		{"fe80::1", "eth1", true},
+	} {
+		if got := served(tc.ip, tc.zone); got != tc.want {
+			t.Errorf("%s%%%s: served %v, want %v", tc.ip, tc.zone, got, tc.want)
+		}
+	}
+}
