@@ -289,7 +289,8 @@ gives a oneshot no start timeout by default, where slinit's default is
 **ExecStopPost** that becomes a hook gets a **hook-timeout** (since
 4.24.0): the start timeout for the first two, the stop timeout for the
 last, the longer of them when it has both, and 90 seconds for one that is
-not set.
+not set. Several lines of one kind share that time, where systemd gives each
+its own.
 
 systemd substitutes a variable in an **Exec** line in two places only:
 a word that is **$VAR** and nothing else (its value split into words,

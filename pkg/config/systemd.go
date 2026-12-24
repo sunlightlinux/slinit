@@ -1181,17 +1181,20 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 
 // warnHooksUnconfined says which steps of a confined unit slinit runs
 // outside the sandbox. systemd confines each of them as it does
-// ExecStart=, but for a "+" one; slinit gives its hooks the user, the
+// ExecStart=, but for a "+" one ("!" lifts User= alone); slinit gives its hooks the user, the
 // environment and the working directory of the service alone.
 func warnHooksUnconfined(cfg *SystemdConfig) []SystemdWarning {
 	var steps []string
-	if cfg.preStart != "" && !cfg.preStartPriv {
+	confined := func(all []foldCmd) bool {
+		return slices.ContainsFunc(all, func(c foldCmd) bool { return !c.plus && c.priv == all[0].priv }) // the others are dropped
+	}
+	if cfg.preStart != "" && confined(cfg.preStartAll) {
 		steps = append(steps, "ExecStartPre=")
 	}
-	if cfg.postStart != "" && !cfg.postStartPriv {
+	if cfg.postStart != "" && confined(cfg.postStartAll) {
 		steps = append(steps, "ExecStartPost=")
 	}
-	if v, ok := cfg.hasMapped("finish-command"); ok && !strings.HasPrefix(v, "+") {
+	if _, ok := cfg.hasMapped("finish-command"); ok && confined(cfg.stopPostAll) {
 		steps = append(steps, "ExecStopPost=")
 	}
 	if len(steps) == 0 || !cfg.sandboxed() {

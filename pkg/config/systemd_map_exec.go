@@ -1498,7 +1498,7 @@ func mapExecStopPost(cfg *SystemdConfig, key, val string) []SystemdWarning {
 			continue
 		}
 		priv := c.fullPriv || c.noSetuid
-		cfg.stopPostAll = append(cfg.stopPostAll, foldCmd{argv: c.cmd.argv, ignore: c.ignoreFailure, priv: priv,
+		cfg.stopPostAll = append(cfg.stopPostAll, foldCmd{argv: c.cmd.argv, ignore: c.ignoreFailure, priv: priv, plus: c.fullPriv,
 			value: value, argv0: c.cmd.hasArgv0, shellSet: refsShellSet(c.refs)})
 		if _, ok := exMapped(cfg, "finish-command"); ok {
 			continue // folded with the first once the unit is read
