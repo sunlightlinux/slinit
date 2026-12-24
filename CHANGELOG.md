@@ -666,6 +666,12 @@ verified with `git tag -v`.
   and went quickly, a *PropertiesChanged* signal or the answer to *Get* and
   *GetAll* could carry a mix of the old and the new *Sessions*.
 
+- The `stop-command` of such a service runs also when that new run does not
+  come to its command because a condition or an assertion does not hold, a
+  user is not known, or the command cannot be executed. The run before was
+  forgotten, with nothing to undo it, and the service did not wait for its
+  dependents.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -169,8 +169,7 @@ func (sr *ServiceRecord) bringUpFailedLocked(st ServiceState) {
 		s.handleUnexpectedTerminationLocked()
 		return
 	}
-	sr.state.Store(StateStopping)
-	sr.failedToStart(false, true)
+	sr.bringUpFailed()
 }
 
 // startIDs is what a start has to look up for run-as and

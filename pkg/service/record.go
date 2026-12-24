@@ -5842,15 +5842,7 @@ func (sr *ServiceRecord) callBringUp() {
 		sr.services.logger.Info("Service '%s': skipped by confirm-spawn", sr.serviceName)
 		sr.state.Store(StateStopping)
 		if sr.runUp {
-			// A run asked for by a timer or a watched path that took back
-			// a stop: the one before is up still, and that stop goes on,
-			// with its stop-command and after the dependents (as for
-			// propFailure in DoPropagation). The new run is refused, so
-			// a start that takes the stop back now keeps the one there is.
-			sr.runAnew = false
-			sr.refuseStart(false)
-			sr.waitingForDeps = !sr.stopCheckDependents()
-			sr.services.AddTransitionQueue(sr.self)
+			sr.newRunEnds(sr.refuseStart)
 			return
 		}
 		sr.refuseStart(true)
@@ -5859,9 +5851,32 @@ func (sr *ServiceRecord) callBringUp() {
 	sr.broughtUp = true
 	sr.armJobRunningTimeout()
 	if !sr.self.BringUp() {
-		sr.state.Store(StateStopping)
-		sr.failedToStart(false, true)
+		sr.bringUpFailed()
 	}
+}
+
+// bringUpFailed ends a start whose BringUp failed. Caller holds queueMu.
+func (sr *ServiceRecord) bringUpFailed() {
+	sr.state.Store(StateStopping)
+	failed := func(immediateStop bool) { sr.failedToStart(false, immediateStop) }
+	if sr.runUp && sr.runAnew {
+		sr.newRunEnds(failed)
+		return
+	}
+	failed(true)
+}
+
+// newRunEnds ends, with fail, a start that took back a stop, where its
+// command has not run: the run before is up still, and that stop goes on,
+// with its stop-command and after the dependents (as for propFailure in
+// DoPropagation). The new run a timer or a watched path asked for
+// (wantNewRun) is over, so a start that takes the stop back now keeps the
+// one there is. Caller holds queueMu.
+func (sr *ServiceRecord) newRunEnds(fail func(immediateStop bool)) {
+	sr.runAnew = false
+	fail(false)
+	sr.waitingForDeps = !sr.stopCheckDependents()
+	sr.services.AddTransitionQueue(sr.self)
 }
 
 // runGoesOn reports whether this start took back a stop and BringUp only
@@ -5927,7 +5942,8 @@ func (sr *ServiceRecord) Started() {
 		return
 	}
 	sr.startedEmitted = true
-	sr.runUp = !sr.startSkipped
+	// A condition can skip a new run (wantNewRun) with the one before up.
+	sr.runUp = !sr.startSkipped || sr.runUp && sr.runAnew
 	sr.runAnew = false
 
 	if len(sr.upholds) > 0 {

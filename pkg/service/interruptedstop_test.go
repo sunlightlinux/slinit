@@ -596,3 +596,67 @@ func newRunEndedInNameLookup(t *testing.T, again bool) {
 		t.Errorf("start command ran %d times, stop command %d times, want 1 and 1", u, d)
 	}
 }
+
+// A new run that ends before its command ran leaves the one before up, and
+// its stop-command to be run once.
+func TestNewRunThatNeverBeganLeavesTheRunBefore(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		skipped bool // the service is STARTED then, else the stop goes on
+		setUp   func(t *testing.T, s *ScriptedService)
+	}{
+		{"false condition", true, func(t *testing.T, s *ScriptedService) {
+			s.Record().SetPredicates([]Predicate{{Kind: PredPathExists, Param: filepath.Join(t.TempDir(), "none")}})
+		}},
+		{"false assert", false, func(t *testing.T, s *ScriptedService) {
+			s.Record().SetPredicates([]Predicate{{Kind: PredPathExists, Param: filepath.Join(t.TempDir(), "none"), IsAssert: true}})
+		}},
+		{"unknown run-as", false, func(t *testing.T, s *ScriptedService) {
+			swapVar(t, &nss.LookupUser, func(string) (*user.User, error) { return nil, user.UnknownUserError("x") })
+			s.Record().SetRunAsSpec("slinit-test-new-run", false)
+		}},
+		{"start command that is not there", false, func(t *testing.T, s *ScriptedService) {
+			s.SetStartCommand([]string{filepath.Join(t.TempDir(), "none")})
+		}},
+	} {
+		for _, again := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, started again: %t", tc.name, again), func(t *testing.T) {
+				set, _ := newTestSet()
+				dir := t.TempDir()
+				ups, downs := filepath.Join(dir, "up"), filepath.Join(dir, "down")
+				s := NewScriptedService(set, "job")
+				s.SetStartCommand([]string{"/bin/sh", "-c", "echo x >> " + ups})
+				s.SetStopCommand([]string{"/bin/sh", "-c", "echo x >> " + downs})
+				set.AddService(s)
+				release := stopHeldByDependent(t, set, s)
+				set.WithGraphLock(func() { tc.setUp(t, s) })
+				set.StartOnPath(s, "/y", func() {})
+				want := StateStopping
+				if tc.skipped {
+					want = StateStarted
+				}
+				reached(t, s, want)
+				waitUntil(t, "the end of the look-up", func() (over bool) {
+					set.WithGraphLock(func() { over = !stateHookBusy(s) })
+					return over
+				})
+				reached(t, s, want)
+				if n := linesIn(downs); n != 0 {
+					t.Error("stop command run before the dependent stopped")
+				}
+				if again {
+					set.StartService(s) // it takes the stop back
+					reached(t, s, StateStarted)
+				}
+				release()
+				if again || tc.skipped {
+					set.StopService(s)
+				}
+				reached(t, s, StateStopped)
+				if u, d := linesIn(ups), linesIn(downs); u != 1 || d != 1 {
+					t.Errorf("start command ran %d times, stop command %d times, want 1 and 1", u, d)
+				}
+			})
+		}
+	}
+}
