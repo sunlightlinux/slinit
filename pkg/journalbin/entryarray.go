@@ -92,6 +92,9 @@ func writeEntryArrayNext(f *os.File, arrayOff, next uint64) error {
 // walking the chain post-close, "up to the first zero" is a safe
 // proxy since a partial fill can only occur at the tail).
 func readEntryArray(f *os.File, arrayOff uint64) (next uint64, items []uint64, err error) {
+	if arrayOff > uint64(fileSize(f)) {
+		return 0, nil, fmt.Errorf("journalbin: ENTRY_ARRAY at %d: %w", arrayOff, ErrObjectBounds)
+	}
 	var hdrBuf [ObjectHeaderSize]byte
 	if _, err := f.ReadAt(hdrBuf[:], int64(arrayOff)); err != nil {
 		return 0, nil, fmt.Errorf("journalbin: read entry-array hdr at %d: %w", arrayOff, err)
@@ -104,10 +107,10 @@ func readEntryArray(f *os.File, arrayOff uint64) (next uint64, items []uint64, e
 		return 0, nil, fmt.Errorf("journalbin: expected ENTRY_ARRAY at %d, got %s", arrayOff, oh.Type)
 	}
 	if oh.Size < entryArrayFixedPart {
-		return 0, nil, fmt.Errorf("journalbin: ENTRY_ARRAY at %d has size %d below minimum %d", arrayOff, oh.Size, entryArrayFixedPart)
+		return 0, nil, fmt.Errorf("journalbin: ENTRY_ARRAY at %d has size %d below minimum %d: %w", arrayOff, oh.Size, entryArrayFixedPart, ErrObjectBounds)
 	}
 	if oh.Size > maxEntryArrayObjectSize {
-		return 0, nil, fmt.Errorf("journalbin: ENTRY_ARRAY at %d has size %d exceeds max %d", arrayOff, oh.Size, maxEntryArrayObjectSize)
+		return 0, nil, fmt.Errorf("journalbin: ENTRY_ARRAY at %d has size %d exceeds max %d: %w", arrayOff, oh.Size, maxEntryArrayObjectSize, ErrObjectBounds)
 	}
 	capacity := entryArrayCapFrom(oh.Size)
 	body := make([]byte, oh.Size-ObjectHeaderSize)

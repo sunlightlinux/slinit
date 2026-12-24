@@ -310,6 +310,10 @@ verified with `git tag -v`.
   also when it was removed or only renamed. The events went on into the old
   file for up to a day.
 
+- `slinit-journald` starts a new file when the entry list of today's is
+  damaged, as it does for other damage. It wrote to `/run/slinit-journal`
+  for the rest of the day, or, with `-volatile-dir ''`, did not start.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
