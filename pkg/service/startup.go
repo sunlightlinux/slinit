@@ -65,9 +65,13 @@ func (ss *ServiceSet) WhenBooted(fn func()) {
 		defer ss.bootWaitMu.Unlock()
 		if !ss.bootDone.Load() {
 			if len(ss.bootWait) == 0 {
-				crashguard.AfterFunc("service.WhenBooted timer", bootWaitMax.Load(), func() {
+				limit := bootWaitMax.Load()
+				crashguard.AfterFunc("service.WhenBooted timer", limit, func() {
 					ss.bootWaitMu.Lock()
 					defer ss.bootWaitMu.Unlock()
+					if len(ss.bootWait) > 0 && ss.logger != nil {
+						ss.logger.Info("The boot is not over after %v: what waited for its file systems (the records of timers, the pins) goes on without them", limit)
+					}
 					ss.runBootWaitLocked()
 				})
 			}
@@ -78,12 +82,28 @@ func (ss *ServiceSet) WhenBooted(fn func()) {
 	crashguard.Go("service.WhenBooted", fn)
 }
 
-// bootOver marks the boot over and runs what WhenBooted held.
+// AfterBoot is WhenBooted without the limit: where the boot is never over,
+// fn does not run.
+func (ss *ServiceSet) AfterBoot(fn func()) {
+	ss.bootWaitMu.Lock()
+	defer ss.bootWaitMu.Unlock()
+	if ss.bootServiceName != "" && !ss.bootDone.Load() {
+		ss.afterBoot = append(ss.afterBoot, fn)
+		return
+	}
+	crashguard.Go("service.AfterBoot", fn)
+}
+
+// bootOver marks the boot over and runs what WhenBooted and AfterBoot held.
 func (ss *ServiceSet) bootOver() {
 	ss.bootWaitMu.Lock()
 	defer ss.bootWaitMu.Unlock()
 	ss.bootDone.Store(true)
 	ss.runBootWaitLocked()
+	for _, fn := range ss.afterBoot {
+		crashguard.Go("service.AfterBoot", fn)
+	}
+	ss.afterBoot = nil
 }
 
 // bootWaitMax is more than a mount takes in a boot that goes on at all

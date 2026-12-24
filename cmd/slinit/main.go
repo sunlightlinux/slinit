@@ -2337,11 +2337,7 @@ func main() {
 	// boot (tried and reverted, a565515). Errors from the store are
 	// logged; a broken file for one service doesn't gate the whole
 	// restore.
-	intents, bad := pinStore.Load()
-	for _, err := range bad {
-		logger.Warn("Persist: %v", err)
-	}
-	replayPins(intents, serviceSet, loader.ServiceSuffixTarget, pinStore, logger)
+	restorePins(pinStore, serviceSet, loader.ServiceSuffixTarget, rescueMode, logger)
 
 	// Boot loop: runs the event loop, handles boot failures with recovery
 	remaining := false // a shutdown remain has stopped every service
@@ -3938,6 +3934,41 @@ func persistJournalTail(buf *journal.EventBuffer, logger *logging.Logger) {
 	}
 }
 
+// restorePins applies the pins kept in store, and looks again once the boot
+// is over: the store is on /var, and where that is a file system of its own
+// the boot has not mounted it yet. What is found first is then what lies
+// under the mount point. Not in rescue mode, which boots nothing.
+func restorePins(store *persist.PinStore, set *service.ServiceSet, suffixTarget func(string) (string, bool),
+	rescue bool, logger *logging.Logger) {
+	if !store.Enabled() {
+		return
+	}
+	var mu sync.Mutex
+	applied := map[string]string{}
+	said := map[string]bool{}
+	look := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		intents, bad := store.Load()
+		for _, err := range bad {
+			if msg := err.Error(); !said[msg] {
+				said[msg] = true
+				logger.Warn("Persist: %s", msg)
+			}
+		}
+		replayPins(intents, applied, set, suffixTarget, store, logger)
+		maps.Copy(applied, intents)
+	}
+	look()
+	if rescue {
+		return
+	}
+	set.WhenBooted(look)
+	// WhenBooted does not wait for good, and a /var that needs a
+	// passphrase, or a long check, can come after it.
+	set.AfterBoot(look)
+}
+
 // pinKeeper is the part of the pin store replayPins rewrites.
 type pinKeeper interface {
 	Set(name, intent string) error
@@ -3948,8 +3979,9 @@ type pinKeeper interface {
 // recorded under NAME.service, from when that was a service of its own,
 // is the service NAME's (suffixTarget says so): it is applied to it and
 // moved to its name, where unpin looks; under the old name it was
-// skipped as unknown, or came back at every boot after an unpin.
-func replayPins(intents map[string]string, set *service.ServiceSet, suffixTarget func(string) (string, bool),
+// skipped as unknown, or came back at every boot after an unpin. One in
+// applied with the same intent is left alone.
+func replayPins(intents, applied map[string]string, set *service.ServiceSet, suffixTarget func(string) (string, bool),
 	store pinKeeper, logger *logging.Logger) {
 	for name, intent := range intents {
 		svc := set.FindService(name, false)
@@ -3970,15 +4002,32 @@ func replayPins(intents map[string]string, set *service.ServiceSet, suffixTarget
 				}
 			}
 		}
+		if intent != "" && applied[name] == intent {
+			continue
+		}
 		if svc == nil {
 			logger.Info("Persist: skipping unknown service %s", name)
 			continue
 		}
+		if old := applied[name]; old != "" && intent != "" {
+			// The other pin, from under the mount point.
+			set.WithGraphLock(func() {
+				if rec := svc.Record(); intent == persist.IntentPinnedStarted && !rec.IsStopPinned() ||
+					intent == persist.IntentPinnedStopped && !rec.IsStartPinned() {
+					old = "" // the operator has changed it already
+				}
+			})
+			if old != "" {
+				set.UnpinService(svc)
+			}
+		}
 		switch intent {
 		case persist.IntentPinnedStarted:
-			set.StartService(svc)
-			set.PinStartService(svc)
-			logger.Info("Persist: replayed pinned-started on %s", svc.Name())
+			// Not once a shutdown has begun: it has unpinned and stopped
+			// everything, and would wait for this one.
+			if set.StartServiceUnlessShuttingDown(svc, true) {
+				logger.Info("Persist: replayed pinned-started on %s", svc.Name())
+			}
 		case persist.IntentPinnedStopped:
 			set.PinStopService(svc)
 			logger.Info("Persist: replayed pinned-stopped on %s", svc.Name())

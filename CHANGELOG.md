@@ -274,6 +274,14 @@ verified with `git tag -v`.
 - The snapshot of a soft reboot is read and written without waiting for a
   FIFO at its name, or following a link at its temporary one.
 
+- The pins of `--persist-intent` are applied where `/var` is a file system
+  of its own. They were looked for before the boot had mounted it, and none
+  was ever found; slinit looks again at the end of the boot and applies what
+  is new, whatever it found under the mount point. A boot that is not over
+  after two minutes is noted in the log. Compat: a pin kept there and never
+  applied until now is: a service pinned started is started, one pinned
+  stopped is no longer started once it is down. `slinitctl unpin` removes it.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

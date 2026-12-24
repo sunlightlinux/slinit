@@ -71,6 +71,7 @@ type ServiceSet struct {
 	// bootWait is what WhenBooted holds until then.
 	bootWaitMu sync.Mutex
 	bootWait   []func()
+	afterBoot  []func() // AfterBoot's, guarded by bootWaitMu
 	// stopsLast holds the services StopAllServices pinned because they
 	// are marked stops-last; they are released once everything else has
 	// stopped (releaseStopsLastLocked).

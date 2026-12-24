@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io/fs"
 	"reflect"
+	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -341,6 +343,8 @@ func TestWhenBootedStalledBoot(t *testing.T) {
 	old := bootWaitMax.Load()
 	defer bootWaitMax.Store(old)
 	set, _ := newTestSet()
+	log := &bootLogger{}
+	set.logger = log
 	set.SetBootServiceName("boot")
 	boot := NewInternalService(set, "boot")
 	set.AddService(boot)
@@ -364,4 +368,51 @@ func TestWhenBootedStalledBoot(t *testing.T) {
 	if st := boot.State(); st != StateStarting {
 		t.Errorf("boot %v, want still STARTING: the case this test is for is gone", st)
 	}
+	if n := log.count("The boot is not over after 10ms"); n != 1 {
+		t.Errorf("said %d times that the boot goes on, want once", n)
+	}
+
+	// AfterBoot has no limit: it waits for a boot that does end.
+	after := make(chan struct{})
+	set.AfterBoot(func() { close(after) })
+	select {
+	case <-after:
+		t.Fatal("AfterBoot ran before the end of the boot")
+	default:
+	}
+	set.StartService(job)
+	for range 2 { // held until the end of the boot, then at once
+		select {
+		case <-after:
+		case <-time.After(20 * time.Second):
+			t.Fatal("AfterBoot never ran")
+		}
+		after = make(chan struct{})
+		again := after
+		set.AfterBoot(func() { close(again) })
+	}
+}
+
+// bootLogger keeps what is logged at info level.
+type bootLogger struct {
+	testLogger
+	mu   sync.Mutex
+	said []string
+}
+
+func (l *bootLogger) Info(format string, args ...interface{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.said = append(l.said, fmt.Sprintf(format, args...))
+}
+
+func (l *bootLogger) count(prefix string) (n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, s := range l.said {
+		if strings.HasPrefix(s, prefix) {
+			n++
+		}
+	}
+	return n
 }
