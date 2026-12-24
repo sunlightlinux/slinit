@@ -132,7 +132,9 @@ var ErrSocketActive = errors.New("control socket is already active (another inst
 
 // SocketActive reports whether something answers on the Unix socket at
 // path. A stale file left by an instance that died refuses the
-// connection and does not count.
+// connection and does not count. A listener whose queue is full does
+// (EAGAIN), as in dinit: it is alive and behind with its work. So does a
+// socket of another type (EPROTOTYPE), which only a bound one can answer.
 //
 // There is no atomic way to ask whether a socket file is stale, so this
 // can race with an instance starting at the same moment -- dinit, which
@@ -142,7 +144,7 @@ var ErrSocketActive = errors.New("control socket is already active (another inst
 func SocketActive(path string) bool {
 	c, err := net.DialTimeout("unix", path, time.Second)
 	if err != nil {
-		return false
+		return errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EPROTOTYPE)
 	}
 	c.Close()
 	return true
