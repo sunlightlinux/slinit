@@ -1155,6 +1155,11 @@ func rewriteCompatAggregates() {
 		}
 	}
 
+	users := loadUserRecords()
+	came := make(map[uint32]string, len(users))
+	for _, ur := range users {
+		came[ur.UID] = ur.CreatedAt
+	}
 	for uid, recs := range byUID {
 		var ids, activeIDs, seats, activeSeats []string
 		for _, r := range recs {
@@ -1178,13 +1183,17 @@ func rewriteCompatAggregates() {
 		fmt.Fprintf(&u, "STOPPING=no\n")
 		writeEnvAssignment(&u, "RUNTIME", recs[0].RuntimePath)
 		// When the user came online, as systemd's user_save() writes it:
-		// sd_uid_get_login_time() reads it. Here the start of their
-		// earliest session still open.
+		// sd_uid_get_login_time() reads it. That is the user's own time,
+		// the Timestamp of their object, and stays when the session they
+		// came with ends; their earliest session's for want of a record.
 		first := sessionRealtime(recs[0])
 		for _, r := range recs[1:] {
 			if t := sessionRealtime(r); t < first {
 				first = t
 			}
+		}
+		if t, err := time.Parse(time.RFC3339, came[uid]); err == nil {
+			first = t.UnixMicro()
 		}
 		fmt.Fprintf(&u, "REALTIME=%d\n", first)
 		if d, ok := displaySessionIn(recs, uid); ok {
@@ -1201,7 +1210,7 @@ func rewriteCompatAggregates() {
 	// A user with no session who is still there — lingering, or closing
 	// within UserStopDelaySec — has a record too, as systemd's user_save
 	// writes it: no session lists, and REALTIME when the user appeared.
-	for _, ur := range loadUserRecords() {
+	for _, ur := range users {
 		if _, ok := byUID[ur.UID]; ok {
 			continue
 		}

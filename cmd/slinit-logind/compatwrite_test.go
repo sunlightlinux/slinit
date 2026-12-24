@@ -260,6 +260,38 @@ func TestCompatRecordsTimesAndLeader(t *testing.T) {
 	}
 }
 
+// The user's REALTIME= is when the user came, not the start of whichever
+// session is still open: it stays when the first of two sessions ends, as
+// systemd's user_save writes the user's own timestamp, and is the
+// Timestamp of the user's object on the bus.
+func TestCompatUserRealtimeStays(t *testing.T) {
+	origState, origCompat := stateRoot, compatRoot
+	stateRoot, compatRoot = t.TempDir(), t.TempDir()
+	t.Cleanup(func() { stateRoot, compatRoot = origState, origCompat })
+	for _, d := range []string{"sessions", "users", "seats"} {
+		if err := os.MkdirAll(filepath.Join(stateRoot, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Came at 20:00 with a session that has ended since.
+	if err := writeJSONAtomic(userFile(1000), UserRecord{UID: 1000, Name: "alice",
+		RuntimePath: "/run/user/1000", CreatedAt: "2026-11-30T20:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSONAtomic(sessionFile("c2"), SessionRecord{ID: "c2", UserID: 1000, UserName: "alice", Type: "tty",
+		Class: "user", RuntimePath: "/run/user/1000", CreatedAt: "2026-11-30T21:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	rewriteCompatAggregates()
+	b, err := os.ReadFile(compatUserFile(1000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "\nREALTIME=1796068800000000\n") {
+		t.Errorf("the user's REALTIME= moved off the time they came, 1796068800000000:\n%s", b)
+	}
+}
+
 // ACTIVE_SEATS= names the seats the user is at now, SEATS= those they have
 // a session on: somebody switched away from is at none, and an ssh login,
 // always active, is on none.

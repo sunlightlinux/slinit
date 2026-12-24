@@ -36,6 +36,13 @@ verified with `git tag -v`.
   and `strictatime` the last one named wins, as with mount(8). Before, a
   `strictatime` anywhere in the list beat the two others.
 
+- **slinit-logind: a user's login time no longer moves when one of their
+  sessions ends.** *REALTIME=* in */run/systemd/users/UID*, which
+  **sd_uid_get_login_time**(3) reads, was the start of the user's earliest
+  session still open. Closing the first of two sessions moved it forward,
+  as did the first login of a lingering user, while the *Timestamp* of the
+  user's D-Bus object stayed. It is now that same time, as in systemd.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
