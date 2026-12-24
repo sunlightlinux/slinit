@@ -76,6 +76,12 @@ type Writer struct {
 	fssLastEpoch       int64  // -1 = no entries in this epoch yet
 	fssEntriesSinceTag int
 	fssNextTagSeqnum   uint64 // 1..
+
+	// What the last entry left to write (finishLocked): a TAG of
+	// sealDueEpoch, the header.
+	sealDue      bool
+	sealDueEpoch int64
+	headerDue    bool
 }
 
 // WriterOptions collects everything a Writer needs beyond the file
@@ -518,6 +524,9 @@ func (w *Writer) Append(evt *journal.Event) (uint64, error) {
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.finishLocked(); err != nil {
+		return 0, err
+	}
 
 	// For each field: dedup against the DATA hash table. If a matching
 	// DATA already lives on disk (same hash + same payload bytes),
@@ -609,6 +618,15 @@ func (w *Writer) Append(evt *journal.Event) (uint64, error) {
 		return 0, err
 	}
 
+	w.header.TailEntrySeqnum = w.nextSeqnum
+	if w.header.HeadEntrySeqnum == 0 {
+		w.header.HeadEntrySeqnum = w.nextSeqnum
+		w.header.HeadEntryRealtime = uint64(evt.Ts / 1000)
+	}
+	w.header.TailEntryRealtime = uint64(evt.Ts / 1000)
+	w.header.TailEntryMonotonic = uint64(evt.Mts / 1000)
+	w.nextSeqnum++
+
 	// FSS: seal on epoch boundary or after fssTagEvery entries. The
 	// TAG lands AFTER this entry, so the HMAC covers the entry.
 	if w.fssKey != nil {
@@ -620,36 +638,45 @@ func (w *Writer) Append(evt *journal.Event) (uint64, error) {
 		} else if curEpoch != w.fssLastEpoch {
 			// Epoch changed: seal everything up to (and including) the
 			// just-written entry with the OLD epoch's key. Then advance.
-			if err := w.writeSealTagLocked(w.fssLastEpoch); err != nil {
-				return 0, err
-			}
+			w.sealDue, w.sealDueEpoch = true, w.fssLastEpoch
 			w.fssLastEpoch = curEpoch
 			w.fssEntriesSinceTag = 1
 		} else {
 			w.fssEntriesSinceTag++
 			if w.fssEntriesSinceTag >= w.fssTagEvery {
-				if err := w.writeSealTagLocked(curEpoch); err != nil {
-					return 0, err
-				}
+				w.sealDue, w.sealDueEpoch = true, curEpoch
 				w.fssEntriesSinceTag = 0
 			}
 		}
 	}
-	w.header.TailEntrySeqnum = w.nextSeqnum
-	if w.header.HeadEntrySeqnum == 0 {
-		w.header.HeadEntrySeqnum = w.nextSeqnum
-		w.header.HeadEntryRealtime = uint64(evt.Ts / 1000)
-	}
-	w.header.TailEntryRealtime = uint64(evt.Ts / 1000)
-	w.header.TailEntryMonotonic = uint64(evt.Mts / 1000)
-	w.header.ArenaSize = w.header.TailObjectOffset - HeaderSize
-	if err := w.writeHeaderLocked(); err != nil {
-		return 0, err
-	}
-
-	w.nextSeqnum++
+	w.headerDue = true
+	// The entry is in the file and has its number: from here on it is
+	// stored, whatever becomes of the TAG and the header. An error here
+	// had the caller store it again, and with the same number. What is
+	// left to write is written, or its error returned, by the next
+	// Append before it stores anything, or by Close.
+	_ = w.finishLocked()
 	_ = dataOffsets // reserved for entry-array wiring in B2b
 	return entryOffset, nil
+}
+
+// finishLocked writes the TAG and the header that the last entry left to
+// write, if any. Caller holds w.mu.
+func (w *Writer) finishLocked() error {
+	var sealErr error
+	if w.sealDue {
+		if sealErr = w.writeSealTagLocked(w.sealDueEpoch); sealErr == nil {
+			w.sealDue, w.headerDue = false, true
+		}
+	}
+	if w.headerDue {
+		w.header.ArenaSize = w.header.TailObjectOffset - HeaderSize
+		if err := w.writeHeaderLocked(); err != nil {
+			return err
+		}
+		w.headerDue = false
+	}
+	return sealErr
 }
 
 // findOrInsertDataLocked returns the on-disk offset of a DATA object
@@ -902,6 +929,12 @@ func (w *Writer) writeHeaderLocked() error {
 func (w *Writer) Flush() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.headerDue {
+		if err := w.writeHeaderLocked(); err != nil {
+			return err
+		}
+		w.headerDue = false
+	}
 	return w.f.Sync()
 }
 
@@ -915,8 +948,12 @@ func (w *Writer) Close() error {
 	if w.f == nil {
 		return nil
 	}
-	if w.fssKey != nil && w.fssEntriesSinceTag > 0 {
-		if err := w.writeSealTagLocked(w.fssLastEpoch); err != nil {
+	if w.fssKey != nil && (w.sealDue || w.fssEntriesSinceTag > 0) {
+		err := w.finishLocked()
+		if err == nil {
+			err = w.writeSealTagLocked(w.fssLastEpoch)
+		}
+		if err != nil {
 			_ = w.f.Close()
 			w.f = nil
 			return err

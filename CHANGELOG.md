@@ -314,6 +314,11 @@ verified with `git tag -v`.
   damaged, as it does for other damage. It wrote to `/run/slinit-journal`
   for the rest of the day, or, with `-volatile-dir ''`, did not start.
 
+- `slinit-journald` with sealing (`-fss-key`): an event was stored twice,
+  both times with the same sequence number, when the disk was full just as
+  the seal after it was to be written. It is now stored once, and the seal
+  is written when there is room.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
