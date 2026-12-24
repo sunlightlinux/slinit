@@ -1,7 +1,8 @@
 // sandbox tries what a confined service must not be able to do, and what
 // it must still be able to, and prints one line "OP=RESULT" for each
 // argument: "ok", the errno, or the signal that ended the attempt. For
-// 606-sandbox-table, whose table says which result is right.
+// 606-sandbox-table and 612-resource-table, whose tables say which result is
+// right.
 //
 // Each attempt runs in a process of its own, so one a filter kills (or
 // that changes the process) says so and the next still runs. An attempt
@@ -55,11 +56,47 @@ func main() {
 		}
 		args, out = args[2:], f
 	}
+	// "-main": this process answers first, the service's main process,
+	// and then a child, its lines beginning with "child/"; "-stay": and
+	// it goes on running.
+	mainToo, stay := false, false
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "-main":
+			mainToo = true
+		case "-stay":
+			stay = true
+		default:
+			fmt.Fprintln(os.Stderr, "unknown option", args[0])
+			os.Exit(2)
+		}
+		args = args[1:]
+	}
+	prefix := ""
+	if mainToo {
+		prefix = "child/"
+		runtime.LockOSThread() // the main thread: see init
+		for _, op := range args {
+			name, arg, _ := strings.Cut(op, ":")
+			got := "no-such-probe"
+			if f, ok := ops[name]; ok {
+				got = result(f(arg))
+			}
+			fmt.Fprintf(out, "%s=%s\n", op, got)
+		}
+	}
 	for _, op := range args {
-		fmt.Fprintf(out, "%s=%s\n", op, attempt(op))
+		fmt.Fprintf(out, "%s%s=%s\n", prefix, op, attempt(op))
 	}
 	fmt.Fprintln(out, "done")
+	if stay {
+		time.Sleep(time.Hour)
+	}
 }
+
+// The main goroutine stays on the main thread, the one execve kept: what
+// the kernel holds per thread (scheduling, NUMA policy) is read there.
+func init() { runtime.LockOSThread() }
 
 func attempt(op string) string {
 	cmd := exec.Command("/proc/self/exe")
@@ -84,7 +121,7 @@ func attempt(op string) string {
 		}
 	}
 	if err != nil {
-		return "probe-failed(" + err.Error() + ")"
+		return "probe-failed(" + result(err) + ")"
 	}
 	return string(out)
 }
@@ -546,6 +583,133 @@ var ops = map[string]func(string) error{
 	// Whether another user's process shows in /proc.
 	"see": func(pid string) error { _, err := os.Stat("/proc/" + pid); return err },
 	"pid": func(string) error { return value(strconv.Itoa(os.Getppid())) },
+
+	// Resources and scheduling: what the kernel has for this process.
+	"schedattr": func(string) error { // policy,priority[,reset]; deadline,runtime,deadline,period in ns
+		a, err := unix.SchedGetAttr(0, 0)
+		if err != nil {
+			return err
+		}
+		names := map[uint32]string{0: "other", 1: "fifo", 2: "rr", 3: "batch", 5: "idle", 6: "deadline"}
+		v := fmt.Sprintf("%s,%d", names[a.Policy], a.Priority)
+		if a.Policy == unix.SCHED_DEADLINE {
+			v = fmt.Sprintf("deadline,%d,%d,%d", a.Runtime, a.Deadline, a.Period)
+		}
+		if a.Flags&unix.SCHED_FLAG_RESET_ON_FORK != 0 {
+			v += ",reset"
+		}
+		return value(v)
+	},
+	"fifo": func(prio string) error { // a real sched_setscheduler
+		p := int32(family(prio))
+		return sys(unix.SYS_SCHED_SETSCHEDULER, 0, unix.SCHED_FIFO, uintptr(unsafe.Pointer(&p)))
+	},
+	"nice": func(string) error {
+		p, err := unix.Getpriority(unix.PRIO_PROCESS, 0)
+		if err != nil {
+			return err
+		}
+		return value(strconv.Itoa(20 - p))
+	},
+	"ioprio": func(string) error { // class,level
+		n, _, e := unix.RawSyscall(unix.SYS_IOPRIO_GET, 1, 0, 0)
+		if e != 0 {
+			return e
+		}
+		return value(fmt.Sprintf("%d,%d", n>>13, n&7))
+	},
+	"mempolicy": func(string) error { // mode,nodes
+		var mode int32
+		var mask [16]uint64
+		if err := sys(unix.SYS_GET_MEMPOLICY, uintptr(unsafe.Pointer(&mode)), uintptr(unsafe.Pointer(&mask[0])), 1024, 0, 0); err != nil {
+			return err
+		}
+		v := strconv.Itoa(int(mode))
+		for n := 0; n < 1024; n++ {
+			if mask[n/64]>>(n%64)&1 != 0 {
+				v += "," + strconv.Itoa(n)
+			}
+		}
+		return value(v)
+	},
+	"timerslack": func(string) error {
+		n, err := unix.PrctlRetInt(unix.PR_GET_TIMERSLACK, 0, 0, 0, 0)
+		if err != nil {
+			return err
+		}
+		return value(strconv.Itoa(n))
+	},
+	"thp-disable": func(string) error {
+		n, err := unix.PrctlRetInt(unix.PR_GET_THP_DISABLE, 0, 0, 0, 0)
+		if err != nil {
+			return err
+		}
+		return value(strconv.Itoa(n))
+	},
+	"ksm": func(string) error {
+		n, err := unix.PrctlRetInt(unix.PR_GET_MEMORY_MERGE, 0, 0, 0, 0)
+		if err != nil {
+			return err
+		}
+		return value(strconv.Itoa(n))
+	},
+	"persona": func(string) error {
+		n, _, e := unix.RawSyscall(unix.SYS_PERSONALITY, 0xffffffff, 0, 0)
+		if e != 0 {
+			return e
+		}
+		return value(fmt.Sprintf("%#x", n))
+	},
+	// A file of /proc/self, or of the cgroup this process is in.
+	"self": func(f string) error { return fileValue("/proc/self/" + f) },
+	"cg": func(f string) error {
+		b, err := os.ReadFile("/proc/self/cgroup")
+		if err != nil {
+			return err
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			if dir, ok := strings.CutPrefix(l, "0::"); ok {
+				return fileValue(filepath.Join("/sys/fs/cgroup", dir, f))
+			}
+		}
+		return unix.ENODATA
+	},
+	// A resource limit by its line in /proc/PID/limits: soft,hard. Read by
+	// a program that is not in Go, whose start raises the soft nofile;
+	// what it starts gets the original.
+	"rlimit": func(name string) error {
+		b, err := exec.Command("/bin/cat", "/proc/self/limits").Output()
+		if err != nil {
+			return err
+		}
+		name = "Max " + strings.ReplaceAll(name, "_", " ") + "  "
+		for _, l := range strings.Split(string(b), "\n") {
+			if v, ok := strings.CutPrefix(l, name); ok {
+				if f := strings.Fields(v); len(f) >= 2 {
+					return value(f[0] + "," + f[1])
+				}
+			}
+		}
+		return unix.ENODATA
+	},
+	// Lock that many KiB.
+	"mlock": func(kib string) error {
+		m, err := unix.Mmap(-1, 0, int(family(kib))<<10, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS)
+		if err != nil {
+			return err
+		}
+		defer unix.Munmap(m)
+		return unix.Mlock(m)
+	},
+}
+
+// fileValue is a file's text with "," for white space.
+func fileValue(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return value(strings.Join(strings.Fields(string(b)), ","))
 }
 
 func withFile(dir string, f func(string) error) error {

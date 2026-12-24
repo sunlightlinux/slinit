@@ -1,0 +1,6 @@
+# Two NUMA nodes of two CPUs, so a node, a CPU or a set is a choice.
+-smp 4
+-object memory-backend-ram,id=m0,size=192M
+-object memory-backend-ram,id=m1,size=192M
+-numa node,nodeid=0,cpus=0-1,memdev=m0
+-numa node,nodeid=1,cpus=2-3,memdev=m1

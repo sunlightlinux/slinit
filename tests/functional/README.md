@@ -586,6 +586,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 608 | socket-modes | each listener has its own mode, owner and directory mode (4.24.0): two systemd socket units of one service, one with `SocketMode=0600`, `SocketGroup=` and `DirectoryMode=0700` beside one with the defaults; the native `socket-permissions +=`; a reload leaves an open socket's mode, the next start has the new one; a wrong number of modes is refused |
 | 609 | sysctl-save-verify | `slinit-sysctl --save` (4.24.0) keeps settings for later runs, `--revert` takes them away, `--verify` fails for a value that reads back as another and puts the old one back |
 | 610 | journalctl-identifier-glob | `slinit-journalctl -t 'zz610*'` and `-T` take shell patterns (4.24.0), a `/` in the identifier included |
+| 612 | resource-table | a table of the scheduling, NUMA, limit and cgroup settings, each a service that runs `test-sandbox` and reads back what the kernel has for its main process, a child, the run after a restart and the reload-command; settings taken out of the file, `set-property`, and the same from systemd units. Boots linux-lts with two NUMA nodes |
 
 ## How It Works
 
