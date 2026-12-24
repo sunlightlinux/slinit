@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -173,5 +175,59 @@ func TestSystemdNoCommandActions(t *testing.T) {
 	EmitSlinitFile(&out, c)
 	if err != nil || !strings.Contains(out.String(), "failure-action = poweroff") {
 		t.Errorf("%v\n%s", err, out.String())
+	}
+}
+
+// A masked socket unit stays closed: its mask hides the unit in a later
+// directory, and an instance's mask the template.
+func TestSystemdSocketMasked(t *testing.T) {
+	for name, tc := range map[string]struct{ mask, sock, unit, svc string }{
+		"own":               {"app.socket", "app.socket", "app.service", ""},
+		"own instance":      {"app@x.socket", "app@.socket", "app@x.service", ""},
+		"own template":      {"app@.socket", "app@.socket", "app@x.service", ""},
+		"Sockets=":          {"ctl.socket", "ctl.socket", "app.service", "Sockets=ctl.socket\n"},
+		"Sockets= instance": {"ctl@m.socket", "ctl@.socket", "app.service", "Sockets=ctl@m.socket\n"},
+		"pulled":            {"ctl.socket", "ctl.socket", "app.service", "[Unit]\nWants=ctl.socket\n"},
+		"pulled instance":   {"ctl@m.socket", "ctl@.socket", "app.service", "[Unit]\nWants=ctl@m.socket\n"},
+	} {
+		for how, mask := range map[string]func(string) error{
+			"":           nil,
+			"/dev/null":  func(p string) error { return os.Symlink("/dev/null", p) },
+			"empty file": func(p string) error { return os.WriteFile(p, nil, 0o644) },
+		} {
+			etc, lib := t.TempDir(), t.TempDir()
+			if mask != nil {
+				if err := mask(filepath.Join(etc, tc.mask)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeUnit(t, lib, tc.sock, "[Socket]\nService="+tc.unit+"\nListenStream=/run/x\n")
+			p := writeUnit(t, lib, tc.unit, "[Service]\nExecStart=/bin/true\n"+tc.svc)
+			cfg, _, err := ConvertSystemdUnitIn(p, []string{etc, lib})
+			if err != nil {
+				t.Fatalf("%s, %s: %v", name, how, err)
+			}
+			if v, open := cfg.hasMapped("socket-listen"); open != (mask == nil) {
+				t.Errorf("%s, mask %q: socket opened %v %q", name, how, open, v)
+			}
+		}
+	}
+}
+
+// What pulled the masked socket in: Wants= goes on without it, Requires=
+// fails, as in systemd.
+func TestSystemdMaskedSocketPull(t *testing.T) {
+	for key, loads := range map[string]bool{"Wants": true, "Requires": false} {
+		for _, sock := range []string{"ctl.socket", "ctl@m.socket"} {
+			etc, lib := t.TempDir(), t.TempDir()
+			if err := os.Symlink("/dev/null", filepath.Join(etc, sock)); err != nil {
+				t.Fatal(err)
+			}
+			writeUnit(t, lib, strings.Replace(sock, "@m", "@", 1), "[Socket]\nService=app.service\nListenStream=/run/x\n")
+			writeUnit(t, lib, "app.service", "[Unit]\n"+key+"="+sock+"\n[Service]\nExecStart=/bin/true\n")
+			if _, err := instanceLoader(t, etc, lib).LoadService("app"); (err == nil) != loads {
+				t.Errorf("%s=%s: %v", key, sock, err)
+			}
+		}
 	}
 }

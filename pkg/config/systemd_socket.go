@@ -173,6 +173,28 @@ func findUnitFile(name string, dirs []string) string {
 	return ""
 }
 
+// findOwnSocket is findOwnUnit for a socket unit. A mask (a symlink to
+// /dev/null, an empty file) hides the units of its name in the directories
+// after it, and an instance's hides the template: the socket stays closed.
+func findOwnSocket(name string, dirs []string) (path string, masked bool) {
+	path = findOwnUnit(name, func(n string) string {
+		for _, d := range dirs {
+			p := filepath.Join(d, n)
+			if masked = systemdUnitMasked(p); masked {
+				return p
+			}
+			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+				return p
+			}
+		}
+		return ""
+	})
+	if masked {
+		return "", true
+	}
+	return path, false
+}
+
 // applySystemdSockets maps the service's socket units onto its
 // socket-* settings.
 func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
@@ -188,7 +210,7 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 			continue
 		}
 		cfg.sources.ownUnits(n, dirs)
-		p := findOwnUnit(n, func(n string) string { return findUnitFile(n, dirs) })
+		p, _ := findOwnSocket(n, dirs)
 		if p != "" && sdSocketIsFor(cfg, p, n, unitDirs) {
 			names = append(slices.Clone(names), n)
 			pulled[n] = true
@@ -200,7 +222,11 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	var read []sdReadSocket // the units with listeners, for sdNoteSharedOpts
 	for _, name := range names {
 		cfg.sources.ownUnits(name, dirs)
-		path := findOwnUnit(name, func(n string) string { return findUnitFile(n, dirs) })
+		path, masked := findOwnSocket(name, dirs)
+		if masked {
+			warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s is masked: the service is started without it", name)})
+			continue
+		}
 		if path == "" {
 			if explicit {
 				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("Sockets=%s: no such socket unit — the service is started without it", name)})

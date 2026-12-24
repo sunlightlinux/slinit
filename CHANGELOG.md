@@ -541,6 +541,14 @@ verified with `git tag -v`.
   is left out, as in systemd up to 260 and from 263; 261 and 262 stop at it
   and leave the rest of the line out.
 
+- systemd units: a masked socket unit stays closed. A mask in */etc* did not
+  hide the unit of that name in */usr/lib*, nor an instance's mask the
+  template, and the service was started with the socket open. A service that
+  names another service's masked socket in `Requires=`, *ctl.socket* where
+  there is no *ctl.service*, does not load, as it does not start in systemd.
+  With a *ctl.service*, with the service's own socket or with `Wants=`, it
+  loads and the socket stays closed.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
