@@ -1523,7 +1523,7 @@ func mapExecStopPost(cfg *SystemdConfig, key, val string) []SystemdWarning {
 			warns = append(warns, exNote(key, val, `"|" — run with /bin/sh -c; systemd uses the login shell of User=, /bin/sh when it has none`))
 		}
 		warns = append(warns, exNote(key, val, "→ finish-command, run after each end of the service, but not when its command could not be "+
-			"started at all; bounded by hook-timeout (default 5 s), not TimeoutStopSec=; slinit only logs its failure"))
+			"started at all; slinit only logs its failure"))
 		cfg.setMapped("finish-command", value)
 	}
 	return warns

@@ -279,7 +279,11 @@ or default. A
 **Type=oneshot** unit that sets neither **TimeoutStartSec** nor
 **TimeoutSec** (to a valid span) gets **start-timeout = 0**: systemd
 gives a oneshot no start timeout by default, where slinit's default is
-60 seconds.
+60 seconds. A unit with an **ExecStartPre**, **ExecStartPost** or
+**ExecStopPost** that becomes a hook gets a **hook-timeout** (since
+4.24.0): the start timeout for the first two, the stop timeout for the
+last, the longer of them when it has both, and 90 seconds for one that is
+not set.
 
 systemd substitutes a variable in an **Exec** line in two places only:
 a word that is **$VAR** and nothing else (its value split into words,

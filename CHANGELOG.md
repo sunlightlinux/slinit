@@ -626,6 +626,12 @@ verified with `git tag -v`.
   then fails to start, is stopped also where one that requires it came up
   meanwhile: that one is stopped first. It stayed STOPPING.
 
+- systemd units: `ExecStartPre=` and `ExecStartPost=` have
+  `TimeoutStartSec=` to run, and `ExecStopPost=` `TimeoutStopSec=`, or the
+  90 seconds systemd gives by default. They were killed after 5 seconds,
+  slinit's `hook-timeout`, and a database that sets its files up in
+  `ExecStartPre=` at its first start (mariadb, postgresql) failed to start.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

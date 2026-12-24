@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1165,6 +1166,7 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 		// oneshot that ran longer, an fsck or a firmware load.
 		cfg.startTimeout = "0"
 	}
+	setHookTimeout(cfg)
 	if cfg.argv0 != "" && cfg.svcType == "scripted" {
 		// A scripted service takes no command-argv0.
 		warns = append(warns, warnArgv0("ExecStart", cfg.argv0)...)
@@ -1175,6 +1177,46 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	warns = append(warns, finishPulledInBefore(cfg)...)
 	defaultToJournal(cfg)
 	return warns
+}
+
+// sdDefaultTimeout is systemd's DefaultTimeoutStartSec= and
+// DefaultTimeoutStopSec= as built (DEFAULT_TIMEOUT_USEC), in seconds.
+const sdDefaultTimeout = "90"
+
+// setHookTimeout gives the hooks the time systemd gives each of their
+// lines: TimeoutStartSec= for ExecStartPre= and ExecStartPost=,
+// TimeoutStopSec= for ExecStopPost=. slinit has one hook-timeout for all,
+// the longer of the two then; at its default of 5 s, a database whose
+// ExecStartPre= sets its files up on the first start was not started.
+func setHookTimeout(cfg *SystemdConfig) {
+	if cfg.properties {
+		return // the unit they are applied to has its own
+	}
+	longest := 0.0
+	take := func(secs string) {
+		if secs == "" {
+			secs = sdDefaultTimeout
+		}
+		switch n, err := strconv.ParseFloat(secs, 64); {
+		case err != nil:
+		case n == 0:
+			longest = math.Inf(1)
+		default:
+			longest = max(longest, n)
+		}
+	}
+	if cfg.preStart != "" || cfg.postStart != "" {
+		take(cfg.startTimeout)
+	}
+	if _, ok := cfg.hasMapped("finish-command"); ok {
+		take(cfg.stopTimeout)
+	}
+	switch {
+	case math.IsInf(longest, 1):
+		cfg.setMapped("hook-timeout", "infinity")
+	case longest > 0:
+		cfg.setMapped("hook-timeout", strconv.FormatFloat(longest, 'f', -1, 64))
+	}
 }
 
 // defaultType gives a unit without Type= the one systemd does
