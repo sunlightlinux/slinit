@@ -374,6 +374,10 @@ verified with `git tag -v`.
   the others also in a container whose image has */tmp* or */run* as a link to
   */dev*.
 
+- A stop waits for a dependent that is up although it is starting again, a
+  stop of its own having been taken back and its dependencies being on their
+  way up. The service was stopped while that dependent still ran.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
