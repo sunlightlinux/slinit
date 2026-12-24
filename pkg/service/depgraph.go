@@ -107,6 +107,8 @@ func (ss *ServiceSet) addDependencyLocked(from, to Service, depType DependencyTy
 		return err
 	}
 	updater.Commit()
+	// The new edge may have asked for a target that was to stop once up.
+	ss.processQueuesLocked()
 	return nil
 }
 

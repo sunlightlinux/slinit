@@ -597,6 +597,11 @@ verified with `git tag -v`.
   never comes waits for that file for the `stop-timeout` at most. It waited
   for the `start-timeout`, 60 seconds by default, at a shutdown too.
 
+- `slinitctl add-dep` to a service that nothing wanted any more, and that was
+  to stop as soon as it was up, keeps it up. It stopped all the same, or, if
+  a shutdown came first, it was left running and the shutdown waited for it
+  until its timeout.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

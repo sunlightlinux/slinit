@@ -5114,6 +5114,9 @@ func (sr *ServiceRecord) dropDelayedNote() {
 func (sr *ServiceRecord) Release(issueStop bool) {
 	sr.requiredBy--
 	if sr.requiredBy == 0 {
+		// A start that a Require queued, and that has not run yet, was
+		// for the holder that has now let go.
+		sr.propStart = false
 		if sr.state.Load() == StateStopping {
 			if sr.desired.Load() == StateStarted && !sr.IsStartPinned() {
 				sr.notifyListeners(EventStartCancelled)
