@@ -1,7 +1,9 @@
 package journald
 
 import (
+	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -118,5 +120,51 @@ func TestBinarySinkRotatesDamagedDayFile(t *testing.T) {
 	s.Close()
 	if kept, _ := filepath.Glob(filepath.Join(dir, "*.*.journal")); len(kept) != 1 {
 		t.Errorf("damaged file not rotated: %v", kept)
+	}
+}
+
+// So is one whose list of entries is damaged.
+func TestBinarySinkRotatesDayFileWithDamagedArray(t *testing.T) {
+	const arrayOffsetInHeader = 176
+	for name, damage := range map[string]func(array uint64) (at int64, value uint64){
+		"offset":     func(uint64) (int64, uint64) { return arrayOffsetInHeader, math.MaxUint64 },
+		"offset 2":   func(uint64) (int64, uint64) { return arrayOffsetInHeader, math.MaxInt64 },
+		"no size":    func(a uint64) (int64, uint64) { return int64(a) + 8, 0 },
+		"great size": func(a uint64) (int64, uint64) { return int64(a) + 8, 1 << 40 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, binaryCurrentFileName(time.Now().UTC()))
+			w, err := journalbin.NewWriter(path, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Append(tornSinkEvent(0)); err != nil {
+				t.Fatal(err)
+			}
+			w.Close()
+			f, err := os.OpenFile(path, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			var b [8]byte
+			if _, err := f.ReadAt(b[:], arrayOffsetInHeader); err != nil {
+				t.Fatal(err)
+			}
+			at, value := damage(binary.LittleEndian.Uint64(b[:]))
+			binary.LittleEndian.PutUint64(b[:], value)
+			if _, err := f.WriteAt(b[:], at); err != nil {
+				t.Fatal(err)
+			}
+			s, err := NewBinarySink(BinarySinkOptions{Dir: dir, FsyncEvery: 1})
+			if err != nil {
+				t.Fatalf("start with a damaged day file: %v", err)
+			}
+			defer s.Close()
+			if err := s.Handle(tornSinkEvent(1)); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
