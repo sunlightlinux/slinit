@@ -114,6 +114,11 @@ type Env struct {
 	Stat func(path string) (char bool, major, minor uint32, ok bool, err error)
 	// ProcDevices opens /proc/devices.
 	ProcDevices func() (io.ReadCloser, error)
+	// Was is what the entries came to in the filter being replaced. One
+	// of them whose lookup now fails or finds nothing keeps its rules.
+	Was map[Allow][]Rule
+	// Found, unless nil, is given what each entry came to, for a later Was.
+	Found map[Allow][]Rule
 }
 
 // pseudo is what auto (with allows) and closed let through besides,
@@ -133,40 +138,24 @@ func Resolve(policy Policy, allows []Allow, env Env) (rules []Rule, filter bool,
 		return nil, false, nil, nil
 	}
 	if policy == PolicyClosed || policy == PolicyAuto {
+		var static []Allow
 		for _, p := range pseudo {
-			r, ok, err := nodeRule(p, accAll, env)
+			static = append(static, Allow{p, accAll})
+		}
+		// A pty may be read and written, not made.
+		for _, a := range append(static, Allow{"char-pts", AccRead | AccWrite}) {
+			rs, err := entryRules(a, env)
 			if err != nil {
 				return nil, false, nil, err
 			}
-			if ok {
-				rules = append(rules, r)
-			}
+			rules = append(rules, rs...)
 		}
-		// A pty may be read and written, not made.
-		rs, err := majorRules('c', "pts", AccRead|AccWrite, env)
-		if err != nil {
-			return nil, false, nil, err
-		}
-		rules = append(rules, rs...)
 	}
 	for _, a := range allows {
 		if a.Access == 0 {
 			continue
 		}
-		var rs []Rule
-		switch {
-		case strings.HasPrefix(a.Spec, "char-"):
-			rs, err = majorRules('c', strings.TrimPrefix(a.Spec, "char-"), a.Access, env)
-		case strings.HasPrefix(a.Spec, "block-"):
-			rs, err = majorRules('b', strings.TrimPrefix(a.Spec, "block-"), a.Access, env)
-		default:
-			var r Rule
-			var ok bool
-			r, ok, err = nodeRule(a.Spec, a.Access, env)
-			if ok {
-				rs = []Rule{r}
-			}
-		}
+		rs, err := entryRules(a, env)
 		if err != nil {
 			return nil, false, nil, err
 		}
@@ -176,6 +165,27 @@ func Resolve(policy Policy, allows []Allow, env Env) (rules []Rule, filter bool,
 		rules = append(rules, rs...)
 	}
 	return rules, true, notes, nil
+}
+
+// entryRules looks one entry up, with env.Was to fall back on.
+func entryRules(a Allow, env Env) (rs []Rule, err error) {
+	if driver, ok := strings.CutPrefix(a.Spec, "char-"); ok {
+		rs, err = majorRules('c', driver, a.Access, env)
+	} else if driver, ok := strings.CutPrefix(a.Spec, "block-"); ok {
+		rs, err = majorRules('b', driver, a.Access, env)
+	} else {
+		var r Rule
+		if r, ok, err = nodeRule(a.Spec, a.Access, env); ok {
+			rs = []Rule{r}
+		}
+	}
+	if was, ok := env.Was[a]; ok && (err != nil || len(rs) == 0) {
+		rs, err = was, nil
+	}
+	if err == nil && env.Found != nil {
+		env.Found[a] = rs
+	}
+	return rs, err
 }
 
 func nodeRule(p string, acc uint32, env Env) (Rule, bool, error) {

@@ -402,6 +402,9 @@ type ServiceRecord struct {
 	// each start (process.applyDeviceFilter).
 	devicePolicy string
 	deviceAllow  []string
+	// deviceRun is what they came to when the filter was last built, for
+	// the commands run beside the service.
+	deviceRun *process.DeviceFilter
 	// ipAddressAllow / ipAddressDeny: the cgroup IP filter, attached at
 	// each start (process.applyIPFilter).
 	ipAddressAllow []string
@@ -3509,7 +3512,7 @@ func (sr *ServiceRecord) CarryFilterState(from *ServiceRecord) {
 	sr.hadIPFilter = sr.hadIPFilter || from.hadIPFilter
 	sr.hadBindFilter = sr.hadBindFilter || from.hadBindFilter
 	sr.hadIfaceFilter = sr.hadIfaceFilter || from.hadIfaceFilter
-	sr.ifaceRun = from.ifaceRun
+	sr.ifaceRun, sr.deviceRun = from.ifaceRun, from.deviceRun
 	sr.cgroupWritten, sr.cgroupWrittenIn, sr.cgroupWrittenNo = from.cgroupWritten, from.cgroupWrittenIn, from.cgroupWrittenNo
 }
 
@@ -4517,6 +4520,8 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.DevicePolicy, params.DeviceAllow = sr.devicePolicy, sr.deviceAllow
 	params.IPAddressAllow, params.IPAddressDeny = sr.ipAddressAllow, sr.ipAddressDeny
 	params.DeviceFilterOwnCgroup = sr.OwnCgroupPath() != ""
+	params.DeviceFilterRun = sr.deviceRun
+	params.DeviceFilterBuilt = func(f *process.DeviceFilter) { sr.deviceRun = f }
 	// A filter a reload took away is detached at the next start, from
 	// a cgroup that outlived the stop (leftover processes, a delegated
 	// payload's cgroups); a service that never had one is not asked.

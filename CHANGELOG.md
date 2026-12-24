@@ -240,6 +240,13 @@ verified with `git tag -v`.
   `virtlogd.service`) is a dependency on that service. It was one on a service
   of the socket's own name, and the unit did not load.
 
+- `device-allow` and `device-policy`: a reload-command and a stop-command run
+  with the devices the service was started with. The entries were looked up
+  again for each: a device node that had gone since was taken from the running
+  service as well, and with one replaced by something that is no device the
+  command did not run. Entries changed since the start are applied by the next
+  of these commands, as before.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

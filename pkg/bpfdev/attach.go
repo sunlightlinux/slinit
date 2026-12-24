@@ -26,3 +26,8 @@ func Attach(cgroupFD int, p []Insn) error {
 func Detach(cgroupFD int) error {
 	return ebpf.Detach(cgroupFD, unix.BPF_CGROUP_DEVICE, progName)
 }
+
+// Attached reports whether slinit's filter is on the cgroup.
+func Attached(cgroupFD int) (bool, error) {
+	return ebpf.Attached(cgroupFD, unix.BPF_CGROUP_DEVICE, progName)
+}

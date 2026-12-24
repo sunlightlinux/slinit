@@ -1,9 +1,12 @@
 package process
 
 import (
+	"errors"
 	"os"
+	"slices"
 	"testing"
 
+	"github.com/sunlightlinux/slinit/pkg/bpfdev"
 	"github.com/sunlightlinux/slinit/pkg/bpfiface"
 )
 
@@ -98,4 +101,88 @@ func TestIfaceFilterOfControlProcess(t *testing.T) {
 	if err := applyIfaceFilter(ExecParams{IfaceFilterStarted: p.IfaceFilterStarted}, nil); err != nil || run == nil || run.On() {
 		t.Errorf("a start without: %v, run %+v", err, run)
 	}
+}
+
+// The same for the device filter while its settings are the start's: a node
+// that went since is still allowed, and one that is no device now does not
+// keep the command from running. Settings changed since are applied, with
+// the devices of the entries that were there before.
+func TestDeviceFilterOfControlProcess(t *testing.T) {
+	was, wasEnv := deviceCgroup, deviceEnv
+	defer func() { deviceCgroup, deviceEnv = was, wasEnv }()
+	attached, detached, on := 0, 0, false
+	var prog []bpfdev.Insn
+	deviceCgroup.attach = func(_ int, p []bpfdev.Insn) error { attached++; on, prog = true, p; return nil }
+	deviceCgroup.detach = func(int) error { detached++; on = false; return nil }
+	deviceCgroup.attached = func(int) (bool, error) { return on, nil }
+	nodes := map[string]uint32{"/dev/a": 1, "/dev/b": 2, "/dev/c": 3, "/dev/bad": 0}
+	deviceEnv.Stat = func(p string) (bool, uint32, uint32, bool, error) {
+		n, ok := nodes[p]
+		if ok && n == 0 {
+			return false, 0, 0, false, errors.New("not a device node")
+		}
+		return true, 10, n, ok, nil
+	}
+	rule := func(minor int64) bpfdev.Rule {
+		return bpfdev.Rule{Type: 'c', Major: 10, Minor: minor, Access: bpfdev.AccRead}
+	}
+	is := func(what string, err error, times int, minors ...int64) {
+		t.Helper()
+		var rules []bpfdev.Rule
+		for _, m := range minors {
+			rules = append(rules, rule(m))
+		}
+		if err != nil || attached != times || !slices.Equal(prog, bpfdev.Program(rules)) {
+			t.Errorf("%s: %v, attached %d times, want %d, with %v: %v", what, err, attached, times, minors, prog)
+		}
+	}
+
+	var run *DeviceFilter
+	p := ExecParams{CgroupPath: "/x", DeviceFilterOwnCgroup: true, DevicePolicy: "strict",
+		DeviceAllow:       []string{"/dev/a r", "/dev/b r", "/dev/none r"},
+		DeviceFilterBuilt: func(f *DeviceFilter) { run = f }}
+	is("start", applyDeviceFilter(p, os.Stdin), 1, 1, 2)
+	command := func() error {
+		p.ControlProcess, p.DeviceFilterRun = true, run
+		return applyDeviceFilter(p, os.Stdin)
+	}
+
+	// One node gone, the others no devices any more.
+	delete(nodes, "/dev/a")
+	nodes["/dev/b"], nodes["/dev/none"] = 0, 0
+	p.DeviceAllow = slices.Clone(p.DeviceAllow) // as a reload of an unchanged description
+	is("the same settings", command(), 1, 1, 2)
+	on = false // the cgroup is a new one
+	is("the same settings, a new cgroup", command(), 2, 1, 2)
+
+	p.DeviceAllow = append(p.DeviceAllow, "/dev/c r")
+	is("an entry added", command(), 3, 1, 2, 3)
+	is("no further change", command(), 3, 1, 2, 3)
+	p.DeviceAllow = []string{"/dev/b r", "/dev/c r"}
+	is("an entry removed", command(), 4, 2, 3)
+	p.DeviceAllow = []string{"/dev/a r", "/dev/c r"}
+	is("a new entry with no node", command(), 5, 3)
+	p.DeviceAllow = []string{"/dev/bad r"}
+	if err := command(); err == nil || attached != 5 {
+		t.Errorf("a new entry that is no device: %v, attached %d times", err, attached)
+	}
+	// Taken away: as ApplyProcessAttrs has it.
+	p.DevicePolicy, p.DeviceAllow, p.DetachDeviceFilter = "", nil, true
+	if err := command(); err != nil || detached != 1 || run.On {
+		t.Errorf("the filter taken away: %v, detached %d times, run %+v", err, detached, run)
+	}
+	if err := command(); err != nil || detached != 1 {
+		t.Errorf("no filter, no change: %v, detached %d times", err, detached)
+	}
+	p.DevicePolicy, p.DeviceAllow, p.DetachDeviceFilter = "strict", []string{"/dev/c r"}, false
+	is("a filter where there was none", command(), 6, 3)
+
+	// A start looks everything up anew.
+	nodes["/dev/c"] = 7
+	p.ControlProcess, p.DeviceFilterRun = false, run
+	is("the next start", applyDeviceFilter(p, os.Stdin), 7, 7)
+	delete(nodes, "/dev/c")
+	p.DevicePolicy, p.DeviceAllow, p.DeviceFilterRun = "strict", []string{"/dev/b r", "/dev/c r"}, run
+	nodes["/dev/b"] = 2
+	is("a start with a node gone", applyDeviceFilter(p, os.Stdin), 8, 2)
 }

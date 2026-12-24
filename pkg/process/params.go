@@ -233,6 +233,11 @@ type ExecParams struct {
 	// daemon's shared default, so the filter may go on it (the device
 	// filter or the IP one).
 	DeviceFilterOwnCgroup bool
+	// DeviceFilterBuilt is told what the two came to when the filter is
+	// built: at a start, and for a ControlProcess when they changed since.
+	// DeviceFilterRun is the last it was told for the service.
+	DeviceFilterBuilt func(*DeviceFilter)
+	DeviceFilterRun   *DeviceFilter
 
 	// IPAddressAllow / IPAddressDeny are ip-address-allow / -deny, one
 	// value per entry: the IP filter attached to CgroupPath before the

@@ -6,7 +6,9 @@
 # filter, though the service runs as root). strict with device-allow =
 # /dev/kmsg r: kmsg opens for reading, not writing, and /dev/null does
 # not open at all. A service without a filter opens kmsg. A reload
-# widening the list, then a restart, replaces the program.
+# widening the list, then a restart, replaces the program. A
+# reload-command keeps the devices of the start when a node is gone, and
+# applies a list changed since.
 
 if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
     echo "SKIP: no cgroup v2"
@@ -73,5 +75,40 @@ sed -i '/^device-/d' /etc/slinit.d/test-342-strict
 slinitctl --system reload test-342-strict >/dev/null 2>&1
 slinitctl --system restart test-342-strict >/dev/null 2>&1
 assert_contains "$(cat /run/test-342-strict 2>/dev/null)" "kmsg w ok" "after the filter was removed: no filter left on the cgroup"
+
+# A reload-command: the node of an entry is gone (another with its numbers
+# shows whether the filter still lets them through), then an entry is
+# added to the list.
+mknod /dev/t342 c 1 11
+mknod /dev/t342b c 1 11
+cat > /run/test-342-reload.sh <<'PROBE'
+for d in /dev/t342b /dev/zero; do
+    if (exec 3<"$d") 2>>/run/test-342-err; then echo "$d ok"; else echo "$d denied"; fi
+done > /run/test-342-run
+PROBE
+cat > /etc/slinit.d/test-342-run <<'SVC'
+type = process
+command = /bin/sleep 1000
+reload-command = /bin/sh /run/test-342-reload.sh
+slice = test342.slice
+device-policy = strict
+device-allow = /dev/t342 r
+SVC
+slinitctl --system start test-342-run >/dev/null 2>&1
+wait_for_service test-342-run "STARTED" 10
+rm -f /dev/t342
+assert_exit_code "slinitctl --system reload-signal test-342-run" 0 "a reload-command runs with the node gone"
+r=$(cat /run/test-342-run 2>/dev/null)
+assert_contains "$r" "/dev/t342b ok" "node gone: its device is still let through"
+assert_contains "$r" "/dev/zero denied" "node gone: nothing else is"
+echo "device-allow = /dev/zero r" >> /etc/slinit.d/test-342-run
+rm -f /run/test-342-run
+slinitctl --system reload test-342-run >/dev/null 2>&1
+assert_exit_code "slinitctl --system reload-signal test-342-run" 0 "a reload-command runs with the list changed"
+r=$(cat /run/test-342-run 2>/dev/null)
+assert_contains "$r" "/dev/zero ok" "list changed: the new entry applies to the running service"
+assert_contains "$r" "/dev/t342b ok" "list changed: the entry whose node is gone keeps its device"
+slinitctl --system stop test-342-run >/dev/null 2>&1
+rm -f /dev/t342b
 
 test_summary
