@@ -1,10 +1,13 @@
 package process
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"unsafe"
 )
 
 // withCgroupRoot temporarily points cgroupRoot at the test's tmpdir so
@@ -414,5 +417,101 @@ func TestDelegateCgroupEnablesControllersOnTheParentNotItself(t *testing.T) {
 	if _, err := os.Stat(svc + "/cgroup.subtree_control"); err == nil {
 		t.Error("slinit wrote the delegated cgroup's own subtree_control; " +
 			"the kernel refuses that while the cgroup holds processes")
+	}
+}
+
+// Every value that did not take is named, not the last alone.
+func TestApplyCgroupSettingsNamesEveryFailure(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	cg := filepath.Join(root, "svc")
+	for _, f := range []string{"memory.low", "cpu.weight"} { // a write to a directory fails, for root too
+		if err := os.MkdirAll(filepath.Join(cg, f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := applyCgroupSettings(cg, []CgroupSetting{{File: "memory.low", Value: "1"},
+		{File: "cpu.weight", Value: "50"}, {File: "pids.max", Value: "7"}}, CgroupLevels{})
+	if err == nil || !strings.Contains(err.Error(), "memory.low=1") || !strings.Contains(err.Error(), "cpu.weight=50") ||
+		strings.Contains(err.Error(), "pids.max") {
+		t.Errorf("error: %v", err)
+	}
+}
+
+// The kernel takes the write of a partition it cannot make: the reason is
+// in the file, and is read once the CPUs are written too.
+func TestInvalidPartitionIsReported(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	cg := filepath.Join(root, "svc")
+	defer func() { readCgroupFile = os.ReadFile }()
+	for _, tc := range []struct{ reads, want string }{
+		{"isolated\n", ""},
+		{"isolated invalid (Parent is not a partition root)\n", "isolated invalid (Parent is not a partition root)"},
+	} {
+		readCgroupFile = func(p string) ([]byte, error) {
+			if p != filepath.Join(cg, "cpuset.cpus.partition") {
+				t.Errorf("read %s", p)
+			}
+			if _, err := os.Stat(filepath.Join(cg, "cpuset.cpus")); err != nil {
+				t.Error("read before the CPUs were written")
+			}
+			return []byte(tc.reads), nil
+		}
+		err := applyCgroupSettings(cg, []CgroupSetting{{File: "cpuset.cpus.partition", Value: "isolated"},
+			{File: "cpuset.cpus", Value: "1"}}, CgroupLevels{})
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%q: %v", tc.reads, err)
+		}
+		os.RemoveAll(cg)
+	}
+}
+
+// What took before the fork is not written again after it, and what did
+// not is tried again and reported.
+func TestCgroupSettingsWrittenOnce(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	cg := filepath.Join(root, "svc")
+	set := []CgroupSetting{{File: "pids.max", Value: "7"}}
+	fd, written, err := PrepareCgroupForFD(cg, set, CgroupLevels{})
+	if err != nil || !written {
+		t.Fatalf("written %v, %v", written, err)
+	}
+	fd.Close()
+	file := filepath.Join(cg, "pids.max")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	params := ExecParams{CgroupPath: cg, CgroupSettings: set, cgroupWritten: true}
+	if errs := applyPostForkAttrs(os.Getpid(), params, true); len(errs) != 0 {
+		t.Error(errs)
+	}
+	if _, err := os.Stat(file); err == nil {
+		t.Error("written a second time")
+	}
+	if err := os.Mkdir(file, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if fd, written, err = PrepareCgroupForFD(cg, set, CgroupLevels{}); err != nil || written {
+		t.Fatalf("written %v, %v", written, err)
+	}
+	fd.Close()
+	params.cgroupWritten = false
+	if errs := applyPostForkAttrs(os.Getpid(), params, true); len(errs) != 1 {
+		t.Errorf("errors: %v, want one", errs)
+	}
+}
+
+// CPUs above 1023 were dropped without a word.
+func TestCPUMask(t *testing.T) {
+	m := cpuMask([]uint{0, 5, 1024})
+	bits := 8 * int(unsafe.Sizeof(m[0]))
+	if len(m) != 1024/bits+1 || m[0] != 1|1<<5 || m[1024/bits] != 1 {
+		t.Errorf("mask %x", m)
+	}
+	err := applyCPUAffinity(os.Getpid(), []uint{65535})
+	if !errors.Is(err, syscall.EINVAL) || !strings.Contains(err.Error(), "none of these CPUs") {
+		t.Errorf("a CPU that is not there: %v", err)
 	}
 }

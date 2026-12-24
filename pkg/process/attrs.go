@@ -60,7 +60,7 @@ func applyPostForkAttrs(pid int, params ExecParams, inCgroup bool) []error {
 	if params.CgroupPath != "" {
 		// Apply cgroup settings (resource limits) BEFORE moving the process
 		// into the cgroup. This ensures limits are in effect from the start.
-		if len(params.CgroupSettings) > 0 {
+		if len(params.CgroupSettings) > 0 && !params.cgroupWritten {
 			if err := applyCgroupSettings(params.CgroupPath, params.CgroupSettings, params.cgroupLevels()); err != nil {
 				errs = append(errs, fmt.Errorf("cgroup-settings: %w", err))
 			}
@@ -244,21 +244,24 @@ func applyCgroup(pid int, cgroupPath string) error {
 // in the root cgroup during the race window between cmd.Start() and the
 // post-fork cgroup.procs write.
 //
+// written says that every setting took. If not, applyPostForkAttrs writes
+// them again and reports what fails then; writing all of them twice at
+// every start would cost the kernel's cpuset and memory locks twice.
+//
 // Caller is responsible for closing the returned fd after Start.
 // Requires Linux ≥5.7 for CLONE_INTO_CGROUP at fork time.
-func PrepareCgroupForFD(cgroupPath string, settings []CgroupSetting, levels CgroupLevels) (*os.File, error) {
+func PrepareCgroupForFD(cgroupPath string, settings []CgroupSetting, levels CgroupLevels) (fd *os.File, written bool, err error) {
 	if err := validateCgroupPath(cgroupPath); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := os.MkdirAll(cgroupPath, 0755); err != nil {
-		return nil, fmt.Errorf("mkdir %s: %w", cgroupPath, err)
+		return nil, false, fmt.Errorf("mkdir %s: %w", cgroupPath, err)
 	}
 	if len(settings) > 0 {
-		// Best-effort: settings write failures here are non-fatal because
-		// the post-fork path retries the same writes (idempotent).
-		_ = applyCgroupSettings(cgroupPath, settings, levels)
+		written = applyCgroupSettings(cgroupPath, settings, levels) == nil
 	}
-	return os.Open(cgroupPath)
+	fd, err = os.Open(cgroupPath)
+	return fd, written, err
 }
 
 // ApplyCgroupSettings is applyCgroupSettings for callers outside the
@@ -271,7 +274,8 @@ func ApplyCgroupSettings(cgroupPath string, settings []CgroupSetting) error {
 // applyCgroupSettings writes resource limit values to the cgroup directory.
 // It also enables the required controllers on the cgroups above
 // (CgroupLevels): writing "memory.max" needs "+memory" in the
-// parent's cgroup.subtree_control.
+// parent's cgroup.subtree_control. The error names every value that did
+// not take.
 func applyCgroupSettings(cgroupPath string, settings []CgroupSetting, levels CgroupLevels) error {
 	if err := validateCgroupPath(cgroupPath); err != nil {
 		return err
@@ -290,7 +294,14 @@ func applyCgroupSettings(cgroupPath string, settings []CgroupSetting, levels Cgr
 	// from the settings (the part before the dot in the filename).
 	enableSubtreeControllers(cgroupPath, settings, levels)
 
-	var lastErr error
+	var failed error
+	fail := func(err error) {
+		if failed != nil {
+			err = fmt.Errorf("%w; %w", failed, err)
+		}
+		failed = err
+	}
+	partition := false
 	for _, s := range settings {
 		path := cgroupPath + "/" + s.File
 		value := s.Value
@@ -299,20 +310,34 @@ func applyCgroupSettings(cgroupPath string, settings []CgroupSetting, levels Cgr
 			// reported, as systemd logs and skips it.
 			line, err := ioDeviceLine(s)
 			if err != nil {
-				lastErr = fmt.Errorf("%s %s: %w", s.File, s.Device, err)
+				fail(fmt.Errorf("%s %s: %w", s.File, s.Device, err))
 				continue
 			}
 			value = line
 		}
 		if err := os.WriteFile(path, []byte(value), 0200); err != nil {
-			lastErr = fmt.Errorf("write %s=%s: %w%s", s.File, value, err, levels.whyNot(cgroupPath, s.File))
+			fail(fmt.Errorf("write %s=%s: %w%s", s.File, value, err, levels.whyNot(cgroupPath, s.File)))
+		} else if s.File == "cpuset.cpus.partition" {
+			partition = true
 		}
 		if s.File == "io.weight" && s.Device != "" {
 			writeBFQWeight(cgroupPath, value)
 		}
 	}
-	return lastErr
+	if partition {
+		// The kernel takes the write of a partition it cannot make, and
+		// says so only to who reads the file: "isolated invalid (why)".
+		// Read last: a cpuset written after it can make it valid.
+		b, err := readCgroupFile(cgroupPath + "/cpuset.cpus.partition")
+		if state := strings.TrimSpace(string(b)); err == nil && strings.Contains(state, " invalid") {
+			fail(fmt.Errorf("cpuset.cpus.partition is %q", state))
+		}
+	}
+	return failed
 }
+
+// readCgroupFile is a variable for the tests, which have no cgroupfs.
+var readCgroupFile = os.ReadFile
 
 // AvailableControllers lists the controllers a cgroup may use, which is
 // what its parent has delegated down. An empty result is the normal
@@ -721,11 +746,30 @@ func applyNoNewPrivs(pid int) error {
 }
 
 func applyCPUAffinity(pid int, cpus []uint) error {
-	var set unix.CPUSet
-	for _, cpu := range cpus {
-		set.Set(int(cpu))
+	mask := cpuMask(cpus)
+	_, _, errno := unix.RawSyscall(unix.SYS_SCHED_SETAFFINITY, uintptr(pid),
+		uintptr(len(mask))*unsafe.Sizeof(mask[0]), uintptr(unsafe.Pointer(&mask[0])))
+	switch errno {
+	case 0:
+		return nil
+	case unix.EINVAL:
+		return fmt.Errorf("%w (none of these CPUs is online and in the cpuset of the service's cgroup)", errno)
 	}
-	return unix.SchedSetaffinity(pid, &set)
+	return errno
+}
+
+// cpuMask is the kernel's bit mask, as long as the highest CPU needs:
+// unix.CPUSet ends at CPU 1023 and drops a higher one without a word.
+func cpuMask(cpus []uint) []uintptr {
+	const bits = 8 * uint(unsafe.Sizeof(uintptr(0)))
+	mask := make([]uintptr, 1)
+	for _, cpu := range cpus {
+		for uint(len(mask)) <= cpu/bits {
+			mask = append(mask, 0)
+		}
+		mask[cpu/bits] |= 1 << (cpu % bits)
+	}
+	return mask
 }
 
 // applySched programs the scheduling policy and, where applicable,

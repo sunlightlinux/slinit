@@ -6096,7 +6096,11 @@ mounted at `/run/credentials/<name>/`).
 ## CGROUP (additional settings)
 
 **cpuset-partition**=*root*|*isolated*|*member*
-:   Cgroup v2 `cpuset.cpus.partition` value.
+:   Cgroup v2 `cpuset.cpus.partition` value. The kernel takes the write
+    also when it cannot make the partition, for one that shares a CPU or
+    sits below a cgroup that is no partition itself; since 4.24.0 the
+    service's log says so at the start, with the kernel's reason. The
+    service runs all the same, on CPUs that are not isolated.
 
 **startup-allowed-cpus**=*LIST*, **startup-allowed-memory-nodes**=*LIST*
 :   systemd's **StartupAllowedCPUs=** and **StartupAllowedMemoryNodes=**:

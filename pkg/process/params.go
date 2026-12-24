@@ -424,6 +424,9 @@ type ExecParams struct {
 	// fail, which the exit reports as ExecErr. It must have room for one.
 	Running chan bool
 
+	// cgroupWritten: CgroupSettings took before the fork (StartProcess).
+	cgroupWritten bool
+
 	// bornOutside is cgroupNotOurs' answer, for StartProcess itself.
 	bornOutside bool
 

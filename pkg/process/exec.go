@@ -765,8 +765,8 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		if params.CgroupWriting != nil {
 			params.CgroupWriting()
 		}
-		if fd, err := PrepareCgroupForFD(params.CgroupPath, params.CgroupSettings, params.cgroupLevels()); err == nil {
-			cgroupFD = fd
+		if fd, written, err := PrepareCgroupForFD(params.CgroupPath, params.CgroupSettings, params.cgroupLevels()); err == nil {
+			cgroupFD, params.cgroupWritten = fd, written
 			cmd.SysProcAttr.UseCgroupFD = true
 			cmd.SysProcAttr.CgroupFD = int(fd.Fd())
 		}

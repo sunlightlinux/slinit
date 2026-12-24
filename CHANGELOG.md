@@ -400,6 +400,14 @@ verified with `git tag -v`.
   mask systemd does not use is left out. `CPUAffinity=numa` gives the CPUs of
   the nodes in `NUMAMask=`; it was ignored with a warning.
 
+- A service that starts without some of its cgroup values has all of them
+  named in its log, not the last one alone, and a `cpuset-partition` the
+  kernel took but could not make (`isolated invalid`) is reported with the
+  kernel's reason. A `cpu-affinity` without a usable CPU says so, and one
+  above CPU 1023 is applied.
+
+- A start writes its cgroup values once. It wrote each of them twice.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
