@@ -95,7 +95,11 @@ the stop method between `docker stop`, SIGINT and SIGRTMIN+4. A cycle
 fails on a 10s readiness timeout, a non-zero exit, a runtime SIGKILL
 (137), or a stop slower than `STOP_BUDGET_MS` (5000). It prints
 p50/p95/max for readiness and stop time, and keeps the logs of failed
-cycles in `_build/soak/`.
+cycles in `_build/soak/`. Each such log starts with the host's load and
+pressure, the time the stop was sent and the client returned, and the
+runtime's `State.StartedAt`, `FinishedAt`, `ExitCode` and `OOMKilled`,
+followed by the logs with the runtime's timestamps, so a late exit of
+slinit can be told from a runtime that noticed it late.
 
 ## Getting an application's own logs out of a container
 

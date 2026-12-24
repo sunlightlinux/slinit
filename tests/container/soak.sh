@@ -22,7 +22,11 @@
 #
 # A cycle fails if the container is not ready in 10s, does not exit
 # within 10s of being told to, exits non-zero, or has to be SIGKILLed by
-# the runtime (137). Logs of failed cycles are kept in _build/soak/.
+# the runtime (137). Logs of failed cycles are kept in _build/soak/,
+# headed by what is needed to tell a late exit of slinit from a runtime
+# that was late to notice it: when the stop was sent and when the client
+# returned, the runtime's own StartedAt/FinishedAt/ExitCode/OOMKilled,
+# the host's load and pressure at that moment, and timestamped logs.
 set -u
 
 CT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -77,6 +81,35 @@ command = /bin/sh -c "trap '' TERM; while :; do sleep 1; done"
 stop-timeout = 1
 EOF
 
+# utc NANOSECONDS — a `date +%s%N` reading in the form the runtimes use,
+# or "-" if there is none.
+utc() {
+    [ -n "$1" ] || { echo -; return; }
+    date -u -d "@$((${1} / 1000000000)).$(printf '%09d' $((${1} % 1000000000)))" \
+        '+%Y-%m-%dT%H:%M:%S.%NZ'
+}
+
+# failure_log WHY SENT_NS RETURNED_NS — write the log of a failed cycle.
+# Only a failed cycle calls it, so a passing one pays nothing. Call it
+# before ct_rm.
+failure_log() {
+    echo "cycle $i ($how): $1"
+    # The host first: it is the one thing that changes while we look.
+    echo "host at:       $(date -u '+%Y-%m-%dT%H:%M:%S.%NZ')"
+    echo "loadavg:       $(cat /proc/loadavg 2>/dev/null)"
+    for _r in cpu io memory; do
+        [ -r "/proc/pressure/$_r" ] &&
+            sed "s/^/pressure $_r: /" "/proc/pressure/$_r"
+    done
+    echo "stop sent:     $(utc "$2")"
+    echo "client return: $(utc "$3")"
+    for _f in StartedAt FinishedAt Running ExitCode OOMKilled; do
+        echo "State.$_f: $("$RUNTIME" inspect -f "{{.State.$_f}}" $N 2>&1)"
+    done
+    echo "--- logs (runtime timestamps) ---"
+    "$RUNTIME" logs --timestamps $N 2>&1
+}
+
 ready_ms="" stop_ms="" failures=0 killed=0
 i=1
 completed=0
@@ -97,7 +130,7 @@ while [ "$i" -le "$CYCLES" ]; do
     if ! ct_wait_ready $N 10; then
         failures=$((failures + 1))
         echo "cycle $i: not ready in 10s"
-        ct_logs $N > "$OUT/cycle-$i.log"
+        failure_log "not ready in 10s" "" "" > "$OUT/cycle-$i.log"
         ct_rm $N
         i=$((i + 1))
         continue
@@ -126,7 +159,7 @@ while [ "$i" -le "$CYCLES" ]; do
     if [ -n "$bad" ]; then
         failures=$((failures + 1))
         echo "cycle $i ($how): $bad"
-        ct_logs $N > "$OUT/cycle-$i.log"
+        failure_log "$bad" "$t0" "$t1" > "$OUT/cycle-$i.log"
     fi
     ct_rm $N
 
