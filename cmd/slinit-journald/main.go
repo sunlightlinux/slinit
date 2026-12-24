@@ -215,8 +215,11 @@ func (g *guardedSink) FlushVolatile() error {
 	if err := journald.ProbeWritable(g.primaryDir); err != nil {
 		return fmt.Errorf("primary still unwritable: %w", err)
 	}
-	if err := g.inner.Close(); err != nil {
-		return fmt.Errorf("close volatile sink: %w", err)
+	// Closed even when that fails: going back would leave no sink at all,
+	// and every later event refused.
+	closeErr := g.inner.Close()
+	if closeErr != nil {
+		closeErr = fmt.Errorf("close volatile sink: %w", closeErr)
 	}
 	if _, err := journald.Migrate(g.volatileDir, g.primaryDir); err != nil {
 		// Try to reopen volatile so events keep flowing while the
@@ -237,7 +240,7 @@ func (g *guardedSink) FlushVolatile() error {
 	}
 	g.inner = newSink
 	g.currentDir = actual
-	return nil
+	return closeErr
 }
 
 // RelinquishVar closes the persistent sink + reopens at volatile.
@@ -250,8 +253,9 @@ func (g *guardedSink) RelinquishVar() error {
 	if g.currentDir == g.volatileDir {
 		return nil // already volatile
 	}
-	if err := g.inner.Close(); err != nil {
-		return fmt.Errorf("close persistent sink: %w", err)
+	closeErr := g.inner.Close() // closed even when that fails, see FlushVolatile
+	if closeErr != nil {
+		closeErr = fmt.Errorf("close persistent sink: %w", closeErr)
 	}
 	newSink, actual, err := g.factory(g.volatileDir)
 	if err != nil {
@@ -264,7 +268,7 @@ func (g *guardedSink) RelinquishVar() error {
 	}
 	g.inner = newSink
 	g.currentDir = actual
-	return nil
+	return closeErr
 }
 
 // CurrentDir reports where the active sink is writing. Used by the

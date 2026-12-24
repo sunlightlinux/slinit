@@ -294,6 +294,11 @@ verified with `git tag -v`.
   afterwards, with the daemon and with `--offline`. The directory of the
   link was not synced.
 
+- `slinit-journalctl --relinquish-var` and `--flush`: when the journal file
+  could not be closed properly (a full or failing disk), `slinit-journald`
+  stored nothing more until it was restarted. It now goes on in the other
+  directory, and still reports the error.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
