@@ -388,7 +388,7 @@ func TestSharedLogMux_PipeForChildProcess(t *testing.T) {
 		t.Fatalf("Stat on pipeW failed: %v", err)
 	}
 	if fi.Mode()&os.ModeNamedPipe == 0 {
-		t.Logf("pipe mode: %v (may be anonymous pipe)", fi.Mode())
+		t.Errorf("mode %v, want a pipe", fi.Mode())
 	}
 
 	pipeW.Close()

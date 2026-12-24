@@ -44,11 +44,11 @@ func TestChildExitReadsFlagsUnderReload(t *testing.T) {
 		}
 	}()
 
+	// Ended with the test: the tests after it have no use for the reloads.
+	defer func() { <-done }()
 	wait := func(s Service, st ServiceState) {
-		deadline := time.Now().Add(2 * time.Second)
-		for s.State() != st && time.Now().Before(deadline) {
-			time.Sleep(2 * time.Millisecond)
-		}
+		t.Helper()
+		mustState(t, s, st, 10*time.Second)
 	}
 	for i := 0; i < 15; i++ {
 		set.StartService(proc)
@@ -60,5 +60,4 @@ func TestChildExitReadsFlagsUnderReload(t *testing.T) {
 		set.StopService(scr)
 		wait(scr, StateStopped)
 	}
-	<-done
 }

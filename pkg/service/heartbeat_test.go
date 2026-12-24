@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -55,9 +56,11 @@ func TestCompactDurationFormats(t *testing.T) {
 // is always present on Linux CI and slinit's memory footprint is
 // well above zero.
 func TestReadOwnRSSKBReturnsNonZero(t *testing.T) {
-	rss := readOwnRSSKB()
-	if rss == 0 {
-		t.Skip("readOwnRSSKB returned 0 (likely non-Linux test env)")
+	if _, err := os.Stat("/proc/self/status"); err != nil {
+		t.Skip(err)
+	}
+	if readOwnRSSKB() == 0 {
+		t.Error("no VmRSS read from /proc/self/status")
 	}
 }
 

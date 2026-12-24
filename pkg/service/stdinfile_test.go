@@ -65,14 +65,12 @@ func TestStandardInputFileUnsetLeavesCloseStdinAlone(t *testing.T) {
 	set.AddService(svc)
 	set.StartService(svc)
 
-	deadline := time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(out); err == nil {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
+	// cat ends at once at the end of its input.
+	mustState(t, svc, StateStopped, 5*time.Second)
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("the command did not run: %v", err)
 	}
-	b, _ := os.ReadFile(out)
 	if len(b) != 0 {
 		t.Errorf("close-stdin produced input: %q", b)
 	}

@@ -12,7 +12,7 @@ import (
 // (through StartServiceUnlessShuttingDown) before StopAllServices got
 // queueMu, is never stopped.
 func TestStartRacingShutdownOfNewlyLoadedService(t *testing.T) {
-	escaped := 0
+	escaped, started := 0, 0
 	for i := 0; i < 3000; i++ {
 		ss, _ := newTestSet()
 		var stop atomic.Bool
@@ -41,6 +41,7 @@ func TestStartRacingShutdownOfNewlyLoadedService(t *testing.T) {
 		ss.StopAllServices(ShutdownPoweroff)
 		stop.Store(true)
 		wg.Wait()
+		started += len(startedOK)
 		for _, x := range startedOK {
 			if x.State() != StateStopped {
 				escaped++
@@ -49,6 +50,9 @@ func TestStartRacingShutdownOfNewlyLoadedService(t *testing.T) {
 				}
 			}
 		}
+	}
+	if started == 0 {
+		t.Error("no service was started before a shutdown: nothing was tested")
 	}
 	if escaped > 0 {
 		t.Errorf("%d services loaded+started across a shutdown stayed up", escaped)

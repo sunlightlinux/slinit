@@ -36,6 +36,14 @@ func queueMuFree(set *ServiceSet, d time.Duration) bool {
 	return false
 }
 
+// stopReturns fails when StopService(svc) does not come back.
+func stopReturns(t *testing.T, set *ServiceSet, svc Service) {
+	t.Helper()
+	if _, ok := runWithin(5*time.Second, func() { set.StopService(svc) }); !ok {
+		t.Errorf("StopService(%s) did not return within 5s", svc.Name())
+	}
+}
+
 // runWithin runs f and reports whether it returned within d. f keeps
 // running in the background when it does not.
 func runWithin(d time.Duration, f func()) (time.Duration, bool) {
@@ -82,7 +90,7 @@ func TestSharedLoggerStalledProducerRestartKeepsQueueMuFree(t *testing.T) {
 	if !queueMuFree(set, 2*time.Second) {
 		t.Fatal("queueMu still held 2s after the producer restart")
 	}
-	runWithin(5*time.Second, func() { set.StopService(svc) })
+	stopReturns(t, set, svc)
 }
 
 // logfile + output-logger: slinit copies every line to the logger. With
@@ -109,7 +117,7 @@ func TestOutputLoggerStalledKeepsRestartAndQueueMu(t *testing.T) {
 	svc.SetRestartDelay(50 * time.Millisecond)
 	set.AddService(svc)
 	set.StartService(svc)
-	defer runWithin(5*time.Second, func() { set.StopService(svc) })
+	defer stopReturns(t, set, svc)
 	if got := waitState(t, svc, StateStarted, 5*time.Second); got != StateStarted {
 		t.Fatalf("service did not start: %v", got)
 	}
@@ -281,7 +289,7 @@ func TestUtmpWriteDoesNotHoldQueueMu(t *testing.T) {
 	if !queueMuFree(set, 2*time.Second) {
 		t.Fatal("queueMu held while the utmp write is blocked")
 	}
-	runWithin(5*time.Second, func() { set.StopService(svc) })
+	stopReturns(t, set, svc)
 }
 
 // The utmp writes are queued, so a clear must never overtake the create
@@ -391,7 +399,7 @@ func TestSyslogForwardHostNotResolvedUnderQueueMu(t *testing.T) {
 	if !queueMuFree(set, 2*time.Second) {
 		t.Fatal("queueMu held during the syslog-forward lookup")
 	}
-	runWithin(5*time.Second, func() { set.StopService(svc) })
+	stopReturns(t, set, svc)
 }
 
 // A destination by host name gets the very first line: the lookup is
@@ -450,7 +458,7 @@ func TestSyslogForwardLookupDoesNotHoldRestart(t *testing.T) {
 	set.AddService(svc)
 	set.StartService(svc)
 	defer func() {
-		runWithin(5*time.Second, func() { set.StopService(svc) })
+		stopReturns(t, set, svc)
 		mustState(t, svc, StateStopped, 5*time.Second)
 		svc.logRotator.Close() // waits for the reader, which later tests would race with
 	}()

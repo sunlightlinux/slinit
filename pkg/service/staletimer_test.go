@@ -136,6 +136,15 @@ func stopsWithin(svc Service, d time.Duration) bool {
 	return false
 }
 
+// endWithin stops svc at the end of a test.
+func endWithin(t *testing.T, set *ServiceSet, svc Service, d time.Duration) {
+	t.Helper()
+	set.ForceStopService(svc)
+	if !stopsWithin(svc, d) {
+		t.Errorf("%s still %v %v after it was told to stop", svc.Name(), svc.State(), d)
+	}
+}
+
 func TestStaleStartTimeoutTickIsNotTheStopTimeout(t *testing.T) {
 	set, _ := newTestSet()
 	svc := NewProcessService(set, "slowstart")
@@ -146,7 +155,7 @@ func TestStaleStartTimeoutTickIsNotTheStopTimeout(t *testing.T) {
 	set.AddService(svc)
 	set.StartService(svc)
 	time.Sleep(100 * time.Millisecond)
-	defer func() { set.ForceStopService(svc); stopsWithin(svc, 4*time.Second) }()
+	defer endWithin(t, set, svc, 10*time.Second)
 
 	set.queueMu.Lock()
 	time.Sleep(400 * time.Millisecond) // the monitor takes the tick and waits on queueMu
@@ -169,7 +178,7 @@ func TestScriptedStaleStartTimeoutTickIsNotTheStopTimeout(t *testing.T) {
 	set.AddService(svc)
 	set.StartService(svc)
 	time.Sleep(100 * time.Millisecond)
-	defer func() { set.ForceStopService(svc); stopsWithin(svc, 4*time.Second) }()
+	defer endWithin(t, set, svc, 10*time.Second)
 
 	set.queueMu.Lock()
 	time.Sleep(400 * time.Millisecond)
@@ -192,7 +201,7 @@ func TestBGProcessStaleStartTimeoutTickIsNotTheStopTimeout(t *testing.T) {
 	set.AddService(svc)
 	set.StartService(svc)
 	time.Sleep(100 * time.Millisecond)
-	defer func() { set.ForceStopService(svc); stopsWithin(svc, 4*time.Second) }()
+	defer endWithin(t, set, svc, 10*time.Second)
 
 	set.queueMu.Lock()
 	time.Sleep(400 * time.Millisecond)
@@ -223,7 +232,7 @@ func TestStaleWatchdogFireAfterCancelDoesNotStop(t *testing.T) {
 	if svc.State() != StateStarted {
 		t.Fatalf("setup: %v, want STARTED", svc.State())
 	}
-	defer func() { set.ForceStopService(svc); stopsWithin(svc, 2*time.Second) }()
+	defer endWithin(t, set, svc, 10*time.Second)
 
 	set.queueMu.Lock()
 	time.Sleep(600 * time.Millisecond) // the deadline passes; the watcher waits on queueMu

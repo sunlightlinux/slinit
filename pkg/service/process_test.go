@@ -108,14 +108,14 @@ func TestProcessServiceQuickExit(t *testing.T) {
 
 	set.StartService(svc)
 
-	// The process will exit almost immediately
-	time.Sleep(300 * time.Millisecond)
-
-	// After the process exits, the service should handle the unexpected termination
-	// Since auto-restart is RestartNever by default, it should end up stopped
-	state := svc.State()
-	if state != StateStopped && state != StateStarted {
-		t.Logf("Service state: %v (process exited quickly)", state)
+	// The process exits almost at once. Without auto-restart (the default)
+	// the service ends up stopped.
+	mustState(t, svc, StateStopped, 5*time.Second)
+	set.queueMu.Lock()
+	es := svc.GetExitStatus()
+	set.queueMu.Unlock()
+	if !es.Exited() || es.ExitCode() != 0 {
+		t.Errorf("exit status %v, want exit code 0", es)
 	}
 }
 

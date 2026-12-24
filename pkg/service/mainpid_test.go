@@ -228,6 +228,14 @@ func waitMP(t *testing.T, within time.Duration, cond func() bool) bool {
 	return cond()
 }
 
+// mustMP is waitMP for a test that means nothing without cond.
+func mustMP(t *testing.T, within time.Duration, what string, cond func() bool) {
+	t.Helper()
+	if !waitMP(t, within, cond) {
+		t.Fatalf("not within %v: %s", within, what)
+	}
+}
+
 func (l *testLogger) hasError(sub string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -324,7 +332,7 @@ func TestMainPIDDaemonExitRestarts(t *testing.T) {
 		t.Fatalf("state %v, want STARTED", st)
 	}
 	launcher := launchPIDOf(svc)
-	waitMP(t, 3*time.Second, func() bool { return svc.PID() != launcher && svc.PID() > 0 })
+	mustMP(t, 3*time.Second, "the daemon adopted", func() bool { return svc.PID() != launcher && svc.PID() > 0 })
 	daemon := svc.PID()
 	waitReparented(t, launcher, daemon)
 	runs := svc.startGen.Load()
@@ -553,7 +561,7 @@ func TestNotifyGroupJoinerIsNoSender(t *testing.T) {
 		mustState(t, svc, StateStopped, 5*time.Second)
 	}()
 	var sock string
-	waitMP(t, 2*time.Second, func() bool { sock = svc.notifySocketPath(); return sock != "" })
+	mustMP(t, 2*time.Second, "a notify socket", func() bool { sock = svc.notifySocketPath(); return sock != "" })
 	main := svc.PID()
 	j := exec.Command(os.Args[0])
 	j.Env = append(os.Environ(), "SLINIT_MAINPID_HELPER=joiner", "NOTIFY_SOCKET="+sock,
@@ -603,7 +611,7 @@ func TestMainPIDDaemonExitSweepsWorker(t *testing.T) {
 				t.Fatal("no worker")
 			}
 			defer syscall.Kill(worker, syscall.SIGKILL)
-			waitMP(t, 2*time.Second, func() bool { return !procAlive(launcher) })
+			mustMP(t, 2*time.Second, "the launcher gone", func() bool { return !procAlive(launcher) })
 			_ = os.WriteFile(goFile, nil, 0o644)
 			if st := waitForState(t, svc, StateStopped, 5*time.Second); st != StateStopped {
 				t.Fatalf("state %v after the daemon exited, want STOPPED", st)
@@ -626,7 +634,7 @@ func TestMainPIDStopSweepsStubbornWorker(t *testing.T) {
 		t.Fatalf("state %v, want STARTED", st)
 	}
 	launcher := launchPIDOf(svc)
-	waitMP(t, 3*time.Second, func() bool { return svc.PID() != launcher && svc.PID() > 0 })
+	mustMP(t, 3*time.Second, "the daemon adopted", func() bool { return svc.PID() != launcher && svc.PID() > 0 })
 	var worker int
 	waitMP(t, 3*time.Second, func() bool {
 		b, _ := os.ReadFile(goFile + ".worker")
@@ -637,7 +645,7 @@ func TestMainPIDStopSweepsStubbornWorker(t *testing.T) {
 		t.Fatal("no worker")
 	}
 	defer syscall.Kill(worker, syscall.SIGKILL)
-	waitMP(t, 2*time.Second, func() bool { return !procAlive(launcher) })
+	mustMP(t, 2*time.Second, "the launcher gone", func() bool { return !procAlive(launcher) })
 	// The worker ignores the stop signal: SIGSTOP holds SIGTERM pending.
 	_ = syscall.Kill(worker, syscall.SIGSTOP)
 	set.StopService(svc)

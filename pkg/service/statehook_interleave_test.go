@@ -398,6 +398,9 @@ func TestStaleExitNotTakenByLaterStop(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	nw := a.PID()
+	if nw <= 0 || nw == old {
+		t.Fatalf("no new process: pid %d, was %d", nw, old)
+	}
 	defer killIfAlive(nw)
 	set.queueMu.Lock()
 	pe := a.pendingExit
@@ -408,7 +411,7 @@ func TestStaleExitNotTakenByLaterStop(t *testing.T) {
 	set.StopService(b)
 	set.StopService(a)
 	mustState(t, a, StateStopped, 3*time.Second)
-	if a.State() == StateStopped && processAlive(nw) {
+	if processAlive(nw) {
 		t.Errorf("STOPPED while its process %d still runs", nw)
 	}
 }

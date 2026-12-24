@@ -152,7 +152,9 @@ func TestVirtualTTY_ClientAttach(t *testing.T) {
 		t.Fatalf("open slave failed: %v", err)
 	}
 	slave.WriteString("pre-attach output\n")
-	waitFor(5*time.Second, func() bool { return strings.Contains(string(vt.Scrollback()), "pre-attach output") })
+	if !waitFor(5*time.Second, func() bool { return strings.Contains(string(vt.Scrollback()), "pre-attach output") }) {
+		t.Error("the output never reached the scrollback")
+	}
 
 	// Connect a client
 	conn, err := net.Dial("unix", vt.SocketPath())

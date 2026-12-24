@@ -309,7 +309,7 @@ func TestRawPinStartLeavesRaceOpen(t *testing.T) {
 	// "fixes" PinStart to propagate synchronously, this test will
 	// change shape — that's expected, update accordingly.
 	if svc0.State() != StateStopping {
-		t.Skipf("raw PinStart no longer wedges svc0 (state=%v) — "+
+		t.Errorf("raw PinStart no longer wedges svc0 (state=%v) — "+
 			"if PinStart was made synchronous, drop this test",
 			svc0.State())
 	}
@@ -656,6 +656,9 @@ func TestQueryEnvVarsNoDirWhenUnset(t *testing.T) {
 	params := &process.ExecParams{}
 	svc.Record().ApplyProcessAttrs(params)
 
+	if len(params.Env) == 0 {
+		t.Error("no environment at all")
+	}
 	for _, e := range params.Env {
 		if strings.HasPrefix(e, "SLINIT_SERVICEDSCDIR=") {
 			t.Error("SLINIT_SERVICEDSCDIR should not be set when serviceDir is empty")

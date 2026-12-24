@@ -3,6 +3,7 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -217,17 +218,16 @@ func TestCredentialStoreErrors(t *testing.T) {
 }
 
 // TestControlGroupControllerCovered checks the primary read path
-// against the running host's /sys/fs/cgroup/cgroup.controllers. On
-// any modern Linux CI runner "cpu" is invariably present; if the
-// file is missing we skip cleanly.
+// against the running host's /sys/fs/cgroup/cgroup.controllers: "cpu"
+// is there or not as that file says.
 func TestControlGroupControllerCovered(t *testing.T) {
-	if _, err := os.Stat("/sys/fs/cgroup/cgroup.controllers"); err != nil {
+	data, err := os.ReadFile("/sys/fs/cgroup/cgroup.controllers")
+	if err != nil {
 		t.Skip("no cgroup v2 root controllers file on this host")
 	}
-	if ok, why := checkControlGroupController("cpu"); !ok {
-		// It's possible the host has cpu delegated only in subtree;
-		// downgrade to a diagnostic instead of hard-failing.
-		t.Logf("checkControlGroupController(\"cpu\") = false: %s", why)
+	want := slices.Contains(strings.Fields(string(data)), "cpu")
+	if ok, why := checkControlGroupController("cpu"); ok != want {
+		t.Errorf("checkControlGroupController(\"cpu\") = %v (%s), the file says %v", ok, why, want)
 	}
 	if ok, _ := checkControlGroupController("this-controller-does-not-exist"); ok {
 		t.Error("bogus controller should not match")

@@ -344,4 +344,7 @@ func TestPreparedByAddedToRunningDependentRestartsIt(t *testing.T) {
 	if prep.PID() == pid {
 		t.Fatal("the dependent's restart left its new prepared-by dependency's run alone")
 	}
+	if st := prep.State(); st != StateStarted {
+		t.Errorf("prep %v after its restart, want STARTED", st)
+	}
 }
