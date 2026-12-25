@@ -18,6 +18,7 @@ package main
 import (
 	"bufio"
 	"container/heap"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -1427,7 +1428,7 @@ func runQuery(opts options) error {
 	}
 
 	// Group C — FSS key management. --setup-keys is a one-shot;
-	// --verify-key feeds into the --verify path (handled in runFromFile).
+	// --verify-key feeds into the --verify path (runVerify).
 	if opts.setupKeys {
 		return runSetupKeys(opts, os.Stdout)
 	}
@@ -2559,11 +2560,13 @@ func runSetupKeys(opts options, out io.Writer) error {
 // in-memory FSSKey either way so the callers stay uniform.
 func loadFSSKeyForVerify(opts options) (*journalbin.FSSKey, error) {
 	if opts.verifyKey != "" {
-		// Reconstitute a minimal FSSKey from just the seed — enough
-		// for Verify() since it only needs Seed + StartUsec/IntervalUsec
-		// to re-derive per-epoch keys.  StartUsec/IntervalUsec are
-		// read from the journal file's own header, so we can leave
-		// them zero here and let Verify pull the metadata from disk.
+		// The seed is enough: Verify reads the epoch of each seal from
+		// the seal itself. A seed that is cut short would derive keys
+		// too, and call every file changed.
+		seed, err := base64.StdEncoding.DecodeString(opts.verifyKey)
+		if err != nil || len(seed) != journalbin.FSSSeedSize {
+			return nil, errors.New("--verify-key: not a key that --setup-keys printed")
+		}
 		return &journalbin.FSSKey{
 			Seed:         opts.verifyKey,
 			IntervalUsec: journalbin.DefaultFSSEpochUsec,
@@ -3280,18 +3283,12 @@ func isBinaryJournal(path string) bool {
 }
 
 // runVerify walks the FSS TAG chain of the binary journal at
-// opts.sourceFile. Requires an FSS key — either the path in
-// opts.fssKeyPath, or the default /etc/slinit/journal-key when the
-// flag is empty and the file is readable.
+// opts.sourceFile with the key of loadFSSKeyForVerify.
 func runVerify(opts options) error {
 	if opts.sourceFile == "" {
 		return errors.New("--verify requires --file PATH")
 	}
-	keyPath := opts.fssKeyPath
-	if keyPath == "" {
-		keyPath = "/etc/slinit/journal-key"
-	}
-	key, err := journalbin.LoadFSSKey(keyPath)
+	key, err := loadFSSKeyForVerify(opts)
 	if err != nil {
 		return err
 	}
