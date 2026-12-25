@@ -6400,7 +6400,9 @@ func (sr *ServiceRecord) Stopped() {
 	rerun := sr.rerunJob
 	sr.rerunJob = false
 	pathRerun := rerun && willRestart && (sr.startSkipped || sr.runsJobAgain())
-	if (willRestart || sr.restarting) && sr.restartMode != RestartModeDirect && !rerun {
+	// Nor again at each try after a shortage (retry): the first did it, and a
+	// member's restart that meets the same shortage is not tried again.
+	if (willRestart || sr.restarting) && sr.restartMode != RestartModeDirect && !rerun && !retry {
 		sr.partOfRestartOnStart = true
 	}
 	asked := sr.restarting

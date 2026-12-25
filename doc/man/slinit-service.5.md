@@ -1530,7 +1530,8 @@ error. Repeat the line for several targets.
     **restart-delay** with its steps, at least a second later. With the
     default limit of 3 restarts in 10 seconds that covers a shortage of
     a few seconds; *restart-limit-count = 0* or a longer
-    **restart-delay** covers a longer one. A start or restart that was
+    **restart-delay** covers a longer one. Tries that use up the limit
+    run **start-limit-action**. A start or restart that was
     asked for, and an automatic restart that fails for any other reason,
     such as a missing program, is not tried again.
 

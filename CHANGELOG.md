@@ -686,8 +686,9 @@ verified with `git tag -v`.
   moment is tried again, after `restart-delay` and at least a second, for as
   long as its restart limits allow. Before, it stayed down after the shortage
   had passed. Starts somebody asks for, and every other failure, end as they
-  did. Compatibility: such a service is not reported as failed until its
-  restart limit is reached, and `failure-action` waits until then too.
+  did. Compatibility: `failure-action` waits until the restart limit is
+  reached, and `start-limit-action` runs then, where such a service just
+  stayed down before.
 
 ## [4.23.1] — 2026-12-20
 

@@ -320,3 +320,42 @@ func TestPreStartShortageIsRetried(t *testing.T) {
 	}
 	svc.cancelRestartTimer()
 }
+
+// The tries after a shortage do not restart the services part of this one
+// again each time: a member whose own fork is refused then stays down.
+func TestShortageRetriesRestartMembersOnce(t *testing.T) {
+	swapVar(t, &shortageRetryDelay, 20*time.Millisecond)
+	real := startMain
+	var refuse, xTries, mStarts atomic.Int32
+	swapVar(t, &startMain, func(p process.ExecParams) (int, <-chan process.ChildExit, error) {
+		if p.Command[1] == "1001" { // m
+			mStarts.Add(1)
+		} else if xTries.Add(1); refuse.Add(-1) >= 0 {
+			return 0, nil, &process.ExecError{Stage: process.StageDoExec, Err: syscall.EAGAIN}
+		}
+		return real(p)
+	})
+	set := NewServiceSet(&recordingLogger{})
+	x, m := NewProcessService(set, "x"), NewProcessService(set, "m")
+	x.SetCommand([]string{"/bin/sleep", "1000"})
+	m.SetCommand([]string{"/bin/sleep", "1001"})
+	m.SetPartOf([]string{"x"})
+	for _, s := range []*ProcessService{x, m} {
+		s.SetRestartDelay(0)
+		s.Record().SetAutoRestart(RestartAlways)
+		set.AddService(s)
+		set.StartService(s)
+		mustReachState(t, s, StateStarted)
+		t.Cleanup(func() { set.StopService(s); mustReachState(t, s, StateStopped) })
+	}
+	setRestartLimit(set, x, 0)
+
+	refuse.Store(4)
+	killMain(t, x)
+	waitUntil(t, "x to try five times", func() bool { return xTries.Load() >= 6 })
+	mustReachState(t, x, StateStarted)
+	mustReachState(t, m, StateStarted)
+	if n := mStarts.Load() - 1; n != 1 {
+		t.Errorf("the member was restarted %d times, want once", n)
+	}
+}
