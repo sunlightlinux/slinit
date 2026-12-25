@@ -1068,6 +1068,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
   (`net`, `localmount`, `dev`) that nothing has is left out, with a line on
   the console. Any other missing one is refused as before.
 
+- `slinit-openrc-convert` wraps a script it cannot translate in itself
+  (`slinit-openrc-convert --openrc-run SCRIPT start`), which runs it as
+  slinit's reader of init.d scripts does. The wrapper was
+  `/usr/sbin/openrc-run`: `/sbin` on Alpine, and it refuses to run on a
+  system OpenRC did not boot. `--wrapper` still sets another.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -8,9 +8,10 @@
 //
 //  2. Custom start()/stop() functions (the common case, 58/63
 //     scripts in the OpenRC tree). Wrapped so slinit invokes the
-//     original script via /usr/sbin/openrc-run, preserving every
-//     ebegin/einfo/start-stop-daemon call the operator wrote.
-//     Requires openrc-run at runtime.
+//     original script, preserving every ebegin/einfo/start-stop-daemon
+//     call the operator wrote. This program runs it (--openrc-run), as
+//     slinit's own reader of init.d scripts does: OpenRC's openrc-run
+//     refuses to on a system OpenRC did not boot.
 //
 // Emits WARN/NOTE lines to stderr for anything that can't be mapped
 // 1:1 (extra_commands, s6/supervise-daemon selection, keyword
@@ -31,9 +32,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/sunlightlinux/slinit/internal/atomicfile"
+	"github.com/sunlightlinux/slinit/internal/openrcrun"
 )
 
 // version is set at build time with -ldflags "-X main.version=vX.Y.Z".
@@ -47,6 +51,9 @@ func main() {
 		fmt.Printf("slinit-openrc-convert version %s\n", version)
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--openrc-run" {
+		runScript(os.Args[2:])
+	}
 	var (
 		outputDir  string
 		dryRun     bool
@@ -58,7 +65,7 @@ func main() {
 	flag.BoolVar(&dryRun, "dry-run", false, "print what would be written without touching the filesystem")
 	flag.BoolVar(&verbose, "verbose", false, "also print conversion notes to stderr (warnings are always printed)")
 	flag.BoolVar(&enableMap, "enable-map", false, "suggest `slinitctl enable` for scripts symlinked from /etc/runlevels/*")
-	flag.StringVar(&wrapperCmd, "wrapper", "/usr/sbin/openrc-run",
+	flag.StringVar(&wrapperCmd, "wrapper", defaultWrapper(),
 		"invocation prefix for the fallback (custom start/stop) path; must run the init.d script when appended with `<script> start`")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, `slinit-openrc-convert — port an OpenRC init.d script to a slinit service file
@@ -143,6 +150,29 @@ Flags:
 	if hadErrors {
 		os.Exit(1)
 	}
+}
+
+// defaultWrapper is the command that runs a wrapped script: this program.
+func defaultWrapper() string {
+	self, err := os.Executable()
+	if err != nil {
+		self = "/usr/bin/slinit-openrc-convert"
+	}
+	return self + " --openrc-run"
+}
+
+// runScript is --openrc-run SCRIPT ACTION: it runs start, stop or status
+// of an init script in place of openrc-run, and does not return.
+func runScript(args []string) {
+	if len(args) != 2 || !filepath.IsAbs(args[0]) || !slices.Contains(
+		[]string{openrcrun.ActionStart, openrcrun.ActionStop, openrcrun.ActionStatus}, args[1]) {
+		fmt.Fprintln(os.Stderr, "usage: slinit-openrc-convert --openrc-run /path/to/script start|stop|status")
+		os.Exit(1)
+	}
+	argv := openrcrun.Command("/bin/sh", openrcrun.RCConf, openrcrun.ConfDir, args[0], args[1])
+	err := syscall.Exec(argv[0], argv, os.Environ())
+	fmt.Fprintf(os.Stderr, "slinit-openrc-convert: %s: %v\n", argv[0], err)
+	os.Exit(1)
 }
 
 // isOpenrcEnabled reports whether an /etc/runlevels/*/<name> symlink
@@ -743,12 +773,12 @@ func parseOpenrcScript(cfg *slinitConfig, script, wrapper string) []warning {
 		}
 		if len(customFuncs) > 0 {
 			warns = append(warns, warning{"NOTE",
-				fmt.Sprintf("custom shell functions %v — wrapped via %s (requires the binary at runtime)",
+				fmt.Sprintf("custom shell functions %v — wrapped via %s, needed at runtime",
 					customFuncs, wrapper)})
 		} else {
 			warns = append(warns, warning{"WARN", fmt.Sprintf(
-				"%s: its value is known only when the script runs, so the script is wrapped via %s "+
-					"(requires the binary at runtime) — write the values in to run the daemon directly",
+				"%s: its value is known only when the script runs, so the script is wrapped via %s, "+
+					"needed at runtime — write the values in to run the daemon directly",
 				strings.Join(dynamic, "; "), wrapper)})
 		}
 	} else {

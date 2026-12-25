@@ -346,7 +346,8 @@ Two paths: (1) variable-only scripts (`command=`, `pidfile=`,
 `depend()`, no custom `start()`/`stop()`) become self-contained
 slinit files with no runtime openrc-run dependency; (2) scripts
 with custom shell functions (the common case) become `scripted`
-services wrapped as `command = /usr/sbin/openrc-run <script> start`
+services wrapped as
+`command = /usr/bin/slinit-openrc-convert --openrc-run <script> start`
 (and `stop-command = … stop`), preserving every
 `ebegin`/`einfo`/`start-stop-daemon` call. `depend()` verbs map:
 `need` → `depends-on:`, `use`/`after` → `waits-for:`; `before`
@@ -361,7 +362,7 @@ slinit-openrc-convert /etc/init.d/dbus
 # /etc/runlevels/*/  (--enable-map)
 slinit-openrc-convert --output-dir=/etc/slinit.d --enable-map /etc/init.d/*
 
-# Override the wrapper (default: /usr/sbin/openrc-run)
+# Override the wrapper (default: slinit-openrc-convert --openrc-run)
 slinit-openrc-convert --output-dir=/etc/slinit.d \
     --wrapper=/usr/bin/slinit-openrc-shim /etc/init.d/*
 ```

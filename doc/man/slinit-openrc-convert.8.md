@@ -98,7 +98,10 @@ A script that defines any of the shell functions **start**, **stop**,
 a **scripted** service whose **command** is *WRAPPER script* **start**
 and whose **stop-command** is *WRAPPER script* **stop**, so the
 original init.d script keeps doing the work; **-wrapper** sets
-*WRAPPER* (default */usr/sbin/openrc-run*). The wrapper reads the
+*WRAPPER*. The default is this program itself with **--openrc-run**
+(since 4.24.0; before, */usr/sbin/openrc-run*, which refuses to run a
+script on a system OpenRC did not boot, and is in */sbin* on Alpine):
+it has to stay installed. The wrapper reads the
 script's variables itself, so **pidfile**, **command_user**,
 **directory**, **umask**, **stopsig**, **no_new_privs** and the
 **respawn_\*** settings are left out of such a file (with a note),
@@ -140,7 +143,14 @@ printed only with **-verbose**.
 **-wrapper** *PREFIX*
 :   Invocation prefix for the fallback (custom start/stop) path.
     Must invoke the init.d script when followed by *script* **start**
-    or *script* **stop**. Defaults to */usr/sbin/openrc-run*.
+    or *script* **stop**. Defaults to this program with
+    **--openrc-run**.
+
+**\--openrc-run** *SCRIPT* **start**|**stop**|**status** (since 4.24.0)
+:   Convert nothing: run one action of the init script *SCRIPT*, an
+    absolute path, as **slinit**(8) does with the scripts it reads
+    from */etc/init.d* (FOREIGN SERVICE FORMATS there says what such a
+    script can use). Recognised as the first argument only.
 
 **-verbose**
 :   Also print the per-service conversion notes to stderr — which
