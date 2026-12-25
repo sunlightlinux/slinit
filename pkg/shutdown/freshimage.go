@@ -268,11 +268,15 @@ func continueInFreshImage(shutdownType service.ShutdownType, logger *logging.Log
 		return
 	}
 	// Nor with a write left behind (writeLate, settleUtmpWrites,
-	// settleStateWrites), whose thread the exec would wait for.
+	// settleStateWrites) or a close, whose thread the exec would wait for.
 	settleUtmpWrites(logger)
 	settleStateWrites(logger)
+	if !lateWriteStuck.Load() {
+		beforeExec()
+		settleCloses(logger)
+	}
 	if lateWriteStuck.Load() {
-		logger.Warn("Not continuing the shutdown in a fresh image: a write is still under way (a filesystem holding the replaced file cannot be remounted read-only)")
+		logger.Warn("Not continuing the shutdown in a fresh image: a write or a close is still under way (a filesystem holding the replaced file cannot be remounted read-only)")
 		return
 	}
 	st := finalState{

@@ -6,6 +6,7 @@ import (
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/internal/statefile"
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 )
 
@@ -20,7 +21,7 @@ var (
 	clockWriteTimeout  = 5 * time.Second
 )
 
-// lateWriteStuck is set once a write was left behind: its thread may be in
+// lateWriteStuck is set once a write, or a close, was left behind: its thread may be in
 // a wait in the kernel that nothing ends, and an execve waits for every
 // thread of the process to end. See continueInFreshImage and SoftReboot.
 var lateWriteStuck atomic.Bool
@@ -80,7 +81,7 @@ var writeClockFunc = WriteClockTimestamp
 // exec. A var for tests.
 var stateWriteTimeout = 5 * time.Second
 
-// SettleForExec waits, for a limited time, for the writes of this process
+// SettleForExec waits, for a limited time, for the writes and closes of this process
 // that are still under way, and returns an error when one does not end: an
 // execve would wait for its thread for good. For the exec of a switch-root;
 // SoftReboot and Execute do the same on their own.
@@ -88,10 +89,30 @@ func SettleForExec(logger *logging.Logger) error {
 	flushQueuedUtmp(logger)
 	settleUtmpWrites(logger)
 	settleStateWrites(logger)
+	settleCloses(logger)
 	if lateWriteStuck.Load() {
 		return errLateWrite
 	}
 	return nil
+}
+
+// beforeExec closes what an execve would close itself: see SetBeforeExec.
+var beforeExec = func() {}
+
+// SetBeforeExec installs the function that closes, without waiting for it,
+// what this process has open and an execve would close.
+func SetBeforeExec(fn func()) { beforeExec = fn }
+
+// closeWait is what those closes get before the exec. A var for tests.
+var closeWait = 2 * time.Second
+
+// settleCloses waits, before an exec, for the closes unixsock has under way,
+// and sets lateWriteStuck when one does not end.
+func settleCloses(logger *logging.Logger) {
+	if !lateWriteStuck.Load() && !unixsock.Settle(closeWait) {
+		lateWriteStuck.Store(true)
+		logger.Error("Closing files: not done after %v, going on beside it", closeWait)
+	}
 }
 
 // settleStateWrites looks, before an exec, for a write to one of those files

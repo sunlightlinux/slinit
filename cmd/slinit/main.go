@@ -1051,10 +1051,12 @@ func main() {
 	// reader drops its own pid as well). A syslog daemon already
 	// serving the path keeps it; one started later as a service takes
 	// the path over, as they all unlink it before binding.
+	var syslogReader *journal.SyslogReader
 	if systemMode && syslogSocket != "" {
 		if sr, err := journal.NewSyslogReader(journalEmitter, syslogSocket); err == nil {
 			crashguard.Go1("slinit.main/Run", sr.Run, context.Background())
 			defer sr.Stop()
+			syslogReader = sr
 		} else if errors.Is(err, journal.ErrSyslogActive) {
 			logger.Info("%s already served by a syslog daemon; leaving it", syslogSocket)
 		} else {
@@ -1150,6 +1152,13 @@ func main() {
 
 	// Create service set
 	serviceSet := service.NewServiceSet(logger)
+	shutdown.SetBeforeExec(func() {
+		if syslogReader != nil {
+			syslogReader.Stop()
+		}
+		serviceSet.CloseStoredFDs()
+		unixsock.ReleaseSockets()
+	})
 
 	// Wire the crash-shell pause callback so pkg/shutdown.spawnCrashShell
 	// can freeze the state machine before hanging up existing tty owners.

@@ -622,6 +622,16 @@ func (ss *ServiceSet) unloadService(svc Service, allowed func() bool) bool {
 	return true
 }
 
+// CloseStoredFDs drops the descriptors that stopped services had stored and
+// kept (file-descriptor-store-preserve), for a process about to exec.
+func (ss *ServiceSet) CloseStoredFDs() {
+	for _, svc := range ss.ListServices() {
+		if store := svc.Record().FDStore(); store != nil {
+			store.Close()
+		}
+	}
+}
+
 // ListServices returns all loaded services.
 func (ss *ServiceSet) ListServices() []Service {
 	ss.mu.RLock()

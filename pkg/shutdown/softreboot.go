@@ -25,7 +25,7 @@ var catchAllStopTimeout = 7 * time.Second
 var statFunc = os.Stat
 
 // errLateWrite is why a soft reboot becomes a full one (lateWriteStuck).
-var errLateWrite = errors.New("a write to a file system that does not answer would hold up the exec")
+var errLateWrite = errors.New("a write or a close that does not end would hold up the exec")
 
 // SoftReboot performs a soft reboot by re-executing slinit with the same
 // arguments. This restarts the init system without rebooting the kernel.
@@ -138,8 +138,11 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// child process: a sync that hangs on a thread of this one would
 	// hang the exec below with it (see SyncInChild).
 	SyncInChild(logger)
-	// Once more, for one a control connection has begun since.
+	// Once more, for one a control connection has begun since. And what
+	// the exec would close is closed before it.
 	settleStateWrites(logger)
+	beforeExec()
+	settleCloses(logger)
 	if lateWriteStuck.Load() {
 		return errLateWrite
 	}
