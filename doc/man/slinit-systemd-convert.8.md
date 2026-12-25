@@ -46,7 +46,8 @@ a **socket** stream, which reads it from descriptor 3, as systemd's
 varlink services do, was warned about). When there is a *foo.service* (found where the
 pair is looked for, and not masked) or one is converted in the same
 run, it is the service *foo*, as in systemd and when **slinit**(8)
-loads units, and keeps its warning that the socket is not read for it;
+loads units, and is told that the socket is not read for it: with a warning
+where the socket is enabled, with a note otherwise (since 4.24.0);
 the socket and the template are then refused as they were before
 4.15.0, with a note naming *foo.service*, and nothing is written over
 *foo*. A template with no **Accept=yes** socket

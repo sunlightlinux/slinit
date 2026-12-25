@@ -71,8 +71,8 @@ func TestConvertAcceptPair(t *testing.T) {
 }
 
 // X.service is what X loads as (systemd's and slinit's loader both take
-// it over the pair), so converted with it, X.service keeps its warning
-// about the Accept=yes socket, and the template is not written over it.
+// it over the pair), so converted with it, X.service is still told
+// of the Accept=yes socket, and the template is not written over it.
 func TestConvertAcceptPairBesideService(t *testing.T) {
 	const name = "slconvacc"
 	dir := t.TempDir()
@@ -80,7 +80,7 @@ func TestConvertAcceptPairBesideService(t *testing.T) {
 	svc := filepath.Join(dir, name+".service")
 	os.WriteFile(svc, []byte("[Service]\nExecStart=/usr/sbin/"+name+" -D\n"), 0o644)
 	out := filepath.Join(dir, "out")
-	stderr, ok := runConverterRC(t, "--output-dir", out, svc, filepath.Join(dir, name+"@.service"))
+	stderr, ok := runConverterRC(t, "--verbose", "--output-dir", out, svc, filepath.Join(dir, name+"@.service"))
 	if ok {
 		t.Errorf("the template was not reported:\n%s", stderr)
 	}
@@ -88,8 +88,8 @@ func TestConvertAcceptPairBesideService(t *testing.T) {
 	if !strings.Contains(string(b), name+" -D") || strings.Contains(string(b), "socket-accept") {
 		t.Errorf("%s is not %s.service's:\n%s", name, name, b)
 	}
-	if !strings.Contains(stderr, name+".socket has Accept=yes, which starts an instance of "+name+"@.service per connection") {
-		t.Errorf("the service lost its warning:\n%s", stderr)
+	if !strings.Contains(stderr, name+".socket has Accept=yes: it is for "+name+"@.service") {
+		t.Errorf("the service is not told of the socket:\n%s", stderr)
 	}
 	if !strings.Contains(stderr, "template unit") || !strings.Contains(stderr, name+".service") {
 		t.Errorf("the template's refusal is not the old one, naming %s.service:\n%s", name, stderr)

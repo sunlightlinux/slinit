@@ -704,6 +704,39 @@ func TestSystemdSocketSetEnvironment(t *testing.T) {
 	}
 }
 
+// sshd.socket has Accept=yes and is for sshd@.service. sshd.service has no
+// part in it in systemd either, and was told to set socket-accept, which a
+// daemon that listens for itself cannot use. Only an enabled one is a loss.
+func TestSystemdAcceptSocketOfTheTemplate(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=22\nAccept=yes\n[Install]\nWantedBy=sockets.target\n")
+	writeUnit(t, dir, "foo@.service", "[Service]\nExecStart=-/usr/bin/foo -i\nStandardInput=socket\n")
+	level := func(want string) {
+		t.Helper()
+		desc, warns := sockConvert(t, dir, sockSvc)
+		if len(desc.SocketPaths) != 0 || desc.SocketAccept || sockWarned(warns, "set socket-accept on the service") {
+			t.Errorf("sockets %q, warnings %v", desc.SocketPaths, warns)
+		}
+		for _, w := range warns {
+			if strings.Contains(w.Msg, "it is for foo@.service") {
+				if w.Level != want {
+					t.Errorf("%s, want %s: %s", w.Level, want, w.Msg)
+				}
+				return
+			}
+		}
+		t.Errorf("not told: %v", warns)
+	}
+	level("NOTE")
+	if err := os.Mkdir(filepath.Join(dir, "sockets.target.wants"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../foo.socket", filepath.Join(dir, "sockets.target.wants", "foo.socket")); err != nil {
+		t.Fatal(err)
+	}
+	level("WARN")
+}
+
 func TestParseSocketSetEnvironment(t *testing.T) {
 	d, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nsocket-listen = /run/a.sock\n"+
 		"socket-set-environment = A=unix:path=/run/a.sock\nsocket-set-environment += B=2\n"), "s", "/x")

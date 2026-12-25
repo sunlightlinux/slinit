@@ -1201,6 +1201,19 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 	}
 	if accept != cfg.acceptTmpl {
 		if accept {
+			dirs := append(slices.Clone(unitDirs), filepath.Dir(cfg.unitPath))
+			if tmpl := cfg.svcName + "@.service"; !strings.Contains(cfg.svcName, "@") && findUnitFile(tmpl, dirs) != "" {
+				// The socket is the template's, and systemd runs this
+				// service without it as well (sshd.socket, sshd@.service
+				// and sshd.service). Nothing is lost unless it is enabled.
+				level := "NOTE"
+				if unitEnabled(name, path, dirs) {
+					level = "WARN"
+				}
+				return nil, append(warns, SystemdWarning{level, fmt.Sprintf("%s has Accept=yes: it is for %s, which systemd starts for each "+
+					"connection, and not for this service. slinit does not open it, as %s.service has the name; copies of the two under "+
+					"a name of their own load as a service with socket-accept", name, tmpl, cfg.svcName)})
+			}
 			return nil, append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s has Accept=yes, which starts an instance of %s@.service per connection; "+
 				"slinit does not read it for %s.service — set socket-accept on the service instead", name, cfg.svcName, cfg.svcName)})
 		}

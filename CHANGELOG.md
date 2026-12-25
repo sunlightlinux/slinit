@@ -1700,6 +1700,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
   is a note, not a warning: `slinit-systemd-convert --verbose` prints it, and
   the log has it at level info.
 
+- **`sshd.service` is no longer told to set `socket-accept`** because there is
+  an `sshd.socket` with `Accept=yes`: that socket belongs to `sshd@.service`,
+  and `sshd` listens for itself. It is now a note, and a warning only where the
+  socket is enabled. The same holds for every service with such a socket and a
+  template beside it.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
