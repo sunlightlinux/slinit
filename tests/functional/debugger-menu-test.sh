@@ -127,7 +127,7 @@ qemu-system-x86_64 \
     -nographic \
     -no-reboot \
     -serial "unix:${serial_sock},server,nowait" \
-    &>"${WORK}/qemu-stderr.log" &
+    >"${WORK}/qemu-stderr.log" 2>&1 &
 qemu_pid=$!
 
 # The console has to be bidirectional, which `-serial file:` is not.

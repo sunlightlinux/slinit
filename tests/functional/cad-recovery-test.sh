@@ -76,7 +76,7 @@ qemu-system-x86_64 \
     -no-reboot \
     -serial file:"${console_log}" \
     -monitor "unix:${monitor_sock},server,nowait" \
-    &>"${WORK}/qemu-stderr.log" &
+    >"${WORK}/qemu-stderr.log" 2>&1 &
 qemu_pid=$!
 
 cleanup() {
