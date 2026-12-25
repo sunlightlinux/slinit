@@ -8,8 +8,11 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // osThreads is the number of OS threads in this process.
@@ -223,5 +226,50 @@ func TestCreateSessionOnTheVTOfADeadLeader(t *testing.T) {
 	// Ended here, not by its leader's death in the cleanups.
 	if derr := m.releaseSession(id); derr != nil {
 		t.Fatal(derr)
+	}
+}
+
+// A leader that could not be watched, with no descriptor free, is tried
+// again: its session stayed after it was killed, until the daemon restarted.
+func TestLeaderWatchIsTriedAgain(t *testing.T) {
+	m := usersBus(t)
+	defer func(d time.Duration) { leaderWatchRetry = d }(leaderWatchRetry)
+	leaderWatchRetry = time.Millisecond
+	var tries atomic.Int32
+	defer func() { openLeaderWatch = openPidWatch }()
+	openLeaderWatch = func(pid uint32) (*os.File, error) {
+		if tries.Add(1) <= 3 {
+			return nil, unix.EMFILE
+		}
+		return openPidWatch(pid)
+	}
+	watched := func(id string) bool {
+		m.leaderMu.Lock()
+		defer m.leaderMu.Unlock()
+		return m.leaderWatches[id] != nil
+	}
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Skipf("cannot spawn helper: %v", err)
+	}
+	withSession(t, "c700", 1000)
+	m.watchSessionLeader("c700", uint32(cmd.Process.Pid), 0)
+	ok := settle(func() bool { return watched("c700") })
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if !ok {
+		t.Fatalf("the leader is not watched after %d tries", tries.Load())
+	}
+	if !settle(func() bool { return !fileExists(sessionFile("c700")) }) {
+		t.Error("the session is still there without its leader")
+	}
+	// Not for a session that has ended since: nothing would close the watch.
+	withSession(t, "c701", 1000)
+	if err := m.releaseSession("c701"); err != nil {
+		t.Fatal(err)
+	}
+	m.rewatchLeader("c701", liveLeader(t), 0)
+	if watched("c701") {
+		t.Error("the leader of a session that has ended is watched")
 	}
 }

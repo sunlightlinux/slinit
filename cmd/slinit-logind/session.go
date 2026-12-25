@@ -870,12 +870,12 @@ func (m *manager) armLeaderWatch(id string, leader uint32, want uint64) (gone bo
 	if leader == 0 {
 		return false
 	}
-	f, err := openPidWatch(leader)
+	f, err := openLeaderWatch(leader)
 	if err != nil {
 		// ESRCH means the leader was already gone when we looked,
 		// which is a session to reap right now, not one to skip.
-		// Anything else means we can't watch it; say so rather
-		// than silently leaving a session unreaped.
+		// Anything else (no descriptor is free, say) means we
+		// can't watch it now; it is tried again.
 		// A kernel without pidfd_open (before 5.3) still says
 		// whether the number is taken.
 		if err != unix.ESRCH {
@@ -883,6 +883,7 @@ func (m *manager) armLeaderWatch(id string, leader uint32, want uint64) (gone bo
 				return true
 			}
 			m.dbgf("session %s: cannot watch leader %d: %v", id, leader, err)
+			time.AfterFunc(leaderWatchRetry, func() { m.rewatchLeader(id, leader, want) })
 			return false
 		}
 		return true
@@ -911,6 +912,25 @@ func (m *manager) armLeaderWatch(id string, leader uint32, want uint64) (gone bo
 		_ = m.releaseSession(id)
 	}()
 	return false
+}
+
+// openLeaderWatch is openPidWatch; tests replace it to fail.
+var openLeaderWatch = openPidWatch
+
+// leaderWatchRetry is how long after a leader could not be watched that is
+// tried again; a variable for the tests.
+var leaderWatchRetry = 5 * time.Second
+
+// rewatchLeader watches a leader that could not be watched before, if the
+// session is still there. Without it a session whose leader was killed stayed
+// until the daemon was restarted. Under sessionMu, so that the session does
+// not end in between and leave a watch behind.
+func (m *manager) rewatchLeader(id string, leader uint32, want uint64) {
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
+	if fileExists(sessionFile(id)) {
+		m.watchSessionLeader(id, leader, want)
+	}
 }
 
 // pidWatchInode is the watch's pidfd inode (pidfdInode), read without

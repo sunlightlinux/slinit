@@ -723,6 +723,11 @@ verified with `git tag -v`.
   missed. A service
   that logs to the journal alone waits as before: its lines are nowhere else.
 
+- **slinit-logind: a session no longer stays behind because its leader could
+  not be watched.** When no descriptor was free at login, a session whose
+  first process was killed was listed until the daemon was restarted. The
+  watch is tried again every five seconds.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
