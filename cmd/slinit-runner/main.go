@@ -911,8 +911,8 @@ func dropCredentials(uid, gid int, ambient []string, supp []string) error {
 		// capability-bounding-set, took out of the bounding set: it may not
 		// be made inheritable any more, and that failed the start. Left out,
 		// as systemd's capability_ambient_set_apply leaves it.
-		if in, err := unix.PrctlRetInt(unix.PR_CAPBSET_READ, uintptr(capNum), 0, 0, 0); err == nil && in == 0 {
-			fmt.Fprintf(os.Stderr, "slinit-runner: warn: capability %d is outside the bounding set: not passed on to the service\n", capNum)
+		if in, err := unix.PrctlRetInt(unix.PR_CAPBSET_READ, uintptr(capNum), 0, 0, 0); droppedCaps[uintptr(capNum)] || (err == nil && in == 0) {
+			warnCapLeftOut(uintptr(capNum))
 			continue
 		}
 		// Add to inheritable (already in permitted via KEEPCAPS).

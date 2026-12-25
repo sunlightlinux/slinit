@@ -173,7 +173,7 @@ func TestRunnerAmbientOutsideBoundingSetLeftOut(t *testing.T) {
 	for _, b := range []string{"--bounding-set-empty", "--bounding-cap=1"} {
 		out, err := run(b)
 		if err != nil || !strings.HasSuffix(out, caps("0000000000000000")) ||
-			!strings.Contains(out, "capability 10 is outside the bounding set") {
+			!strings.Contains(out, "capability cap_net_bind_service (10) is outside the bounding set") {
 			t.Errorf("%s with --ambient-cap=10: %q (%v); want a start without the capability, told", b, out, err)
 		}
 	}

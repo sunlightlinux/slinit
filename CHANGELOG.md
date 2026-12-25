@@ -100,9 +100,15 @@ verified with `git tag -v`.
 - A service with `run-as` and a capability in `capabilities` that its bounding
   set leaves out (`capability-bounding-set`, or `protect-clock`,
   `private-devices` and the like, which take some out) starts without that
-  capability, and a warning in its output names it. The start failed with
+  capability, and a warning names it, in its output and, from `slinit-check`
+  and in the log, when it is loaded. The start failed with
   `inheritable raise: capset: operation not permitted`. systemd leaves it out
   as well: `AmbientCapabilities=CAP_SYS_TIME` with `ProtectClock=yes`.
+
+- `protect-clock`, `protect-kernel-modules` and `protect-kernel-logs` take
+  their capabilities from the service also where slinit itself runs without
+  `CAP_SETPCAP`, as in some containers, and so cannot change the bounding
+  set. A service that runs as root kept them there.
 
 ### Added
 

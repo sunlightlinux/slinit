@@ -4224,7 +4224,8 @@ mlockall       = current+future
     empty set: it is the directive left out, and nothing is dropped.
     An ambient capability (**capabilities**) outside the bounding set,
     empty or not, is not passed on to the service, and a warning in its
-    output names it by number, as in systemd (since 4.24.0; since 4.22.0
+    output names it, as does **slinit-check**(8) and the log when the
+    service is loaded; as in systemd (since 4.24.0; since 4.22.0
     without **run-as**; before, the start failed with **run-as**, and
     without it the service kept the capability). What slinit itself has in its inheritable set, as in some
     containers, is limited to the bounding set too. The capabilities

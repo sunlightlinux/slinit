@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/sunlightlinux/slinit/pkg/process"
 	"golang.org/x/sys/unix"
 )
 
@@ -117,6 +118,20 @@ func capRaiseEffective(capNum uintptr) error {
 	return capRaise(capNum, func(d *capUserData, bit uint32) { d.effective |= bit })
 }
 
+// droppedCaps are those dropBoundingCap has taken out, also where the
+// bounding set kept them (EPERM): dropCredentials does not raise them again.
+var droppedCaps = map[uintptr]bool{}
+
+// warnCapLeftOut tells of a capability of the service's that it does not get.
+func warnCapLeftOut(capNum uintptr) {
+	name := process.CapabilityName(capNum)
+	if name == "" {
+		name = "number"
+	}
+	fmt.Fprintf(os.Stderr, "slinit-runner: warn: capability %s (%d) is outside the bounding set: not passed on to the service\n",
+		name, capNum)
+}
+
 // dropBoundingCap takes capNum out of the bounding set, and out of the
 // inheritable and ambient sets, as systemd's capability_bounding_set_drop
 // does: the bounding set limits neither, and what a service run as root
@@ -129,8 +144,9 @@ func dropBoundingCap(capNum uintptr) error {
 	if err == unix.EINVAL {
 		return err // no such capability
 	}
+	droppedCaps[capNum] = true
 	if on, aerr := unix.PrctlRetInt(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_IS_SET, capNum, 0, 0); aerr == nil && on == 1 {
-		fmt.Fprintf(os.Stderr, "slinit-runner: warn: capability %d is outside the bounding set: not passed on to the service\n", capNum)
+		warnCapLeftOut(capNum)
 	}
 	// The kernel lowers the ambient set with the inheritable one.
 	if lerr := capRaise(capNum, func(d *capUserData, bit uint32) { d.inheritable &^= bit }); lerr != nil {
