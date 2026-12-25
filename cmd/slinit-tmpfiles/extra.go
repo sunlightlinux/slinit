@@ -191,14 +191,14 @@ func applyAdjust(e entry) error {
 		return err
 	}
 	defer unix.Close(pfd)
-	var st unix.Stat_t
-	if err := unix.Fstatat(pfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		if err == unix.ENOENT {
-			return nil
-		}
-		return &os.PathError{Op: "stat", Path: e.path, Err: err}
+	typ, err := adjustType(pfd, name, e, unix.S_IFDIR)
+	switch {
+	case errors.Is(err, unix.ENOENT):
+		return nil
+	case err != nil || typ == unix.S_IFDIR || typ == unix.S_IFLNK:
+		return err
 	}
-	return chownAt(pfd, name, e.path, e, false)
+	return errSkipped{"it exists and is not a directory"}
 }
 
 // applyCopy is C: copy the argument (by default the path under

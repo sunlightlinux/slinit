@@ -116,8 +116,10 @@ Supported types:
 **f** *path* *mode* *uid* *gid* *age* *arg*
 :   Create a regular file if it does not exist, writing *arg* (if
     given) into it; if it exists, only set its mode and owner — its
-    content is left alone. Missing parents are created with mode 0755,
-    as for **d** (since 4.18.0; so are those of **F** and **L**).
+    content is left alone. If something other than a file is there, it
+    is left as it is and the line fails; a symlink is skipped with a
+    message (since 4.24.0; before, a directory there got the file's
+    mode). Missing parents are created with mode 0755, as for **d** (since 4.18.0; so are those of **F** and **L**).
 
 **F** *path* *mode* *uid* *gid* *age* *arg*
 :   Create the file, or truncate it to zero length if it exists, write
@@ -176,7 +178,8 @@ Supported types:
 
 **e** *path* *mode* *uid* *gid* (since 4.6.0)
 :   Set the mode and owner of an existing directory, as **z**; a missing
-    one is not an error. With an *AGE*, **\--clean** cleans it (and it
+    one is not an error, and what is not a directory is skipped with a
+    message (since 4.24.0; before, its mode and owner were set). With an *AGE*, **\--clean** cleans it (and it
     takes a glob).
 
 **v**, **q**, **Q** *path* *mode* *uid* *gid* (since 4.6.0)

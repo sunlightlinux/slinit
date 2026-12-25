@@ -843,6 +843,11 @@ verified with `git tag -v`.
   left unlocked cannot be told from those unlocked on purpose: `chage -l
   NAME` shows the expiry date, `usermod --expiredate 1 NAME` sets it.
 
+- `slinit-tmpfiles`: an `f` line whose path is a directory fails and leaves
+  it alone, as in systemd. It gave the directory the mode of the file, such
+  as 0644, with which nobody but root could enter it, and reported success.
+  An `e` line passes over what is not a directory, with a message.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

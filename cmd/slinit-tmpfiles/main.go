@@ -1355,7 +1355,7 @@ func applyFile(e entry, force bool) error {
 	// and it does truncate: without it, an F naming a symlink opened
 	// and emptied whatever the link pointed at, as root, at boot.
 	// O_EXCL covers the plain f — a symlink there fails with EEXIST and
-	// falls through to applyChown, which skips it.
+	// is left to adjustExisting, which skips it.
 	//
 	// O_NONBLOCK because an F naming a FIFO blocked in open(2) waiting
 	// for a reader, and hung the boot. The type is checked on the
@@ -1370,7 +1370,7 @@ func applyFile(e entry, force bool) error {
 	created := err == nil
 	if err == unix.EEXIST {
 		if !force {
-			return applyChown(e, false)
+			return adjustExisting(pfd, name, e)
 		}
 		fd, err = unix.Openat(pfd, name, flag, 0)
 	}
@@ -1419,6 +1419,41 @@ func applyFile(e entry, force bool) error {
 		return err
 	}
 	return f.Close()
+}
+
+// adjustExisting sets the owner and mode of f's file when it was there
+// already. Anything but a regular file is refused, as systemd-tmpfiles
+// refuses it: the mode meant for a file, 0644 say, made a directory of
+// that name one nobody could enter. A symlink is left alone and named.
+func adjustExisting(pfd int, name string, e entry) error {
+	typ, err := adjustType(pfd, name, e, unix.S_IFREG)
+	switch {
+	case err != nil || typ == unix.S_IFREG:
+		return err
+	case typ == unix.S_IFLNK:
+		return errSkipped{"it exists and is a symlink, not a regular file"}
+	}
+	return errors.New("it exists and is not a regular file")
+}
+
+// adjustType sets the owner and mode of name in pfd if it is of type
+// want, through one descriptor for the look and the change. It returns
+// the type found.
+func adjustType(pfd int, name string, e entry, want uint32) (uint32, error) {
+	fd, err := unix.Openat(pfd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return 0, &os.PathError{Op: "open", Path: e.path, Err: err}
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return 0, &os.PathError{Op: "stat", Path: e.path, Err: err}
+	}
+	typ := st.Mode & unix.S_IFMT
+	if typ != want {
+		return typ, nil
+	}
+	return typ, chownChmod(fd, &st, e.path, e)
 }
 
 // regularFile takes fd, opened O_NONBLOCK, and returns it as an *os.File
