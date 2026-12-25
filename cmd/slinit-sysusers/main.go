@@ -56,6 +56,7 @@ type entry struct {
 	name    string
 	idOrGid string
 	gid     string // for u: GID or group name from a UID:GID ID field
+	pathGID string // for u with a path as its ID: that file's GID, if usable
 	gecos   string
 	home    string
 	shell   string
@@ -556,6 +557,9 @@ func parseLine(line string) (entry, error) {
 	// its GID) when that is a free system ID; otherwise, or when the file
 	// is missing, the ID is allocated, as sysusers.d(5) has it.
 	if strings.HasPrefix(e.idOrGid, "/") && (e.kind == "u" || e.kind == "g") {
+		if e.kind == "u" {
+			e.pathGID = groupIDFromPath(e.idOrGid)
+		}
 		e.idOrGid = idFromPath(e)
 	}
 	if len(fields) > 3 && fields[3] != "-" {
@@ -666,6 +670,17 @@ func idFromPath(e entry) string {
 	return n
 }
 
+// groupIDFromPath is the GID of the file path, for the group of a user
+// whose UID comes from it, or "" when it is no system one. Whether it is
+// free is seen when the group is made.
+func groupIDFromPath(path string) string {
+	var st syscall.Stat_t
+	if err := statInRoot(path, &st); err != nil || st.Gid == 0 || st.Gid > loginDefsMax("SYS_GID_MAX") {
+		return ""
+	}
+	return strconv.FormatUint(uint64(st.Gid), 10)
+}
+
 // claimedIDs are the IDs path lines have taken in this run ("u1234",
 // "g1234"): free in the database but promised to an earlier line.
 var claimedIDs = map[string]bool{}
@@ -750,15 +765,27 @@ func applyUser(e entry, warn io.Writer) error {
 	// 65534" is nobody:nobody 65534:65534. useradd --system gives the
 	// group a number of its own from the system range.
 	gid := ""
+	if n := e.pathGID; ownGroup && n != "" && !claimedIDs["g"+n] &&
+		!idTaken(groupFile, "group", n) && !idTaken(passwdFile, "passwd", n) {
+		// The group of the file whose UID the user takes comes first, and
+		// serves for the UID when that was no good.
+		gid = n
+		if e.idOrGid == "" && !claimedIDs["u"+n] && !reservedIDs["u"+n] {
+			e.idOrGid = n
+		}
+	}
 	if e.idOrGid == "" && len(idPool) > 0 {
 		// r lines name the pool automatic IDs come from; the number must
 		// be free as both.
-		id, err := allocID("u", ownGroup)
+		id, err := allocID("u", ownGroup && gid == "")
 		if err != nil {
 			return err
 		}
-		e.idOrGid, gid = id, id
-	} else if _, err := strconv.ParseUint(e.idOrGid, 10, 32); err == nil && !idTaken(groupFile, "group", e.idOrGid) {
+		e.idOrGid = id
+		if gid == "" {
+			gid = id
+		}
+	} else if _, err := strconv.ParseUint(e.idOrGid, 10, 32); gid == "" && err == nil && !idTaken(groupFile, "group", e.idOrGid) {
 		gid = e.idOrGid
 	}
 	if err := ensureShadow("shadow", "gshadow"); err != nil {

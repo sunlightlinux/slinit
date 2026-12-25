@@ -694,6 +694,46 @@ func TestUserAlwaysGetsOwnGroup(t *testing.T) {
 	}
 }
 
+// The ID of a u line may be a path: the user takes that file's UID, and its
+// group the file's GID, as in systemd-sysusers. The group got the UID's
+// number, and the file was in a group nobody had.
+func TestGroupOfThePath(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "f")
+	os.WriteFile(f, nil, 0o644)
+	oldDefs := loginDefsPath
+	defer func() { loginDefsPath = oldDefs }()
+	loginDefsPath = filepath.Join(t.TempDir(), "login.defs")
+	os.WriteFile(loginDefsPath, []byte("SYS_GID_MAX 2000000000\n"), 0o644)
+	resetIDs(t)
+	want := strconv.Itoa(os.Getgid())
+	if want == "0" {
+		want = "" // root's group is no system one to take
+	}
+	if e, err := parseLine("u svc " + f); err != nil || e.pathGID != want {
+		t.Errorf("GID %q from the path (%v), want %q", e.pathGID, err, want)
+	}
+	os.WriteFile(loginDefsPath, []byte("SYS_GID_MAX 0\n"), 0o644)
+	if e, _ := parseLine("u svc " + f); e.pathGID != "" {
+		t.Errorf("GID %q is above the range", e.pathGID)
+	}
+
+	runConfs(t, map[string]string{"a.conf": "g taken 601\n"})
+	for _, c := range []struct{ name, uid, pathGID, want string }{
+		{"both", "500", "600", "500:600"},
+		{"notaken", "501", "601", "501:501"},
+		{"onlygid", "", "602", "602:602"},
+		{"another", "", "500", "999:999"}, // a UID already
+	} {
+		if err := applyUser(entry{kind: "u", name: c.name, idOrGid: c.uid, pathGID: c.pathGID}, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		uid, gid, _, _ := fileUser(c.name)
+		if got := uid + ":" + gid; got != c.want || groupGID(c.name) != gid {
+			t.Errorf("%s: %s, group %s, want %s", c.name, got, groupGID(c.name), c.want)
+		}
+	}
+}
+
 // useradd writes the user before the group: on a full disk the user was
 // there and the group was not, and no later run made it. A group left alone
 // is the user's at the next run.

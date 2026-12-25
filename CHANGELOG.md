@@ -918,6 +918,9 @@ verified with `git tag -v`.
   which the manual gives as valid. It was handed to `sleep(1)` as written,
   which refused it, and the command ran at once.
 
+- `slinit-sysusers`: `u NAME /PATH` gives the group of the user the GID of
+  the file, as in systemd. It got the number of the UID.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
