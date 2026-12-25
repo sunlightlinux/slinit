@@ -6,9 +6,9 @@ rc-update - OpenRC-compatible runlevel membership tool for slinit
 
 # SYNOPSIS
 
-**rc-update** **add** *service* [*runlevel*]
+**rc-update** **add** *service* [*runlevel*...]
 
-**rc-update** **del** | **delete** *service* [*runlevel*]
+**rc-update** **del** | **delete** *service* [*runlevel*...]
 
 **rc-update** **show** [*runlevel*]
 
@@ -30,13 +30,13 @@ the symlink on every load — there is no separate cache to rebuild.
 
 # ACTIONS
 
-**add** *service* [*runlevel*]
-:   Add *service* to *runlevel*. If *runlevel* is omitted, defaults
-    to **default**. Translates to:
+**add** *service* [*runlevel*...]
+:   Add *service* to *runlevel*, or to each of several (since 4.24.0).
+    If *runlevel* is omitted, defaults to **default**. Translates to:
     **slinitctl --from** *runlevel-NAME* **enable** *service*
 
-**del**, **delete** *service* [*runlevel*]
-:   Remove *service* from *runlevel*. Defaults to **default** when
+**del**, **delete** *service* [*runlevel*...]
+:   Remove *service* from *runlevel*, or from each of several. Defaults to **default** when
     omitted. Translates to:
     **slinitctl --from** *runlevel-NAME* **disable** *service*
 
@@ -53,8 +53,8 @@ the symlink on every load — there is no separate cache to rebuild.
     (deps are resolved live from the service descriptions), so there
     is nothing to do.
 
-Any verb not listed above is passed through to **slinitctl** verbatim,
-so admins can discover what is supported.
+Any other verb is a usage error (since 4.24.0; before, it was passed
+through to **slinitctl**, so **rc-update stop** *service* stopped it).
 
 # RUNLEVELS
 
@@ -99,7 +99,7 @@ verbatim. Additionally:
     usage text is printed).
 
 **2**
-:   Usage error (bad argv shape, invalid service or runlevel name).
+:   Usage error (bad argv shape, unknown verb, invalid service or runlevel name).
 
 **1**
 :   **slinitctl** was found but could not be executed.

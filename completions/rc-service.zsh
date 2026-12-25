@@ -16,10 +16,28 @@ _comp_rc_service() {
     local -a opts verbs verbnames
     local verb w n
     opts=(
+        '-d:Accepted, no effect'
+        '--debug:Accepted, no effect'
+        '-Z:Print the slinitctl command only'
+        '--dry-run:Print the slinitctl command only'
         '-e:'
         '--exists:'
+        '-c:Only if it stopped on a failure'
+        '--ifcrashed:Only if it stopped on a failure'
+        '-i:Only if the service exists'
+        '--ifexists:Only if the service exists'
+        '-I:Never\: slinit has no such state'
+        '--ifinactive:Never\: slinit has no such state'
+        '-N:Only if it is not started'
+        '--ifnotstarted:Only if it is not started'
+        '-s:Only if it is started'
+        '--ifstarted:Only if it is started'
+        '-S:Only if it is stopped'
+        '--ifstopped:Only if it is stopped'
         '-l:'
         '--list:'
+        '-D:Accepted with a warning, no effect'
+        '--nodeps:Accepted with a warning, no effect'
         '-r:'
         '--resolve:'
     )

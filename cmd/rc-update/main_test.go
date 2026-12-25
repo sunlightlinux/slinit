@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -109,17 +111,49 @@ func TestTranslate_Add_InvalidNames(t *testing.T) {
 	}
 }
 
-func TestTranslate_UnknownVerbPassesThrough(t *testing.T) {
-	// Unknown verb → forward verbatim so slinitctl can emit its own
-	// error. This future-proofs us against OpenRC verbs we haven't
-	// mapped yet.
-	out, err := translate([]string{"future-verb", "arg"})
-	if err != nil {
-		t.Fatalf("translate: %v", err)
+// "rc-update stop foo" went to slinitctl, which stopped foo.
+func TestTranslate_UnknownVerbIsRefused(t *testing.T) {
+	for _, verb := range []string{"stop", "shutdown", "future-verb", "--system", ""} {
+		if out, err := translate([]string{verb, "foo"}); err == nil {
+			t.Errorf("rc-update %s foo becomes slinitctl %q", verb, out)
+		}
 	}
-	want := []string{"future-verb", "arg"}
-	if !reflect.DeepEqual(out, want) {
-		t.Errorf("got %v, want %v", out, want)
+}
+
+func TestSeveralRunlevels(t *testing.T) {
+	all, err := translateAll([]string{"add", "web", "boot", "default"})
+	want := [][]string{
+		{"--from", "runlevel-boot", "enable", "web"},
+		{"--from", "runlevel-default", "enable", "web"},
+	}
+	if err != nil || !reflect.DeepEqual(all, want) {
+		t.Errorf("got %q, %v; want %q", all, err, want)
+	}
+	if _, err := translateAll([]string{"add", "web", "boot", "bad/level"}); err == nil {
+		t.Error("a bad name after a good one was accepted")
+	}
+
+	// run does them in order, the last one by exec, and stops short of
+	// that when one before it failed.
+	dir := t.TempDir()
+	log := filepath.Join(dir, "log")
+	stub := filepath.Join(dir, "slinitctl")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho \"$2\" >> "+log+"\n[ \"$2\" != runlevel-bad ] || exit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origBin, origExec := slinitctlBin, execFunc
+	t.Cleanup(func() { slinitctlBin, execFunc = origBin, origExec })
+	slinitctlBin = stub
+	last := ""
+	execFunc = func(_ string, argv, _ []string) error { last = argv[2]; return nil }
+	if code := run([]string{"del", "web", "a", "b", "c"}, os.Stdout, os.Stderr); code != 0 || last != "runlevel-c" {
+		t.Errorf("exit %d, last %q", code, last)
+	}
+	if got, _ := os.ReadFile(log); string(got) != "runlevel-a\nrunlevel-b\n" {
+		t.Errorf("ran %q before the last", got)
+	}
+	if code := run([]string{"del", "web", "bad", "c"}, os.Stdout, os.Stderr); code != 3 {
+		t.Errorf("a failure before the last: exit %d, want 3", code)
 	}
 }
 

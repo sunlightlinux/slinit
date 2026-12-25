@@ -6,7 +6,7 @@ rc-service - OpenRC-compatible service control shim for slinit
 
 # SYNOPSIS
 
-**rc-service** *service* *action*
+**rc-service** [*OPTIONS*] *service* *action*
 
 **rc-service** **-e** | **--exists** *service*
 
@@ -80,6 +80,34 @@ working. Arguments after *action* are appended unchanged.
     no equivalent of an init-script path, so **query-name** — which
     reports the canonical name slinit knows the service under —
     is the closest match.
+
+The following, before *service*, make the action depend on something
+(since 4.24.0). When a condition is not met, or one of several, nothing
+is done and the exit status is 0, as with OpenRC.
+
+**-i**, **--ifexists**
+:   Only if there is such a service.
+
+**-s**, **--ifstarted**; **-N**, **--ifnotstarted**
+:   Only if it is started; only if it is not (starting and stopping
+    count as not started).
+
+**-S**, **--ifstopped**; **-c**, **--ifcrashed**
+:   Only if it is stopped, after a failure or not; only if it stopped
+    on a failure.
+
+**-I**, **--ifinactive**
+:   Never does anything: slinit has no "inactive" state.
+
+**-Z**, **--dry-run** (since 4.24.0)
+:   Print the **slinitctl** command and do not run it. The conditions
+    are looked at.
+
+**-D**, **--nodeps** (since 4.24.0)
+:   Accepted with a warning: slinit always follows the dependencies.
+
+**-d**, **--debug**, **-q**, **--quiet**, **-v**, **--verbose**, **-C**, **--nocolor** (since 4.24.0)
+:   Accepted, without effect.
 
 **-h**, **--help**
 :   Print a usage summary and exit.

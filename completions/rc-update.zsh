@@ -18,8 +18,8 @@ _comp_rc_update() {
     opts=(
     )
     verbs=(
-        'add:Register service in runlevel'
-        'del:Remove service from runlevel'
+        'add:Register service in the runlevels'
+        'del:Remove service from the runlevels'
         'show:List services in runlevel'
         'update:No-op (slinit has no dep cache)'
     )

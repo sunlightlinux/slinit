@@ -99,10 +99,31 @@ func translate(argv []string) ([]string, error) {
 		return nil, errNoop
 
 	default:
-		// Unknown verb — pass through to slinitctl verbatim so admins
-		// can discover what's actually supported.
-		return argv, nil
+		// Never slinitctl's to interpret: "rc-update stop foo" is a
+		// mistake, and stopped foo.
+		return nil, fmt.Errorf("unknown command %q: want add, del, show or update", verb)
 	}
+}
+
+// translateAll is translate for an add or del that names more than one
+// runlevel, which is one command each.
+func translateAll(argv []string) ([][]string, error) {
+	if len(argv) > 3 && (argv[0] == "add" || argv[0] == "del" || argv[0] == "delete") {
+		var all [][]string
+		for _, level := range argv[2:] {
+			out, err := translate([]string{argv[0], argv[1], level})
+			if err != nil {
+				return nil, err
+			}
+			all = append(all, out)
+		}
+		return all, nil
+	}
+	out, err := translate(argv)
+	if err != nil {
+		return nil, err
+	}
+	return [][]string{out}, nil
 }
 
 // parseAddDel pulls out (service, runlevel) from `rc-update add foo
@@ -137,7 +158,7 @@ var (
 )
 
 func run(argv []string, stdout, stderr *os.File) int {
-	out, err := translate(argv)
+	all, err := translateAll(argv)
 	if err == errHelp {
 		fmt.Fprintln(stdout, helpText)
 		return 0
@@ -161,7 +182,25 @@ func run(argv []string, stdout, stderr *os.File) int {
 		bin = resolved
 	}
 
-	argvOut := append([]string{bin}, out...)
+	// All but the last as children, the last in our place.
+	code := 0
+	for _, out := range all[:len(all)-1] {
+		cmd := exec.Command(bin, out...)
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+		if err := cmd.Run(); err != nil {
+			code = 1
+			if ee, ok := err.(*exec.ExitError); !ok {
+				fmt.Fprintf(stderr, "rc-update: %s: %v\n", bin, err)
+			} else if ee.ExitCode() > 0 {
+				code = ee.ExitCode()
+			}
+		}
+	}
+	if code != 0 {
+		return code
+	}
+
+	argvOut := append([]string{bin}, all[len(all)-1]...)
 	if err := execFunc(bin, argvOut, os.Environ()); err != nil {
 		fmt.Fprintf(stderr, "rc-update: exec %s: %v\n", bin, err)
 		return 1
@@ -172,8 +211,8 @@ func run(argv []string, stdout, stderr *os.File) int {
 const helpText = `rc-update — OpenRC-style runlevel membership tool for slinit.
 
 Usage:
-  rc-update add    <service> [runlevel]    Register service in runlevel
-  rc-update del    <service> [runlevel]    Remove service from runlevel
+  rc-update add    <service> [runlevel...] Register service in the runlevels
+  rc-update del    <service> [runlevel...] Remove service from the runlevels
   rc-update show   [runlevel]              List services in runlevel
   rc-update update                         No-op (slinit has no dep cache)
 

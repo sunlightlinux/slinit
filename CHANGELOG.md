@@ -196,6 +196,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   with another control character than tab, one that is not UTF-8 and one
   that begins with `$'`. Every other value is printed as before.
 
+- `rc-update` refuses a command it does not know, with exit 2. It passed it to
+  `slinitctl`, so that `rc-update stop foo` stopped foo.
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,
@@ -302,6 +305,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
   (`ExitType=cgroup`, `Type=forking` without `PIDFile=`, a resource limit).
   The file fails to start there, where the unit loaded directly starts
   without the delegation; nothing told the two apart.
+
+- `rc-service` takes OpenRC's conditions: `--ifexists`, `--ifstarted`,
+  `--ifnotstarted`, `--ifstopped`, `--ifcrashed` and `--ifinactive`, and
+  `--dry-run`; `--nodeps`, `--debug`, `--quiet`, `--verbose` and `--nocolor`
+  are accepted. `rc-update add` and `del` take several runlevels.
 
 ### Fixed
 

@@ -36,7 +36,7 @@ _comp_rc_service() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        _comp_rc_service_words '-e' '--exists' '-l' '--list' '-r' '--resolve'
+        _comp_rc_service_words '-d' '--debug' '-Z' '--dry-run' '-e' '--exists' '-c' '--ifcrashed' '-i' '--ifexists' '-I' '--ifinactive' '-N' '--ifnotstarted' '-s' '--ifstarted' '-S' '--ifstopped' '-l' '--list' '-D' '--nodeps' '-r' '--resolve'
         return 0
     fi
     n=0

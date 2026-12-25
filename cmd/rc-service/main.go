@@ -128,6 +128,7 @@ var errHelp = fmt.Errorf("help requested")
 // run performs the translation + dispatch. Returns the process exit
 // code (for tests). In production main passes it to os.Exit.
 func run(argv []string, stdout, stderr *os.File) int {
+	opts, argv := splitOptions(argv)
 	out, err := translate(argv)
 	if err != nil {
 		if err == errHelp {
@@ -148,6 +149,19 @@ func run(argv []string, stdout, stderr *os.File) int {
 			return 127
 		}
 		bin = resolved
+	}
+
+	if !strings.HasPrefix(argv[0], "-") {
+		if code, ok := opts.check(bin, argv[0], stderr); !ok {
+			return code
+		}
+		if opts.noDeps {
+			fmt.Fprintln(stderr, "rc-service: --nodeps has no effect: slinit always follows the dependencies")
+		}
+		if opts.dryRun {
+			fmt.Fprintln(stdout, dryRunLine(out))
+			return 0
+		}
 	}
 
 	if len(argv) == 2 && argv[1] == "status" {
@@ -227,10 +241,22 @@ func isAbsPath(p string) bool { return len(p) > 0 && p[0] == '/' }
 const helpText = `rc-service — OpenRC-style wrapper over slinitctl.
 
 Usage:
-  rc-service <service> <action>
+  rc-service [options] <service> <action>
   rc-service -e|--exists <service>
   rc-service -l|--list
   rc-service -r|--resolve <service>
+
+Options, before the service; if a condition is not met, nothing is done
+and the exit status is 0:
+  -i, --ifexists                     Only if the service exists
+  -s, --ifstarted                    Only if it is started
+  -N, --ifnotstarted                 Only if it is not started
+  -S, --ifstopped                    Only if it is stopped
+  -c, --ifcrashed                    Only if it stopped on a failure
+  -I, --ifinactive                   Never: slinit has no such state
+  -Z, --dry-run                      Print the slinitctl command only
+  -D, --nodeps                       Accepted with a warning, no effect
+  -d, --debug                        Accepted, no effect
 
 Actions: start, stop, restart, status, zap, pause, continue, reload
 Unrecognised actions are passed through to slinitctl as-is.
