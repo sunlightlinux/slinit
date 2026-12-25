@@ -41,9 +41,19 @@ func ReleaseSockets() {
 		if err != nil {
 			continue
 		}
-		_ = unix.Dup3(null, fd, unix.O_CLOEXEC)
+		// The number may be another file's by now, one just opened.
+		if sameSocket(fd, dup) {
+			_ = unix.Dup3(null, fd, unix.O_CLOEXEC)
+		}
 		socketCloses.run(func() { nudged(func() { unix.Close(dup) }) })
 	}
+}
+
+// sameSocket reports whether both descriptors are of one socket.
+func sameSocket(a, b int) bool {
+	var x, y unix.Stat_t
+	return unix.Fstat(a, &x) == nil && unix.Fstat(b, &y) == nil &&
+		x.Mode&unix.S_IFMT == unix.S_IFSOCK && x.Dev == y.Dev && x.Ino == y.Ino
 }
 
 // Settle waits, at most limit, until no close and no receive that this

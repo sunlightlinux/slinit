@@ -4,6 +4,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func eventually(t *testing.T, what string, ok func() bool) {
@@ -58,5 +60,31 @@ func TestFDClosersShareTheThreads(t *testing.T) {
 	eventually(t, "all are done", receivedCloses.idle)
 	if int(most.Load()) != receivedCloses.max {
 		t.Errorf("%d at once, want %d", most.Load(), receivedCloses.max)
+	}
+}
+
+func TestSameSocket(t *testing.T) {
+	a, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dup, err := unix.FcntlInt(uintptr(a[0]), unix.F_DUPFD_CLOEXEC, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	null, err := unix.Open("/dev/null", unix.O_RDWR|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		for _, fd := range []int{a[0], a[1], dup, null} {
+			unix.Close(fd)
+		}
+	}()
+	if !sameSocket(a[0], dup) {
+		t.Error("a duplicate is not the same socket")
+	}
+	if sameSocket(a[0], a[1]) || sameSocket(null, dup) || sameSocket(null, null) || sameSocket(-1, dup) {
+		t.Error("another file is the same socket")
 	}
 }
