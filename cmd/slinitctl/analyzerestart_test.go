@@ -57,6 +57,19 @@ func TestAnalyzeRestartDelays(t *testing.T) {
 		}
 	}
 
+	// The daemon looks at restart-delay for a bgprocess only in a smooth recovery.
+	const bg = "type = bgprocess\ncommand = /bin/true\npid-file = /run/x.pid\nrestart = yes\nrestart-delay = 3\n"
+	bgFiles := map[string]string{"plain": bg, "smooth": bg + "smooth-recovery = yes\n"}
+	if rc, out, errOut := runDelays(t, bgFiles, "plain"); rc != 0 || out != "plain: "+noDelayNote+".\n" {
+		t.Errorf("bgprocess: rc %d %s\n%s", rc, errOut, out)
+	}
+	if _, out, _ := runDelays(t, bgFiles, "smooth"); !strings.Contains(out, "waits 3s") {
+		t.Errorf("bgprocess with smooth-recovery:\n%s", out)
+	}
+	if _, out, _ := runDelays(t, bgFiles, "--json=short", "plain"); !strings.Contains(out, `"restarts":[]`) || !strings.Contains(out, `"note":"no restart delay`) {
+		t.Errorf("bgprocess in JSON: %s", out)
+	}
+
 	_, out, _ = runDelays(t, files, "--json=short", "limited", "never")
 	var got []restartView
 	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got) != 2 {

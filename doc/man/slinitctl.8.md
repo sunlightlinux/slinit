@@ -1057,11 +1057,13 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
       found as *security* finds it. **\--json** gives *name*, *path*,
       *restarts* (*restart*, *delayUSec*, *totalUSec*) up to where the
       delay stops changing, *furtherDelayUSec*, *randomizedDelayUSec*,
-      and *limit*, *limitRestart* and *limitUSec*. A service that runs
+      *limit*, *limitRestart* and *limitUSec*, and *note*. A service that runs
       longer before it fails is restarted sooner after its end, or meets
       **restart-limit-count** later; one that gets ready before it fails
       may be stable (**stability-sec**) and so start over. Only for
-      **type** *process* and *bgprocess*.
+      **type** *process* and *bgprocess*. No delay is kept for a
+      *bgprocess* without **smooth-recovery**: that is said, in *note*
+      with **\--json**, and *restarts* is empty.
     - *verify* — prints a pointer to **slinit-check**(8), the offline
       checker, and exits 2: its checks live in that program and are
       not callable from slinitctl.

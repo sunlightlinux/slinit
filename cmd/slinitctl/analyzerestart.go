@@ -19,6 +19,11 @@ const (
 	restartRowsCycle = 20
 )
 
+// noDelayNote is for a bgprocess service without smooth-recovery, whose
+// automatic restart does not look at restart-delay.
+const noDelayNote = "no restart delay is kept: a bgprocess service without smooth-recovery " +
+	"is restarted as soon as it has stopped, a second after its daemon began at the earliest"
+
 // restartRow is one restart of analyze restart-delays --json.
 type restartRow struct {
 	Restart int   `json:"restart"`
@@ -38,6 +43,8 @@ type restartView struct {
 	Limit        string `json:"limit,omitempty"`
 	LimitRestart int    `json:"limitRestart,omitempty"`
 	LimitAt      *int64 `json:"limitUSec,omitempty"`
+	// Note says why there are no delays for a service that is restarted.
+	Note string `json:"note,omitempty"`
 
 	startOver bool // a delay is shorter than the one before it
 }
@@ -75,7 +82,11 @@ func cmdAnalyzeRestartDelays(w, errw io.Writer, args []string, dl *config.DirLoa
 		}
 		v := restartView{Name: n, Path: path, Restarts: []restartRow{}, Random: desc.RestartRandomizedDelay.Microseconds()}
 		var plan service.RestartPlan
-		if desc.AutoRestart != service.RestartNever {
+		switch {
+		case desc.AutoRestart == service.RestartNever:
+		case desc.Type == service.TypeBGProcess && !desc.SmoothRecovery:
+			v.Note, v.Random = noDelayNote, 0
+		default:
 			plan = desc.PlanRestarts(restartPlanMax)
 		}
 		settled := fillRestartView(&v, plan)
@@ -91,6 +102,10 @@ func cmdAnalyzeRestartDelays(w, errw io.Writer, args []string, dl *config.DirLoa
 		}
 		if desc.AutoRestart == service.RestartNever {
 			fmt.Fprintf(w, "%s has restart = no: it is never restarted.\n", n)
+			continue
+		}
+		if v.Note != "" {
+			fmt.Fprintf(w, "%s: %s.\n", n, v.Note)
 			continue
 		}
 		printRestartView(w, v, settled)

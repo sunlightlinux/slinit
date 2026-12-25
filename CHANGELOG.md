@@ -265,7 +265,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `slinitctl analyze restart-delays SERVICE...`, as in systemd 263: how
   long each automatic restart of a service that keeps failing waits, how
   much time has gone by, and which restart `restart-limit-count` or
-  `restart-max-consecutive` refuses. Also as JSON; needs no daemon.
+  `restart-max-consecutive` refuses. Also as JSON; needs no daemon. For a
+  `bgprocess` without `smooth-recovery` it says that no delay is kept.
 
 - `slinit-sysctl --save=NAME`, `--revert=NAME` and `--verify`, as in
   systemd 262: keep the settings given in `/run/sysctl.d` for the runs to
