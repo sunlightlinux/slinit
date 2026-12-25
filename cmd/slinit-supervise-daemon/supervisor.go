@@ -37,7 +37,7 @@ func runSupervisor(opts Options) int {
 
 	// Write our supervisor pidfile so cmdStart's poll loop unblocks.
 	if err := writePIDFile(opts.PidFile, os.Getpid()); err != nil {
-		superLogf(opts, "write pidfile %q: %v", opts.PidFile, err)
+		superErrorf(opts, "write pidfile %q: %v", opts.PidFile, err)
 		return exitInsufficientPri
 	}
 	superLogf(opts, "supervisor pidfile written pid=%d", os.Getpid())
@@ -54,12 +54,16 @@ func runSupervisor(opts Options) int {
 	limiter := newRespawnLimiter(opts.RespawnMax, opts.RespawnPeriod)
 
 	respawn := 0
+	lastErr := "" // of a daemon that could not be started, reported once
 	for {
 		daemon, waitCh, err := startDaemon(opts)
 		started := time.Now()
 		minDelay := time.Duration(0)
 		if err != nil {
-			superLogf(opts, "spawn daemon: %v", err)
+			if err.Error() != lastErr {
+				lastErr = err.Error()
+				superErrorf(opts, "cannot start the daemon: %v", err)
+			}
 			if respawn == 0 {
 				return exitInsufficientPri
 			}
@@ -70,9 +74,12 @@ func runSupervisor(opts Options) int {
 			failed <- "not started"
 			waitCh, minDelay = failed, spawnRetryDelay
 			_ = os.Remove(opts.PidFile + ".daemon")
-		} else if err := writePIDFile(opts.PidFile+".daemon", daemon.pid); err != nil {
+		} else {
+			lastErr = ""
 			// Recorded so --signal can find it.
-			superLogf(opts, "write daemon pidfile: %v", err)
+			if err := writePIDFile(opts.PidFile+".daemon", daemon.pid); err != nil {
+				superLogf(opts, "write daemon pidfile: %v", err)
+			}
 		}
 
 		// Wait for either the daemon to exit or a supervisor-directed
@@ -88,9 +95,9 @@ func runSupervisor(opts Options) int {
 				}
 				// Rate check: if we've crashed too much too fast, give up.
 				if !limiter.allowRespawn(time.Now()) {
-					superLogf(opts,
-						"daemon crashed %d times within %s; giving up",
-						limiter.count, opts.RespawnPeriod)
+					superErrorf(opts,
+						"daemon ended %d times within %s (last: %s); giving up",
+						limiter.count, opts.RespawnPeriod, exitInfo)
 					return exitInsufficientPri
 				}
 				respawn = nextRespawn(respawn, time.Since(started), opts.RespawnPeriod)
@@ -130,7 +137,7 @@ func runSupervisor(opts Options) int {
 					superLogf(opts, "shutdown signal %s → stopping daemon pid=%d (%s)",
 						sig, daemon.pid, stopOpts.Retry)
 					if err := stopDaemon(stopOpts, daemon); err != nil {
-						superLogf(opts, "stop daemon: %v", err)
+						superErrorf(opts, "stop daemon: %v", err)
 						return exitInsufficientPri
 					}
 					return exitOK
@@ -531,10 +538,8 @@ func writeFileNoFollow(path, content string) error {
 	return f.Close()
 }
 
-// superLogf writes verbose supervisor diagnostics through syslog when
-// available, falling back to stderr. Kept minimal — the actual log
-// destination is /dev/null in the detached branch so operators rely on
-// external logging (--stdout-logger etc.).
+// superLogf writes verbose supervisor diagnostics to stderr, which is a
+// file only with --verbose; see superErrorf for what has to be known.
 func superLogf(opts Options, format string, args ...any) {
 	if !opts.Verbose {
 		return

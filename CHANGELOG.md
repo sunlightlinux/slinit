@@ -1100,6 +1100,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
   its own, as under OpenRC. One that signals its own group (`kill 0`) hit the
   supervisor too, and nothing started it again.
 
+- `slinit-supervise-daemon` writes to the system log why its daemon does not
+  run: it ended too often, and how the last time, or could not be started or
+  stopped. The supervisor ended without a word, unless `--verbose` was given,
+  and `--start` pointed at an output that nobody could read.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

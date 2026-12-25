@@ -226,7 +226,12 @@ skipped:
 # COMMON OPTIONS
 
 **-v**, **--verbose**
-:   Extra diagnostics on stderr.
+:   Extra diagnostics on stderr; those of the supervisor go to
+    **/run/slinit/supervise-daemon.err**.
+
+Why the supervisor gave up on its daemon, or could not start or stop it,
+goes to the system log as **supervise-daemon**, facility **daemon**, level
+**err**, also without **--verbose** (since 4.24.0).
 
 **-h**, **--help**
 :   This help.

@@ -152,7 +152,7 @@ func cmdStart(opts Options) int {
 		case werr := <-supervisorDone:
 			fmt.Fprintf(os.Stderr,
 				"supervisor exited before writing %q (%v); "+
-					"its own output says why\n",
+					"the system log says why\n",
 				opts.PidFile, waitDescription(werr))
 			return exitInsufficientPri
 		default:
