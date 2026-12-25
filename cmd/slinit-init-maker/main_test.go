@@ -51,6 +51,7 @@ func TestPlanContainsExpectedFiles(t *testing.T) {
 		"boot",
 		"env",
 		"fsck",
+		"fsck-root",
 		"getty-tty1",
 		"getty-tty2",
 		"network",

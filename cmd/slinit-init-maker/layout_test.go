@@ -61,15 +61,17 @@ func TestReadmeCommandLines(t *testing.T) {
 	}
 }
 
-// Each step needs the one before it; the gettys wait for the mounts, so a
-// login finds its home, but start without them too.
+// Only a failed check of the root holds back the rest: a root that cannot
+// be made writable keeps neither the mounts nor the swap away. The gettys
+// wait for the mounts, so a login finds its home, but start without them.
 func TestMountOrder(t *testing.T) {
 	dir := generate(t)
 	for name, want := range map[string][2][]string{
-		"fsck":          {{"system-init"}, nil},
-		"root-rw":       {{"fsck"}, nil},
-		"system-mounts": {{"root-rw"}, nil},
-		"swap":          {{"root-rw"}, {"system-mounts"}},
+		"fsck-root":     {{"system-init"}, nil},
+		"root-rw":       {{"fsck-root"}, nil},
+		"fsck":          {{"fsck-root"}, nil},
+		"system-mounts": {{"fsck"}, {"root-rw"}},
+		"swap":          {{"fsck-root"}, {"root-rw", "system-mounts"}},
 		"getty-tty1":    {{"system-init"}, {"system-mounts"}},
 	} {
 		d := parse(t, dir, name)
@@ -93,45 +95,95 @@ func parse(t *testing.T, dir, name string) *config.ServiceDescription {
 	return d
 }
 
-// The command of fsck, run with a stand-in for fsck(8): what it is asked,
-// and which of its results let the boot go on.
-func TestFsckCommand(t *testing.T) {
-	d := parse(t, generate(t), "fsck")
+// checkRun runs the command of a check service with stand-ins for fsck(8),
+// /etc/fstab and /proc/mounts. It returns the exit status and the calls.
+func checkRun(t *testing.T, name, fstab, mounts, fsck string) (int, string) {
+	t.Helper()
+	d := parse(t, generate(t), name)
 	if d.StartTimeout != 0 {
-		t.Errorf("start-timeout %v: a long check would be killed", d.StartTimeout)
+		t.Errorf("%s: start-timeout %v: a long check would be killed", name, d.StartTimeout)
 	}
-	if _, err := os.Stat("/etc/fstab"); err != nil {
-		t.Skip("no /etc/fstab here")
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	files := map[string]string{"fstab": fstab, "mounts": mounts}
+	if fsck != "" {
+		files["fsck"] = "#!/bin/sh\n[ \"$1\" = --version ] || echo \"$*\" >> " + calls + "\n" + fsck
+		files["fsck.ext4"] = "#!/bin/sh\n"
 	}
-	bin := t.TempDir()
-	args := filepath.Join(bin, "args")
-	run := func(status string) int {
-		t.Helper()
-		script := "#!/bin/sh\necho \"$*\" > " + args + "\nexit " + status + "\n"
-		if err := os.WriteFile(filepath.Join(bin, "fsck"), []byte(script), 0o755); err != nil {
+	for f, text := range files {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(text), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(d.Command[0], d.Command[1:]...)
-		cmd.Env = []string{"PATH=" + bin}
-		cmd.Run()
-		return cmd.ProcessState.ExitCode()
 	}
-	for status, want := range map[string]int{"0": 0, "1": 0, "2": 2, "4": 4, "8": 8} {
-		if got := run(status); got != want {
-			t.Errorf("fsck status %s: the service ends with %d, want %d", status, got, want)
+	command := strings.NewReplacer("/etc/fstab", filepath.Join(dir, "fstab"),
+		"/proc/mounts", filepath.Join(dir, "mounts")).Replace(d.Command[2])
+	cmd := exec.Command(d.Command[0], d.Command[1], command)
+	cmd.Env = []string{"PATH=" + dir}
+	out, _ := cmd.CombinedOutput()
+	t.Logf("%s: %s", name, out)
+	got, _ := os.ReadFile(calls)
+	return cmd.ProcessState.ExitCode(), string(got)
+}
+
+const (
+	testFstab = "# <file system> <mount> <type>\nUUID=1 / ext4 defaults 0 1\n/dev/b /boot vfat defaults 0 2\ntmpfs /tmp tmpfs defaults 0 0\n"
+	rootRO    = "rootfs / rootfs rw 0 0\n/dev/a / ext4 ro,relatime 0 0\ntmpfs /tmp tmpfs rw 0 0\n"
+	rootRW    = "/dev/a / ext4 rw,errors=remount-ro 0 0\n"
+)
+
+// The root is checked alone, and only while it is read-only. "test -w /"
+// says yes to root on a read-only one in some shells.
+func TestFsckRootCommand(t *testing.T) {
+	const call = "-T -a /\n"
+	for _, c := range []struct {
+		name, fstab, mounts, fsck string
+		status                    int
+		calls                     string
+	}{
+		{"clean", testFstab, rootRO, "exit 0", 0, call},
+		{"repaired", testFstab, rootRO, "exit 1", 0, call},
+		{"repaired, reboot", testFstab, rootRO, "exit 3", 3, call},
+		{"errors left", testFstab, rootRO, "exit 4", 4, call},
+		{"writable", testFstab, rootRW, "exit 4", 0, ""},
+		{"no pass number", "/dev/a / ext4 defaults\n", rootRO, "exit 4", 0, ""},
+		{"not in fstab", "", rootRO, "exit 4", 0, ""},
+		{"no fsck", testFstab, rootRO, "", 0, ""},
+		{"no fsck.xfs", testFstab, "/dev/a / xfs ro 0 0\n", "exit 8", 0, ""},
+	} {
+		if status, calls := checkRun(t, "fsck-root", c.fstab, c.mounts, c.fsck); status != c.status || calls != c.calls {
+			t.Errorf("%s: status %d, fsck called with %q, want %d, %q", c.name, status, calls, c.status, c.calls)
 		}
 	}
-	want := "-A -T -a -t noopts=_netdev\n"
-	if exec.Command("/bin/sh", "-c", "[ -w / ]").Run() == nil { // as root
-		want = "-A -T -a -R -t noopts=_netdev\n"
-	}
-	if got, _ := os.ReadFile(args); string(got) != want {
-		t.Errorf("fsck was called with %q, want %q", got, want)
-	}
-	os.Remove(filepath.Join(bin, "fsck"))
-	cmd := exec.Command(d.Command[0], d.Command[1:]...)
-	cmd.Env = []string{"PATH=" + bin}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Errorf("without fsck: %v: %s", err, out)
+}
+
+// Of the others, none that is mounted: after a soft reboot, or when the
+// service is started again, fsck.vfat would write to a /boot in use.
+func TestFsckCommand(t *testing.T) {
+	const (
+		ul       = "[ \"$1\" = --version ] && { echo fsck from util-linux 2.41; exit 0; }\n"
+		ulCall   = "-A -R -M -T -a -t noopts=_netdev,noopts=noauto\n"
+		bbCall   = "-A -R -T -a -t noopts=_netdev,noopts=noauto,noopts=nofail\n"
+		bbNofail = "-A -R -T -a -t noopts=_netdev,noopts=noauto,opts=nofail\n"
+		nofail   = "case \"$*\" in *,opts=nofail) exit "
+	)
+	for _, c := range []struct {
+		name, mounts, fsck string
+		status             int
+		calls              string
+	}{
+		{"clean", rootRW, ul + "exit 0", 0, ulCall},
+		{"repaired", rootRW, ul + "exit 1", 0, ulCall},
+		{"errors left", rootRW, ul + "exit 4", 4, ulCall},
+		{"mounted, util-linux", rootRW + "/dev/b /boot vfat rw 0 0\n", ul + "exit 0", 0, ulCall},
+		{"busybox", rootRW, "exit 0", 0, bbCall + bbNofail},
+		{"busybox, errors left", rootRW, "exit 4", 4, bbCall + bbNofail},
+		{"busybox, a nofail device missing", rootRW, nofail + "8;; esac", 0, bbCall + bbNofail},
+		{"busybox, errors on a nofail device", rootRW, nofail + "4;; esac", 4, bbCall + bbNofail},
+		{"busybox, mounted", rootRW + "/dev/b /boot vfat rw 0 0\n", "exit 0", 0, ""},
+		{"no fsck", rootRW, "", 0, ""},
+	} {
+		if status, calls := checkRun(t, "fsck", testFstab, c.mounts, c.fsck); status != c.status || calls != c.calls {
+			t.Errorf("%s: status %d, fsck called with %q, want %d, %q", c.name, status, calls, c.status, c.calls)
+		}
 	}
 }

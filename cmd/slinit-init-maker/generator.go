@@ -135,7 +135,7 @@ func (c *Config) reservedName(name string) bool {
 	switch name {
 	case "system-init", "env", "README.md":
 		return true
-	case "fsck", "root-rw", "system-mounts", "swap":
+	case "fsck-root", "fsck", "root-rw", "system-mounts", "swap":
 		return c.WithMounts
 	case "network":
 		return c.WithNetwork
@@ -198,12 +198,12 @@ func Plan(c Config) ([]generatedFile, error) {
 	})
 	waits = append(waits, "system-init")
 
-	// The local filesystems, in the order they depend on each other: fsck,
-	// the root read-write, everything else in fstab that did not come up
+	// The local filesystems, in the order they depend on each other: the
+	// check of the root, the root read-write, the other checks, everything else in fstab that did not come up
 	// from the initramfs, swap.
 	if c.WithMounts {
 		for _, f := range []struct{ name, tmpl string }{
-			{"fsck", tmplFsck}, {"root-rw", tmplRootRW},
+			{"fsck-root", tmplFsckRoot}, {"root-rw", tmplRootRW}, {"fsck", tmplFsck},
 			{"system-mounts", tmplSystemMounts}, {"swap", tmplSwap},
 		} {
 			files = append(files, generatedFile{path: f.name, body: renderTemplate(f.tmpl, c)})

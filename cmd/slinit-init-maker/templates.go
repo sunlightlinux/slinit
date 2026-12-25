@@ -15,15 +15,15 @@ const tmplSystemInit = `# system-init: synchronisation marker for early boot.
 type = internal
 `
 
-const tmplFsck = `# fsck: checks the filesystems /etc/fstab gives a pass number, before
-# anything writes to them: the root only while it is still read-only, as
-# the kernel mounts it, and no network ones. It has no time limit.
+const tmplFsckRoot = `# fsck-root: checks the root filesystem while it is still read-only, as the
+# kernel mounts it, if /etc/fstab gives it a pass number. It has no time
+# limit.
 #
-# When it finds errors it could not repair, or repaired the root so that
-# a reboot is needed, it fails: the root then stays read-only and nothing
-# else is mounted, but the gettys start, for you to log in and see to it.
+# It fails when errors are left, or when the repair needs a reboot (status 2
+# and 3). The root then stays read-only and nothing else is checked or
+# mounted, but the gettys start, for you to log in and see to it.
 type = scripted
-command = /bin/sh -c "command -v fsck >/dev/null && [ -e /etc/fstab ] || exit 0; root=; [ -w / ] && root=-R; fsck -A -T -a $$root -t noopts=_netdev; rc=$$?; [ $$rc -le 1 ] && exit 0; echo fsck: status $$rc: check the filesystems by hand and reboot; exit $$rc"
+command = /bin/sh -c "command -v fsck >/dev/null && [ -e /etc/fstab ] || exit 0; o=; f=; p=0; while read -r d m t x r; do case $$m in /) o=,$$x, f=$$t;; esac; done </proc/mounts; case $$o in *,ro,*) ;; *) exit 0;; esac; while read -r d m t x u n r; do case $$d in [#]*) continue;; esac; case $$m in /) p=$${n:-0};; esac; done </etc/fstab; [ $$p = 0 ] && exit 0; command -v fsck.$$f >/dev/null || { echo fsck-root: no fsck.$$f, the root filesystem is not checked; exit 0; }; fsck -T -a /; s=$$?; [ $$s -le 1 ] && exit 0; echo fsck-root: status $$s: the root filesystem stays read-only. Check it by hand, then reboot.; exit $$s"
 start-timeout = 0
 options = shares-console
 restart = false
@@ -32,11 +32,28 @@ depends-on: system-init
 
 const tmplRootRW = `# root-rw: makes the root filesystem writable. The kernel mounts it
 # read-only unless its command line has "rw". To keep it read-only,
-# replace the command with /bin/true.
+# replace the command with /bin/true. One that cannot be written to (a
+# squashfs, a container's) lets this service fail, and nothing else.
 type = scripted
 command = /bin/mount -o remount,rw /
 restart = false
-depends-on: fsck
+depends-on: fsck-root
+`
+
+const tmplFsck = `# fsck: checks the other filesystems /etc/fstab gives a pass number, but no
+# mounted one, no network one and no "noauto" one. It has no time limit.
+#
+# When errors are left it fails, and system-mounts does not start: mount them
+# by hand, or repair them and run "slinitctl start system-mounts".
+#
+# busybox fsck cannot skip what is mounted, nor a "nofail" device that is not
+# there: the first is looked up here, and the second no failure.
+type = scripted
+command = /bin/sh -c "command -v fsck >/dev/null && [ -e /etc/fstab ] || exit 0; T=noopts=_netdev,noopts=noauto; case $$(fsck --version 2>&1) in *util-linux*) fsck -A -R -M -T -a -t $$T; s=$$?;; *) while read -r d m t x u n r; do case $$d in [#]*) continue;; esac; case $${n:-0}$$m in 0*|?/) continue;; esac; while read -r a b c; do case $$b in $$m) exit 0;; esac; done </proc/mounts; done </etc/fstab; fsck -A -R -T -a -t $$T,noopts=nofail; s=$$?; fsck -A -R -T -a -t $$T,opts=nofail; s=$$((s | $$? & 23));; esac; [ $$s -le 1 ] && exit 0; echo fsck: status $$s: no more filesystems are mounted. Repair the one named above, then: slinitctl start system-mounts; exit $$s"
+start-timeout = 0
+options = shares-console
+restart = false
+depends-on: fsck-root
 `
 
 const tmplSystemMounts = `# system-mounts: brings up every filesystem in /etc/fstab that was not
@@ -45,7 +62,8 @@ const tmplSystemMounts = `# system-mounts: brings up every filesystem in /etc/fs
 type = scripted
 command = /bin/mount -a
 restart = false
-depends-on: root-rw
+depends-on: fsck
+waits-for: root-rw
 `
 
 const tmplSwap = `# swap: turns on the swap of /etc/fstab. After the mounts, since a swap
@@ -53,7 +71,8 @@ const tmplSwap = `# swap: turns on the swap of /etc/fstab. After the mounts, sin
 type = scripted
 command = /sbin/swapon -a
 restart = false
-depends-on: root-rw
+depends-on: fsck-root
+waits-for: root-rw
 waits-for: system-mounts
 `
 
@@ -145,8 +164,9 @@ minimal but bootable slinit service layout:
 
 - {{.BootServiceName}} — top-level internal service.
 - system-init — synchronisation marker every other service depends on.
-{{if .WithMounts}}- fsck — checks the filesystems of /etc/fstab.
+{{if .WithMounts}}- fsck-root — checks the root filesystem while it is read-only.
 - root-rw — remounts the root filesystem read-write.
+- fsck — checks the other filesystems of /etc/fstab.
 - system-mounts — runs ` + "`" + `mount -a` + "`" + ` to bring up /etc/fstab.
 - swap — runs ` + "`" + `swapon -a` + "`" + `.
 {{end}}{{if .WithNetwork}}- network — stub network-bring-up (replace me).
@@ -167,6 +187,10 @@ the layout before the first boot, and after every change, with
 
     slinit-check -d {{.OutputDir}} -e {{.OutputDir}}/env {{.BootServiceName}}
 
+Both name the directory as slinit-init-maker was given it. If that was
+below the mount point of a system being installed, as in /mnt/etc/slinit,
+leave the mount point out on the kernel command line.
+
 ## Before the first boot
 
 - /etc/fstab: the root filesystem with pass number 1, the other local ones
@@ -177,7 +201,20 @@ the layout before the first boot, and after every change, with
 
       tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
 
-## Regenerating
+{{if .WithMounts}}## When a check fails
+
+A check repairs what it can without asking. When it cannot, the boot stops
+short but the gettys start, so log in as root.
+
+- fsck-root failed: the root filesystem stays read-only and nothing else is
+  mounted. Status 2 or 3 means it was repaired and the machine has to be
+  rebooted, which slinit leaves to you; from 4 on, run ` + "`" + `fsck /` + "`" + ` by hand
+  first. ` + "`" + `reboot` + "`" + ` works from there.
+- fsck failed: the root filesystem is writable, but nothing else is mounted.
+  Repair the filesystem it named, or put "nofail" on a device that may be
+  missing, then ` + "`" + `slinitctl start system-mounts` + "`" + `.
+
+{{end}}## Regenerating
 
 Re-run slinit-init-maker with ` + "`" + `--force` + "`" + ` to overwrite this directory,
 or point ` + "`" + `--output` + "`" + ` at a fresh path for a side-by-side comparison.

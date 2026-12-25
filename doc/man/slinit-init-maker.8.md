@@ -81,8 +81,8 @@ owner and group; a new file is created with its mode less the umask.
     skips the entry.
 
 **--with-mounts**
-:   Emit the services that bring up what */etc/fstab* lists: **fsck**,
-    **root-rw**, **system-mounts** and **swap** (only **system-mounts**
+:   Emit the services that bring up what */etc/fstab* lists: **fsck-root**,
+    **root-rw**, **fsck**, **system-mounts** and **swap** (only **system-mounts**
     before 4.24.0, and the root stayed as the kernel had mounted it,
     usually read-only). Enabled by default; **--with-mounts=false**
     disables them, for a system whose initramfs does this.
@@ -112,8 +112,9 @@ A typical run with the defaults emits, into *DIR*:
 |---|---|
 | boot | Top-level **internal** target (named by **--name**); **waits-for** every other generated service. |
 | system-init | **internal** synchronisation marker that the other services depend on; runs nothing. |
-| fsck | **scripted** service checking the local filesystems of */etc/fstab*, the root only while it is read-only (since 4.24.0; this and the next three unless **--with-mounts=false**). When it fails, nothing is mounted or made writable, but the gettys start. |
-| root-rw | **scripted** service running */bin/mount -o remount,rw /* (since 4.24.0). |
+| fsck-root | **scripted** service checking the root filesystem while it is read-only (since 4.24.0; this and the next four unless **--with-mounts=false**). When errors are left, or the repair needs a reboot, nothing is mounted or made writable, but the gettys start. |
+| root-rw | **scripted** service running */bin/mount -o remount,rw /* (since 4.24.0). Its failure holds up nothing. |
+| fsck | **scripted** service checking the other local filesystems of */etc/fstab*, without the mounted and the **noauto** ones; a **nofail** device may be missing (since 4.24.0). When it fails, **system-mounts** does not start, but the root is writable and the swap on. |
 | system-mounts | **scripted** service running */bin/mount -a*. The gettys wait for it (since 4.24.0), and start also when it fails. |
 | swap | **scripted** service running */sbin/swapon -a* (since 4.24.0). |
 | network | Stub bring-up (only with **--with-network**). |

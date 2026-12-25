@@ -1305,11 +1305,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `slinit-init-maker`: the layout boots with the command line its README
   gives. That did not name the directory, so slinit looked in
   `/etc/slinit.d`; the root filesystem stayed read-only and swap off; and
-  the gettys did not wait for the mounts. There are now `fsck`, `root-rw`
-  and `swap` beside `system-mounts`. The README says what else a first boot
+  the gettys did not wait for the mounts. There are now `fsck-root`,
+  `root-rw`, `fsck` and `swap` beside `system-mounts`. The README says what else a first boot
   needs, and the warning about a missing `/etc/machine-id`, which pointed to
-  this tool, gives a command that makes one. Compat: `fsck`, `root-rw` and
-  `swap` are no longer free as the `--name` of the boot service.
+  this tool, gives a command that makes one. Compat: `fsck-root`,
+  `root-rw`, `fsck` and `swap` are no longer free as the `--name` of the boot service.
 
 ## [4.23.1] — 2026-12-20
 

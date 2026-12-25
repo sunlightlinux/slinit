@@ -483,7 +483,7 @@ slinit-logouthookd --socket /run/slh.sock --perms 0660
 ### slinit-init-maker
 
 Generates a bootable service-description directory skeleton — top-level
-`boot` target, a `system-init` marker, `fsck`, `root-rw`,
+`boot` target, a `system-init` marker, `fsck-root`, `root-rw`, `fsck`,
 `system-mounts` and `swap` (on by default) and an optional `network` stub, N agetty services with their
 inittab-id, an `env` file with `PATH` (plus `HOSTNAME`/`TZ` when given)
 to pass to `slinit --env-file`, an optional shutdown-hook sample, and a
