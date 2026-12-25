@@ -172,6 +172,10 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- `slinit-journald` marks a journal file it opens again as in use on the disk
+  before it adds anything. After a power cut at the wrong moment the next
+  start took the file for a closed one and wrote over its newest entries.
+
 - The number 1 is never taken for a service's process group: a signal to
   that group is one to every process there is.
 
@@ -715,7 +719,8 @@ verified with `git tag -v`.
   they were, the new run's output stayed out of the log, and the new run
   itself stopped once its pipe was full. Lines of the old run now wait for
   `slinit-journald` for 2 s at most once a new run is there. All of them are
-  in the log file; those it did not take are counted as missed. A service
+  in the log file; those a running daemon did not take are counted as
+  missed. A service
   that logs to the journal alone waits as before: its lines are nowhere else.
 
 ## [4.23.1] — 2026-12-20

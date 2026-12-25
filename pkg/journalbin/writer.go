@@ -322,6 +322,22 @@ func NewWriterWithOptions(path string, opts WriterOptions) (*Writer, error) {
 	} else {
 		w.fssLastTagEnd = HeaderSize
 	}
+	// On the disk before anything is appended. The first append's header said
+	// online, unsynced: a power cut could keep its entries and the old
+	// header, a closed file with an old tail, which the next writer then
+	// appended at, over them.
+	if st.Size() > 0 {
+		err := w.writeHeaderLocked()
+		if err == nil {
+			err = syncFile(f)
+		}
+		if err != nil {
+			w.header.State = StateArchived // nothing was added to it
+			_ = w.writeHeaderLocked()
+			_ = f.Close()
+			return nil, fmt.Errorf("journalbin: open %s for writing: %w", path, err)
+		}
+	}
 	return w, nil
 }
 

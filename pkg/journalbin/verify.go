@@ -140,6 +140,11 @@ func Verify(path string, key *FSSKey) (VerifyResult, error) {
 		return VerifyResult{}, err
 	}
 
+	// More may have come between the two reads than the size has.
+	if h.TailObjectOffset > fs {
+		fs = uint64(fileSize(f))
+	}
+
 	res := VerifyResult{SealingEnabled: h.CompatFlags&CompatFlagSealed != 0}
 	if !res.SealingEnabled {
 		return res, nil

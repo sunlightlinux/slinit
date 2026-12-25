@@ -86,8 +86,8 @@ type Emitter struct {
 	// through. The ring buffer keeps the events either way.
 	stalledSince atomic.Int64
 
-	// lines holds one token while a line of a service's output. All sends take
-	// turns on the socket, in no order: with many services writing more than
+	// lines holds one token while a line of a service's output is sent. All
+	// sends take turns on the socket, in no order: with many services writing more than
 	// slinit-journald takes, a state event, emitted with the scheduling lock
 	// held, waited behind all their lines, some for a second. Now at most
 	// one line is before it, and the lines have their turns in order. It is
