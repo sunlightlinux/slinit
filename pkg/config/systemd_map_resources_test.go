@@ -440,14 +440,19 @@ func TestSystemdResourceLoaderValidation(t *testing.T) {
 		"NUMAMask=0\n":                  true,
 		"NUMAPolicy=bind\nNUMAMask=0\n": true,
 		"CPUSchedulingPriority=20\n":    false,
+		"CPUSchedulingPriority=0\n":     true,
+		"CPUSchedulingPolicy=rr\nCPUSchedulingPolicy=\nCPUSchedulingPriority=20\n": false,
+		"CPUSchedulingPriority=20\nCPUSchedulingPolicy=batch\n":                    true,
 	} {
 		p := writeUnit(t, t.TempDir(), "probe.service", "[Service]\nExecStart=/bin/true\n"+body)
 		desc, err := SystemdUnitToServiceDescription(p, "probe")
-		if err != nil {
-			t.Fatalf("%s: %v", strings.TrimSpace(body), err)
+		if (err == nil) != ok {
+			t.Errorf("%s: %v, want ok=%v", strings.TrimSpace(body), err, ok)
 		}
-		if err := dl.validateDesc("probe", desc); (err == nil) != ok {
-			t.Errorf("%s: validateDesc = %v, want ok=%v", strings.TrimSpace(body), err, ok)
+		if err == nil {
+			if err := dl.validateDesc("probe", desc); err != nil {
+				t.Errorf("%s: validateDesc = %v", strings.TrimSpace(body), err)
+			}
 		}
 	}
 }

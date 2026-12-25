@@ -1177,6 +1177,7 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 		cfg.startTimeout = "0"
 	}
 	setHookTimeout(cfg)
+	refuseSchedPriority(cfg)
 	if cfg.argv0 != "" && cfg.svcType == "scripted" {
 		// A scripted service takes no command-argv0.
 		warns = append(warns, warnArgv0("ExecStart", cfg.argv0)...)

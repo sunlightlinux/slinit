@@ -312,6 +312,10 @@ verified with `git tag -v`.
   longer counts against `restart-limit-count` each time: the pin refuses the
   stop, and there is no restart.
 
+- `slinit-systemd-convert` refuses a unit with a `CPUSchedulingPriority=` and
+  no `CPUSchedulingPolicy=fifo` or `rr`, and says why. It wrote a file that
+  slinit does not load. systemd fails each start of such a service.
+
 - systemd units: a `Requires=` or `BindsTo=` on a socket unit whose `Service=`
   names another service (`Requires=virtlogd-admin.socket`, which belongs to
   `virtlogd.service`) is a dependency on that service. It was one on a service

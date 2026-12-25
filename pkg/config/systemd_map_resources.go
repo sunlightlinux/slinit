@@ -1157,8 +1157,7 @@ var sdSchedNames = map[int]string{0: "other", 1: "fifo", 2: "rr", 3: "batch", 5:
 // policy clamps the priority into its range — 1..99 for fifo and rr, 0
 // for the rest — as config_parse_exec_cpu_sched_policy does, so a bare
 // CPUSchedulingPolicy=fifo runs at priority 1. A priority without an
-// rt policy is left for slinit's loader to refuse, as systemd fails the
-// start at sched_setattr.
+// rt policy is refused once the unit is read (refuseSchedPriority).
 func resSched(cfg *SystemdConfig, sd, val string) []SystemdWarning {
 	st := resState(cfg)
 	v := strings.TrimSpace(trimQuotes(val))
@@ -1231,6 +1230,20 @@ func resSchedFinish(cfg *SystemdConfig) []SystemdWarning {
 	return []SystemdWarning{{"NOTE", "CPUSchedulingPolicy=" + policy + ": the processes and threads the service starts run " +
 		"under the ordinary scheduler (sched-reset-on-fork = yes, slinit's default); in systemd they keep the policy. " +
 		"CPUSchedulingResetOnFork=no in the unit keeps it here too"}}
+}
+
+// refuseSchedPriority refuses a unit left with a CPUSchedulingPriority= and
+// neither fifo nor rr as its policy, whichever came first: systemd loads it
+// and fails each start at sched_setattr, and slinit does not load the
+// settings. SystemdProperties have the policy of the service they are for.
+func refuseSchedPriority(cfg *SystemdConfig) {
+	if cfg.properties || cfg.res == nil {
+		return
+	}
+	if st := cfg.res; st.schedSet && st.schedPrio > 0 && st.schedPolicy != 1 && st.schedPolicy != 2 {
+		cfg.errs = append(cfg.errs, fmt.Sprintf(
+			"CPUSchedulingPriority=%d needs CPUSchedulingPolicy=fifo or rr: systemd fails the start of the service", st.schedPrio))
+	}
 }
 
 // --- NUMA ---
