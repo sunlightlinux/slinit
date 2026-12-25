@@ -38,8 +38,8 @@ func openLoops(cfg *SystemdConfig) []SystemdWarning {
 		is := func(s string) bool { return s == n }
 		cfg.waitsFor = slices.DeleteFunc(cfg.waitsFor, is)
 		cfg.wants = append(cfg.wants, n)
-		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("Wants=%s without After=%s → wants:%s — %s waits for this "+
-			"service through the units it names, so this one cannot wait for it", n, n, n, n)})
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("Wants=%s without After=%s → wants:%s — %s waits for this "+
+			"service through the units it names, so this one cannot wait for it%s", n, n, n, n, nativeWaits("Wants", n))})
 	}
 	for from, names := range soft {
 		for _, n := range names {

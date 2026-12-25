@@ -28,7 +28,7 @@ func TestConvertedLoopsLoad(t *testing.T) {
 			"server": "Wants=statd.service\nAfter=statd.service\n",
 		}, map[string]string{
 			"statd": "wants: notify", "notify": "after: server", "server": "waits-for: statd, after: statd",
-		}, nil},
+		}, []string{"statd"}},
 		// dracut-pre-mount: trigger's file must stay as it is where there
 		// is no pre-mount.
 		"before": {map[string]string{

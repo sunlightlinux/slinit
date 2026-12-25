@@ -81,10 +81,24 @@ func finishUnorderedPull(cfg *SystemdConfig) []SystemdWarning {
 		if as != "" {
 			as = " and " + as
 		}
-		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s=%s without After=%s → wants:%s — %s is After= this "+
-			"service, which cannot wait for it", key, n, n, as, n)})
+		level, native := "NOTE", ""
+		if !cfg.live { // the loader knows, see unitNames
+			level, native = "WARN", nativeWaits(key, n)
+		}
+		warns = append(warns, SystemdWarning{level, fmt.Sprintf("%s=%s without After=%s → wants:%s — %s is After= this "+
+			"service, which cannot wait for it%s", key, n, n, as, n, native)})
 	}
 	return warns
+}
+
+// nativeWaits says what to write in a converted file where n's unit does not
+// count, for slinit has a description of its own for n.
+func nativeWaits(key, n string) string {
+	dep := "depends-on:"
+	if key == "Wants" {
+		dep = "waits-for:"
+	}
+	return fmt.Sprintf("; if slinit has a description of its own for %s, which does not wait for this service, write `%s %s` instead", n, dep, n)
 }
 
 // unitNames reports whether the unit of service n, which this unit pulls

@@ -69,6 +69,19 @@ func TestSystemdUnorderedPullIsNoLoop(t *testing.T) {
 					}); warned != (unit == c.warned) {
 						t.Errorf("%s: warned %v: %v", unit, warned, warns)
 					}
+					// Without a warning the file would lose the wait on a b that
+					// slinit has a description of its own for.
+					write := ""
+					if strings.Contains(want, "wants ") {
+						if write = "write `depends-on: b` instead"; !strings.Contains(want, "part-of") && !strings.Contains(want, "stop-prop") {
+							write = "write `waits-for: b` instead"
+						}
+					}
+					if told := slices.ContainsFunc(warns, func(w SystemdWarning) bool {
+						return w.Level == "WARN" && strings.Contains(w.Msg, "a description of its own for") && strings.HasSuffix(w.Msg, write)
+					}); told != (write != "") {
+						t.Errorf("%s: want a warning %q: %v", unit, write, warns)
+					}
 					var buf bytes.Buffer
 					EmitSlinitFile(&buf, cfg)
 					if err := os.WriteFile(filepath.Join(out, unit), buf.Bytes(), 0o644); err != nil {
