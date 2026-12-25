@@ -19,21 +19,22 @@ const (
 	schedIdle  = 5
 )
 
-// parseSchedPolicy maps an OpenRC-style scheduler name to a policy number.
+// parseSchedPolicy maps a scheduler name to a policy number, or takes the
+// number, as OpenRC does.
 func parseSchedPolicy(s string) (uint32, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "other", "normal":
+	case "other", "normal", "0":
 		return schedOther, nil
-	case "fifo":
+	case "fifo", "1":
 		return schedFIFO, nil
-	case "rr":
+	case "rr", "2":
 		return schedRR, nil
-	case "batch":
+	case "batch", "3":
 		return schedBatch, nil
-	case "idle":
+	case "idle", "5":
 		return schedIdle, nil
 	}
-	return 0, fmt.Errorf("unknown scheduler %q (want other|fifo|rr|batch|idle)", s)
+	return 0, fmt.Errorf("unknown scheduler %q (want other|fifo|rr|batch|idle, or 0|1|2|3|5)", s)
 }
 
 // schedPriority is the priority to run with: fifo and rr have none below

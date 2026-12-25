@@ -218,7 +218,8 @@ child before **exec**(2) — a peer task cannot set them from outside.
 
 **--scheduler** *POLICY*
 :   Apply **sched_setattr**(2) on the child. *POLICY* is one of
-    **other**/**normal**, **fifo**, **rr**, **batch**, **idle**.
+    **other**/**normal** (0), **fifo** (1), **rr** (2), **batch** (3),
+    **idle** (5), by name or, since 4.24.0, by number.
 
 **--scheduler-priority** *N*
 :   Priority for **fifo** and **rr** policies (1-99, default 1; before
