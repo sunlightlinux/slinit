@@ -138,6 +138,7 @@ func TestKillSessionLeaderInAChildCgroup(t *testing.T) {
 // as a recycled pid would be.
 func TestKillSessionLeaderRefusesAPidOutsideTheSession(t *testing.T) {
 	m := usersBus(t)
+	outsideEverySession(t)
 	cmd := exec.Command("sleep", "30")
 	if err := cmd.Start(); err != nil {
 		t.Skipf("cannot start sleep: %v", err)

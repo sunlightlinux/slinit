@@ -24,6 +24,19 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Tests
+
+- **`cmd/slinit-logind`: five tests failed where the runner sits in a
+  real login session.** The Jenkins agent on a Sunlight build machine
+  runs in the cgroup of session `c2`, and the tests' own session
+  records include a `c2`, so every lookup by pid answered with that
+  record (`TestVarlinkListSessionsFilters`, `TestVarlinkListUsers`,
+  `TestVarlinkListSeats`, `TestVarlinkListUsersByPIDOutsideSessions`)
+  and `TestKillSessionLeaderRefusesAPidOutsideTheSession` saw its
+  outside process as inside. The read of `/proc/<pid>/cgroup` is now a
+  variable, and these tests set it to the root cgroup. The daemon's
+  behaviour is unchanged.
+
 ## [4.24.0] — 2026-12-25
 
 **Starts, stops and restarts that hold under failure, no more boots that

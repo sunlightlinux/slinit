@@ -278,10 +278,18 @@ func procComm(pid uint32) string {
 	return string(bytesTrimSpace(b))
 }
 
+// readProcCgroup reads /proc/<pid>/cgroup. A variable so a test with
+// session records of its own can say which cgroup a process is in: the
+// test runner's real one may carry the id of one of those records (a
+// Jenkins agent on a Sunlight machine sits in a session's cgroup, /c2).
+var readProcCgroup = func(pid uint32) ([]byte, error) {
+	return os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+}
+
 // procCgroup reads the unified (0::) cgroup path of a pid. "?" when the
 // process is gone, "" when it has no unified line.
 func procCgroup(pid uint32) string {
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	b, err := readProcCgroup(pid)
 	if err != nil {
 		return "?"
 	}
@@ -529,7 +537,7 @@ func (m *manager) GetUserByPID(sender dbus.Sender, pid uint32) (dbus.ObjectPath,
 // and a session record written by an older slinit-logind (or a host
 // that really does use systemd's layout) stays resolvable.
 func findSessionByCgroup(pid uint32) string {
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	b, err := readProcCgroup(pid)
 	if err != nil {
 		return ""
 	}

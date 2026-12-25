@@ -18,6 +18,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// outsideEverySession makes every process read as sitting in the root
+// cgroup for the length of the test. Where the tests run inside a real
+// login session (the Jenkins agent on a Sunlight build machine is in
+// /c2), the runner's own cgroup otherwise names one of the fixture's
+// sessions, and every lookup by pid answers with that session.
+func outsideEverySession(t *testing.T) {
+	t.Helper()
+	orig := readProcCgroup
+	readProcCgroup = func(uint32) ([]byte, error) { return []byte("0::/\n"), nil }
+	t.Cleanup(func() { readProcCgroup = orig })
+}
+
 // vlListFixture is a state directory with sessions c1 and c2 of uid
 // 2001 (c2 wayland, user-early, on VT 2) and c9 (the test process's uid,
 // led by the test process), users 2001 and the test process's uid, and
@@ -25,6 +37,7 @@ import (
 func vlListFixture(t *testing.T) (*manager, string) {
 	t.Helper()
 	m := usersBus(t)
+	outsideEverySession(t)
 	if os.Getuid() == 2001 {
 		t.Skip("the fixture's other user is uid 2001")
 	}
