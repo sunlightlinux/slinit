@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"sync"
@@ -37,6 +38,9 @@ type HealthChecker struct {
 	// noUserSaid: the log has it that the check is not run for want of
 	// the service's user. Only the loop uses it.
 	noUserSaid bool
+	// leftOutSaid: it has been said that a check was left out beside
+	// a stuck one. Only the checking goroutine touches it.
+	leftOutSaid bool
 	// cancel ends the loop and kills a check under way; doneCh is
 	// closed once the loop has exited. Both are nil while none runs.
 	cancel context.CancelFunc
@@ -196,6 +200,21 @@ func (hc *HealthChecker) checkOnce(ctx context.Context) bool {
 		return true
 	}
 	hc.noUserSaid = false
+	if errors.Is(err, errLeftBehind) {
+		// Not run, for an earlier one that no kill ends, which may be
+		// of the last run and has counted: that says nothing about the
+		// service. Counted as a failure at each interval, it stopped
+		// the service for the stuck one, and its new run was found
+		// unhealthy again until the restart limit. It also means that
+		// nobody watches the service: say so, once.
+		if !hc.leftOutSaid {
+			hc.leftOutSaid = true
+			hc.logger.Error("Service '%s': health check could not be run, the service is not being checked: %v",
+				hc.svc.Name(), err)
+		}
+		return true
+	}
+	hc.leftOutSaid = false
 
 	if err == nil {
 		// Healthy — reset failure counter
