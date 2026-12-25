@@ -1595,6 +1595,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   without those settings. It was reported stopped at once, and what it had set
   up stayed. The same where a stop or a failed dependency ends the new run.
 
+- A stop that comes while `slinitctl restart` waits for the service to stop
+  stops the services that are `part-of` it too, as any stop does. They stayed
+  up, and the next start of the service restarted them.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -823,6 +823,11 @@ type ServiceRecord struct {
 
 	// restarting says this stop is the first half of a client-side restart.
 	restarting bool
+	// restartStop: the stop to come is that half (MarkRestartingService),
+	// not one that calls the restart off (restartOff, set by
+	// stopNotRestart).
+	restartStop bool
+	restartOff  bool
 	// restartOnceUp: a restart asked for during a start that cannot be
 	// interrupted, made once the service is up (restartStarting).
 	restartOnceUp bool
@@ -3147,7 +3152,7 @@ func (sr *ServiceRecord) InittabLine() string { return sr.inittabLine }
 func (sr *ServiceRecord) IsMarkedActive() bool { return sr.startExplicit }
 
 // MarkRestarting says the coming stop is the first half of a restart.
-func (sr *ServiceRecord) MarkRestarting() { sr.restarting = true }
+func (sr *ServiceRecord) MarkRestarting() { sr.restarting, sr.restartOff = true, false }
 
 // IsRestarting reports whether the current stop is the first half of a
 // restart a client asked for (MarkRestarting).
@@ -4913,6 +4918,16 @@ func (sr *ServiceRecord) Wake() bool {
 	return true
 }
 
+// stopNotRestart is for a stop asked of a service whose restart by request
+// may be on its stop half still: the restart is off, and that stop is one for
+// good, for the services part of this one too. Caller holds queueMu.
+func (sr *ServiceRecord) stopNotRestart() {
+	if sr.restarting && sr.desired.Load() == StateStarted && !sr.restartStop {
+		sr.restartOff = true
+	}
+	sr.restartStop = false
+}
+
 // Stop removes explicit activation and optionally stops the service.
 func (sr *ServiceRecord) Stop(bringDown bool) {
 	if sr.startExplicit {
@@ -4921,6 +4936,7 @@ func (sr *ServiceRecord) Stop(bringDown bool) {
 	}
 
 	if bringDown || sr.requiredBy == 0 {
+		sr.stopNotRestart()
 		sr.wantStopped()
 		sr.dropDelayedNote()
 	}
@@ -4967,7 +4983,7 @@ func (sr *ServiceRecord) Restart() bool {
 func (sr *ServiceRecord) restartStarting() {
 	sr.restartOnceUp = sr.startGoesOn()
 	if !sr.restartOnceUp {
-		sr.restarting = true
+		sr.MarkRestarting()
 		sr.stopReason = ReasonNormal
 		sr.doStop(true)
 	}
@@ -6140,7 +6156,7 @@ func (sr *ServiceRecord) Started() {
 	if sr.restartOnceUp {
 		sr.restartOnceUp = false
 		if !sr.IsStartPinned() {
-			sr.restarting = true
+			sr.MarkRestarting()
 			sr.Restart()
 			return
 		}
@@ -6157,7 +6173,7 @@ func (sr *ServiceRecord) Started() {
 	// this run being the fresh one. Left set, the flag made the next,
 	// unrelated stop uninterruptible (CanInterruptStop) and kept the fd
 	// store through a final stop.
-	sr.restarting = false
+	sr.restarting, sr.restartOff = false, false
 	sr.inPartOfWave = false // likewise: its next restart is another
 
 	sr.notifyWaitingDependents()
@@ -6450,7 +6466,8 @@ func (sr *ServiceRecord) Stopped() {
 
 	// slinitctl restart stops and starts as two requests, so willRestart
 	// alone would call it a final deactivation.
-	sr.endRunStores(willRestart || sr.restarting)
+	middle := willRestart || sr.restarting && !sr.restartOff
+	sr.endRunStores(middle)
 	// A restart, automatic or asked for, restarts the services part of
 	// this one when it starts again (initiateStart): after any
 	// restart-delay, so one ordered after: this service does not come
@@ -6461,11 +6478,11 @@ func (sr *ServiceRecord) Stopped() {
 	pathRerun := rerun && willRestart && (sr.startSkipped || sr.runsJobAgain())
 	// Nor again at each try after a shortage (retry): the first did it, and a
 	// member's restart that meets the same shortage is not tried again.
-	if (willRestart || sr.restarting) && sr.restartMode != RestartModeDirect && !rerun && !retry {
+	if middle && sr.restartMode != RestartModeDirect && !rerun && !retry {
 		sr.partOfRestartOnStart = true
 	}
 	asked := sr.restarting
-	sr.restarting = false
+	sr.restarting, sr.restartOff = false, false
 	sr.restartsOver = !willRestart
 
 	// If we won't restart, break soft dependencies
@@ -6790,7 +6807,7 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 	// restart, stops the services part of this one; a crash does not
 	// (desired is still STARTED then), as systemd propagates stop jobs
 	// and not a unit's own death.
-	if !withRestart && !sr.restarting && sr.desired.Load() == StateStopped {
+	if !withRestart && (!sr.restarting || sr.restartOff) && sr.desired.Load() == StateStopped {
 		sr.partOfRestartOnStart = false
 		sr.inPartOfWave = false
 		sr.services.propagatePartOfStop(sr.self)

@@ -253,3 +253,62 @@ func TestPartOfRealNameWinsOverAlias(t *testing.T) {
 		t.Errorf("o (part-of the real m) is %v after x, which provides m, stopped; want STARTED", st)
 	}
 }
+
+// A stop while a restart is on its stop half is a stop for good, which
+// reaches the members as any other; a second restart is not.
+func TestPartOfStopCallsOffRestart(t *testing.T) {
+	for _, how := range []string{"stop", "force", "part-of", "restart"} {
+		for _, inOne := range []bool{true, false} { // RestartService; stop and start
+			t.Run(how+map[bool]string{true: " after a restart", false: " after stop and start"}[inOne], func(t *testing.T) {
+				set, _ := newTestSet()
+				svcs := addTestSvcs(t, set, "top", "x", "m")
+				top, x, m := svcs[0], svcs[1], svcs[2]
+				x.Record().SetPartOf([]string{"top"})
+				m.Record().SetPartOf([]string{"x"})
+				for _, s := range svcs {
+					set.StartService(s)
+				}
+				restart := func() {
+					if inOne {
+						if _, ok := set.RestartService(x); !ok {
+							t.Fatal("not restarted")
+						}
+						return
+					}
+					set.MarkRestartingService(x)
+					set.StopService(x)
+					set.StartService(x)
+				}
+				x.autoStop = false
+				restart()
+				wantState(t, x, StateStopping)
+				wantState(t, m, StateStarted)
+				switch how {
+				case "stop":
+					set.StopService(x)
+				case "force":
+					set.ForceStopService(x)
+				case "part-of":
+					set.StopService(top)
+				case "restart":
+					restart()
+				}
+				if how == "restart" {
+					wantState(t, m, StateStarted)
+					stoppedNow(set, x)
+					wantState(t, x, StateStarted)
+					wantState(t, m, StateStarted)
+					wantCounts(t, m, 2, 1)
+					return
+				}
+				wantState(t, m, StateStopped)
+				stoppedNow(set, x)
+				wantState(t, x, StateStopped)
+				// Nor does the next start restart a member started since.
+				set.StartService(m)
+				set.StartService(x)
+				wantCounts(t, m, 2, 1)
+			})
+		}
+	}
+}

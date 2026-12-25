@@ -936,6 +936,7 @@ func (ss *ServiceSet) MarkRestartingService(svc Service) {
 		return
 	}
 	svc.Record().MarkRestarting()
+	svc.Record().restartStop = true
 }
 
 // SignalService sends sig to the service's process (`slinitctl signal`,
