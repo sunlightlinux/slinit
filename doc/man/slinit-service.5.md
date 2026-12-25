@@ -3722,6 +3722,9 @@ kernel stacks filters and takes the most restrictive result.
     **slinit-runner** little room (fewer than 16 tasks or 32 MiB), it enters
     the cgroup only as its last act before the command, so that a small
     **cgroup-pids-max** holds for the command and does not stop its start.
+    On a kernel before 5.16 without the fix for CVE-2021-4197 the kernel
+    refuses that to a **run-as** user, and such a service does not start;
+    give it more room there.
 
     On stop, a delegated cgroup is reclaimed together with the children
     the payload left behind, deepest first. Each removal is still an
