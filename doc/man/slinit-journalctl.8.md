@@ -552,7 +552,10 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 :   FSS key file for **--verify** (default */etc/slinit/journal-key*).
 
 **--verify-key=**\ *TOKEN*
-:   Inline verification token (alternative to **--fss-key** file).
+:   The key that **--setup-keys** printed, for a host without the key file;
+    it goes before **--fss-key**. Before 4.24.0 it was read and not used.
+    It is the seed of the seals: who has it can also make them, and the
+    command line shows it to other users of the host.
 
 **--interval=**\ *DUR*
 :   Epoch duration for **--setup-keys** (default 15m). Shorter =

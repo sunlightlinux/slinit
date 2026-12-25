@@ -713,6 +713,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   switch-root works from that shell. The end of the shell, which that switch
   kills, could reboot the machine beside it.
 
+- `slinit-journalctl --verify-key=KEY` is used. `--verify` ignored it and
+  read `/etc/slinit/journal-key`, so the command that `--setup-keys` prints for
+  another host failed there, or checked with that host's own key.
+
 - `slinit-journald` goes on taking commands (`--flush`, `--relinquish-var`)
   after a failed read from its admin socket, as after a moment without
   memory. It took none until it was restarted.

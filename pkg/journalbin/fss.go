@@ -30,6 +30,9 @@ import (
 // operators tuning short-lived journals can shrink it.
 const DefaultFSSEpochUsec = int64(15 * 60 * 1_000_000)
 
+// FSSSeedSize is the length of a key's seed, before base64.
+const FSSSeedSize = 64
+
 // FSSSealTagSize is the on-disk size of the sealing tag itself
 // (HMAC-SHA256 output, 32 bytes).
 const FSSSealTagSize = 32
@@ -65,7 +68,7 @@ func NewFSSKey(startUsec, intervalUsec int64) (*FSSKey, error) {
 	if intervalUsec <= 0 {
 		intervalUsec = DefaultFSSEpochUsec
 	}
-	seed := make([]byte, 64)
+	seed := make([]byte, FSSSeedSize)
 	if _, err := rand.Read(seed); err != nil {
 		return nil, fmt.Errorf("journalbin: FSS seed: %w", err)
 	}
