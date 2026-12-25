@@ -138,6 +138,12 @@ func (g *connDepGraph) children(h uint32) []uint32 {
 // queryRequirements is a service's dependencies that require something,
 // once each.
 func queryRequirements(conn net.Conn, h uint32) ([]uint32, error) {
+	return queryDependencies(conn, h, requiresEdge)
+}
+
+// queryDependencies is a service's dependencies of the types that keep
+// takes, once each.
+func queryDependencies(conn net.Conn, h uint32, keep func(service.DependencyType) bool) ([]uint32, error) {
 	if err := control.WritePacket(conn, control.CmdQueryDependencies, control.EncodeHandle(h)); err != nil {
 		return nil, err
 	}
@@ -153,7 +159,7 @@ func queryRequirements(conn net.Conn, h uint32) ([]uint32, error) {
 	var out []uint32
 	for i, off := 0, 4; i < count && off+5 <= len(payload); i, off = i+1, off+5 {
 		dh := binary.LittleEndian.Uint32(payload[off:])
-		if requiresEdge(service.DependencyType(payload[off+4])) && !seen[dh] {
+		if keep(service.DependencyType(payload[off+4])) && !seen[dh] {
 			seen[dh] = true
 			out = append(out, dh)
 		}

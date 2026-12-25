@@ -1197,9 +1197,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   exit status 0, when a service of that name was loaded, an earlier
   transient one included; one that was not loaded was replaced by the
   transient one until the next boot. A name that is taken is refused, and a
-  transient service that has stopped makes room. Compat: a repeated
-  `run --unit NAME` of a scripted service, which stays started, fails now;
-  with `--collect` it is unloaded when it ends.
+  transient service that has stopped and does not wait for a timer makes
+  room. Compat: a repeated `run --unit NAME` of a scripted service, which
+  stays started, fails now; with `--collect` it is unloaded when it ends.
 
 - `slinitctl set-environment` sets nothing when one of its words is no
   `KEY=VALUE`, as systemctl; it kept those before it.

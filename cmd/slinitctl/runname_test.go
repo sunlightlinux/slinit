@@ -79,4 +79,39 @@ func TestRunUnitNameTaken(t *testing.T) {
 	if got := wrote(); got != "one two" {
 		t.Errorf("ran %q, want one two", got)
 	}
+
+	// One that waits for its timer has not run.
+	if err := cmdRun(conn, []string{"--unit", "cal", "--on-calendar", "2099-01-01", "--", "/bin/true"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("cal", "never"); err == nil || !strings.Contains(err.Error(), "timer") {
+		t.Errorf("over one with a timer: %v", err)
+	}
+	if err := unloadService(conn, "cal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("cal", "three"); err != nil {
+		t.Errorf("over one that was unloaded: %v", err)
+	}
+
+	// The refusal of an instance leaves nothing loaded behind.
+	for n, body := range map[string]string{
+		"tmpl": "type = internal\ndepends-on = dep1\nwaits-for = loaded\n",
+		"dep1": "type = internal\ndepends-on = dep2\nafter = dep3\n", "dep2": "type = internal\n", "dep3": "type = internal\n",
+	} {
+		if err := os.WriteFile(filepath.Join(etc, n), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := run("tmpl@x", "never"); err == nil || !strings.Contains(err.Error(), "exists") {
+		t.Errorf("--unit tmpl@x: %v", err)
+	}
+	for _, n := range []string{"tmpl@x", "dep1", "dep2", "dep3"} {
+		if set.FindService(n, false) != nil {
+			t.Errorf("%s is still loaded", n)
+		}
+	}
+	if set.FindService("loaded", false) == nil {
+		t.Error("a service that was loaded before is not any more")
+	}
 }
