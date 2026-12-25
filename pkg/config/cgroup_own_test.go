@@ -138,11 +138,16 @@ func TestImpliedSliceIsBestEffort(t *testing.T) {
 // loader reports through OnIgnoredSetting.
 func loadInUserSet(t *testing.T, sliceRoot string, files map[string]string, name string) (service.Service, []string) {
 	t.Helper()
+	return loadInScope(t, &ManagerScope{User: true}, sliceRoot, files, name)
+}
+
+func loadInScope(t *testing.T, scope *ManagerScope, sliceRoot string, files map[string]string, name string) (service.Service, []string) {
+	t.Helper()
 	dir := t.TempDir()
 	ss := service.NewServiceSet(sliceTestLogger{})
 	ss.SetSliceRoot(sliceRoot)
 	loader := NewDirLoader(ss, []string{dir})
-	loader.SetScope(&ManagerScope{User: true})
+	loader.SetScope(scope)
 	loader.SetSystemdDirs([]string{dir})
 	ss.SetLoader(loader)
 	for f, content := range files {
@@ -193,8 +198,16 @@ func TestUserInstanceWithoutDelegationSaysSliceHasNowhereToGo(t *testing.T) {
 			t.Errorf("%s: warnings %q; want one saying the instance has no delegated cgroup", c.file, got)
 		}
 	}
+	// The same of the system instance, in a container whose cgroup takes no
+	// slice; what helps a user instance does not help there.
+	_, got := loadInScope(t, nil, "", map[string]string{
+		"capped": "type = process\ncommand = /bin/app\ncgroup-memory-max = 64M\nslice = app.slice\n",
+	}, "capped")
+	if len(got) != 1 || !strings.Contains(got[0], "the cgroup of this container") || strings.Contains(got[0], "user instance") {
+		t.Errorf("container: warnings %q", got)
+	}
 	// Without resource settings a slice there is not worth a word.
-	_, got := loadInUserSet(t, "", map[string]string{"plain": "type = process\ncommand = /bin/app\nslice = app.slice\n"}, "plain")
+	_, got = loadInUserSet(t, "", map[string]string{"plain": "type = process\ncommand = /bin/app\nslice = app.slice\n"}, "plain")
 	if len(got) != 0 {
 		t.Errorf("warned %q", got)
 	}

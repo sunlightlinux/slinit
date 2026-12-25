@@ -4234,6 +4234,12 @@ func (dl *DirLoader) warnSharedCgroupSettings(name string, desc *ServiceDescript
 				setting, value = "startup "+desc.StartupCgroups[0].File, desc.StartupCgroups[0].Value
 			}
 		}
+		if !dl.scope.IsUser() {
+			OnIgnoredSetting(name, setting, value, "with its other cgroup values, as this service's own: no slice "+
+				"can be made in the cgroup of this container (slinit's log says why at its start), so the service "+
+				"has no cgroup of its own; "+where+" (startup values go nowhere)")
+			return
+		}
 		OnIgnoredSetting(name, setting, value, "with its other cgroup values, as this service's own: this user "+
 			"instance has no delegated cgroup to make slices in, so the service has no cgroup of its own; "+
 			where+" (startup values go nowhere). Start the instance in a cgroup delegated to it (delegate = yes "+

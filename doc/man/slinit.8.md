@@ -1021,6 +1021,23 @@ the container runtime. slinit then also exits when nothing is active any
 more (see **EXIT STATUS**), but not while a **slinitctl restart** is
 between its stop and its start (since 4.0.5).
 
+In a container whose cgroup slinit may write (**podman run
+\--systemd=always**, **docker run \--security-opt writable-cgroups=true**),
+its PID 1 moves itself, and what else runs in that cgroup, into the
+*init.scope* child at start, as systemd does, hands the controllers down
+(*cpu* when a service first needs it), and makes **slice** cgroups beside it,
+with their limits (since 4.24.0; before, a service with a limit in a slice
+did not start there). It is the container's own cgroup also where the host's
+whole */sys/fs/cgroup* is visible (no cgroup namespace). Services without a cgroup
+setting run in *init.scope*, and so does what **docker exec** starts. With
+**docker run \--init**, where slinit is not PID 1, the same is done.
+Processes that cannot be moved, of another PID namespace, are counted in the
+log: while they are there limits may not apply. Where the cgroup is
+read-only, the default of Docker and Podman, nothing is moved, and a service
+with a limit starts with a warning that it runs without it. Where no slice
+can be made, as in a *threaded* cgroup, slinit says so once and ignores slice
+settings.
+
 A container that runs as a non-root user (**docker run \--user**,
 Kubernetes *runAsNonRoot*) usually cannot write under */run*: slinit
 then logs that it could not create its control socket, its catch-all

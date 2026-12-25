@@ -111,17 +111,19 @@ func TestUserSliceRootDelegateSubgroup(t *testing.T) {
 func TestSetCgroupRoots(t *testing.T) {
 	const own = "/sys/fs/cgroup/user.slice/u"
 	for name, c := range map[string]struct {
-		pid1           bool
+		sys            sysCgroup
 		user           func() (string, error)
 		top, sliceRoot string
 	}{
-		"PID 1":               {true, nil, "/sys/fs/cgroup", "/sys/fs/cgroup"},
-		"system, not PID 1":   {false, nil, "", "/sys/fs/cgroup"},
-		"user, delegated":     {false, func() (string, error) { return own, nil }, own, own},
-		"user, not delegated": {false, func() (string, error) { return "", errors.New("no") }, "", ""},
+		"PID 1":               {sysCgroup{root: cgroupMount, top: cgroupMount}, nil, "/sys/fs/cgroup", "/sys/fs/cgroup"},
+		"container":           {sysCgroup{root: own, top: own}, nil, own, own},
+		"container, no slice": {sysCgroup{err: errors.New("no")}, nil, "", ""},
+		"system, not PID 1":   {sysCgroup{root: cgroupMount}, nil, "", "/sys/fs/cgroup"},
+		"user, delegated":     {sysCgroup{}, func() (string, error) { return own, nil }, own, own},
+		"user, not delegated": {sysCgroup{}, func() (string, error) { return "", errors.New("no") }, "", ""},
 	} {
 		set := service.NewServiceSet(nil)
-		root, err := setCgroupRoots(set, c.pid1, c.user)
+		root, err := setCgroupRoots(set, c.sys, c.user)
 		if c.user != nil && (root != c.sliceRoot || (err != nil) != (c.sliceRoot == "")) {
 			t.Errorf("%s: returned %q, %v", name, root, err)
 		}

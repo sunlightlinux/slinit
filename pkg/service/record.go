@@ -4564,7 +4564,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.DetachIfaceFilter = (len(sr.restrictIfaces) == 0 || sr.bindIface == "") && sr.hadIfaceFilter && params.DeviceFilterOwnCgroup
 	sr.hadIfaceFilter = sr.hadIfaceFilter || len(sr.restrictIfaces) > 0 || sr.bindIface != ""
 	params.CgroupSettings = sr.controlCgroupSettings() // a start: ApplyStartCgroups
-	params.CgroupTop = sr.services.cgroupTop
+	params.CgroupTop, params.CgroupVacate = sr.services.cgroupTop, sr.services.cgroupVacate
 	params.CgroupInSlice = sr.configuredCgroup().inSlice
 	if r := sr.runCgroup.Load(); r != nil {
 		params.CgroupInSlice = r.inSlice

@@ -3,9 +3,11 @@ package process
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -292,7 +294,7 @@ func applyCgroupSettings(cgroupPath string, settings []CgroupSetting, levels Cgr
 
 	// Enable required controllers on the cgroups above. Extract controller names
 	// from the settings (the part before the dot in the filename).
-	enableSubtreeControllers(cgroupPath, settings, levels)
+	refused := enableSubtreeControllers(cgroupPath, settings, levels)
 
 	var failed error
 	fail := func(err error) {
@@ -315,7 +317,7 @@ func applyCgroupSettings(cgroupPath string, settings []CgroupSetting, levels Cgr
 			value = line
 		}
 		if err := writeCgroupValue(cgroupPath, s.File, value); err != nil {
-			fail(fmt.Errorf("write %s=%s: %w%s", s.File, value, err, levels.whyNot(cgroupPath, s.File)))
+			fail(fmt.Errorf("write %s=%s: %w%s", s.File, value, err, levels.whyNot(cgroupPath, s.File, refused)))
 		} else if s.File == "cpuset.cpus.partition" {
 			partition = true
 		}
@@ -472,7 +474,13 @@ func DelegateCgroup(cgroupPath string, controllers []string, uid, gid int, level
 			return err
 		}
 	}
-	levels.enable(cgroupPath, controllers)
+	if refused := levels.enable(cgroupPath, controllers); len(refused) > 0 && levels.Warn != nil {
+		var why []string
+		for _, c := range slices.Sorted(maps.Keys(refused)) {
+			why = append(why, fmt.Sprintf("%s (%v)", c, refused[c]))
+		}
+		levels.Warn("delegate: controllers missing in " + cgroupPath + ": " + strings.Join(why, ", "))
+	}
 
 	if uid < 0 && gid < 0 {
 		return nil

@@ -140,6 +140,8 @@ In its own cgroup namespace (since 4.0.3), as under
 **systemd-nspawn**(1), the container sees the cgroup **slinit-nspawn**
 was started in as the root of the hierarchy, in */proc/self/cgroup* and
 in a cgroup2 file system it mounts, rather than the host's hierarchy.
+**slinit-nspawn** itself stays in that cgroup, so the kernel lets the
+container hand no controller down: cgroup limits set inside do not apply.
 
 The init starts with a new, empty session keyring (since 4.22.0), as under
 **systemd-nspawn**(1), and not the one **slinit-nspawn** was started with:

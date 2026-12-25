@@ -3633,7 +3633,9 @@ kernel stacks filters and takes the most restrictive result.
     (`system.slice/database.slice`), where systemd encodes nesting in the
     name with dashes; **slinit-systemd-convert**(8) and the direct unit
     loader translate `Slice=user-1000.slice` into
-    `user.slice/user-1000.slice` for you. In a user instance the slice
+    `user.slice/user-1000.slice` for you. In a container the slice is
+    made below the cgroup of the container (since 4.24.0; see
+    **slinit**(8)). In a user instance the slice
     is made under the instance's own cgroup when that was delegated to
     it, and ignored otherwise (see *User instances* in **slinit**(8)).
 

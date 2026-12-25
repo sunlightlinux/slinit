@@ -284,6 +284,8 @@ type ExecParams struct {
 	CgroupInSlice bool
 	CgroupHeld    func(dir string) string
 	CgroupShared  string
+	// CgroupVacate is CgroupLevels.Vacate.
+	CgroupVacate func() bool
 
 	// Pressure are the PSI watches the service is told about through
 	// $MEMORY_PRESSURE_WATCH and the CPU and IO pairs (pressure.go).

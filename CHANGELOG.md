@@ -1158,6 +1158,18 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - A warning, once for each service, when `oom-policy = stop` or `kill`
   cannot act, as the service's cgroup has no memory controller.
 
+- In a container whose cgroup is writable (`podman run --systemd=always`) a
+  service with a limit and a `slice` did not start:
+  `fork/exec: operation not supported`, or it ran without its `memory.max`.
+  slinit, and every service without a cgroup of its own, sat in the
+  container's top cgroup, and the kernel gives the cgroups below one that
+  holds processes no limits. slinit now moves into `init.scope` there, as
+  systemd does.
+
+- In a container that sees the host's cgroups (`--cgroupns=host`) and may
+  write them, slinit made its slices at the top of the host's hierarchy. They
+  are made in the container's own cgroup now.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

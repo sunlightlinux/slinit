@@ -288,6 +288,9 @@ type ServiceSet struct {
 	// cgroupTop is the highest cgroup whose controllers this instance may
 	// hand down; "" when the hierarchy is another manager's.
 	cgroupTop string
+	// cgroupVacate is process.CgroupLevels.Vacate for it, nil when slinit
+	// has moved nothing out of it.
+	cgroupVacate func() bool
 
 	// Default CPU affinity (from --cpu-affinity/-a)
 	defaultCPUAffinity []uint
@@ -1738,6 +1741,10 @@ func (ss *ServiceSet) SetSliceRoot(p string) {
 // for a user instance. Unset, only the parent of a service's cgroup is
 // written: another manager owns what is above. Set once at start.
 func (ss *ServiceSet) SetCgroupTop(p string) { ss.cgroupTop = p }
+
+// SetCgroupVacate sets what moves the processes that came into that cgroup
+// since out of it again. f is called with queueMu held.
+func (ss *ServiceSet) SetCgroupVacate(f func() bool) { ss.cgroupVacate = f }
 
 // SliceRoot is where a slice setting puts a service's cgroup; false when
 // slices are off.

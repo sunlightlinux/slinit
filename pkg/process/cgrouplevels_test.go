@@ -165,7 +165,7 @@ func TestCgroupLevelsWhyNot(t *testing.T) {
 	if err := applyCgroupSettings(cg, limit, l); err == nil || strings.Contains(err.Error(), "upper") {
 		t.Errorf("with the controller there: %v", err)
 	}
-	if got := l.whyNot(filepath.Join(root, "X", "other"), "memory.max"); got != "" {
+	if got := l.whyNot(filepath.Join(root, "X", "other"), "memory.max", nil); got != "" {
 		t.Errorf("beside the held cgroup: %q", got)
 	}
 }

@@ -1,11 +1,14 @@
 package process
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // CgroupLevels says which cgroups above a service's one slinit may tell
@@ -39,10 +42,17 @@ type CgroupLevels struct {
 	// is: nothing above it is written on its account, and it is not
 	// written for a cgroup further down.
 	Shared string
+	// Vacate, when set, moves what has come into Top since slinit left it
+	// (a container's: "docker exec" starts there) out of the way; false
+	// when there was nothing it could move.
+	Vacate func() bool
+	// Warn is told what a delegation did not get.
+	Warn func(string)
 }
 
 func (p *ExecParams) cgroupLevels() CgroupLevels {
-	return CgroupLevels{Top: p.CgroupTop, InSlice: p.CgroupInSlice, Held: p.CgroupHeld, Shared: p.CgroupShared}
+	return CgroupLevels{Top: p.CgroupTop, InSlice: p.CgroupInSlice, Held: p.CgroupHeld, Shared: p.CgroupShared,
+		Vacate: p.CgroupVacate, Warn: p.Warn}
 }
 
 // above lists the levels to write for cgroupPath, the highest first.
@@ -74,18 +84,34 @@ func (l CgroupLevels) above(cgroupPath string) []string {
 // enable makes ctrls available in cgroupPath as far as the levels above
 // allow. Best effort, one controller at a time: a kernel without one, or
 // a level slinit may not write (a container's), leaves the others.
-// Nothing is written when the cgroup has them all.
-func (l CgroupLevels) enable(cgroupPath string, ctrls []string) {
+// Nothing is written when the cgroup has them all. What was refused, and is
+// missing in cgroupPath, is returned by controller.
+func (l CgroupLevels) enable(cgroupPath string, ctrls []string) map[string]error {
 	have := AvailableControllers(cgroupPath)
 	ctrls = slices.DeleteFunc(slices.Clone(ctrls), func(c string) bool { return slices.Contains(have, c) })
 	if len(ctrls) == 0 {
-		return
+		return nil
 	}
+	refused := make(map[string]error)
 	for _, d := range l.above(cgroupPath) {
 		for _, c := range ctrls {
-			_ = writeSubtreeControl(d, "+"+c)
+			err := writeSubtreeControl(d, "+"+c)
+			for range 5 {
+				if !errors.Is(err, syscall.EBUSY) || d != l.Top || l.Vacate == nil || !l.Vacate() {
+					break
+				}
+				err = writeSubtreeControl(d, "+"+c)
+			}
+			if err != nil && refused[c] == nil {
+				refused[c] = err // names the file
+			}
 		}
 	}
+	if len(refused) > 0 {
+		have = AvailableControllers(cgroupPath)
+		maps.DeleteFunc(refused, func(c string, _ error) bool { return slices.Contains(have, c) })
+	}
+	return refused
 }
 
 // offered lists the controllers enable can make available in cgroupPath:
@@ -99,16 +125,23 @@ func (l CgroupLevels) offered(cgroupPath string) []string {
 }
 
 // whyNot explains a failed write of file in cgroupPath when the reason is
-// that a cgroup above it holds processes; "" otherwise.
-func (l CgroupLevels) whyNot(cgroupPath, file string) string {
+// that a cgroup above it holds processes, or that enable was refused the
+// controller; "" otherwise.
+func (l CgroupLevels) whyNot(cgroupPath, file string, refused map[string]error) string {
 	ctrl, _, _ := strings.Cut(file, ".")
-	if l.Held == nil || slices.Contains(AvailableControllers(cgroupPath), ctrl) {
+	if slices.Contains(AvailableControllers(cgroupPath), ctrl) {
 		return ""
 	}
 	for d := filepath.Dir(filepath.Clean(cgroupPath)); validateCgroupPath(d) == nil && d != cgroupRoot; d = filepath.Dir(d) {
+		if l.Held == nil {
+			break
+		}
 		if who := l.Held(d); who != "" {
 			return fmt.Sprintf(" (%s itself is the cgroup of %s, so it cannot give the %s controller to a cgroup below it)", d, who, ctrl)
 		}
+	}
+	if err := refused[ctrl]; err != nil {
+		return fmt.Sprintf(" (the %s controller could not be enabled: %v)", ctrl, err)
 	}
 	return ""
 }
@@ -129,17 +162,16 @@ var writeSubtreeControl = func(dir, s string) error {
 }
 
 // enableSubtreeControllers enables the controllers the settings need for
-// cgroupPath: "memory.max" needs the memory controller. Errors are
-// ignored: the writes that follow fail with a clear error if the
-// controller is not available.
-func enableSubtreeControllers(cgroupPath string, settings []CgroupSetting, levels CgroupLevels) {
+// cgroupPath: "memory.max" needs the memory controller. What it returns
+// tells why the writes that follow fail (whyNot).
+func enableSubtreeControllers(cgroupPath string, settings []CgroupSetting, levels CgroupLevels) map[string]error {
 	var ctrls []string
 	for _, s := range settings {
 		if ctrl, _, ok := strings.Cut(s.File, "."); ok && ctrl != "" && ctrl != "cgroup" && !slices.Contains(ctrls, ctrl) {
 			ctrls = append(ctrls, ctrl)
 		}
 	}
-	levels.enable(cgroupPath, ctrls)
+	return levels.enable(cgroupPath, ctrls)
 }
 
 // handsDown lists the controllers dir hands to the cgroups below it.

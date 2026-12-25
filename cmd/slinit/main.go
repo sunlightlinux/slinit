@@ -1264,7 +1264,7 @@ func main() {
 		logger.Info("Default cgroup path: %s", cgroupPath)
 	}
 	if userMode && !systemMode {
-		root, err := setCgroupRoots(serviceSet, isPID1, func() (string, error) {
+		root, err := setCgroupRoots(serviceSet, sysCgroup{}, func() (string, error) {
 			return userSliceRoot("/proc/self/cgroup", "/sys/fs/cgroup", os.Getpid(), os.Getuid())
 		})
 		if err != nil {
@@ -1273,7 +1273,23 @@ func main() {
 			logger.Info("Slices are made under %s", root)
 		}
 	} else {
-		setCgroupRoots(serviceSet, isPID1, nil)
+		sys := systemCgroup("/proc", cgroupMount, isPID1)
+		root, err := setCgroupRoots(serviceSet, sys, nil)
+		switch {
+		case root == "":
+			logger.Warn("No slices can be made (%v): slice settings are ignored, services run in slinit's own cgroup", err)
+		case err != nil:
+			logger.Info("The cgroup slinit runs in is not writable (%v): limits of services do not apply", err)
+		case root != cgroupMount:
+			logger.Info("Slices are made under %s", root)
+		}
+		if sys.left > 0 {
+			logger.Warn("%d processes in cgroup %s could not be moved into init.scope: limits of services may not apply", sys.left, root)
+		}
+		if sys.refused != nil {
+			logger.Warn("Cgroup controllers not available to services: %s",
+				strings.ReplaceAll(sys.refused.Error(), "\n", "; "))
+		}
 	}
 
 	// Discover slinit-runner so services that configure mlockall(2) or
