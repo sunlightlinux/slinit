@@ -1621,6 +1621,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   is still ending, that start requires all the dependencies anew: a dependency
   that could start again was not tried.
 
+- A service that is starting, when its dependency fails and takes the one
+  service that wanted it along, is STOPPED only once its process has ended.
+  The process was left running.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

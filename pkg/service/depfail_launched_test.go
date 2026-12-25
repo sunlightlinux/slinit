@@ -15,10 +15,10 @@ import (
 // is ended, as by a stop: the service was declared STOPPED at once, and its
 // process ran on with nothing supervising it, past a shutdown too.
 
-// flakyDep restarts when it ends, until gone.
+// flakyDep restarts when it ends, until gone; if slow, that start is not over.
 type flakyDep struct {
 	ServiceRecord
-	gone bool
+	gone, slow bool
 }
 
 func newFlakyDep(set *ServiceSet) *flakyDep {
@@ -30,7 +30,7 @@ func newFlakyDep(set *ServiceSet) *flakyDep {
 }
 
 func (d *flakyDep) BringUp() bool {
-	if !d.gone {
+	if !d.gone && !d.slow {
 		d.Started()
 	}
 	return !d.gone
@@ -41,10 +41,10 @@ func (d *flakyDep) CanInterruptStart() bool { return true }
 func (d *flakyDep) InterruptStart() bool    { return true }
 
 // dies is what ProcessService.handleTerminationLocked does; the restart
-// fails.
+// fails, or takes its time.
 func (d *flakyDep) dies() {
 	d.services.WithGraphLock(func() {
-		d.gone = true
+		d.gone = !d.slow
 		d.stopReason = ReasonTerminated
 		d.forceStop = true
 		d.doStop(false)
@@ -463,5 +463,57 @@ func TestStartWhileStoppingInShutdown(t *testing.T) {
 	for _, s := range svcs {
 		wantState(t, s, StateStopped)
 	}
+	wantActive(t, set, 0)
+}
+
+// What the dependency depends on fails, at its restart, another service as
+// well, the only one to hold this one: let go of, it is stopping before the
+// failure that comes by its dependency is acted on.
+func TestDependencyFailureOfHolderToo(t *testing.T) {
+	set, _ := newTestSet()
+	s, up, goOn := lingering(t, set, t.TempDir())
+	top := addTestSvcs(t, set, "top")[0]
+	d := newFlakyDep(set)
+	mid := newTestSvc(t, set, "mid")
+	mid.SetAutoRestart(RestartAlways)
+	set.AddService(mid)
+	for _, e := range []struct {
+		from, to Service
+		dt       DependencyType
+	}{{top, d, DepMilestone}, {top, s, DepRegular}, {mid, d, DepRegular}, {s, mid, DepMilestone}} {
+		if err := set.AddDependency(e.from, e.to, e.dt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set.StartService(d)
+	set.StartService(s)
+	waitUntil(t, "the launch", func() bool { return linesIn(up) == 1 })
+	pid := s.PID()
+	t.Cleanup(func() { killIfAlive(pid) })
+	d.slow = true
+	d.dies()
+	wantState(t, d, StateStarting)
+	wantState(t, mid, StateStarting)
+	set.StartService(top)
+	set.ReleaseService(s)
+	wantState(t, s, StateStarting)
+	set.WithGraphLock(func() {
+		d.stopReason = ReasonFailed
+		d.failedToStart(false, true)
+		set.processQueuesLocked()
+	})
+	wantState(t, top, StateStopped)
+	wantState(t, s, StateStopping)
+	letGo(t, goOn)
+	reached(t, s, StateStopped)
+	if processAlive(pid) {
+		t.Error("its process still runs")
+	}
+	set.WithGraphLock(func() {
+		if !s.startFailed || s.stopReason != ReasonDepFailed {
+			t.Errorf("failed %v, stop reason %v", s.startFailed, s.stopReason)
+		}
+	})
+	wantState(t, mid, StateStopped)
 	wantActive(t, set, 0)
 }
