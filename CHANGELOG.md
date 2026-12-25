@@ -1226,6 +1226,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `slinitctl reload-all` sends its user to the daemon's log for the services
   that failed; they are named there now, each with the reason.
 
+- `slinitctl run --collect` tries for five seconds to unload its unit. It
+  gave up at the first refusal, which another client that was looking at
+  every service just then (`slinitctl graph`) was enough for, and the unit
+  and its description in `/run/slinit.d` stayed behind.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

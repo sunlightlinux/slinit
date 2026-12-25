@@ -4981,13 +4981,13 @@ commandStart:
 		case service.StateStopped:
 			if st.Flags&control.StatusFlagStartFailed != 0 {
 				if collect {
-					_ = cmdUnload(conn, unitName)
+					_ = unloadCollected(conn, unitName, collectPatience)
 					cleanupOnErr()
 				}
 				return fmt.Errorf("transient unit '%s' failed to start", unitName)
 			}
 			if collect {
-				if err := cmdUnload(conn, unitName); err != nil {
+				if err := unloadCollected(conn, unitName, collectPatience); err != nil {
 					return fmt.Errorf("run: --collect: unload '%s': %w", unitName, err)
 				}
 				cleanupOnErr()
@@ -6884,6 +6884,36 @@ func cmdListProfiles(conn net.Conn) error {
 		fmt.Fprintln(&stdout, p)
 	}
 	return nil
+}
+
+// collectPatience is how long run --collect tries to unload its unit.
+const collectPatience = 5 * time.Second
+
+// unloadCollected is cmdUnload for a unit that nobody comes back for. The
+// unload is refused while another client has the service, which one that looks
+// at every service (graph, list-timers) does for a moment: ask again.
+func unloadCollected(conn net.Conn, name string, patience time.Duration) error {
+	handle, err := loadServiceHandle(conn, name)
+	if err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(patience); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if err := control.WritePacket(conn, control.CmdUnloadService, control.EncodeHandle(handle)); err != nil {
+			return err
+		}
+		rply, _, err := readReply(conn)
+		if err != nil {
+			return err
+		}
+		if rply == control.RplyACK {
+			info("Service '%s' unloaded.\n", name)
+			return nil
+		}
+		if rply != control.RplyNAK {
+			break
+		}
+	}
+	return cmdUnload(conn, name) // which says why not
 }
 
 func cmdUnload(conn net.Conn, name string) error {

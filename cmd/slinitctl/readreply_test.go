@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/control"
 )
@@ -46,5 +47,33 @@ func TestListSkipsPushedEvent(t *testing.T) {
 	})
 	if err := cmdList(conn); err != nil {
 		t.Fatalf("cmdList = %v", err)
+	}
+}
+
+// Another client may have the unit of run --collect just when it is to be
+// unloaded. One refusal left it loaded, with its description, for good.
+func TestCollectUnloadsAfterARefusal(t *testing.T) {
+	unloads := 0
+	conn := scripted(t, func(d net.Conn) {
+		for {
+			cmd, _, err := control.ReadPacket(d)
+			switch {
+			case err != nil:
+				return
+			case cmd != control.CmdUnloadService:
+				rec := make([]byte, 6)
+				binary.LittleEndian.PutUint32(rec[1:5], 9)
+				_ = control.WritePacket(d, control.RplyServiceRecord, rec)
+			default:
+				rply := byte(control.RplyNAK)
+				if unloads++; unloads == 3 {
+					rply = control.RplyACK
+				}
+				_ = control.WritePacket(d, rply, nil)
+			}
+		}
+	})
+	if err := unloadCollected(conn, "run-1", time.Hour); err != nil || unloads != 3 {
+		t.Fatalf("%v after %d unloads, want done at the third", err, unloads)
 	}
 }
