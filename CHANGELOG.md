@@ -921,6 +921,10 @@ verified with `git tag -v`.
 - `slinit-sysusers`: `u NAME /PATH` gives the group of the user the GID of
   the file, as in systemd. It got the number of the UID.
 
+- `slinit-seedrng`: a seed that cannot be removed, as with a read-only
+  `/var`, is mixed into the kernel's pool without crediting. It was not
+  used at all. The exit status is still 1.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

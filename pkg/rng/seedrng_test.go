@@ -488,3 +488,37 @@ func TestWriteNewSeedWritesAllOfItAndSyncsTheDirectory(t *testing.T) {
 		}
 	})
 }
+
+// On a read-only file system the seed cannot be removed. It was not used at
+// all then; it is to be mixed in, without crediting, since the next boot
+// finds the same one.
+func TestRun_SeedThatCannotBeRemoved(t *testing.T) {
+	dir := t.TempDir()
+	want := bytes.Repeat([]byte{0xAB}, 64)
+	for _, name := range []string{creditableSeed, nonCreditableSeed} {
+		if err := os.WriteFile(filepath.Join(dir, name), want, 0o400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fed, credited := 0, 0
+	withStubsCustom(t, func(b []byte, credit bool) error {
+		if bytes.Equal(b, want) {
+			fed++
+		}
+		if credit {
+			credited++
+		}
+		return nil
+	}, defaultStubGetrandom)
+	old := seedUnlinkHook
+	defer func() { seedUnlinkHook = old }()
+	seedUnlinkHook = func(int, string, int) error { return unix.EROFS }
+
+	res, err := Run(Options{SeedDir: dir})
+	if !errors.Is(err, unix.EROFS) {
+		t.Errorf("error %v, want EROFS", err)
+	}
+	if fed != 2 || credited != 0 || !res.CreditableConsumed || !res.NonCreditableConsumed {
+		t.Errorf("fed %d of 2 seeds, %d credited: %+v", fed, credited, res)
+	}
+}

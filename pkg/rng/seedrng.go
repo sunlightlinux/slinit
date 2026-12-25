@@ -10,7 +10,8 @@
 //   - Consumes NON_CREDITABLE_SEED first, then CREDITABLE_SEED.
 //   - Each consumed file is unlinked (with fsync of the dir) before its
 //     bytes are fed to the kernel via RNDADDENTROPY, so a crash cannot
-//     replay the same seed on the next boot.
+//     replay the same seed on the next boot. One that cannot be removed,
+//     as on a read-only file system, is fed without crediting.
 //   - New seed = kernel getrandom() output, with its trailing 32 bytes
 //     overwritten by SHA-256(prefix || realtime || boottime || old
 //     seeds || fresh bytes). This binds the persisted seed to the
@@ -251,8 +252,10 @@ func checkSeedDir(dfd int, uid int) error {
 // lock. Anything that is not a regular file is unlinked and skipped.
 // At most maxSeedLen bytes are read; a longer file is truncated to its
 // first maxSeedLen bytes (as seedrng.c does) rather than discarded.
-// Whatever the outcome, the name is unlinked before anything reaches
-// the kernel, so the same entry can never be replayed.
+// Whatever the outcome, the name is unlinked before anything is credited,
+// so the same entry can never count twice. If it cannot be, the bytes are
+// mixed in without crediting, which cannot harm, and the error returned:
+// a read-only /var used to leave the kernel without its seed.
 func consumeSeed(dir string, dfd int, name string, credit bool, hash interface {
 	Write([]byte) (int, error)
 }, log func(string, ...any)) (bool, error) {
@@ -264,24 +267,24 @@ func consumeSeed(dir string, dfd int, name string, credit bool, hash interface {
 	// cannot replay this seed. Also done when the entry was rejected
 	// (symlink, FIFO, device, unreadable): leaving it would only make
 	// every later cycle trip over it again.
-	if err := unix.Unlinkat(dfd, name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-		if readErr != nil {
-			return false, fmt.Errorf("%s: %w (unlink: %v)", name, readErr, err)
-		}
-		return false, fmt.Errorf("unlink %s: %w", name, err)
+	var stays error
+	if err := seedUnlinkHook(dfd, name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		stays = fmt.Errorf("unlink %s: %w", name, err)
+	} else if err := unix.Fsync(dfd); err != nil {
+		stays = fmt.Errorf("fsync dir: %w", err)
 	}
-	if err := unix.Fsync(dfd); err != nil {
+	if stays != nil {
 		if readErr != nil {
-			return false, fmt.Errorf("%s: %w (fsync dir: %v)", name, readErr, err)
+			return false, fmt.Errorf("%s: %w (%v)", name, readErr, stays)
 		}
-		return false, fmt.Errorf("fsync dir: %w", err)
+		credit = false
 	}
 	if readErr != nil {
 		log("Removed unusable seed %s: %v", name, readErr)
 		return false, fmt.Errorf("%s: %w", name, readErr)
 	}
 	if len(data) == 0 {
-		return false, nil
+		return false, stays
 	}
 	lenBuf := make([]byte, 8)
 	binary.LittleEndian.PutUint64(lenBuf, uint64(len(data)))
@@ -294,9 +297,9 @@ func consumeSeed(dir string, dfd int, name string, credit bool, hash interface {
 	}
 	log("Seeding %d bits %s crediting", len(data)*8, adjective)
 	if err := feedKernelHook(data, credit); err != nil {
-		return true, fmt.Errorf("RNDADDENTROPY: %w", err)
+		return true, errors.Join(stays, fmt.Errorf("RNDADDENTROPY: %w", err))
 	}
-	return true, nil
+	return true, stays
 }
 
 // readSeedFile opens name under dfd without following symlinks or
@@ -505,8 +508,9 @@ func determineOptimalSeedLen(log func(string, ...any)) uint32 {
 	return bytesLen
 }
 
-// Seams for the tests of writeNewSeed.
+// Seams for the tests.
 var (
-	seedWriteHook = unix.Write
-	seedFsyncHook = unix.Fsync
+	seedUnlinkHook = unix.Unlinkat
+	seedWriteHook  = unix.Write
+	seedFsyncHook  = unix.Fsync
 )

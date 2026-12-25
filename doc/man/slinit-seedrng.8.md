@@ -49,7 +49,9 @@ Every invocation:
 
 Consumed seed files are **unlinkat(2)**-ed with a **fsync(2)** of the
 dir before the ioctl runs, so a crash between "read" and "credit"
-cannot silently replay the same entropy on the next boot.
+cannot silently replay the same entropy on the next boot. A seed that
+cannot be removed, as on a read-only file system, is fed without
+crediting, and the run exits 1 (since 4.24.0; before, it was not used).
 
 Seed files are opened with **O_NOFOLLOW** and **O_NONBLOCK**. A seed
 name that is a symlink, FIFO, socket, device or anything else but a
