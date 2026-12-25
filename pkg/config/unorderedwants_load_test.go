@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -173,5 +174,55 @@ func TestAfterLeadingBackIsNoLoop(t *testing.T) {
 		if first >= "x" && ss.FindService(first, false) != nil {
 			t.Errorf("%s stays loaded", first)
 		}
+	}
+}
+
+// What the unit of a wanted service says counts as the loader reads it: not
+// where the name is an alias of a service slinit has a description of, and
+// not a reference to a name the other unit's own Alias= gives itself.
+func TestUnorderedPullByAnotherName(t *testing.T) {
+	for _, c := range []struct {
+		name, unit, other, otherUnit, alias string
+		native                              bool
+		want                                service.DependencyType
+	}{
+		{"alias of a native service", "Requires=bus.service\n", "broker", "[Unit]\nAfter=app.service\n", "bus", true, service.DepRegular},
+		{"alias of one that needs it", "Requires=bus.service\n", "broker", "[Unit]\nRequires=app.service\nAfter=app.service\n", "bus", true, service.DepRegular},
+		{"alias, wanted", "Wants=bus.service\n", "broker", "[Unit]\nAfter=app.service\n", "bus", true, service.DepWaitsFor},
+		{"alias of a unit", "Requires=bus.service\n", "broker", "[Unit]\nAfter=app.service\n", "bus", false, service.DepSoft},
+		{"its own Alias=", "Wants=broker.service\n", "broker", "[Install]\nAlias=app.service\n[Unit]\nRequires=app.socket\nAfter=app.socket\n", "", false, service.DepWaitsFor},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			units := filepath.Join(root, "units")
+			if err := os.Mkdir(filepath.Join(root, "slinit.d"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeUnit(t, units, "app.service", "[Unit]\n"+c.unit+"[Service]\nExecStart=/bin/true\n")
+			writeUnit(t, units, c.other+".service", c.otherUnit+"[Service]\nExecStart=/bin/true\n")
+			if c.alias != "" {
+				if err := os.Symlink(c.other+".service", filepath.Join(units, c.alias+".service")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.native {
+				writeServiceFile(t, filepath.Join(root, "slinit.d"), c.other, "type = internal\n")
+			}
+			ss, dl, _ := cycleLoader(t, root)
+			app, err := dl.LoadService("app")
+			if err != nil {
+				t.Fatal(err)
+			}
+			other := ss.FindService(c.other, false)
+			var got []service.DependencyType
+			for _, d := range app.Record().Dependencies() {
+				if d.To == other && !d.IsOnlyOrdering() {
+					got = append(got, d.DepType)
+				}
+			}
+			if !slices.Equal(got, []service.DependencyType{c.want}) {
+				t.Errorf("edges %v, want %v", got, c.want)
+			}
+		})
 	}
 }

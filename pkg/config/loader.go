@@ -4405,10 +4405,32 @@ func (dl *DirLoader) maskedOnDisk(name string) bool {
 // readsUnit reports whether name is a service this loader reads from its
 // systemd unit file, by the order of findAndParse: no slinit description,
 // init.d script or mask comes before it, and none is loaded by that name.
+// Where the unit is an alias, it is the service that one stands for that
+// is asked about.
 func (dl *DirLoader) readsUnit(name string) bool {
-	if s := dl.set.FindService(name, false); s != nil {
-		return dl.systemdLoaded[s.Name()]
+	for range maxAliasHops {
+		if s := dl.set.FindService(name, false); s != nil {
+			return dl.systemdLoaded[s.Name()]
+		}
+		if dl.hasOwnDescription(name) {
+			return false
+		}
+		found, masked := systemdUnitState(name, dl.systemdDirs)
+		if !found || masked {
+			return false
+		}
+		target := unitAliasTarget(name, dl.systemdDirs)
+		if target == "" {
+			return true
+		}
+		name = target
 	}
+	return false
+}
+
+// hasOwnDescription reports whether a slinit description, a mask among them,
+// or an init.d script has the name.
+func (dl *DirLoader) hasOwnDescription(name string) bool {
 	names := []string{name}
 	if i := strings.IndexByte(name, '@'); i >= 0 {
 		names = append(names, name[:i])
@@ -4416,15 +4438,31 @@ func (dl *DirLoader) readsUnit(name string) bool {
 	for _, dir := range dl.dirs {
 		for _, n := range names {
 			if _, err := os.Stat(filepath.Join(dir, n)); err == nil || dl.suffixMask(dir, n) != "" {
-				return false
+				return true
 			}
 		}
 	}
 	for _, dir := range dl.initDirs {
 		if IsInitDScript(filepath.Join(dir, name)) {
-			return false
+			return true
 		}
 	}
-	found, masked := systemdUnitState(name, dl.systemdDirs)
-	return found && !masked
+	return false
+}
+
+// unitAliasTarget is the service the first unit file of name is an alias
+// of, or "".
+func unitAliasTarget(name string, dirs []string) string {
+	for _, unit := range SystemdUnitFileNames(name) {
+		for _, dir := range dirs {
+			path := filepath.Join(dir, unit)
+			if target := danglingInstanceAlias(path, name, dirs); target != "" {
+				return target
+			}
+			if IsSystemdUnit(path) {
+				return systemdAliasTarget(path, name, dirs)
+			}
+		}
+	}
+	return ""
 }

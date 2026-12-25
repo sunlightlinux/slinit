@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // finishUnorderedPull maps a unit that pulls another in without ordering
@@ -89,7 +90,9 @@ func finishUnorderedPull(cfg *SystemdConfig) []SystemdWarning {
 // unitNames reports whether the unit of service n, which this unit pulls
 // in, pulls this one in too, and whether it is After= or Before= it. None
 // of them where the loader has a slinit description or an init.d script of
-// that name: what is in the unit file does not count then.
+// that name: what is in the unit file does not count then. Nor does a
+// reference to a name its own Alias= gives it, which its reading leaves out
+// (dropAliasRefs).
 func unitNames(cfg *SystemdConfig, n string) (pulls, after, before bool) {
 	if cfg.isUnit != nil && !cfg.isUnit(n) {
 		return
@@ -106,6 +109,14 @@ func unitNames(cfg *SystemdConfig, n string) (pulls, after, before bool) {
 		return
 	}
 	other := &SystemdConfig{svcName: n, specUnit: unit, scope: cfg.scope, live: cfg.live}
+	for _, text := range texts {
+		for _, v := range unitValues(text, "Install", "Alias") {
+			v, _ = expandSpecifiers(other, "Alias", v)
+			if slices.Contains(strings.Fields(v), cfg.svcName+".service") {
+				return
+			}
+		}
+	}
 	names := func(keys ...string) bool {
 		for _, text := range texts {
 			for _, key := range keys {
