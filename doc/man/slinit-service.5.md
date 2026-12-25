@@ -3712,6 +3712,13 @@ kernel stacks filters and takes the most restrictive result.
     **slinit-runner** it is moved only after it has started, and a service
     with a device, IP or bind filter is refused.
 
+    Where the system refuses **clone3**(2), as Docker's default seccomp
+    filter does, no process can begin in a cgroup, and every service with
+    one starts in this way (since 4.24.0). Where the limits leave
+    **slinit-runner** little room (fewer than 16 tasks or 32 MiB), it enters
+    the cgroup only as its last act before the command, so that a small
+    **cgroup-pids-max** holds for the command and does not stop its start.
+
     On stop, a delegated cgroup is reclaimed together with the children
     the payload left behind, deepest first. Each removal is still an
     *rmdir*, so anything that still holds processes is left exactly as it

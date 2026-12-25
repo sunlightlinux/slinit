@@ -286,3 +286,73 @@ func TestCgroupWithoutClone3(t *testing.T) {
 		t.Errorf("no cgroup: exit %+v, want a start without it", ex)
 	}
 }
+
+// Under a cgroup-pids-max that leaves the runner's threads no room, a start
+// without clone3 failed now and then ("failed to create new OS thread"). The
+// runner then enters the cgroup itself, right before its exec, or not at all.
+func TestCgroupWithoutClone3NoRoom(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	old := clone3Refused
+	clone3Refused = func() bool { return true }
+	defer func() { clone3Refused = old }()
+	cg := filepath.Join(root, "apps.slice", "web")
+	if err := os.MkdirAll(cg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	procs := filepath.Join(cg, "cgroup.procs")
+	writeText(t, procs, "")
+	writeText(t, filepath.Join(cg, "pids.max"), "4\n")
+	runner := buildRunner(t)
+	seen := filepath.Join(t.TempDir(), "seen")
+	start := func(p ExecParams) int {
+		t.Helper()
+		p.CgroupPath, p.RunnerPath = cg, runner
+		p.Command = []string{"/bin/sh", "-c", "cat " + procs + " > " + seen + "; env >> " + seen + "; ls -l /proc/self/fd >> " + seen}
+		_, ch, err := StartProcess(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ex := <-ch
+		if ex.ExecErr != nil {
+			t.Fatal(ex.ExecErr)
+		}
+		return ex.Status.ExitStatus()
+	}
+	nice := 1
+	for name, p := range map[string]ExecParams{
+		"alone":     {},
+		"with nice": {Nice: &nice},
+		"rlimit":    {Rlimits: []Rlimit{{Resource: syscall.RLIMIT_STACK, Soft: 8 << 20, Hard: 8 << 20}}},
+	} {
+		writeText(t, procs, "")
+		if st := start(p); st != 0 {
+			t.Errorf("%s: exit %d", name, st)
+		}
+		b, _ := os.ReadFile(seen)
+		// "0" is the writer itself; slinit writes a pid.
+		if !strings.HasPrefix(string(b), "0") {
+			t.Errorf("%s: cgroup.procs %.20q when the command ran, want 0", name, b)
+		}
+		if strings.Contains(string(b), CgroupProcsEnv) || strings.Contains(string(b), "cgroup.procs") {
+			t.Errorf("%s: the service sees the descriptor:\n%s", name, b)
+		}
+	}
+
+	// Refused by the cgroup, the command does not run outside it.
+	if err := os.Remove(procs); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/full", procs); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(seen); err != nil {
+		t.Fatal(err)
+	}
+	if st := start(ExecParams{}); st != 2 {
+		t.Errorf("refused: exit %d, want 2", st)
+	}
+	if _, err := os.Stat(seen); err == nil {
+		t.Error("refused: the command ran")
+	}
+}

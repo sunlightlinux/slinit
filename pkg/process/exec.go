@@ -879,6 +879,23 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		}
 	}
 
+	entersItself := outside && wrapped && runnerEnters(params)
+	if entersItself {
+		// The kernel asks whether the opener may move a process, not the
+		// writer, who is the service's user by then.
+		f, err := os.OpenFile(filepath.Join(params.SpawnCgroupPath(), "cgroup.procs"), os.O_WRONLY, 0)
+		if err != nil {
+			return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: err}
+		}
+		undo = append(undo, func() { f.Close() })
+		openedForClose = append(openedForClose, f)
+		if cmd.Env == nil {
+			cmd.Env = baseEnv
+		}
+		cmd.Env = append(cmd.Env[:len(cmd.Env):len(cmd.Env)], fmt.Sprintf("%s=%d", CgroupProcsEnv, 3+len(cmd.ExtraFiles)))
+		cmd.ExtraFiles = append(cmd.ExtraFiles, f)
+	}
+
 	// The PSI watches, now that the cgroup and its pressure files exist.
 	if env := pressureEnv(params, params.Env); len(env) > 0 {
 		if cmd.Env == nil {
@@ -972,7 +989,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			missed = append(missed, err.Error())
 		}
 	}
-	if outside {
+	if outside && !entersItself {
 		// Out of its cgroup it would run without the limits and filters,
 		// and no stop would find what it leaves behind: it is killed
 		// while it still waits at the gate.

@@ -29,6 +29,20 @@ var clone3Refused = sync.OnceValue(func() bool {
 	return errno != syscall.EINVAL
 })
 
+// CgroupProcsEnv names the environment variable that tells slinit-runner
+// which descriptor to enter the service's cgroup with, right before its
+// exec.
+const CgroupProcsEnv = "SLINIT_RUNNER_CGROUP_PROCS_FD"
+
+// runnerEnters reports whether the runner enters the cgroup by itself, last
+// of all. Moved at the start gate, as elsewhere, it is a Go program under the
+// service's limits: with a cgroup-pids-max of 4 it could not have its threads
+// at every other start, and the service failed. One of an earlier version
+// would run the service outside the cgroup, so that one is still moved.
+func runnerEnters(p ExecParams) bool {
+	return p.noCloneInto && !bornOutside(p) && !runnerHasRoom(p) && lookAtRunner(p.RunnerPath).enters
+}
+
 // bornOutside reports whether p's child is born in slinit's own cgroup and
 // moved into the service's after the fork: the service's user owns the
 // delegated cgroup, so he can remove a subgroup of it (the

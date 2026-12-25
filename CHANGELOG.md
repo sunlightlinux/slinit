@@ -1406,6 +1406,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
   the front, with its devices, and when the active one ends there is none. A
   machine with virtual terminals is not concerned.
 
+- There (`clone3` refused) a service with a small limit, such as
+  `cgroup-pids-max = 4`, failed at every other start: `start command failed
+  (exit code: 2)`. slinit-runner, a Go program, waited inside the limit and
+  could not have its threads. With little room left it now enters the cgroup
+  as its last act, right before it runs the command; the limit is as it was.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

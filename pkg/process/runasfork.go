@@ -83,8 +83,10 @@ type runnerFile struct {
 	// leave the pipe and the variable to the service, and the service
 	// STARTING.
 	reports bool
-	unread  error // why that could not be found out
-	warned  atomic.Bool
+	// enters: it knows CgroupProcsEnv.
+	enters bool
+	unread error // why that could not be found out
+	warned atomic.Bool
 }
 
 type runnerID struct {
@@ -121,6 +123,7 @@ func lookAtRunner(path string) *runnerFile {
 			return r
 		}
 		r.reports = bytes.Contains(b, []byte(ExecStatusEnv))
+		r.enters = bytes.Contains(b, []byte(CgroupProcsEnv))
 	}
 	runnerSeen.Store(r)
 	return r

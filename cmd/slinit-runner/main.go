@@ -279,6 +279,10 @@ func run() error {
 		// Before any sandbox, chroot or filter: none can change it then.
 		primeLastCap()
 	}
+	cgroupProcs, err := takeCgroupProcs()
+	if err != nil {
+		return err
+	}
 	// Start gate: slinit sets nice, rlimits, affinity, scheduling, ioprio
 	// and oom_score_adj on this process from outside, after the fork.
 	// Wait until it has (it closes the pipe's other end), so neither
@@ -768,10 +772,11 @@ func run() error {
 		return err
 	}
 	execEnv := os.Environ()
-	// rlimit-as, rlimit-data, rlimit-nproc and rlimit-stack: the very last thing, as
-	// the Go runtime cannot live under them.
-	if len(limits) > 0 {
-		return lateexec.Exec{Prog: "slinit-runner", Limits: limits, Filters: progs,
+	// rlimit-as, rlimit-data, rlimit-nproc and rlimit-stack, and a cgroup
+	// with little room: the very last thing, as the Go runtime cannot live
+	// under them.
+	if len(limits) > 0 || cgroupProcs != 0 {
+		return lateexec.Exec{Prog: "slinit-runner", Limits: limits, Filters: progs, CgroupProcs: cgroupProcs,
 			Path: execPath, Argv: execArgv, Env: execEnv}.Do()
 	}
 	if err := installSeccomp(progs); err != nil {
@@ -814,6 +819,25 @@ func waitStartGate() error {
 		}
 	}
 	return syscall.Close(fd)
+}
+
+// cgroupProcsEnv is process.CgroupProcsEnv, as startGateEnv.
+const cgroupProcsEnv = "SLINIT_RUNNER_CGROUP_PROCS_FD"
+
+// takeCgroupProcs returns the descriptor of the cgroup.procs to enter right
+// before the exec, or 0 when slinit moves this process itself.
+func takeCgroupProcs() (int, error) {
+	v, ok := os.LookupEnv(cgroupProcsEnv)
+	if !ok {
+		return 0, nil
+	}
+	os.Unsetenv(cgroupProcsEnv)
+	fd, err := strconv.Atoi(v)
+	if err != nil || fd < 3 {
+		return 0, fmt.Errorf("%s=%q: not an inherited fd", cgroupProcsEnv, v)
+	}
+	syscall.CloseOnExec(fd)
+	return fd, nil
 }
 
 // schedKeepOnFork takes SCHED_FLAG_RESET_ON_FORK off this thread. slinit

@@ -16,8 +16,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Exec is a process's last act: set the limits, install the seccomp
-// filters, execve. Under RLIMIT_AS or RLIMIT_DATA any heap growth, and
+// Exec is a process's last act: enter its cgroup, set the limits, install
+// the seccomp filters, execve. Under RLIMIT_AS or RLIMIT_DATA any heap growth, and
 // under RLIMIT_NPROC any new thread, is a fatal runtime error, and
 // syscall.Exec allocates (it copies argv and the environment), so a
 // service with such a limit failed to start now and then, and one with a
@@ -36,6 +36,11 @@ type Exec struct {
 	// standard error too. Until then, and for an execve that fails, what
 	// this process has to say goes to the standard error it was given.
 	StdoutAsStderr bool
+
+	// CgroupProcs, when not 0, is a descriptor of the cgroup.procs of the
+	// cgroup to enter, whose limits may leave no room for a Go program
+	// either. It is to be close-on-exec.
+	CgroupProcs int
 }
 
 // Limit is one resource limit to set.
@@ -59,11 +64,13 @@ type prepared struct {
 	envv   []*byte
 	dupErr bool
 	errFd  uintptr
+	cgroup uintptr
 
 	prog     string
 	execWhat string
 	errText  [256]string
 	msg      [1024]byte
+	self     [1]byte // what makes cgroup.procs take the writer
 }
 
 // ParseLimits reads RESOURCE:SOFT:HARD, in numbers.
@@ -124,7 +131,8 @@ func RaiseHardLimits(prog string, limits []Limit) {
 }
 
 func (x Exec) prepare() (*prepared, error) {
-	e := &prepared{limits: x.Limits, prog: x.Prog + ": ", execWhat: "exec " + x.Path, errFd: 2}
+	e := &prepared{limits: x.Limits, prog: x.Prog + ": ", execWhat: "exec " + x.Path, errFd: 2,
+		cgroup: uintptr(x.CgroupProcs), self: [1]byte{'0'}}
 	for _, p := range x.Filters {
 		e.filter = append(e.filter, &unix.SockFprog{Len: uint16(len(p)), Filter: &p[0]})
 	}
@@ -187,6 +195,13 @@ func (x Exec) Do() error {
 //go:nosplit
 //go:norace
 func (e *prepared) run() {
+	if e.cgroup != 0 {
+		// Not without it: the service would run past its limits.
+		if _, _, errno := syscall.RawSyscall(unix.SYS_WRITE, e.cgroup, uintptr(unsafe.Pointer(&e.self[0])), 1); errno != 0 {
+			e.fail("cannot enter the service's cgroup", errno)
+			return
+		}
+	}
 	for i := range e.limits {
 		l := &e.limits[i]
 		if _, _, errno := syscall.RawSyscall6(unix.SYS_PRLIMIT64, 0, uintptr(l.Resource),
