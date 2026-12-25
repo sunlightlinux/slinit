@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -31,6 +34,32 @@ func TestStopAllTogether(t *testing.T) {
 	for i, r := range <-done {
 		if want := []int{stubborn, willing}[i]; r.pid != want || !r.gone || r.err != nil {
 			t.Errorf("result %d: %+v; want pid %d gone", i, r, want)
+		}
+	}
+}
+
+// TestRetryZeroRemovesThePidfile: with --retry 0, as in OpenRC, though the
+// process may still be there.
+func TestRetryZeroRemovesThePidfile(t *testing.T) {
+	for _, tc := range []struct {
+		opts Options
+		gone bool
+	}{
+		{Options{Retry: "0"}, true},
+		{Options{Retry: "0", SignalOnly: true}, false},
+		{Options{OKnodo: true}, false},
+	} {
+		pid := startReady(t, "/bin/sh", "-c", `trap "" TERM; echo ready; read x`)
+		pidfile := filepath.Join(t.TempDir(), "pid")
+		if err := writePIDFile(pidfile, pid); err != nil {
+			t.Fatal(err)
+		}
+		tc.opts.PidFile, tc.opts.Signal, tc.opts.Quiet = pidfile, syscall.SIGTERM, true
+		if code := cmdStop(tc.opts); code != exitOK {
+			t.Errorf("exit %d", code)
+		}
+		if _, err := os.Stat(pidfile); errors.Is(err, os.ErrNotExist) != tc.gone {
+			t.Errorf("--retry %q, signal only %v: pidfile gone is not %v (%v)", tc.opts.Retry, tc.opts.SignalOnly, tc.gone, err)
 		}
 	}
 }

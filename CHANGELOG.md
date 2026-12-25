@@ -1159,7 +1159,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
   Compat: with a policy it does not know no daemon runs any more.
 
 - `slinit-start-stop-daemon` and `slinit-supervise-daemon` accept `--retry 0`
-  (send the signal and do not wait) and `--ionice 0`, as OpenRC does.
+  (send the signal and do not wait) and `--ionice 0`, as OpenRC does. The
+  first removes the pidfile then, too.
 
 - `slinit-start-stop-daemon --stop` stops several matching processes at the same
   time. Each waited for the ones before it: four with `--retry TERM/2/KILL/2`
