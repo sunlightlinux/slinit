@@ -1516,7 +1516,7 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 				}
 			}
 		}
-		err = unix.Fchmod(fd, uint32(d.Mode.Perm()))
+		err = unix.Fchmod(fd, d.mode())
 		if err != nil {
 			unix.Close(fd)
 			return fmt.Errorf("service directory %s: chmod: %w", d.Path, err)

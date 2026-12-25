@@ -328,7 +328,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 183 | timeout-cluster | timeout cluster parses; stopping a SIGTERM-ignoring service takes timeout-sec (2 s) + timeout-abort-sec (1 s) and the SIGABRT phase is seen |
 | 184 | cgroup-expanded | memory-high/-low/-min, swap-max, cpu-max, io-weight (where the kernel has it), cpuset-cpus and cgroup-setting each read back from the service's cgroup; the case mounts cgroup2 itself |
 | 185 | log-pipeline-extras | logfile-permissions/uid/gid/rotate-time + log-forward-* + log-level-max + log-sanitize/-extra + log-line-prefix + log-max-line-length + log-read-buffer-size parse; mode 0640 on the file, `[svc] ` prefix on its lines, and log-level-max = notice keeps a <5> line and drops a <7> one |
-| 186 | service-dir-modes | runtime/state/cache/logs/configuration-directory each with -mode + -quota + -accounting; all 5 dirs created with requested mode |
+| 186 | service-dir-modes | runtime/state/cache/logs/configuration-directory each with -mode + -quota + -accounting; all 5 dirs created with requested mode, the setgid (2750) and sticky (1777) bits included |
 | 187 | notify-guess-exit-openfile | notify-access/guess-main-pid/exit-type parse; `open-file` hands the child an fd on the file |
 | 188 | pass-unset-env | pass-environment whitelist and unset-environment blacklist visible in child /proc/self/environ |
 | 189 | standard-input | standard-input-text and standard-input-data bytes reach child stdin (base64 decoded for -data) |

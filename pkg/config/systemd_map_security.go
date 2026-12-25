@@ -481,27 +481,13 @@ func secPathAlias(current string) func(*SystemdConfig, string, string) []Systemd
 
 // --- Per-service directories ---
 
-// secDirMode maps *DirectoryMode=. systemd takes up to 07777
-// (parse_mode); slinit's mode is the permission bits only. The setuid
-// and setgid bits are dropped with a warning, which never widens access.
-// A sticky bit is refused when group or others may write: without it
-// they could remove each other's files, so the directory keeps slinit's
-// 0755 instead.
+// secDirMode maps *DirectoryMode=, up to 07777 in both (parse_mode).
 func secDirMode(v string) (string, []SystemdWarning, error) {
 	m, err := strconv.ParseUint(v, 8, 32)
 	if err != nil || m > 0o7777 {
 		return "", nil, fmt.Errorf("%q is no octal mode", v)
 	}
-	perm := m & 0o777
-	if m&0o1000 != 0 && perm&0o022 != 0 {
-		return "", nil, fmt.Errorf("slinit's mode cannot carry the sticky bit of %04o; the directory keeps 0755", m)
-	}
-	var warns []SystemdWarning
-	if m > 0o777 {
-		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("mode %04o: slinit sets the permission bits only; "+
-			"the directory gets %04o", m, perm)})
-	}
-	return fmt.Sprintf("%04o", perm), warns, nil
+	return fmt.Sprintf("%04o", m), nil, nil
 }
 
 // secPreserve maps RuntimeDirectoryPreserve=: a boolean or restart in

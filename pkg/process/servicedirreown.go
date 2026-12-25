@@ -865,7 +865,7 @@ const configRestoreMode = 0o1000
 // chowned it to the dynamic UID. That one is taken back
 // (restoreConfigDir), and so is one whose restore did not finish.
 func ensureDynamicConfigDir(fd int, d ServiceDir, created bool, pool UIDRange, warn func(string)) error {
-	configured := uint32(d.Mode.Perm())
+	configured := d.mode() &^ unix.S_ISVTX // nobody else may write in it
 	if created {
 		if os.Geteuid() == 0 {
 			if err := unix.Fchown(fd, 0, 0); err != nil {

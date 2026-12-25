@@ -72,6 +72,7 @@ not load them:
 - `+=` on `socket-permissions`, `socket-uid`, `socket-gid` and
   `socket-directory-mode`;
 - a signal in `restart-force-exit-status`;
+- a mode above 777 in `runtime-directory-mode` and its sisters;
 - `numa-mempolicy = preferred` without `numa-nodes`;
 - `riscv64` in `system-call-architectures`, and in `system-call-filter` and
   `system-call-log` the names `listns`, `rseq_slice_yield`, `fchroot` and
@@ -1292,6 +1293,14 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `normal-exit` and `success-exit-status` do. A status that
   `RestartPreventExitStatus=` names too is left out of it, as systemd asks
   that one first.
+
+- **`RuntimeDirectoryMode=` and the like keep the setgid and sticky bits.**
+  `RuntimeDirectoryMode=2755` (`redis-server`, `valkey-server`) gave a
+  directory of mode 0755, and one with the sticky bit was left at 0755
+  altogether, so with `1777` no other user could write in it, both with a
+  warning. `runtime-directory-mode`, `state-directory-mode`,
+  `cache-directory-mode`, `logs-directory-mode` and
+  `configuration-directory-mode` take modes up to 7777 now.
 
 ## [4.23.1] — 2026-12-20
 

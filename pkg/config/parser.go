@@ -1722,12 +1722,12 @@ func splitPredicateNegation(value string) (string, bool) {
 	return v, false
 }
 
-// parseDirMode parses an octal directory mode (000..777) for the
+// parseDirMode parses an octal directory mode (0000..7777) for the
 // *-directory-mode settings.
 func parseDirMode(setting, value string) (*uint32, error) {
 	m, err := strconv.ParseUint(value, 8, 32)
-	if err != nil || m > 0o777 {
-		return nil, fmt.Errorf("invalid %s: %s (expected octal 000..777)", setting, value)
+	if err != nil || m > 0o7777 {
+		return nil, fmt.Errorf("invalid %s: %s (expected octal 0000..7777)", setting, value)
 	}
 	u := uint32(m)
 	return &u, nil

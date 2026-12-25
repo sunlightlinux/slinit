@@ -2709,7 +2709,12 @@ failed the start.
     it is never the service's: see **dynamic-user**.
 
 **runtime-directory-mode**=*octal*, **state-directory-mode**=*octal*, **cache-directory-mode**=*octal*, **logs-directory-mode**=*octal*, **configuration-directory-mode**=*octal*
-:   Mode for the corresponding directories (default *0755*).
+:   Mode for the corresponding directories (default *0755*), up to *7777*
+    (since 4.24.0; before, a mode above *777* was refused): with *2775*
+    what is made in the directory gets its group, with *1777* users cannot
+    remove each other's files. The sticky bit is left out where neither
+    group nor other may write, as it says nothing there. Equivalent to
+    systemd's **RuntimeDirectoryMode=** and the others.
 
 **runtime-directory-preserve**=*no*|*yes*|*restart*
 :   *no* (default) removes **runtime-directory** every time the service

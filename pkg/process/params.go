@@ -75,12 +75,48 @@ type ServiceDir struct {
 	// for a state-directory): what lies above it is the system's, what
 	// lies below it is the service's own, where slinit-runner follows no
 	// symlink.
-	Base     string
+	Base string
+	// Mode is the mode, made with DirMode where it can have a setuid,
+	// setgid or sticky bit.
 	Mode     os.FileMode
 	Volatile bool
 	// Kind is the setting it came from: runtime, state, cache, logs or
 	// configuration (slinitctl clean --what).
 	Kind string
+}
+
+// DirMode is the os.FileMode of an octal directory mode up to 07777: the
+// bits above 0777 have other places there.
+func DirMode(m uint32) os.FileMode {
+	mode := os.FileMode(m & 0o777)
+	for _, b := range dirModeBits {
+		if m&b.unix != 0 {
+			mode |= b.file
+		}
+	}
+	return mode
+}
+
+var dirModeBits = []struct {
+	unix uint32
+	file os.FileMode
+}{{unix.S_ISUID, os.ModeSetuid}, {unix.S_ISGID, os.ModeSetgid}, {unix.S_ISVTX, os.ModeSticky}}
+
+// mode is d's mode as chmod(2) takes it. A sticky bit where neither group
+// nor other may write says nothing, and is left out: root:root 1700 and
+// 1000 are the marks of a directory closed for a walk (walkClosedMode,
+// configRestoreMode).
+func (d *ServiceDir) mode() uint32 {
+	m := uint32(d.Mode.Perm())
+	for _, b := range dirModeBits {
+		if d.Mode&b.file != 0 {
+			m |= b.unix
+		}
+	}
+	if m&0o022 == 0 {
+		m &^= unix.S_ISVTX
+	}
+	return m
 }
 
 // ExecParams holds the parameters for starting a child process.

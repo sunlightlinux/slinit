@@ -3036,7 +3036,7 @@ func resolveServiceDirs(desc *ServiceDescription, scope *ManagerScope) []process
 	add := func(names []string, mode *uint32, volatile bool, kind string) {
 		m := os.FileMode(0o755)
 		if mode != nil {
-			m = os.FileMode(*mode)
+			m = process.DirMode(*mode)
 		}
 		base := scope.serviceDirRoot(kind)
 		for _, n := range names {

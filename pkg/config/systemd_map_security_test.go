@@ -287,13 +287,10 @@ func TestSystemdSecDirectoryModes(t *testing.T) {
 		{name: "cache", service: "CacheDirectoryMode=0755\n", want: []string{"cache-directory-mode = 0755"}},
 		{name: "logs", service: "LogsDirectoryMode=0640\n", want: []string{"logs-directory-mode = 0640"}},
 		{name: "config", service: "ConfigurationDirectoryMode=0500\n", want: []string{"configuration-directory-mode = 0500"}},
-		// setgid dropped: never wider than asked.
-		{name: "setgid", service: "StateDirectoryMode=2770\n", want: []string{"state-directory-mode = 0770"}, warn: "permission bits only"},
-		// sticky on a directory only the owner writes changes nothing.
-		{name: "sticky owner", service: "StateDirectoryMode=1700\n", want: []string{"state-directory-mode = 0700"}},
-		// sticky where others write: dropping it would let them remove
-		// each other's files, so the mode is not applied at all.
-		{name: "sticky shared", service: "RuntimeDirectoryMode=1777\n", absent: []string{"runtime-directory-mode"}, warn: "sticky"},
+		{name: "redis", service: "RuntimeDirectoryMode=2755\n", want: []string{"runtime-directory-mode = 2755"}, quiet: true},
+		{name: "setgid", service: "StateDirectoryMode=2770\n", want: []string{"state-directory-mode = 2770"}, quiet: true},
+		{name: "journald", service: "LogsDirectoryMode=02755\n", want: []string{"logs-directory-mode = 2755"}, quiet: true},
+		{name: "sticky", service: "RuntimeDirectoryMode=1777\n", want: []string{"runtime-directory-mode = 1777"}, quiet: true},
 		{name: "not octal", service: "RuntimeDirectoryMode=0789\n", absent: []string{"runtime-directory-mode"}, warn: "no octal mode"},
 		{name: "too big", service: "RuntimeDirectoryMode=17777\n", absent: []string{"runtime-directory-mode"}, warn: "no octal mode"},
 		{name: "last wins", service: "RuntimeDirectoryMode=0700\nRuntimeDirectoryMode=0750\n",
@@ -307,6 +304,10 @@ func TestSystemdSecDirectoryModes(t *testing.T) {
 	d := secLoad(t, "RuntimeDirectory=sec\nRuntimeDirectoryMode=0750\nRuntimeDirectoryPreserve=restart\n")
 	if d.RuntimeDirMode == nil || *d.RuntimeDirMode != 0o750 || d.RuntimeDirPreserve != 2 {
 		t.Errorf("loaded mode=%v preserve=%d", d.RuntimeDirMode, d.RuntimeDirPreserve)
+	}
+	d = secLoad(t, "RuntimeDirectory=sec\nRuntimeDirectoryMode=2775\n")
+	if dirs := resolveServiceDirs(d, nil); len(dirs) != 1 || dirs[0].Mode != os.ModeSetgid|0o775 {
+		t.Errorf("the start gets %+v; want setgid 0775", dirs)
 	}
 }
 

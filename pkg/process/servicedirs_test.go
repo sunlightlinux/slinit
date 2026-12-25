@@ -27,6 +27,38 @@ func TestEnsureServiceDirsCreates(t *testing.T) {
 	}
 }
 
+// The setgid and sticky bits of a *-directory-mode reach the directory, one
+// just made and one that was there. Sticky alone, where nobody else may
+// write, does not: root:root 1700 is a directory a dynamic-user service
+// left (walkClosedMode), and 1000 one being restored.
+func TestEnsureServiceDirsSpecialBits(t *testing.T) {
+	for _, c := range []struct{ mode, want uint32 }{
+		{0o2755, 0o2755}, {0o1777, 0o1777}, {0o3770, 0o3770}, {0o4755, 0o4755}, {0o1700, 0o700}, {0o1500, 0o500}, {0o755, 0o755},
+	} {
+		base := t.TempDir()
+		old := filepath.Join(base, "old")
+		if err := os.Mkdir(old, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{old, filepath.Join(base, "new", "leaf")} {
+			if err := ensureServiceDirs([]ServiceDir{{Path: p, Mode: DirMode(c.mode)}}, 0, 0, nil); err != nil {
+				t.Fatalf("%04o: %v", c.mode, err)
+			}
+			var st syscall.Stat_t
+			if err := syscall.Stat(p, &st); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.Mode & 0o7777; got != c.want {
+				t.Errorf("%s with %04o: mode %04o, want %04o", filepath.Base(p), c.mode, got, c.want)
+			}
+		}
+		var st syscall.Stat_t
+		if err := syscall.Stat(filepath.Join(base, "new"), &st); err != nil || st.Mode&0o7000 != 0 {
+			t.Errorf("%04o: the parent has mode %04o, %v; want no special bit", c.mode, st.Mode&0o7777, err)
+		}
+	}
+}
+
 // TestEnsureServiceDirsIdempotentAndFixesMode verifies an existing
 // directory is left in place but its mode is corrected.
 func TestEnsureServiceDirsIdempotentAndFixesMode(t *testing.T) {
