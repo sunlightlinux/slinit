@@ -3286,7 +3286,18 @@ func (sr *ServiceRecord) DoPropagation() {
 	if sr.propFailure {
 		sr.propFailure = false
 		sr.stopReason = ReasonDepFailed
-		if sr.runUp {
+		if sr.startUnderWay() {
+			// It was launched before its dependency went down, to fail
+			// when it came back. Declared STOPPED here, what runs of it
+			// ran on with nothing supervising it, past a shutdown too,
+			// and the next start launched another beside it.
+			ended := sr.endLaunch()
+			sr.failedToStart(true, false)
+			if ended {
+				sr.waitingForDeps = !sr.stopCheckDependents()
+				sr.services.AddTransitionQueue(sr.self)
+			}
+		} else if sr.runUp {
 			// This start took back a stop, and the service is up still:
 			// it is stopped as any that is up, once its dependents are
 			// down. Declared STOPPED here, its process ran on with
@@ -3342,6 +3353,27 @@ func (sr *ServiceRecord) DoPropagation() {
 			}
 		}
 	}
+}
+
+// startUnderWay reports whether BringUp has been called for the start and has
+// not finished: something of the service may run. Caller holds queueMu.
+func (sr *ServiceRecord) startUnderWay() bool {
+	return sr.state.Load() == StateStarting && !sr.waitingForDeps &&
+		!sr.waitingForConsole && !sr.waitingForStartSlot
+}
+
+// endLaunch ends what a start under way has launched, as a stop does. False
+// means that its end is still to come, and ends the stop then. A start that a
+// stop cannot interrupt is left to finish, to be undone after that
+// (letStartEnd). Caller holds queueMu.
+func (sr *ServiceRecord) endLaunch() bool {
+	if sr.self.CanInterruptStart() {
+		return sr.self.InterruptStart()
+	}
+	if l, ok := sr.self.(interface{ letStartEnd() bool }); ok {
+		return !l.letStartEnd()
+	}
+	return true
 }
 
 // ExecuteTransition performs a state transition based on the current and desired states.
