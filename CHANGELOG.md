@@ -851,6 +851,13 @@ verified with `git tag -v`.
 - `slinit-tmpfiles`: a line of more than 64 KiB no longer makes the whole
   file unread. Lines may be of any length.
 
+- `slinit-tmpfiles`: C-style escapes are understood in the path and the
+  other columns, and in the argument of `L` and `C`, as in systemd:
+  `d /run/a\x20b` makes `a b`, not a directory with a backslash in its name.
+  `\uNNNN` and `\UNNNNNNNN` are known too. Compat: a backslash that begins
+  no valid escape fails its line; one that is part of a name is written
+  `\\`.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

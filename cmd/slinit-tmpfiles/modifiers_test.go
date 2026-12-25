@@ -493,7 +493,8 @@ func TestSplitFieldsQuotes(t *testing.T) {
 		`f /x '' "" '' "" data`:           "f|/x|||||data",
 		`w /x - - - - "" b`:               "w|/x|-|-|-|-|b",
 	} {
-		f, _, err := splitFields(line)
+		f, rest, _, err := splitColumns(line)
+		f = append(f, argWords(rest)...)
 		if got := strings.Join(f, "|"); err != nil || got != want {
 			t.Errorf("%s: %q (%v), want %q", line, got, err, want)
 		}

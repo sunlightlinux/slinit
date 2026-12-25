@@ -153,13 +153,14 @@ func TestCunescape(t *testing.T) {
 		{`\a\b\f\r\t\v`, "\a\b\f\r\t\v"},
 		{`\\ \" \' x\sy`, `\ " ' x y`},
 		{`\x7e\176`, "~~"},
+		{`\u00e9\U0001f600`, "\u00e9\U0001f600"},
 	} {
 		got, err := cunescape(tc.in)
 		if err != nil || got != tc.want {
 			t.Errorf("cunescape(%q) = %q, %v; want %q", tc.in, got, err, tc.want)
 		}
 	}
-	for _, bad := range []string{`trailing\`, `\q`, `\x4`, `\xzz`, `\12`, `\400`} {
+	for _, bad := range []string{`trailing\`, `\q`, `\x4`, `\xzz`, `\12`, `\400`, `\u12`, `\ud800`, `\U00110000`, `\uzzzz`} {
 		if _, err := cunescape(bad); err == nil {
 			t.Errorf("cunescape(%q): expected error", bad)
 		}

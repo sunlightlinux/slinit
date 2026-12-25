@@ -52,6 +52,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"github.com/sunlightlinux/slinit/internal/confdir"
 	"github.com/sunlightlinux/slinit/internal/safepath"
@@ -771,6 +772,12 @@ func unusedLine(line string) []entry {
 			names = append(names, word[1:])
 		}
 	}
+	// As read, and with its escapes resolved, if it can be told which.
+	for _, n := range names {
+		if u, err := cunescape(n); err == nil && u != n {
+			names = append(names, u)
+		}
+	}
 	var out []entry
 	for _, n := range names {
 		if p, err := expandSpecifiers(n); err == nil && filepath.IsAbs(p) {
@@ -786,10 +793,11 @@ func unusedLine(line string) []entry {
 // parseLine splits on whitespace, honouring '-' as "default/skip".
 // Columns: Type Path Mode UID GID Age Argument
 func parseLine(line string) (entry, error) {
-	fields, quotedAge, err := splitFields(line)
+	fields, rest, quotedAge, err := splitColumns(line)
 	if err != nil {
 		return entry{}, err
 	}
+	fields = append(fields, argWords(rest)...)
 	if len(fields) < 2 {
 		return entry{}, fmt.Errorf("need at least Type and Path, got %q", line)
 	}
@@ -994,7 +1002,10 @@ func parseLine(line string) (entry, error) {
 		if e.arg == "-" {
 			e.arg = ""
 		}
-		arg, err := expandSpecifiers(e.arg)
+		arg, err := cunescape(e.arg)
+		if err == nil {
+			arg, err = expandSpecifiers(arg)
+		}
 		if err != nil {
 			return entry{}, err
 		}
@@ -1050,119 +1061,163 @@ func credentialPath(name string) (string, error) {
 }
 
 // cunescape resolves the C-style escapes tmpfiles.d(5) allows in the
-// Argument column: \a \b \f \n \r \t \v \\ \" \' \s (space),
-// \xNN (hex) and \NNN (octal).
+// Argument column (see unescapeOne).
 func cunescape(s string) (string, error) {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c != '\\' {
-			b.WriteByte(c)
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
 			continue
 		}
-		i++
-		if i >= len(s) {
-			return "", fmt.Errorf("trailing backslash")
+		c, n, err := unescapeOne(s[i+1:])
+		if err != nil {
+			return "", err
 		}
-		switch c = s[i]; c {
-		case 'a':
-			b.WriteByte('\a')
-		case 'b':
-			b.WriteByte('\b')
-		case 'f':
-			b.WriteByte('\f')
-		case 'n':
-			b.WriteByte('\n')
-		case 'r':
-			b.WriteByte('\r')
-		case 't':
-			b.WriteByte('\t')
-		case 'v':
-			b.WriteByte('\v')
-		case 's':
-			b.WriteByte(' ')
-		case '\\', '"', '\'':
-			b.WriteByte(c)
-		case 'x':
-			if i+3 > len(s) {
-				return "", fmt.Errorf("short \\x escape")
-			}
-			n, err := strconv.ParseUint(s[i+1:i+3], 16, 8)
-			if err != nil {
-				return "", fmt.Errorf("bad \\x escape %q", s[i-1:i+3])
-			}
-			b.WriteByte(byte(n))
-			i += 2
-		case '0', '1', '2', '3', '4', '5', '6', '7':
-			if i+3 > len(s) {
-				return "", fmt.Errorf("short octal escape")
-			}
-			n, err := strconv.ParseUint(s[i:i+3], 8, 8)
-			if err != nil {
-				return "", fmt.Errorf("bad octal escape %q", s[i-1:i+3])
-			}
-			b.WriteByte(byte(n))
-			i += 2
-		default:
-			return "", fmt.Errorf("unknown escape \\%c", c)
-		}
+		b.WriteString(c)
+		i += n
 	}
 	return b.String(), nil
+}
+
+// unescapeOne decodes the escape s begins with, its backslash already
+// gone, and returns what it stands for and its length in s. It is
+// systemd's cunescape_one: \a \b \f \n \r \t \v \\ \" \' \s (space),
+// \xNN (hex) and \NNN (octal) for a byte, \uNNNN and \UNNNNNNNN for a
+// character.
+func unescapeOne(s string) (string, int, error) {
+	if s == "" {
+		return "", 0, errors.New("trailing backslash")
+	}
+	digits := func(from, n, base, bits int) (uint64, error) {
+		if len(s) < from+n {
+			return 0, fmt.Errorf("short escape \\%s", s)
+		}
+		v, err := strconv.ParseUint(s[from:from+n], base, bits)
+		if err != nil {
+			return 0, fmt.Errorf("bad escape \\%s", s[:from+n])
+		}
+		return v, nil
+	}
+	switch c := s[0]; c {
+	case 'a':
+		return "\a", 1, nil
+	case 'b':
+		return "\b", 1, nil
+	case 'f':
+		return "\f", 1, nil
+	case 'n':
+		return "\n", 1, nil
+	case 'r':
+		return "\r", 1, nil
+	case 't':
+		return "\t", 1, nil
+	case 'v':
+		return "\v", 1, nil
+	case 's':
+		return " ", 1, nil
+	case '\\', '"', '\'':
+		return s[:1], 1, nil
+	case 'x':
+		v, err := digits(1, 2, 16, 8)
+		return string([]byte{byte(v)}), 3, err
+	case '0', '1', '2', '3', '4', '5', '6', '7':
+		v, err := digits(0, 3, 8, 8)
+		return string([]byte{byte(v)}), 3, err
+	case 'u', 'U':
+		n := 4
+		if c == 'U' {
+			n = 8
+		}
+		v, err := digits(1, n, 16, 32)
+		if err == nil && (v > utf8.MaxRune || !utf8.ValidRune(rune(v))) {
+			err = fmt.Errorf("bad escape \\%s", s[:1+n])
+		}
+		return string(rune(v)), 1 + n, err
+	}
+	r, _ := utf8.DecodeRuneInString(s)
+	return "", 0, fmt.Errorf("unknown escape \\%c", r)
 }
 
 // numColumns are the fields before the Argument: Type to Age.
 const numColumns = 6
 
-// splitFields is a whitespace splitter that respects double-quoted
-// spans, so the Argument column can contain spaces (common in `w`
-// entries with a value). A column before the Argument that begins with a
-// single quote is quoted by it too, as tmpfiles.d(5) has it ("d '/tmp/a
-// b' 0755 - -"); the quote that opened a span is the only one that
-// closes it. Anywhere else a ' is an ordinary character, as it always
-// was: "d /tmp/it's 0750" makes it's, and "w /x - - - - it's" writes it's
-// (systemd fails the first line).
+// splitColumns splits off the columns before the Argument and returns
+// the rest of the line as it is. Columns are separated by blanks; one may
+// have parts in double quotes, or, when it begins with a single quote, in
+// those too, as tmpfiles.d(5) has it ("d '/tmp/a b' 0755 - -"); the quote
+// that opened a part is the only one that closes it. Elsewhere in a column
+// a ' is an ordinary character, as it always was: "d /tmp/it's 0750" makes
+// it's (systemd fails the line). Escapes count inside quotes and outside,
+// and an invalid one is an error, as with systemd's
+// EXTRACT_UNQUOTE|EXTRACT_CUNESCAPE; so is a NUL, which no path can hold.
 //
 // An empty quoted column is kept as an empty field, so the ones after it
-// do not shift. A quote opened in a column and never closed is an error:
-// it would swallow the rest of the line. quotedAge reports an Age that
-// was in single quotes.
-func splitFields(line string) (out []string, quotedAge bool, err error) {
-	var buf strings.Builder
-	var quote rune // the open quote, 0 for none
-	start := true  // at the beginning of a field
-	single := false
-	column := false // the open quote was opened in a column
-	end := func() {
-		// Empty fields in the Argument are dropped, as always.
-		if buf.Len() > 0 || !start && len(out) < numColumns {
-			if single && len(out) == numColumns-1 {
-				quotedAge = true
+// do not shift. A quote that is never closed is an error: it would swallow
+// the rest of the line. quotedAge reports an Age that was in single quotes.
+func splitColumns(line string) (cols []string, rest string, quotedAge bool, err error) {
+	rest = strings.TrimLeft(line, " \t")
+	for rest != "" && len(cols) < numColumns {
+		single := rest[0] == '\''
+		var buf strings.Builder
+		var quote byte // the open quote, 0 for none
+		i := 0
+	word:
+		for ; i < len(rest); i++ {
+			switch c := rest[i]; {
+			case c == '\\':
+				s, n, err := unescapeOne(rest[i+1:])
+				if err != nil {
+					return nil, "", false, err
+				}
+				if s == "\x00" {
+					return nil, "", false, errors.New("a NUL byte before the argument")
+				}
+				buf.WriteString(s)
+				i += n
+			case quote != 0 && c == quote:
+				quote = 0
+			case quote == 0 && (c == '"' || c == '\'' && single):
+				quote = c
+			case quote == 0 && (c == ' ' || c == '\t'):
+				break word
+			default:
+				buf.WriteByte(c)
 			}
-			out = append(out, buf.String())
 		}
-		buf.Reset()
-		start, single = true, false
+		if quote != 0 {
+			return nil, "", false, fmt.Errorf("unterminated %c quote in %q", quote, line)
+		}
+		quotedAge = single && len(cols) == numColumns-1
+		cols = append(cols, buf.String())
+		rest = strings.TrimLeft(rest[i:], " \t")
 	}
-	for _, r := range line {
-		switch {
-		case quote != 0 && r == quote:
-			quote = 0
-		case quote == 0 && (r == '"' || r == '\'' && len(out) < numColumns && (start || single)):
-			quote, column = r, len(out) < numColumns
-			single = single || r == '\''
-			start = false
-		case (r == ' ' || r == '\t') && quote == 0:
+	return cols, rest, quotedAge, nil
+}
+
+// argWords splits an Argument at blanks, except between double quotes,
+// which it drops with the empty words. A ' is an ordinary character.
+func argWords(s string) []string {
+	var out []string
+	var buf strings.Builder
+	quoted := false
+	end := func() {
+		if buf.Len() > 0 {
+			out = append(out, buf.String())
+			buf.Reset()
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '"':
+			quoted = !quoted
+		case (c == ' ' || c == '\t') && !quoted:
 			end()
 		default:
-			buf.WriteRune(r)
-			start = false
+			buf.WriteByte(c)
 		}
 	}
-	if quote != 0 && column {
-		return nil, false, fmt.Errorf("unterminated %c quote in %q", quote, line)
-	}
 	end()
-	return out, quotedAge, nil
+	return out
 }
 
 // graceful is --graceful.

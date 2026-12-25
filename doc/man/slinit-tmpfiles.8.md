@@ -106,10 +106,15 @@ skipped). **\--remove** and **\--clean** leave the path it names, where
 one can be told, with what is below it (since 4.21.0); **\--purge**
 removes nothing at all.
 
-For **f**, **F** and **w**, *ARG* may contain C-style escapes: **\\a**,
-**\\b**, **\\f**, **\\n**, **\\r**, **\\t**, **\\v**, **\\\\**,
-**\\"**, **\\'**, **\\s** (space), **\\x** plus two hex digits, and
-**\\** plus three octal digits. An invalid escape fails the line.
+The fields before *ARG*, inside quotes and outside, and *ARG* itself for
+**f**, **F**, **w**, **L** and **C** may contain C-style escapes:
+**\\a**, **\\b**, **\\f**, **\\n**, **\\r**, **\\t**, **\\v**,
+**\\\\**, **\\"**, **\\'**, **\\s** (space), **\\x** plus two hex
+digits, **\\** plus three octal digits, and **\\u** plus four or **\\U**
+plus eight hex digits for a character. An invalid escape fails the line, as
+with **systemd-tmpfiles**. (Before 4.24.0 only *ARG* of **f**, **F** and
+**w** had escapes, without **\\u** and **\\U**, and a backslash anywhere
+else stood for itself.) A literal **\*** in a glob is written **\\\\\***.
 
 Supported types:
 
