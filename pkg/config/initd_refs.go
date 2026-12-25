@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -106,6 +105,21 @@ func (dl *DirLoader) initDScript(name string) string {
 	return ""
 }
 
+// hasInitDScript reports whether a load of any name would read an init.d
+// script. /etc/rc.d is there on many systems that have none, with an
+// rc.local that may not be executed or an empty init.d.
+func (dl *DirLoader) hasInitDScript() bool {
+	for _, dir := range dl.initDirs {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if dl.initDScript(e.Name()) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // initDKeywordSkips reports whether name is an OpenRC script that says it
 // is not for this platform ("keyword -lxc").
 func (dl *DirLoader) initDKeywordSkips(name string) bool {
@@ -188,12 +202,7 @@ func (dl *DirLoader) initDProvider(virt, self string, b *scanBudget) string {
 // lock, finds them read. It takes no lock and changes nothing; what it
 // misses the load reads itself. reload is for a service that is loaded.
 func (dl *DirLoader) PrepareLoad(name string, reload bool) {
-	some := false
-	for _, dir := range dl.initDirs {
-		entries, _ := os.ReadDir(dir)
-		some = some || len(entries) > 0
-	}
-	if !some {
+	if !dl.hasInitDScript() {
 		return
 	}
 	if reload {
@@ -223,9 +232,9 @@ func (dl *DirLoader) prepareLoad(name string, b *scanBudget, seen map[string]boo
 		for _, dir := range dl.dirs {
 			if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Mode().IsRegular() {
 				data, _ := os.ReadFile(filepath.Join(dir, name))
-				for _, m := range nativeRefRe().FindAllSubmatch(data, -1) {
-					ref := string(m[2])
-					if len(m[1]) == 0 {
+				for _, m := range nativeRefs(data) {
+					ref := m.name
+					if !m.dir {
 						refs = append(refs, ref)
 						continue
 					}
@@ -246,11 +255,45 @@ func (dl *DirLoader) prepareLoad(name string, b *scanBudget, seen map[string]boo
 	}
 }
 
-// nativeRefRe finds the services a slinit description names, or the
-// directories (.d) of links named after them, roughly.
-var nativeRefRe = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?m)^[ \t]*(?:depends-on|depends-ms|waits-for|before|after)(\.d)?[ \t]*[:=][ \t]*([^\s#$]+)`)
-})
+// nativeRef is a name in a dependency line; dir: of a directory (.d) of
+// links named after the services.
+type nativeRef struct {
+	name string
+	dir  bool
+}
+
+// nativeRefs finds the services a slinit description names, or the
+// directories of links, roughly. By hand, as every description is gone
+// through where there are init.d scripts: a regular expression made that a
+// third slower.
+func nativeRefs(data []byte) []nativeRef {
+	var refs []nativeRef
+	for line := range bytes.Lines(data) {
+		line = bytes.TrimLeft(line, " \t")
+		end := bytes.IndexAny(line, " \t:=")
+		if end < 0 {
+			continue
+		}
+		key, dir := bytes.CutSuffix(line[:end], []byte(".d"))
+		switch string(key) {
+		case "depends-on", "depends-ms", "waits-for", "before", "after":
+		default:
+			continue
+		}
+		val := bytes.TrimLeft(line[end:], " \t")
+		if len(val) == 0 || val[0] != ':' && val[0] != '=' {
+			continue
+		}
+		val = bytes.TrimLeft(val[1:], " \t")
+		if end = bytes.IndexAny(val, " \t\n\f\r#$"); end >= 0 {
+			val = val[:end]
+		}
+		if len(val) > 0 {
+			refs = append(refs, nativeRef{string(val), dir})
+		}
+	}
+	return refs
+}
 
 // openrcRunlevelDir is where rc-update links the scripts of a runlevel.
 var openrcRunlevelDir = "/etc/runlevels"

@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -60,6 +62,64 @@ func TestInitDScriptsAreRunOnce(t *testing.T) {
 		if n != 1 {
 			t.Errorf("%s was run %d times", name, n)
 		}
+	}
+}
+
+// /etc/rc.d is there on many systems without a script a load would take. The
+// slinit descriptions are not read beforehand then: at every boot, each was
+// read twice.
+func TestPrepareLoadWithoutScriptsReadsNothing(t *testing.T) {
+	l, dir := initdLoader(t, map[string]string{"hidden": orc})
+	native := l.dirs[0]
+	if err := os.Mkdir(filepath.Join(dir, "init.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{
+		filepath.Join(dir, "rc.local"):  "#!/bin/sh\n",
+		filepath.Join(native, "hidden"): "type = internal\n",
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allocs := func(services int) float64 {
+		boot := "type = internal\n"
+		for i := range services {
+			name := fmt.Sprintf("s%d", i)
+			boot += "waits-for: " + name + "\n"
+			if err := os.WriteFile(filepath.Join(native, name), []byte("type = internal\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(native, "boot"), []byte(boot), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return testing.AllocsPerRun(5, func() { l.PrepareLoad("boot", false) })
+	}
+	if few, many := allocs(10), allocs(200); many > 2*few {
+		t.Errorf("%v allocations with 10 services, %v with 200: the descriptions were read", few, many)
+	}
+
+	// A link to a script is one, as for the load.
+	if err := os.Symlink(filepath.Join(dir, "hidden"), filepath.Join(dir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if !l.hasInitDScript() {
+		t.Error("a link to a script does not count")
+	}
+}
+
+func TestNativeRefs(t *testing.T) {
+	// What the lines are, in one expression.
+	re := regexp.MustCompile(`(?m)^[ \t]*(?:depends-on|depends-ms|waits-for|before|after)(\.d)?[ \t]*[:=][ \t]*([^\s#$]+)`)
+	text := "depends-on: a\n\twaits-for.d = boot.d # c\nafter=b#x\nbefore : c$d\nafter.d.d = no\n" +
+		"depends-ms:\n: no\nafter\nafter = \n=x\n\nwaits-for += no\nxafter: no\n#after: no\nafterx = no\nafter: $no\nafter:: e\nbefore: f\r\nafter: last"
+	var want []nativeRef
+	for _, m := range re.FindAllStringSubmatch(text, -1) {
+		want = append(want, nativeRef{m[2], m[1] != ""})
+	}
+	if got := nativeRefs([]byte(text)); len(want) != 7 || !slices.Equal(got, want) {
+		t.Errorf("got  %v\nwant %v", got, want)
 	}
 }
 
