@@ -1022,6 +1022,14 @@ does not finish a `u!` account that is not locked yet, whose comment in
   same path or name was taken for the host's daemon. A daemon that is started
   in a PID namespace of its own is now found by its pidfile only.
 
+- `slinit-start-stop-daemon --exec SCRIPT --pidfile FILE` finds the daemon
+  again when SCRIPT is a script with a `#!` line. The process runs the
+  interpreter, so `--start` started a second daemon and `--stop` returned 5
+  with the first one running. The pid in the file has to run that script: one
+  that another program has by now is left alone. `--interpreted` also knows
+  `python3.12` and the like as interpreters, and skips options before the
+  script (`#!/bin/sh -e`).
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

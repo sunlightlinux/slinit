@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/sunlightlinux/slinit/internal/safepath"
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"golang.org/x/sys/unix"
 )
@@ -22,7 +24,7 @@ type MatchCriteria struct {
 	Name        string // /proc/PID/comm (kernel 15-char task name)
 	UID         int    // -1 = don't match
 	PidFile     string
-	Interpreted bool // --interpreted: match cmdline[1] when exe is an interpreter
+	Interpreted bool // --interpreted: match the script when exe is an interpreter
 
 	// execInfo is stat(Exec), taken once per scan by prepare(). Nil
 	// when Exec is empty or does not exist (an upgrade removed it):
@@ -132,29 +134,29 @@ func processMatches(pid int, m MatchCriteria) bool {
 	}
 	exeLink := "/proc/" + strconv.Itoa(pid) + "/exe"
 	exePath, _ := os.Readlink(exeLink)
+	// The kernel runs a script's interpreter: the script is an argument.
+	script := ""
+	if m.Interpreted || m.PidFile != "" {
+		script = scriptOf(pid, undeleted(exePath), m)
+	}
 	if m.Exec != "" {
-		if m.Interpreted && isInterpreter(undeleted(exePath)) {
-			// Interpreter dispatch: match script path from argv[1] when
-			// the exe is a shell/python/perl/etc. wrapper.
-			if !sameExecutable(m, readInterpretedTarget(pid), "") {
-				return false
-			}
-		} else if !sameExecutable(m, exePath, exeLink) {
+		switch {
+		case script != "" && sameExecutable(m, script, ""):
+		case script != "" && m.Interpreted:
+			return false
+		case !sameExecutable(m, exePath, exeLink):
 			return false
 		}
 	}
 	if m.Name != "" {
-		nameSrc := commOf(pid)
-		want := commName(m.Name)
-		if m.Interpreted && isInterpreter(undeleted(exePath)) {
-			// Script's argv[1] basename is what an operator thinks of as
-			// the "process name" for an interpreted daemon.
-			if scriptPath := readInterpretedTarget(pid); scriptPath != "" {
-				nameSrc = filepath.Base(scriptPath)
-				want = m.Name // not a comm: never truncated
-			}
+		match := commOf(pid) == commName(m.Name)
+		if script != "" {
+			// The script's name is what an operator thinks of as the name
+			// of the daemon. It is not a comm: never truncated.
+			byScript := filepath.Base(script) == m.Name
+			match = byScript || match && !m.Interpreted
 		}
-		if nameSrc != want {
+		if !match {
 			return false
 		}
 	}
@@ -281,32 +283,133 @@ func commOf(pid int) string {
 	return strings.TrimRight(string(data), "\n")
 }
 
-// readInterpretedTarget returns argv[1] from /proc/PID/cmdline — the
-// script path when the process was exec'd as `interpreter script`.
-// Empty when the process has no second argument.
-func readInterpretedTarget(pid int) string {
+// scriptOf returns the script pid runs, exe being its interpreter: the
+// first argument that is not an option, as execve(2) puts it there for a
+// "#!" line and as `sh /path/to/script` does. Empty when exe is no
+// interpreter, or runs no file ("sh -c", "python3 -m").
+//
+// exe counts as one by its name, or because the "#!" line of --exec names
+// it. An editor or a pager with the script as its argument does not.
+func scriptOf(pid int, exe string, m MatchCriteria) string {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
 	if err != nil {
 		return ""
 	}
-	parts := strings.Split(string(data), "\x00")
-	if len(parts) < 2 {
+	argv := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
+	lang := interpreterName(exe, argv[0])
+	if lang == "" && !interpretsExec(exe, m) {
 		return ""
 	}
-	return parts[1]
+	return scriptArg(lang, argv[1:])
 }
 
-// isInterpreter recognises the common shebang candidates. Not exhaustive
-// — extend as init.d scripts elsewhere surface new interpreters.
-func isInterpreter(path string) bool {
-	base := filepath.Base(path)
-	switch base {
-	case "sh", "bash", "dash", "ksh", "zsh", "ash",
-		"python", "python2", "python3",
-		"perl", "ruby", "lua", "tclsh", "node":
-		return true
+// scriptArg is the script among an interpreter's arguments.
+func scriptArg(lang string, args []string) string {
+	for _, a := range args {
+		if a == "--" {
+			continue
+		}
+		if a == "" || a == "-" {
+			return ""
+		}
+		if a[0] != '-' {
+			return a
+		}
+		if runsNoFile(lang, a) {
+			return ""
+		}
+	}
+	return ""
+}
+
+// runsNoFile reports whether the option opt has lang take its program
+// from the argument after it, or a module.
+func runsNoFile(lang, opt string) bool {
+	if strings.HasPrefix(opt, "--") {
+		return false
+	}
+	switch lang {
+	case "sh", "bash", "dash", "ksh", "zsh", "ash":
+		return strings.Contains(opt, "c")
+	case "python":
+		return opt[1] == 'c' || opt[1] == 'm'
+	case "perl", "ruby", "lua", "node":
+		return strings.ContainsAny(opt, "eE")
 	}
 	return false
+}
+
+// interpreters are the common "#!" programs, without a version. Not
+// exhaustive: extend as init.d scripts elsewhere surface new ones.
+var interpreters = map[string]bool{
+	"sh": true, "bash": true, "dash": true, "ksh": true, "zsh": true, "ash": true,
+	"python": true, "perl": true, "ruby": true, "lua": true, "tclsh": true, "node": true,
+}
+
+// interpreterName names the interpreter exe is, "" if it is none:
+// "python" for /usr/bin/python3.12, which is what /proc/PID/exe reads for
+// a python3 link. A busybox is what it was called as.
+func interpreterName(exe, argv0 string) string {
+	base := filepath.Base(exe)
+	if base == "busybox" {
+		base = strings.TrimPrefix(filepath.Base(argv0), "-")
+	}
+	if base = strings.TrimRight(base, "0123456789."); interpreters[base] {
+		return base
+	}
+	return ""
+}
+
+// interpretsExec reports whether exe is the program the "#!" line of
+// --exec has the kernel run, straight or by way of env(1).
+func interpretsExec(exe string, m MatchCriteria) bool {
+	name := shebangProgram(m.Exec)
+	if name == "" || !filepath.IsAbs(exe) {
+		return false
+	}
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return false
+	}
+	want, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	got, err := os.Stat(exe)
+	return err == nil && os.SameFile(want, got)
+}
+
+// shebangProgram is the interpreter the "#!" line of the file path names;
+// with env(1), the program that env is told to run. "" for no such line.
+func shebangProgram(path string) string {
+	if path == "" {
+		return ""
+	}
+	f, err := util.OpenNonblock(path, os.O_RDONLY, 0)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	buf := make([]byte, 256) // the kernel's BINPRM_BUF_SIZE
+	n, _ := io.ReadFull(f, buf)
+	line, ok := strings.CutPrefix(string(buf[:n]), "#!")
+	if !ok {
+		return ""
+	}
+	line, _, _ = strings.Cut(line, "\n")
+	words := strings.Fields(line)
+	if len(words) == 0 {
+		return ""
+	}
+	if filepath.Base(words[0]) != "env" {
+		return words[0]
+	}
+	for _, w := range words[1:] {
+		if w[0] != '-' && !strings.Contains(w, "=") {
+			return w
+		}
+	}
+	return ""
 }
 
 // readTrustedPIDFile is readPIDFile for a pidfile whose pid we are

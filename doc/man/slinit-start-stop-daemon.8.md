@@ -67,6 +67,10 @@ daemon).
     **/usr/sbin/crond** -> **/bin/busybox**) only its directory is
     resolved and the name compared, as OpenRC does: the link's target
     is the multi-call binary every applet runs.
+    When *PATH* is a script, the kernel runs its interpreter. With a
+    **--pidfile**, the process it names also matches if it is an
+    interpreter whose script argument is *PATH* (since 4.24.0); without
+    one, give **--interpreted**.
     Also names the binary to spawn on **--start**.
 
 **-p**, **--pidfile** *PATH*
@@ -229,9 +233,11 @@ child before **exec**(2) — a peer task cannot set them from outside.
 
 **-i**, **--interpreted**
 :   When matching by **--name** or **--exec**, follow the interpreter:
-    if **/proc/PID/exe** resolves to a shell, python, perl, etc., the
-    match target becomes **argv[1]** from **/proc/PID/cmdline**
-    (typical shape for daemons launched as `sh /path/to/script`).
+    if **/proc/PID/exe** resolves to a shell, python, perl, etc., or to
+    the program on the "#!" line of **--exec**, the match target becomes
+    the script: the first argument in **/proc/PID/cmdline** that is not
+    an option (typical shape for daemons launched as
+    `sh /path/to/script`).
 
 # STOP-ONLY OPTIONS
 
