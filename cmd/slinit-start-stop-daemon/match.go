@@ -71,7 +71,8 @@ func (m MatchCriteria) prepare() MatchCriteria {
 //
 // Init, this process and its parent never match: a pidfile naming
 // PID 1 would otherwise have it signalled (SIGTERM is a reboot under
-// slinit), and a --name scan could catch the script calling us.
+// slinit), and a --name scan could catch the script calling us. Nor,
+// unless a pidfile names it, does a process of another PID namespace.
 func FindMatchingPIDs(m MatchCriteria) ([]int, error) {
 	m = m.prepare()
 	self, parent := os.Getpid(), os.Getppid()
@@ -123,13 +124,16 @@ func processMatches(pid int, m MatchCriteria) bool {
 		return false
 	}
 	m = m.prepare()
+	if m.PidFile == "" && !inOurPIDNamespace(pid) {
+		// A container's process, visible from its host. Its paths and
+		// names are the container's own: "/usr/sbin/nginx" there is not
+		// the daemon asked for here. OpenRC skips these too.
+		return false
+	}
 	exeLink := "/proc/" + strconv.Itoa(pid) + "/exe"
 	exePath, _ := os.Readlink(exeLink)
-	// A daemon whose binary an upgrade replaced reads "<path> (deleted)";
-	// it is still the daemon to stop, as OpenRC and Debian match it.
-	exePath = strings.TrimSuffix(exePath, " (deleted)")
 	if m.Exec != "" {
-		if m.Interpreted && isInterpreter(exePath) {
+		if m.Interpreted && isInterpreter(undeleted(exePath)) {
 			// Interpreter dispatch: match script path from argv[1] when
 			// the exe is a shell/python/perl/etc. wrapper.
 			if !sameExecutable(m, readInterpretedTarget(pid), "") {
@@ -142,7 +146,7 @@ func processMatches(pid int, m MatchCriteria) bool {
 	if m.Name != "" {
 		nameSrc := commOf(pid)
 		want := commName(m.Name)
-		if m.Interpreted && isInterpreter(exePath) {
+		if m.Interpreted && isInterpreter(undeleted(exePath)) {
 			// Script's argv[1] basename is what an operator thinks of as
 			// the "process name" for an interpreted daemon.
 			if scriptPath := readInterpretedTarget(pid); scriptPath != "" {
@@ -172,30 +176,74 @@ func processMatches(pid int, m MatchCriteria) bool {
 //
 // statPath is what to stat for the process side (/proc/PID/exe, which
 // follows to the running image even when its name was unlinked);
-// empty means stat got itself. The string compare stays as the
-// fallback for a binary an upgrade replaced: the running image is the
-// old, deleted inode, which no stat of --exec can reach.
+// empty means stat got itself. The string compare is the fallback for a
+// binary an upgrade replaced: the running image is the old, deleted
+// inode, which no stat of --exec can reach. The name alone of an image
+// that is still there says nothing: another mount namespace has its own
+// file by that name.
 func sameExecutable(m MatchCriteria, got, statPath string) bool {
 	if got == "" && statPath == "" {
 		return false
 	}
-	if got == m.Exec || (m.execResolved != "" && got == m.execResolved) {
-		return true
-	}
-	if m.execInfo == nil {
-		return false
-	}
-	if statPath == "" {
-		if !filepath.IsAbs(got) {
-			return false
-		}
+	image := statPath != ""
+	if !image && filepath.IsAbs(got) {
 		statPath = got
 	}
-	fi, err := os.Stat(statPath)
-	if err != nil {
-		return false
+	if m.execInfo != nil && statPath != "" {
+		if fi, err := os.Stat(statPath); err == nil {
+			if os.SameFile(m.execInfo, fi) {
+				return true
+			}
+			if image && !strings.HasSuffix(got, deletedSuffix) {
+				return false
+			}
+		}
 	}
-	return os.SameFile(m.execInfo, fi)
+	got = undeleted(got)
+	return got == m.Exec || (m.execResolved != "" && got == m.execResolved)
+}
+
+// deletedSuffix ends /proc/PID/exe when the file is no longer there.
+const deletedSuffix = " (deleted)"
+
+// undeleted is the path a /proc/PID/exe link had before an upgrade
+// replaced the binary: it is still the daemon to stop, as OpenRC and
+// Debian match it.
+func undeleted(exe string) string { return strings.TrimSuffix(exe, deletedSuffix) }
+
+// inOurPIDNamespace reports whether pid is in the PID namespace this
+// process is in. Without CAP_SYS_PTRACE another user's namespace link
+// cannot be read; its status can, and has one pid for each namespace the
+// process is in.
+func inOurPIDNamespace(pid int) bool {
+	ours, err := os.Readlink("/proc/self/ns/pid")
+	if err != nil {
+		return true
+	}
+	if theirs, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/ns/pid"); err == nil {
+		return theirs == ours
+	}
+	ourStatus, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return true
+	}
+	theirStatus, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+	if err != nil {
+		return true
+	}
+	return pidNamespaceDepth(ourStatus) == pidNamespaceDepth(theirStatus)
+}
+
+// pidNamespaceDepth counts the pids on the NSpid line of a
+// /proc/PID/status: 1 for a process of the namespace /proc shows, one
+// more for each namespace below it. 0 on a kernel without the line.
+func pidNamespaceDepth(status []byte) int {
+	for _, line := range strings.Split(string(status), "\n") {
+		if rest, ok := strings.CutPrefix(line, "NSpid:"); ok {
+			return len(strings.Fields(rest))
+		}
+	}
+	return 0
 }
 
 // commLen is the longest task name the kernel keeps (TASK_COMM_LEN

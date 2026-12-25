@@ -1016,6 +1016,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `slinit-mount`: when a reload takes a mount point away while a server's
   address is looked up for it, nothing is mounted on its path any more.
 
+- `slinit-start-stop-daemon` without a `--pidfile` matches only processes of
+  its own PID namespace, and `--exec` compares the file before the path, as
+  in OpenRC. On a host with containers, a process of a container that has the
+  same path or name was taken for the host's daemon. A daemon that is started
+  in a PID namespace of its own is now found by its pidfile only.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -50,10 +50,16 @@ restart, and hardening.
 At least one of **--exec**, **--pidfile**, or **--name** must be given.
 When multiple are provided, a process must satisfy **all** of them.
 
+A process of another PID namespace, such as a container's seen from its
+host, matches only if the **--pidfile** names it, as in OpenRC (since
+4.24.0; before, one that runs the same path or name was taken for the
+daemon).
+
 **-x**, **--exec** *PATH*
 :   Match processes whose **/proc/PID/exe** is the same file as *PATH*
     (device and inode, as Debian compares them), so any spelling of
-    the path matches: on a merged-/usr system **/usr/sbin/foo** finds
+    the path matches (and another file of that path, in a container or a
+    chroot, does not): on a merged-/usr system **/usr/sbin/foo** finds
     a daemon the kernel reports as **/usr/bin/foo**. A process still
     running a *PATH* since replaced or removed (the link then reads
     "*PATH* (deleted)") is matched by the path string instead. When
