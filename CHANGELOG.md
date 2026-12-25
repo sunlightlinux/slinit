@@ -24,7 +24,777 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+Fixes brought over from `main` on 2026-12-25, each with the release it
+first shipped in and its commit there. An entry is worded as on `main`;
+where it speaks of a later release, that is where the fix was made.
+
+### Security
+
+- **slinit-logind: an input device let go of is revoked.** The
+  compositor holds its own copy of every descriptor `TakeDevice` hands
+  it. When the device was released — `ReleaseDevice`, `ReleaseControl`,
+  the controller leaving the bus or being displaced by a forced
+  `TakeControl`, the session ending — the daemon closed its copy and
+  nothing more, so the former controller's copy of a keyboard or hidraw
+  node went on reading, and no VT switch paused it any longer: a
+  process that had been a session's controller could read what the next
+  user typed at the seat. The descriptor is now revoked first
+  (`EVIOCREVOKE`, `HIDIOCREVOKE`), as systemd does; a DRM node loses
+  master, as before.
+  Backported from 4.18.0 (`ccc644cd`).
+
+- **slinit-tmpfiles: a z naming the owner a file already had stripped
+  its setuid bit and capabilities, and an owner change opened a window
+  with the old mode.** chown(2) clears a regular file's setuid and
+  setgid bits and its file capabilities even when the owner stays the
+  same; `z /usr/bin/helper - root root` chowned anyway and left the
+  binary without its setuid bit (and `z ... 0755 root root` without its
+  capabilities). And with both owner and mode to change, the owner went
+  first: a 0660 file made `z 0600 alice alice` was 0660 alice:alice
+  until the chmod, open to group alice, which could keep a descriptor.
+  As systemd's `fd_set_perms`, the owner is now changed only where it
+  differs, the mode is first narrowed to the bits the old and new modes
+  share, and it is set again after a chown that cleared setuid or
+  setgid.
+  Backported from 4.18.0 (`430337e9`).
+
+- **slinit-checkpath: changing owner and mode together opened a window
+  with the old mode.** The owner went first, so a 0660 file made
+  `-m 0600 -o alice:alice` was 0660 alice:alice until the chmod, open to
+  group alice. The mode is now first narrowed to the bits the old and
+  new modes share, as systemd-tmpfiles does.
+  Backported from 4.18.0 (`18a7a2f9`).
+
+- **Any local user could label its entries with any journal
+  namespace.** slinit-journald took a sender's `namespace` as sent on
+  its world-writable events socket, so `slinit-journalctl --namespace=NS`
+  over that journal showed an unprivileged user's lines as NS's. It is
+  now cleared for senders other than root and the daemon's own user; a
+  namespace daemon stamps its own namespace on them, as before.
+  Backported from 4.18.0 (`63c498aa`).
+
+- **A systemd unit's `PrivateTmp=disconnected` and
+  `ProtectControlGroups=strict` are no longer read as "no".** Both are
+  enums in systemd (`connected`/`disconnected`, `private`/`strict`), and
+  the converter, which also loads units for slinit directly, took
+  anything that was not a yes for a no: a unit asking for the stricter
+  form got `private-tmp = no` or `protect-control-groups = no`, with no
+  warning. `disconnected` and `connected` are now `private-tmp = yes`,
+  `strict` is `protect-control-groups = yes` with a warning that there
+  is no cgroup namespace behind it, and `private` is left out with one.
+  The same for a value systemd cannot parse (`ProtectClock=maybe`, an
+  empty one) in these and the other yes/no hardening switches: systemd
+  ignores the line and keeps the earlier setting, slinit wrote `= no`
+  and so let a drop-in's typo switch a protection off; it is now ignored
+  with a warning. systemd's short forms `y`, `n`, `t` and `f` are read
+  as the booleans they are, in every directive.
+  Backported from 4.18.0 (`3e682673`).
+
+- **Service credentials are kept out of swap.** The tmpfs behind
+  `$CREDENTIALS_DIRECTORY` (`load-credential`, `set-credential`,
+  `import-credential`) was an ordinary one, whose pages the kernel may
+  write to the swap device, where a secret outlives the service and the
+  boot. It is now mounted `noswap`, as systemd mounts its own, where
+  tmpfs has the option (Linux 6.4); an older kernel, and a slinit inside
+  a user namespace, where tmpfs refuses it, get the tmpfs they had.
+  Backported from 4.18.0 (`23efcb4e`).
+
+- **A false length in a D-Bus message no longer reserves memory for it.**
+  `github.com/godbus/dbus/v5` goes from 5.2.2 to 5.2.4. The old decoder
+  allocated what a string or an array said its length was before it read
+  the bytes, so a short message could make `slinit-logind`,
+  `slinit-hostnamed`, `slinit-localed` or `slinit-timedated` ask for
+  gigabytes; the new one grows as the data arrives and refuses an array
+  over the 64 MiB of the D-Bus specification. The bus daemon checks
+  lengths before it passes a message on, so this took a faulty or
+  hostile bus, not only a hostile client. A client started without
+  a system bus now says "system bus not found" instead of naming the
+  socket it could not open.
+  Backported from 4.21.0 (`ce9d1ed9`).
+
+- `slinit-start-stop-daemon` and `slinit-supervise-daemon` refuse an empty
+  `--chuid`, `--user` or `--group` (exit 2), as OpenRC does. An init script
+  whose variable was not set started its daemon as root. There and in
+  `slinit-checkpath -o` a numeric id that is none is an error as well:
+  4294967296 was cut to 0, root, and -1 left the owner as it was.
+  Backported from 4.22.0 (`d62a677e`).
+
+- `slinit-checkpath` refuses to change the mode or owner of a FIFO
+  with more than one hard link while `fs.protected_hardlinks` is off, as
+  it refuses a file: in a directory of a user it can be one of root's.
+  Backported from 4.22.0 (`3ae158da`).
+
+- `slinit-journalctl --image-policy=strict` looks at every partition before it
+  mounts one, and refuses an image it cannot probe (no `lsblk`, or it
+  failed). It mounted the first filesystem with a journal without looking at
+  the partitions after it, such as the verity hashes of that filesystem, and
+  took a failed probe for a plain filesystem. A policy in systemd's
+  per-partition form (`root=verity+signed`) was accepted and not applied; it
+  still is not, and a warning now says so. Compat: an image with a plain root
+  and, say, an encrypted home is now refused under *strict*; leave the option
+  out to read it.
+  Backported from 4.22.0 (`563a814d`).
+
+- A systemd unit whose `SystemCallFilter=` lines both add and take away,
+  one of them naming a call with an errno of its own
+  (`SystemCallFilter=@system-service`, then `SystemCallFilter=~uname:EPERM`),
+  is refused, as every other use of such an item is. The item was
+  ignored without a word and the service kept the call. Compat: leave the
+  errno out; `SystemCallErrorNumber=` sets one for the whole filter.
+  Backported from 4.22.0 (`24e40762`).
+
+- On such a kernel, opening a path inside a directory slinit does not trust
+  held one descriptor for every directory on the way, with no limit. A path
+  more than 128 directories deep is refused there now.
+  Backported from 4.23.0 (`3b594098`).
+
+- A `namespace-uid-map` or `namespace-gid-map` with an ID above 4294967294,
+  or a range that ends above it, is refused at load. The kernel cut such an
+  ID to 32 bits and used what was left.
+  Backported from 4.23.0 (`861fd14f`).
+
+### Changed
+
+- **The releases are built with Go 1.26.12** (`toolchain` in `go.mod`,
+  was 1.26.11). Whoever builds slinit with Go 1.27 should use 1.27.5 or
+  later: `encoding/json` of 1.27.0 to 1.27.4 spends memory and time out
+  of proportion on malformed input (GO-2026-7038), and slinit decodes
+  JSON from local clients. Go 1.25 and 1.26 do not have that defect.
+  Backported from 4.21.0 (`ce9d1ed9`).
+
+- `system-call-filter`: the `@default` group, which `@system-service`
+  includes, allows `map_shadow_stack`, as in systemd. glibc's `makecontext()`
+  calls it on a CPU with hardware shadow stacks.
+  Backported from 4.22.0 (`0f7336f4`).
+
 ### Fixed
+
+- **Programs watching for logins were not told when a session began.**
+  `slinit-logind` wrote `/run/systemd/sessions/`, `users/` and `seats/`
+  in place, and `sd_login_monitor` (libelogind's, libslinit-login's,
+  systemd's) wakes only when a record is renamed into place or removed.
+  polkit, accountsservice, mutter and pulseaudio watch these, so they
+  learned of a session when it ended but not when it started or became
+  the active one. Each record is now written beside the old one and
+  renamed over it, as systemd-logind and elogind do; a reader also never
+  sees half a record.
+  Backported from 4.4.1 (`70eb58f0`).
+
+- **slinit-sysusers did not create `u!` users.** `u!` declares a system
+  user with a locked account, and 15 of the 22 users in an openSUSE
+  /usr/lib/sysusers.d use it (bin, daemon, polkitd, ...); it was an
+  unknown type, so the line failed — and a user that also had an `m`
+  line was created unlocked as an implicit member instead. It is now a
+  `u` line whose account also expires at once, as systemd-sysusers locks
+  it. An ID that is a path takes that file's owner, as sysusers.d(5) has
+  it; it was passed to useradd as a UID.
+  Backported from 4.6.0 (`f81611fd`).
+
+- **`temporary-filesystem = /x:noexec` failed to mount** (EINVAL): mount
+  flags in the option list (noexec, ro, nosymfollow, noatime, ...) were
+  passed to tmpfs as data. They are mount flags now, as in systemd, and
+  the systemd loader keeps them for `TemporaryFileSystem=` instead of
+  dropping noexec with a warning.
+  Backported from 4.6.0 (`aec480b6`).
+
+- **A SIGKILL to a service's cgroup could kill nothing.** `KillCgroup`
+  wrote `cgroup.kill` with `O_CREAT`: on a path that is not a cgroup (no
+  cgroupfs there, a wrong `cgroup-path`) it created a regular file, took
+  the write as success and never signalled the processes listed in
+  `cgroup.procs`. It now opens `cgroup.kill` without creating it, and
+  falls back to signalling each process when it is not there.
+  Backported from 4.14.0 (`2dea222f`).
+
+- **A restart sent as one request did not restart a service with hard
+  dependents.** `slinitctl --no-wait restart` and a dinitctl restart
+  (the stop's restart flag) send the start while the stop still waits
+  for the hard dependents to go; the start took the stop back, so the
+  service kept its old process and was never restarted, while its
+  dependents were stopped. The stop half of a restart can no longer be
+  taken back, as in dinit, whose restart forces the stop; the service
+  stops once its dependents have and starts again. The default
+  `slinitctl restart`, which waits for the stop, was not affected. Also,
+  a restart that folded into a start still under way no longer leaves
+  the service marked restarting, which made its next stop
+  uninterruptible and kept its fd store through a final stop.
+  Backported from 4.14.0 (`1b277716`).
+
+- **`slinitctl --force stop` of a pinned service hung.** The daemon
+  skipped the pin check under force and ACKed, but the forced stop
+  leaves a start-pinned service up, so nothing stopped and slinitctl
+  waited for good. A pin now refuses a forced stop too, as in dinit,
+  and the message says to unpin first. slinitctl(8) described a force
+  that overrode the pin, which never worked; it is corrected.
+  Backported from 4.14.0 (`66a0c1ae`).
+
+- **Services started with Ctrl+Z and the tty signals ignored.** PID 1
+  ignored SIGTSTP, SIGTTIN and SIGTTOU, and an ignored signal stays
+  ignored across exec, so every service, hook and getty began with them
+  ignored (`SigIgn: 0x381000`): job control in a console shell did not
+  stop anything. PID 1 now catches them instead, so its children get
+  the default, as under systemd; SIGPIPE stays ignored, systemd's
+  default for services too.
+  Backported from 4.14.0 (`0182014d`).
+
+- **slinit-openrc-convert dropped `command_args_background`.** These
+  are the arguments that make a self-forking daemon fork
+  (`--daemon`), which start-stop-daemon passes after `command_args`. A
+  script with them and a `pidfile` became a `bgprocess` whose command
+  stayed in the foreground, so its start waited for a launcher that
+  never exited and timed out. They are now appended to `command` where
+  the daemon forks itself, and left out where slinit keeps it in the
+  foreground (`command_background=yes`, `command_args_foreground`,
+  `supervisor=supervise-daemon`). Compat: converting such a script
+  again writes a different `command`; a file already converted is
+  unchanged.
+  Backported from 4.16.0 (`b2108718`).
+
+- **slinit-logind: a compositor's second TakeControl took its devices
+  away.** The session's controller calling *TakeControl* again was
+  refused *DeviceIsTaken*, and with *force* it displaced itself: every
+  device it held was closed, DRM master dropped and its input revoked
+  under the running compositor. As in systemd, the controller asking
+  again is now told yes and keeps what it holds; another caller is
+  refused, or with *force* (root only) takes over, as before.
+  Backported from 4.18.0 (`15449511`).
+
+- **`slinit-journalctl --output-fields` did not restrict the JSON
+  modes,** though its manual says it does: `-o json`, `json-pretty`,
+  `json-seq` and `json-sse` printed every field. They now print the
+  fields named, by their `-o export` names, besides the timestamps and
+  the boot ID, which journalctl's JSON keeps too.
+  Backported from 4.18.0 (`6f99df47`).
+
+- **A service paused while still starting could not be stopped short of
+  `stop-timeout`.** `slinitctl pause` on a service waiting for its
+  readiness, then a stop (or its `start-timeout`): the start's
+  interrupt signal stayed pending in the stopped process, because only
+  the stop of a started service sent SIGCONT. The stop ran to the
+  `stop-timeout` SIGKILL, and with `stop-timeout = 0` never ended. The
+  process is now continued here too.
+  Backported from 4.18.0 (`0678883f`).
+
+- **A shutdown unmounted nothing when one line of /proc/mounts was
+  longer than 64 KiB** (an overlay with many lower layers): the table
+  could not be read, so no file system was unmounted and `/` went into
+  the reboot read-write. The table is now read without a line limit,
+  and when it cannot be read at all `/` is still remounted read-only.
+  Backported from 4.18.0 (`d8471692`).
+
+- **`slinit-mount` acted on SIGTERM, SIGINT and SIGHUP only at its next
+  expiry tick,** up to 60 seconds later by default: its loop waits in
+  `epoll_wait`, which a signal handled on another thread does not end.
+  Stopping the service ran into the stop timeout and SIGKILL, so the
+  autofs mount points were left mounted with no daemon behind them, and
+  a reload after `kill -HUP` came a minute late. Signals now wake the
+  loop.
+  Backported from 4.18.0 (`676795f9`).
+
+- **An fstab line with a comment after its last field, or with only
+  three fields, was skipped** by `slinit-fstabinfo`, `slinit-mountinfo`
+  and `mounts-for`: `/dev/sda1 / ext4 defaults 0 1 # root` did not
+  exist for them. Both are entries for mount(8) (libmount ignores what
+  follows the sixth field and takes missing options as none) and are
+  read as such now. A line with a freq or pass that is not a number is
+  still skipped.
+  Backported from 4.18.0 (`cf9ba708`).
+
+- **slinit-seedrng could leave no seed for the next boot, or a short
+  one marked creditable.** The new seed's directory entry was not
+  synced, while the removal of the seed just used was: a power cut
+  right after `slinit-seedrng` ran could keep the removal and lose the
+  new file. And a write that stored only part of the seed (a full file
+  system) went unnoticed, the partial file renamed to `seed.credit`.
+  The seed is now written in full or reported as failed, and the
+  directory is synced after it is in place.
+  Backported from 4.18.0 (`bb4b9cea`).
+
+- **A control socket that cannot be reopened no longer ends PID 1.**
+  SIGUSR1 closes the control socket and binds it again. When the bind
+  failed (`/run` full, no free descriptor), the next SIGUSR1, or the
+  shutdown, closed the old socket's channel a second time and slinit
+  panicked. The next SIGUSR1 now tries again.
+  Backported from 4.21.0 (`34ac6d41`).
+
+- **The metrics listener outlives a shortage of descriptors.** The first
+  connection that could not be accepted ended it, and the port stayed
+  bound and unanswered until a reboot. It now waits and accepts again, as
+  the control socket does.
+  Backported from 4.21.0 (`331a8653`).
+
+- **Running out of descriptors no longer ends PID 1 at the restart of a
+  service with a `shared-logger`.** With none left for the new pipe the
+  old one was already half retired, and the next restart, stop or close of
+  the logger panicked. The service now starts as before once a descriptor
+  is free.
+  Backported from 4.21.0 (`e5319e3b`).
+
+- **A calendar timer no longer restarts in a loop in the hour a clock
+  change repeats.** When the next time was looked for during the second
+  pass of that hour, the first pass was returned, a time already gone, so
+  the timer fired again at once, over and over, until the hour ended
+  (New York, St John's), or fired an hour late (Bucharest). It affected
+  `cron-calendar`, `start-on-calendar` and `slinitctl analyze calendar`.
+  Backported from 4.21.0 (`ba81e64c`).
+
+- **Every resource limit is set, also after one the kernel refuses.** The
+  limits slinit sets on a service from outside stopped at the first
+  refusal, so a refused `rlimit-nofile` left `rlimit-core` and the others
+  unset. Each refusal is now a warning of its own that names the setting.
+  Backported from 4.21.0 (`1dad1ba0`).
+
+- `remove-ipc`: the SysV shared memory and message queues removed at stop are
+  the service user's. The wrong column of `/proc/sysvipc/shm` and `msg` was
+  read, so a service's own segments stayed behind, and a segment or queue of
+  another user could be removed when its creator's PID, or the bytes queued in
+  it, happened to equal the service's UID. A segment a process still has
+  attached is now left alone, and POSIX message queues are removed too, as
+  systemd does both. `dynamic-user` units converted from systemd have
+  `remove-ipc` on.
+  Backported from 4.22.0 (`5ab30aed`).
+
+- `memory-deny-write-execute` also refuses `shmat()` with `SHM_EXEC`, on
+  x86-64. The kernel check it uses does not look at SysV shared memory, so a
+  segment could be written and then attached again as executable. systemd
+  closes the same gap.
+  Backported from 4.22.0 (`9707c917`).
+
+- `restrict-address-families` knows every family name systemd does. It knew
+  ten, and a service naming another did not start: ModemManager's own unit
+  (`AF_QIPCRTR`), or any with `AF_ALG` or `AF_KEY`. A name nobody knows in a
+  systemd unit's allow-list is left out with a warning, as systemd does,
+  instead of failing the start.
+  Backported from 4.22.0 (`02cf51ec`).
+
+- `slinit-nspawn` removes only its own container's registry entry when that
+  exits. With two containers started under one name, the exit of the first
+  removed the entry of the second, still running, from `slinit-machinectl`
+  and `slinit-journalctl -M`.
+  Backported from 4.22.0 (`6af53b79`).
+
+- `slinit-nspawn` starts the container's init with a new, empty session
+  keyring, as systemd-nspawn does, instead of the one it was itself started
+  with.
+  Backported from 4.22.0 (`ae338101`).
+
+- `slinit-journald`: the messages of a process with a command line longer
+  than 512 KiB are no longer dropped. Of `_cmdline`, the first 32 KiB are
+  stored.
+  Backported from 4.22.0 (`96fde4b3`).
+
+- The power status file a UPS daemon leaves (`/run/powerstatus`) and
+  `shutdown.allow` are read only when they are regular files. A FIFO in the
+  place of one stopped PID 1's event loop until something wrote to it.
+  Backported from 4.22.0 (`c91fbe99`).
+
+- Credentials of a service in a subdirectory, such as `web/api`: a `run-as`
+  user can read them, as the directory above, `/run/credentials/web`, is
+  0755 and no longer 0700. The end of a service called `web` no longer logs
+  a failed credentials clean-up because of them.
+  Backported from 4.22.0 (`d58f3022`).
+
+- A reload that changes `socket-activation` applies from the next start. It
+  was taken at once: a service listening for its first client stayed
+  STARTED and started nothing when the client came, and one that was
+  running stayed STARTED with no process once that process exited.
+  Backported from 4.22.0 (`742d76dd`).
+
+- `slinitctl activate-profile` is refused once a shutdown has begun. The
+  services it started then were stopped by nothing, and the shutdown
+  waited for them until its emergency timeout.
+  Backported from 4.22.0 (`506b5211`).
+
+- `slinitctl switch-root` reports a root or an init it cannot switch to
+  (not there, not a mount point, not executable). The daemon looked only
+  after it had accepted the request, so the command said it was
+  switching, exited with 0, and the reason was only in the log.
+  Backported from 4.22.0 (`aa272d0e`).
+
+- `slinitctl setenv` and `setenv-global` with an empty value (`FOO=`),
+  `import-environment` of an empty variable, and
+  `dbus-update-activation-environment` set the variable to the empty
+  string. They removed it, and said it was set. Both `slinitctl` and the
+  daemon have to be of this version; with an older one on either side the
+  variable is removed, as before.
+  Backported from 4.22.0 (`77d869bd`).
+
+- A shutdown no longer waits for its timeout when a service with `options
+  = stops-last`, or one it depends on, has a soft dependency
+  (`waits-for`) that is up: each waited for the other to stop.
+  Backported from 4.22.0 (`be1b124a`).
+
+- `numa-mempolicy = preferred-many` and `weighted-interleave` work. They were
+  accepted at load, and the start then failed: `slinit-runner` was given
+  `default` instead, which takes no `numa-nodes`.
+  Backported from 4.22.0 (`332f5092`).
+
+- A service that depends on others, pinned started with `start --pin` and
+  unloaded while it was stopped, left its pin on its dependencies. They
+  could not be stopped any more, and a shutdown waited for them until its
+  timeout.
+  Backported from 4.22.0 (`664a3e8d`).
+
+- `slinit-logind`: *KillSession*, *TerminateSession* and
+  `KillUserProcesses=yes` reach the processes in child cgroups made inside
+  a session, a rootless container's for one, as in systemd. Only the
+  session's own cgroup was read, and a session whose last processes were
+  in a child left them running.
+  Backported from 4.22.0 (`8945e44b`).
+
+- The boot-failure menus, the boot debugger and the `slinit.confirm-spawn`
+  prompt go on when the console has stopped (Ctrl-S, Scroll Lock, XOFF on a
+  serial line). slinit was held in the middle of writing them, so the
+  automatic reboot after 60 seconds never came.
+  Backported from 4.22.0 (`0029662a`).
+
+- `slinit-openrc-convert` reads a script's `VAR=value` lines as the shell
+  does. A trailing `# comment` and a second assignment on the line became
+  arguments of the daemon, a `;` stayed in the value, and `\"` inside
+  `command_args="…"` reached the daemon as a quote character instead of
+  grouping a word, which OpenRC's own `eval` does. The arguments are
+  written back word by word; a script whose `command_args` holds shell
+  syntax the `eval` acts on (`>`, `|`, `;`, a glob) is now wrapped through
+  `openrc-run` with a warning, as one that needs `$VAR` already was.
+  Backported from 4.22.0 (`38dc4ef2`).
+
+- `slinit-sysvinit-convert`: a `+` in front of an inittab process field
+  (sysvinit: no utmp/wtmp accounting for that entry, as a getty that keeps
+  its own wants) was copied into the command, which became
+  `+/sbin/agetty …` and could not start. The `+` is dropped, no
+  `inittab-id` or `inittab-line` is written for the entry, and a note says
+  so. An entry whose runlevel column is empty or only `0` and `6` gets a
+  note too, since the converter wires it into no runlevel.
+  Backported from 4.22.0 (`0c7cc0b0`).
+
+- The catch-all log (`/run/slinit/catch-all.log`) keeps to its 1 MiB across
+  soft reboots; each one added up to 1 MiB more. A shutdown that begins
+  right after boot is over is shown on a slow console, which stayed silent.
+  Backported from 4.22.0 (`029dfb1e`).
+
+- `--watch-services-dir`: a service directory replaced by renaming is
+  watched at its path; the watch stayed on the one that was moved away.
+  Backported from 4.22.0 (`acd90522`).
+
+- `slinit-start-stop-daemon --stop` holds each process by a pidfd. The
+  signals of a `--retry` schedule are seconds apart, and a pid freed and
+  given out again between two of them got the next one. A daemon that has
+  exited but is not reaped by its parent counts as stopped; `--stop` ran
+  its whole schedule on it and returned 4.
+  Backported from 4.22.0 (`125b0186`).
+
+- `slinit-start-stop-daemon`, `slinit-supervise-daemon`, `slinit-sysctl` and
+  `slinit-binfmt`: `--option=` with nothing after the sign has an empty
+  value. It took the next argument for it, so `--pidfile="$PIDFILE" --name
+  foo` with the variable unset read a pidfile called `--name`.
+  Backported from 4.22.0 (`d62a677e`).
+
+- `slinit-start-stop-daemon --start --make-pidfile` without `--background`
+  writes the pidfile when the program starts. It was written once the
+  program had ended, with a pid that was free to be given out again.
+  Backported from 4.22.0 (`971d87da`).
+
+- `slinit-start-stop-daemon --notify readiness=pidfile` removes the pidfile
+  of a daemon that is gone before it starts the new one. It took the old
+  file for the new daemon's, and returned before that was ready.
+  Backported from 4.22.0 (`feabf46c`).
+
+- `slinit-checkpath` reads its command line as OpenRC's does: options may
+  follow a path, one-letter ones may be joined, and `-q`, `-v`, `-C` and
+  `-s` are accepted. `slinit-checkpath -d /run/foo -m 0700` made
+  directories called `-m` and `0700`, and left `/run/foo` at 0755. Compat:
+  a path that begins with a dash needs `--` before it.
+  Backported from 4.22.0 (`38811069`).
+
+- `slinit-supervise-daemon` takes the program as the argument after the
+  options, which is how OpenRC's `openrc-run` passes it. It asked for
+  `--exec`, an option OpenRC's does not have.
+  Backported from 4.22.0 (`b4b446dc`).
+
+- `slinit-shutdown` read the reply to its version query wrongly: it
+  took the server's minimum compatible version for the server's own, so
+  a server too old for it, or one that no longer accepts this client,
+  was not refused. It now checks both, as `slinitctl` does.
+  Backported from 4.22.0 (`5f27806f`).
+
+- `slinit-hostnamed`: a firmware field or a `/etc/machine-info` value that
+  is not valid UTF-8 reads as empty, as in systemd. It cannot be sent on
+  the bus, and one was enough to fail *GetAll*, which left GNOME's About
+  panel empty. A SKU or version that repeats the model is not reported, and
+  an os-release without `PRETTY_NAME=` or `FANCY_NAME=` gets systemd's
+  fallbacks.
+  Backported from 4.22.0 (`7b4ef12f`).
+
+- `slinit-hostnamed`, `slinit-hostnamectl`: a Microsoft Surface is no
+  longer taken for a Hyper-V guest, with chassis *vm*. The chassis of
+  IoT gateways, embedded, mini and stick PCs is known, and where DMI does
+  not tell, ACPI's power profile and the device tree are asked, as in
+  systemd.
+  Backported from 4.22.0 (`7b4ef12f`).
+
+- `slinit-timedated`, `slinit-timedatectl`: the list of time zones comes
+  from *tzdata.zi*, as in systemd. *zone1970.tab* leaves out the zones that
+  share another's history, such as Europe/Amsterdam and Europe/Stockholm,
+  and neither table has UTC, which is now always listed and can be set with
+  no zone installed. A missing `/etc/localtime` reads as UTC, not as no
+  zone, and a name with another spelling of a path (`Europe//Paris`,
+  `./Europe/Paris`) is refused rather than written to `/etc/rc.conf`.
+  Backported from 4.22.0 (`f8bc6209`).
+
+- `slinit-timedated`: *SetTime* with an absolute time adds the time the
+  authorization prompt took; the clock was set behind by as long as the
+  password took to type. A time past the year 2262 is passed to the kernel,
+  which refuses it, instead of wrapping round to another one.
+  Backported from 4.22.0 (`f8889a54`).
+
+- `slinit-timedated`, `slinit-timedatectl set-ntp`: where the files of
+  several time-sync services are installed, the one that runs counts, not
+  only the first. *NTP* read false while `ntpd` ran beside an unused
+  `chronyd`, the clock could be set under it, and turning NTP on started
+  both.
+  Backported from 4.22.0 (`f8889a54`).
+
+- `slinit-timedated`: when `/etc/localtime` is changed but `/etc/rc.conf`
+  or `/etc/timezone` cannot be written, the change of zone is still
+  announced and applied to the kernel and a local-time hardware clock, and
+  the error says what happened.
+  Backported from 4.22.0 (`f8889a54`).
+
+- `slinit-journald`, binary format: an event that cannot be added because
+  the file is damaged, or was cut short while it was written to, starts a
+  new file, as in systemd-journald. Every event was refused until the next
+  rotation, up to a day later.
+  Backported from 4.22.0 (`7c9557d6`).
+
+- `slinit-journald`: one file in the journal directory that could not be
+  read had the events PID 1 still holds written a second time at every
+  start. Such a file is passed over, with a message, and the others are
+  compared.
+  Backported from 4.22.0 (`3760e8a3`).
+
+- `slinit-journal-migrate`: the events of a `.jsonl` whose compression was
+  interrupted were migrated twice, or the run failed when the `.jsonl.gz`
+  was cut short. The `.jsonl.gz` is ignored while its `.jsonl` is there.
+  Backported from 4.22.0 (`056a00c8`).
+
+- **journalctl -x** and the message catalog read every `NAME.LANG.catalog`
+  of `/usr/lib/systemd/catalog` in name order, so the translation that
+  sorts last (zh_TW) replaced the English entries of a system with
+  systemd's catalogs installed. A translation is now read only when
+  `LC_ALL`, `LC_MESSAGES` or `LANG` names its language; run
+  `--update-catalog` again to rebuild a cache made before.
+  Backported from 4.22.0 (`cec23594`).
+
+- `slinit-journalctl --image` reads the image of a machine that crashed or
+  still runs. Its ext4 or XFS log has to be replayed, which the kernel refuses
+  on the read-only loop device, and the command said "no journal directory
+  found". It is mounted without the replay (`norecovery`), as systemd does.
+  Backported from 4.22.0 (`d508a96c`).
+
+- `slinit-logind`: *KillSession* with *leader* also signals a leader that has
+  moved to a child cgroup of its session. It was refused as a process that
+  is not in the session.
+  Backported from 4.22.0 (`c86d2011`).
+
+- The journal reader used by `journalctl` and the `sd` API leaves out one
+  entry it cannot read and goes on, instead of failing the whole query on
+  it, so the good entries around a damaged one are still shown.
+  Backported from 4.22.0 (`15c9d250`).
+
+- `slinit-monitor` no longer drops a service event that arrives while it
+  is still loading the other named services (or, with `-E`, while it
+  waits for the replies to `listen-env`/`--initial`), and when two names
+  given on the command line are aliases of one service it runs the
+  command for each name, not only the last.
+  Backported from 4.22.0 (`f20cc02a`).
+
+- Replaying the pins saved with `--persist-intent` skips an entry of the
+  intent directory that is not a regular file, and reads at most 256
+  bytes of a pin. A FIFO there made boot wait for ever for a writer.
+  Backported from 4.22.0 (`8d50658d`).
+
+- A word inside a quoted kernel parameter, as in `foo="a single b"`, no
+  longer selects a boot mode: the command line is split at white space
+  outside double quotes, as the kernel splits it, so the `1`, `s`,
+  `single`, `rescue` or `emergency` in such a value is not taken for a
+  boot-mode word.
+  Backported from 4.22.0 (`2f524b10`).
+
+- A service with a virtual terminal (`vtty`) does not start when that
+  cannot be opened for it: it ran on `/dev/null`, and nothing said why an
+  attach showed no output.
+  Backported from 4.22.0 (`69dd2261`).
+
+- `slinit-supervise-daemon`: a signal, or a `--stop`, that came right after
+  `--start` returned could end the supervisor before it handled signals: the
+  daemon was not started, and the pidfiles stayed.
+  Backported from 4.22.0 (`c4d2663d`).
+
+- **`condition-kernel-command-line` reads the command line as systemd
+  does.** A quoted value was cut at its blanks: with `dyndbg="file foo.c
+  +p"` on the line, a check for `file` passed, and one for
+  `dyndbg=file foo.c +p` never did. Quotes now group a word and are
+  removed, a backslash is an ordinary character, and an unbalanced quote runs
+  to the end of the line (`proc_cmdline_strv`).
+  Backported from 4.22.0 (`7b75890e`).
+
+- `bgprocess` with `smooth-recovery`: a stop while the daemon was being
+  launched again waits for its late pid file also when an earlier start of
+  the service had been interrupted. It gave up at once, and the service was
+  STOPPED with the new daemon running.
+  Backported from 4.22.0 (`2e275448`).
+
+- `supplementary-groups` (`SupplementaryGroups=`) without `run-as` gives
+  the groups to the service and its hooks, as systemd does. It did nothing,
+  without a word.
+  Backported from 4.22.0 (`9cd77f83`).
+
+- `timedatectl` and `slinit-timedated` read the hardware clock from
+  `/dev/rtc0` when there is no `/dev/rtc`, the link udev makes; without it
+  the RTC time was "n/a". `set-local-rtc` keeps what follows the third line
+  of `/etc/adjtime`, and no longer makes the file only to say UTC, which
+  no file means.
+  Backported from 4.22.0 (`5113e3d6`).
+
+- `slinitctl start` of a service that is still stopping waits until it has
+  started. It failed with "stopped instead of starting" when the stop was
+  over, and the service came up right after.
+  Backported from 4.22.0 (`b42eee30`).
+
+- A start that cancels a stop waits for a service it is ordered after that
+  is still starting, also when its process, just relaunched by
+  `smooth-recovery`, says that it is ready meanwhile. That ended the start
+  at once.
+  Backported from 4.22.0 (`d3431c42`).
+
+- The component walk that stands in for `openat2` when resolving a path
+  inside a container or image root (kernel before 5.6, or repeated
+  `EAGAIN`) answered where the kernel refuses: an empty path, a trailing
+  slash, `.` or `..` below a file. It fails with the kernel's errors now.
+  Backported from 4.23.0 (`b5b3330b`).
+
+- A running process service that was reloaded with a `run-as` that did not
+  resolve kept the user it had, and `smooth-recovery`, or the next client of
+  an on-demand service, launched its process again with that one. The run
+  ends as failed there now, and a restart looks the user up, as any start
+  does. The commands of the run still up, such as its `stop-command`, go on
+  as the user it had.
+  Backported from 4.23.0 (`8550c8bb`).
+
+- A service whose credentials were taken out of its description by a reload
+  while it ran left `/run/credentials/NAME`, with the files in it, behind
+  when it stopped.
+  Backported from 4.23.0 (`7d5d5c5b`).
+
+- An `extra-command` that signals its process group (`trap 'kill 0' EXIT`)
+  signalled PID 1 as well, which takes a SIGTERM as a request to reboot.
+  Actions run in a process group of their own.
+  Backported from 4.23.0 (`b00b420a`).
+
+- `slinit-shutdown`, and `reboot`, `poweroff` and `halt` through it, ended
+  with a Go stack trace (*all goroutines are asleep - deadlock!*) and
+  status 2 once slinit had accepted the request, when built with
+  `CGO_ENABLED=0`. It exits with status 0 then, as `systemctl reboot`
+  does.
+  Backported from 4.23.0 (`c2d07c90`).
+
+- `ifup` and `ifdown`, and the scripts they run, get a process group of their
+  own. One that signalled its group signalled PID 1, which takes a SIGTERM
+  as a request to reboot.
+  Backported from 4.23.0 (`e100c54c`).
+
+- The kernel's messages are in the journal once. `slinit --user` run by
+  root, which a login of root starts, read them as well and sent them to the
+  system journal, all of them again at each start; with
+  `kernel.dmesg_restrict=0` so did every user's. Compat: a user instance
+  itself holds no kernel messages any more, so `slinit-journalctl --user -k`
+  finds none; root reads them with `slinit-journalctl --system -k`.
+  Backported from 4.23.1 (`30a5fdda`).
+
+- A second slinit no longer takes the control socket away from a running one
+  whose queue of connections is full. It took that one for dead, removed its
+  socket, and left it running but out of reach of `slinitctl`.
+  Backported from 4.24.0 (`d4834912`).
+
+- `slinit-journalctl --relinquish-var` and `--flush`: when the journal file
+  could not be closed properly (a full or failing disk), `slinit-journald`
+  stored nothing more until it was restarted. It now goes on in the other
+  directory, and still reports the error.
+  Backported from 4.24.0 (`0752b2ad`).
+
+- `slinit-journald` starts a new file when the one it writes was renamed and
+  another put in its place, as logrotate does, and with `--format=jsonl`
+  also when it was removed or only renamed. The events went on into the old
+  file for up to a day.
+  Backported from 4.24.0 (`b8beaaef`).
+
+- `slinit-journald` starts a new file when the entry list of today's is
+  damaged, as it does for other damage. It wrote to `/run/slinit-journal`
+  for the rest of the day, or, with `-volatile-dir ''`, did not start.
+  Backported from 4.24.0 (`0680e9e9`).
+
+- `slinit-journald` syncs a journal file's entries before it marks the file
+  as closed. A power cut in the only sync there was could leave a closed
+  file without its end.
+  Backported from 4.24.0 (`49e974bd`).
+
+- A service that restarts without a delay and without a limit no longer makes
+  slinit grow and slow down: the time of each restart was kept for an hour, and
+  all of them were gone through at the next one. The `restarts` of the
+  heartbeat line are now counted by the second.
+  Backported from 4.24.0 (`8d6d7598`).
+
+- The number 1 is never taken for a service's process group: a signal to
+  that group is one to every process there is.
+  Backported from main (`0677c5ca`).
+
+- `slinit-start-stop-daemon --user USER:GROUP` works, as OpenRC scripts give
+  it (`command_user="redis:redis"`); the whole of it was looked up as a user
+  name and the start failed.
+  Backported from 4.24.0 (`a2b9a056`).
+
+- A notify message that has a field twice is read as systemd reads it: the
+  first `STATUS=`, `MAINPID=`, `WATCHDOG=`, `FDNAME=` and so on counts, and
+  `READY=1`, `FDSTORE=1` and the other flags count wherever they are. slinit
+  took the last one, so a `READY=0` after `READY=1` undid it.
+  Backported from 4.24.0 (`a4146aa5`).
+
+- Now and then a boot ended without a login prompt on the console, when the
+  getty's `pre-start-command` is an `stty`, as in the services of Sunlight.
+  The boot's Ctrl-B menu puts the mode of the terminal back when the boot
+  ends, and an `stty` that runs at that moment fails, and the getty with it.
+  The menu now lets go of the console when the first service with
+  `start-when-idle` starts, before its `pre-start-command`. Compat: Ctrl-B is
+  no longer read from then on, while other services may still be starting.
+  Backported from 4.24.0 (`4021387f`).
+
+- `slinit-journalctl --verify-key=KEY` is used. `--verify` ignored it and
+  read `/etc/slinit/journal-key`, so the command that `--setup-keys` prints for
+  another host failed there, or checked with that host's own key.
+  Backported from 4.24.0 (`2fbb6895`).
+
+- Service: transition scenarios for the restart and pin paths.
+  Backported from main (`51c17a9c`); see the commit message.
+
+- Shutdown: a terminal stopped with Ctrl-S held PID 1 in wall for ever.
+  Backported from main (`a55225ab`); see the commit message.
+
+- Control: one long log line cut every journal query; follow lost events emitted during the backlog.
+  Backported from main (`bb486938`); see the commit message.
+
+- Logs: pruning deleted a sibling service's logfile; idle timed rotation ate history; a JSONL line over the reader's limit.
+  Backported from main (`be2485f5`); see the commit message.
+
+- Tools: bundled short flags dropped, tmpfiles parents made with the leaf's mode, immortal-convert let $ expand.
+  Backported from main (`eeaf8dd6`); see the commit message.
+
+- Slinit: PID 1 died on a sent SIGABRT (and seven more), and on a bad option value checked late.
+  Backported from main (`48176e7d`); see the commit message.
+
+- Service: 'stop --force' restarted a restart=yes service, and five ways a dependency graph wedged.
+  Backported from main (`1bbf7c44`); see the commit message.
+
+- Safepath: the walk without openat2 gives close-on-exec descriptors.
+  Backported from main (`1840b488`); see the commit message.
 
 - **slinit died at start as PID 1 of a rootless container whose cgroup
   is hidden, under a small pids limit.** When no pids cgroup can be read
