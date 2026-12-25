@@ -15,22 +15,32 @@ import (
 // Closing what a call carried does not hold up the connection's reader.
 func TestReceivedFDsAreClosedWithoutWaiting(t *testing.T) {
 	c := &fdCloser{pending: map[callKey]*pendingCall{}, answers: map[uint32]bool{}}
-	call := func(flags dbus.Flags) int {
+	// Closed is a matter of the file: its number may be another's at once.
+	inode := func(fd int) uint64 {
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil {
+			return 0
+		}
+		return st.Ino
+	}
+	type file struct {
+		fd  int
+		ino uint64
+	}
+	var files []file
+	call := func(flags dbus.Flags) {
 		fd := unixsocktest.SlowToClose(t)
+		files = append(files, file{fd, inode(fd)})
 		c.incoming(&dbus.Message{Type: dbus.TypeMethodCall, Flags: flags,
 			Headers: map[dbus.HeaderField]dbus.Variant{}, Body: []any{dbus.UnixFD(fd)}})
-		return fd
 	}
 	unixsocktest.Within(t, 20*time.Second, "the descriptors are closed", func() {
-		refused := call(dbus.FlagNoReplyExpected)
-		answered := call(0)
+		call(dbus.FlagNoReplyExpected) // refused
+		call(0)
 		c.outgoing(&dbus.Message{Type: dbus.TypeMethodReply, Headers: map[dbus.HeaderField]dbus.Variant{
 			dbus.FieldReplySerial: dbus.MakeVariant(uint32(0)), dbus.FieldDestination: dbus.MakeVariant("")}})
-		for _, fd := range []int{refused, answered} {
-			for {
-				if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err == unix.EBADF {
-					break
-				}
+		for _, f := range files {
+			for inode(f.fd) == f.ino {
 				time.Sleep(time.Millisecond)
 			}
 		}
