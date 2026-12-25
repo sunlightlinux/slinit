@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -43,7 +44,9 @@ func TestWatchHostname(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- WatchHostname() }()
-	for _, want := range []string{"second", "third"} {
+	// Many, each after the one before was seen: some were lost.
+	for i := range 100 {
+		want := fmt.Sprintf("name%d", i)
 		if err := unix.Sethostname([]byte(want)); err != nil {
 			t.Fatal(err)
 		}

@@ -187,15 +187,17 @@ const hostnameFile = "/proc/sys/kernel/hostname"
 // hostname, as systemd-journald does. It returns only when it cannot, and
 // holds a thread while it waits.
 func WatchHostname() error {
-	f, err := os.Open(hostnameFile)
+	// Not os.Open: the runtime then polls the file too, and the kernel
+	// tells of a change once for each open file. One in four was lost.
+	fd, err := unix.Open(hostnameFile, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer unix.Close(fd)
 	// Again now that a change will be noticed: there may have been one.
 	RefreshHostname()
 	for {
-		fds := []unix.PollFd{{Fd: int32(f.Fd())}} // POLLERR needs no asking
+		fds := []unix.PollFd{{Fd: int32(fd)}} // POLLERR needs no asking
 		if _, err := unix.Poll(fds, -1); err != nil && err != unix.EINTR {
 			return err
 		}
