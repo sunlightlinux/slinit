@@ -24,7 +24,7 @@ const tmplFsckRoot = `# fsck-root: checks the root filesystem while it is still 
 # and 3). The root then stays read-only and nothing else is checked or
 # mounted, but the gettys start, for you to log in and see to it.
 type = scripted
-command = /bin/sh -c "command -v fsck >/dev/null && [ -e /etc/fstab ] || exit 0; set -f; p() { echo $$*; { echo $$* >>/dev/console; } 2>/dev/null; }; r() { s=$$({ { fsck $$* 2>&1; echo $$? >&3; } | while read -r l; do p $$l; done >&4; } 3>&1); } 4>&1; o=; f=; p=0; while read -r d m t x r; do case $$m in /) o=,$$x, f=$$t;; esac; done </proc/mounts; case $$o in *,ro,*) ;; *) exit 0;; esac; while read -r d m t x u n r; do case $$d in [#]*) continue;; esac; case $$m in /) p=$${n:-0};; esac; done </etc/fstab; [ $$p = 0 ] && exit 0; command -v fsck.$$f >/dev/null || { p fsck-root: no fsck.$$f, the root filesystem is not checked; exit 0; }; r -T -a /; [ $$s -le 1 ] && exit 0; p fsck-root: status $$s: the root filesystem stays read-only. Check it by hand, then reboot.; exit $$s"
+command = /bin/sh -c "command -v fsck >/dev/null && [ -e /etc/fstab ] || exit 0; set -f; p() { echo $$*; { echo $$* >>/dev/console; } 2>/dev/null; }; r() { s=$$({ { fsck $$* 2>&1; echo $$? >&3; } | while read -r l || [ $${l:+x} ]; do p $$l; done >&4; } 3>&1); } 4>&1; o=; f=; p=0; while read -r d m t x r; do case $$m in /) o=,$$x, f=$$t;; esac; done </proc/mounts; case $$o in *,ro,*) ;; *) exit 0;; esac; while read -r d m t x u n r || [ $$d ]; do case $$d in [#]*) continue;; esac; case $$m in /) p=$${n:-0};; esac; done </etc/fstab; [ $$p = 0 ] && exit 0; command -v fsck.$$f >/dev/null || { p fsck-root: no fsck.$$f, the root filesystem is not checked; exit 0; }; r -T -a /; [ $$s -le 1 ] && exit 0; p fsck-root: status $$s: the root filesystem stays read-only. Check it by hand, then reboot.; exit $$s"
 start-timeout = 0
 log-type = journal
 restart = false
@@ -49,9 +49,10 @@ const tmplFsck = `# fsck: checks the other filesystems /etc/fstab gives a pass n
 # by hand, or repair them and run "slinitctl start system-mounts".
 #
 # busybox fsck cannot skip what is mounted, nor a "nofail" device that is not
-# there: the first is looked up here, and the second no failure.
+# there: the first is looked up here, and the second no failure. /etc/fstab
+# may say /boot/, and either file \040 for a space.
 type = scripted
-command = /bin/sh -c "command -v fsck >/dev/null && [ -e /etc/fstab ] || exit 0; set -f; p() { echo $$*; { echo $$* >>/dev/console; } 2>/dev/null; }; r() { s=$$({ { fsck $$* 2>&1; echo $$? >&3; } | while read -r l; do p $$l; done >&4; } 3>&1); } 4>&1; T=noopts=_netdev,noopts=noauto; case $$(fsck --version 2>&1) in *util-linux*) r -A -R -M -T -a -t $$T;; *) while read -r d m t x u n r; do case $$d in [#]*) continue;; esac; case $${n:-0}$$m in 0*|?/) continue;; esac; while read -r a b c; do case $$b in $$m) exit 0;; esac; done </proc/mounts; done </etc/fstab; r -A -R -T -a -t $$T,noopts=nofail; a=$$s; r -A -R -T -a -t $$T,opts=nofail; s=$$((a | s & 23));; esac; [ $$s -le 1 ] && exit 0; p fsck: status $$s: no more filesystems are mounted. Repair the one named above, then: slinitctl start system-mounts; exit $$s"
+command = /bin/sh -c "command -v fsck >/dev/null && [ -e /etc/fstab ] || exit 0; set -f; p() { echo $$*; { echo $$* >>/dev/console; } 2>/dev/null; }; r() { s=$$({ { fsck $$* 2>&1; echo $$? >&3; } | while read -r l || [ $${l:+x} ]; do p $$l; done >&4; } 3>&1); } 4>&1; T=noopts=_netdev,noopts=noauto; case $$(fsck --version 2>&1) in *util-linux*) r -A -R -M -T -a -t $$T;; *) while read -r d m t x u n r || [ $$d ]; do case $$d in [#]*) continue;; esac; case $${n:-0}$$m in 0*|?/) continue;; esac; while read -r a b c; do [ $$b = $${m%/} ] && exit 0; done </proc/mounts; done </etc/fstab; r -A -R -T -a -t $$T,noopts=nofail; a=$$s; r -A -R -T -a -t $$T,opts=nofail; s=$$((a | s & 23));; esac; [ $$s -le 1 ] && exit 0; p fsck: status $$s: no more filesystems are mounted. Repair the one named above, then: slinitctl start system-mounts; exit $$s"
 start-timeout = 0
 log-type = journal
 restart = false

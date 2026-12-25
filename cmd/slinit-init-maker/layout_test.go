@@ -162,6 +162,7 @@ func TestFsckRootCommand(t *testing.T) {
 		{"writable", testFstab, rootRW, "exit 4", 0, ""},
 		{"no pass number", "/dev/a / ext4 defaults\n", rootRO, "exit 4", 0, ""},
 		{"not in fstab", "", rootRO, "exit 4", 0, ""},
+		{"no newline at the end", "/dev/a / ext4 defaults 0 1", rootRO, "exit 4", 4, call},
 		{"no fsck", testFstab, rootRO, "", 0, ""},
 		{"no fsck.xfs", testFstab, "/dev/a / xfs ro 0 0\n", "exit 8", 0, ""},
 	} {
@@ -173,6 +174,7 @@ func TestFsckRootCommand(t *testing.T) {
 
 // Of the others, none that is mounted: after a soft reboot, or when the
 // service is started again, fsck.vfat would write to a /boot in use.
+// busybox fsck does not see to that itself.
 func TestFsckCommand(t *testing.T) {
 	const (
 		ul       = "[ \"$1\" = --version ] && echo fsck from util-linux 2.41 && exit\n"
@@ -200,5 +202,45 @@ func TestFsckCommand(t *testing.T) {
 		if status, calls := checkRun(t, "fsck", testFstab, c.mounts, c.fsck); status != c.status || calls != c.calls {
 			t.Errorf("%s: status %d, fsck called with %q, want %d, %q", c.name, status, calls, c.status, c.calls)
 		}
+	}
+}
+
+// What is mounted is found however /etc/fstab writes it, and only that: fsck
+// -a went over a mounted "/boot/", or one with a space in its name.
+func TestFsckFindsMounted(t *testing.T) {
+	const mounts = rootRW + "/dev/b /boot vfat rw 0 0\n/dev/c /my\\040disk vfat rw 0 0\n"
+	for fstab, mounted := range map[string]bool{
+		"/dev/b /boot vfat defaults 0 2\n":         true,
+		"/dev/b /boot/ vfat defaults 0 2\n":        true,
+		"/dev/c /my\\040disk vfat defaults 0 2\n":  true,
+		"/dev/c /my\\040disk/ vfat defaults 0 2\n": true,
+		"/dev/b /boot vfat defaults 0 2":           true, // no newline
+		"/dev/d /boo? vfat defaults 0 2\n":         false,
+		"/dev/d /boot/efi vfat defaults 0 2\n":     false,
+		"/dev/d /my vfat defaults 0 2\n":           false,
+	} {
+		status, calls := checkRun(t, "fsck", fstab, mounts, "exit 0")
+		if status != 0 || (calls == "") != mounted {
+			t.Errorf("%q: status %d, fsck called with %q, mounted: %v", fstab, status, calls, mounted)
+		}
+	}
+}
+
+// A last line without a newline, of fsck's, is said too.
+func TestFsckLastLine(t *testing.T) {
+	d := parse(t, generate(t), "fsck-root")
+	dir := t.TempDir()
+	for f, text := range map[string]string{"fstab": testFstab, "mounts": rootRO, "fsck.ext4": "#!/bin/sh\n",
+		"fsck": "#!/bin/sh\nprintf 'one\\ntwo words'\n"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := strings.NewReplacer("/etc/fstab", filepath.Join(dir, "fstab"),
+		"/proc/mounts", filepath.Join(dir, "mounts"), "/dev/console", filepath.Join(dir, "console")).Replace(d.Command[2])
+	cmd := exec.Command(d.Command[0], d.Command[1], command)
+	cmd.Env = []string{"PATH=" + dir}
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != "one\ntwo words\n" {
+		t.Errorf("%v, said %q", err, out)
 	}
 }
