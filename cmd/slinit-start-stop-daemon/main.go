@@ -507,7 +507,10 @@ func matchCriteriaFrom(opts Options) (MatchCriteria, error) {
 		fmt.Fprintln(os.Stderr, w)
 	}
 	if opts.MatchUser != "" {
-		uid, err := lookupUID(opts.MatchUser)
+		// USER[:GROUP], as OpenRC's command_user gives it: the group is
+		// for the daemon --start runs, not for finding it.
+		name, _, _ := strings.Cut(opts.MatchUser, ":")
+		uid, err := lookupUID(name)
 		if err != nil {
 			return m, err
 		}
