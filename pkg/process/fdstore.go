@@ -338,9 +338,11 @@ type NotifyMessage struct {
 
 // ParseNotifyMessage parses the text portion of a sd_notify datagram.
 // The fds (if any) come from the SCM_RIGHTS cmsg; this function only
-// looks at the body.
+// looks at the body. Of a field that is there twice the first counts, and
+// a flag is set by its "=1" anywhere, as systemd reads them.
 func ParseNotifyMessage(body []byte) NotifyMessage {
 	var m NotifyMessage
+	seen := map[string]bool{}
 	for _, line := range bytes.Split(body, []byte{'\n'}) {
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 || line[0] == '#' {
@@ -350,7 +352,19 @@ func ParseNotifyMessage(body []byte) NotifyMessage {
 		if !ok {
 			continue
 		}
-		switch strings.ToUpper(string(key)) {
+		name := strings.ToUpper(string(key))
+		switch name {
+		case "READY", "RELOADING", "STOPPING", "RESTART_RESET", "FDSTORE", "FDSTOREREMOVE", "MAINPIDFD":
+			if string(val) != "1" {
+				continue
+			}
+		default:
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+		}
+		switch name {
 		case "READY":
 			m.Ready = string(val) == "1"
 		case "ERRNO":

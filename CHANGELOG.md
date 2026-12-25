@@ -1426,6 +1426,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
   UTF-8, as systemd-sysusers does. It made the user, with U+FFFD in place of
   each byte that was not: another home directory than the one in the line.
 
+- A notify message that has a field twice is read as systemd reads it: the
+  first `STATUS=`, `MAINPID=`, `WATCHDOG=`, `FDNAME=` and so on counts, and
+  `READY=1`, `FDSTORE=1` and the other flags count wherever they are. slinit
+  took the last one, so a `READY=0` after `READY=1` undid it.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
