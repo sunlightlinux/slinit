@@ -729,8 +729,11 @@ func applyUser(e entry, warn io.Writer) error {
 	}
 	// The ID is a suggestion, as systemd-sysusers' uid_is_ok has it: one
 	// that is someone else's already is not used, and one is allocated.
-	// useradd --uid failed "not unique" and left the user uncreated.
-	if e.idOrGid != "" && idTaken(passwdFile, "passwd", e.idOrGid) {
+	// useradd --uid failed "not unique" and left the user uncreated. Nor is
+	// one that is the number of a group, when the user is still to get its
+	// own: the two could not have the same.
+	ownGroup := e.gid == "" && !groupExists(e.name)
+	if e.idOrGid != "" && (idTaken(passwdFile, "passwd", e.idOrGid) || ownGroup && idTaken(groupFile, "group", e.idOrGid)) {
 		fmt.Fprintf(warn, "slinit-sysusers: Suggested user ID %s for %s already used.\n", e.idOrGid, e.name)
 		e.idOrGid = ""
 	}
@@ -746,7 +749,6 @@ func applyUser(e entry, warn io.Writer) error {
 	// number if that is free, as systemd-sysusers makes them: "u nobody
 	// 65534" is nobody:nobody 65534:65534. useradd --system gives the
 	// group a number of its own from the system range.
-	ownGroup := e.gid == "" && !groupExists(e.name)
 	gid := ""
 	if e.idOrGid == "" && len(idPool) > 0 {
 		// r lines name the pool automatic IDs come from; the number must

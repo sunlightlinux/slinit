@@ -661,6 +661,9 @@ func TestOwnGroupHasTheUsersNumber(t *testing.T) {
 	rc, cmds, stderr := runConfs(t, map[string]string{
 		"a.conf": "g taken 70\ng own 81\nu nobody 65534\nu clash 70\nu own 80\nu auto -\ng same 105\nu same -\n",
 	})
+	if !strings.Contains(stderr, "Suggested user ID 70 for clash already used") {
+		t.Errorf("stderr: %s", stderr)
+	}
 	checkCmds(t, rc, cmds, stderr,
 		"groupadd --system --gid 70 taken",
 		"groupadd --system --gid 81 own",
@@ -668,7 +671,7 @@ func TestOwnGroupHasTheUsersNumber(t *testing.T) {
 		"groupadd --system --gid 65534 nobody",
 		"useradd --system --uid 65534 --gid nobody"+tail+"nobody",
 		"groupadd --system clash",
-		"useradd --system --uid 70 --gid clash"+tail+"clash",
+		"useradd --system --uid 999 --gid clash"+tail+"clash",
 		"useradd --system --uid 80 --gid own"+tail+"own",
 		"groupadd --system auto",
 		"useradd --system --uid 998 --gid auto"+tail+"auto",
@@ -827,7 +830,7 @@ func TestShadowFilesAreMade(t *testing.T) {
 // no other user has it, or, given a pool, is to get it.
 func TestGroupsNumberAlreadyAUsers(t *testing.T) {
 	const tail = " --home-dir / --no-create-home --shell /sbin/nologin "
-	const group, otherGroup, other = "groupadd --system --gid 105 same", "groupadd --system other", "useradd --system --uid 105 --gid other" + tail + "other"
+	const group, other = "groupadd --system --gid 105 same", "useradd --system --uid 105 --gid same" + tail + "other"
 	const free, taken = "useradd --system --uid 105 --gid same" + tail + "same", "useradd --system --gid same" + tail + "same"
 	for _, c := range []struct {
 		name, conf string
@@ -836,12 +839,12 @@ func TestGroupsNumberAlreadyAUsers(t *testing.T) {
 		want       []string
 	}{
 		{"free", "g same 105\nu same -\n", false, nil, []string{group, free}},
-		{"a user before it", "g same 105\nu other 105\nu same -\n", false, nil, []string{group, otherGroup, other, taken}},
+		{"a user before it", "g same 105\nu other 105:same\nu same -\n", false, nil, []string{group, other, taken}},
 		// First come, first served, as in systemd; an r line's pool is there
 		// for the one without an ID.
-		{"a user after it", "g same 105\nu same -\nu other 105\n", false, nil, []string{group, free, otherGroup, "useradd --system --uid 999 --gid other" + tail + "other"}},
-		{"a user after it and a pool", "r - 800-804\ng same 105\nu same -\nu other 105\n", false, nil,
-			[]string{group, "useradd --system --uid 804 --gid same" + tail + "same", otherGroup, other}},
+		{"a user after it", "g same 105\nu same -\nu other 105\n", false, nil, []string{group, free, "groupadd --system other", "useradd --system --uid 999 --gid other" + tail + "other"}},
+		{"a user after it and a pool", "r - 800-804\ng same 105\nu same -\nu other 105:same\n", false, nil,
+			[]string{group, "useradd --system --uid 804 --gid same" + tail + "same", other}},
 		{"an account elsewhere", "g same 105\nu same -\n", true, nil, []string{group, taken}},
 		{"a path line", "g same 105\nu same -\n", false, map[string]bool{"u105": true}, []string{group, taken}},
 	} {

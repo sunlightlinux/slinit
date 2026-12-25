@@ -860,6 +860,10 @@ verified with `git tag -v`.
   no valid escape fails its line; one that is part of a name is written
   `\\`.
 
+- `slinit-sysusers`: `u NAME 70` where a group of another name has GID 70
+  gets another number, with a message, as in systemd, so that the user and
+  its own group have the same one.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

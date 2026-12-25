@@ -83,7 +83,10 @@ Directives:
     neither a *gid* nor a group of its name gets one with the number of
     its UID, when no other group has that, and one without a *uid* gets
     the number of the group of its name, when no other user has that
-    (since 4.21.0; **useradd** used to choose both).
+    (since 4.21.0; **useradd** used to choose both). A given *uid* that
+    is the GID of another group is not used for a user whose own group is
+    still to be made (since 4.24.0, as **systemd-sysusers**): both get
+    another number. *uid*:*gid* takes it.
 
 **u!** *name* ... (since 4.6.0)
 :   As **u**, for a fully locked account: the account also expires at
