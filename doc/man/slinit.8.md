@@ -670,6 +670,17 @@ applied; and it can call **yesno**, **ebegin** and its kind,
 **extra_commands** and other **supervisor**s are not used; a script that
 sources files of OpenRC's own needs those files.
 
+Of an init.d script's dependencies, **use**, **want** and
+**Should-Start** are left out where there is no such service. A **need**
+or **Required-Start** that no service has the name of is met by the
+script that provides it, one in an OpenRC runlevel (*/etc/runlevels*)
+first. If there is none, it is left out, with a line on the console,
+where it names a state of the system and not a daemon: an LSB
+*$facility*, or one of the services OpenRC itself comes with, such as
+*net*, *localmount*, *dev* or *logger*. Any other fails the load. A
+script whose **keyword** says it is not for this platform counts as not
+there.
+
 An instance of a template unit, *foo@bar*, is *foo@bar.service* when a
 directory has that file, and else *foo@.service* read with *bar* as its
 instance (since 4.22.0): *getty@tty2*, *modprobe@loop*. **%i** is the

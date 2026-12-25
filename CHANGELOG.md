@@ -1061,6 +1061,13 @@ does not finish a `u!` account that is not locked yet, whose comment in
   before `depend`. The interpreter line decides, also for a script with LSB
   headers. See FOREIGN SERVICE FORMATS in `slinit(8)`.
 
+- An init.d script loads without the services it only `use`s, `want`s or
+  has in `Should-Start`: nginx was refused as `afc-client` was not
+  installed. What it `need`s is also met by a script that provides it
+  (`need logger`), and an LSB `$facility` or a name of OpenRC's own
+  (`net`, `localmount`, `dev`) that nothing has is left out, with a line on
+  the console. Any other missing one is refused as before.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -197,6 +197,10 @@ type ServiceDescription struct {
 	// `after`/`before` are advisory, not existential.
 	BeforeOptional []string
 	AfterOptional  []string
+	// initd is set for a description read from an init.d script, whose
+	// dependencies the loader settles (settleInitDRefs): waits-for is
+	// optional too.
+	initd *initdRefs
 
 	// Dependency directories
 	DependsOnD  []string // depends-on.d

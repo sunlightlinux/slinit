@@ -2365,6 +2365,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 					}
 				}
 				desc.sources = src
+				dl.settleInitDRefs(desc, name)
 				return desc, path, nil
 			}
 		}
@@ -2668,13 +2669,14 @@ func (dl *DirLoader) resolveDependencies(svc service.Service, desc *ServiceDescr
 	}{
 		{desc.DependsOn, service.DepRegular, false},
 		{desc.DependsMS, service.DepMilestone, false},
-		{desc.WaitsFor, service.DepWaitsFor, false},
+		{desc.WaitsFor, service.DepWaitsFor, desc.initd != nil},
 		{desc.Wants, service.DepSoft, false},
 		{desc.PreparedBy, service.DepPreparedBy, false},
 		{desc.Before, service.DepBefore, false},
 		{desc.After, service.DepAfter, false},
 		// Advisory ordering hints from init.d/OpenRC — dropped when
-		// the target isn't loadable rather than failing the parent.
+		// the target isn't loadable rather than failing the parent. So
+		// is a waits-for of an init.d script (use, want, Should-Start).
 		{desc.BeforeOptional, service.DepBefore, true},
 		{desc.AfterOptional, service.DepAfter, true},
 	}

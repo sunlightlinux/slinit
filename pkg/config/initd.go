@@ -156,6 +156,7 @@ func InitDToServiceDescription(scriptPath string) (*ServiceDescription, error) {
 	// zero-valued fields would collide with loader validation
 	// (alert-level=0 with alert-file="" trips the "no sink" check).
 	desc := NewServiceDescription(name)
+	desc.initd = &initdRefs{}
 	desc.Type = service.TypeScripted
 	desc.Command = wrapInitdWithConfD(scriptPath, name, "start")
 	desc.StopCommand = wrapInitdWithConfD(scriptPath, name, "stop")
@@ -171,6 +172,9 @@ func InitDToServiceDescription(scriptPath string) (*ServiceDescription, error) {
 		mapped := mapFacility(dep)
 		if mapped != "" {
 			desc.DependsOn = append(desc.DependsOn, mapped)
+			if strings.HasPrefix(dep, "$") {
+				desc.initd.facilities = append(desc.initd.facilities, mapped)
+			}
 		}
 	}
 
