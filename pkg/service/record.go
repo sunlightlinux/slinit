@@ -5658,8 +5658,10 @@ func (sr *ServiceRecord) initiateStart() {
 	}
 	wave := sr.inPartOfWave
 	sr.inPartOfWave = false
-	if sr.partOfRestartOnStart && !loops {
-		sr.partOfRestartOnStart = false
+	// One refused has ended the restart: the next start is another.
+	members := sr.partOfRestartOnStart && !loops
+	sr.partOfRestartOnStart = false
+	if members {
 		sr.services.propagatePartOfRestart(sr.self, wave)
 	}
 	// A start is underway, so the service is no longer parked on a

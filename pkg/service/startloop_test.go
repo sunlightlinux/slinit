@@ -128,3 +128,25 @@ func TestStartsInSeparateDrainsAreNotALoop(t *testing.T) {
 		}
 	}
 }
+
+// A restart refused as part of a loop is over: the next start, asked for
+// later, does not restart what is part of the service.
+func TestStartAfterLoopLeavesMembersAlone(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "x", "m")
+	x, m := svcs[0], svcs[1]
+	x.SetAutoRestart(RestartAlways)
+	m.Record().SetPartOf([]string{"x"})
+	set.StartService(x)
+	set.StartService(m)
+	// Its restart is one too many in this drain.
+	set.WithGraphLock(func() { x.drainOfStarts, x.startsInDrain = set.drain, maxStartsInDrain })
+	x.endProcess(ExitStatus{})
+	wantState(t, x, StateStopped)
+	if !x.DidStartFail() {
+		t.Fatal("the restart was not refused")
+	}
+	set.StartService(x)
+	wantState(t, x, StateStarted)
+	wantCounts(t, m, 1, 0)
+}

@@ -1168,13 +1168,13 @@ func (ss *ServiceSet) ProcessQueues() {
 
 // processQueuesLocked is the core scheduling loop. Caller must hold queueMu.
 func (ss *ServiceSet) processQueuesLocked() {
-	ss.drain++
 	for {
 		ss.drainQueuesLocked()
 		if ss.startQueuedOnFailure() {
 			continue
 		}
 		if !ss.releaseStopsLastLocked() {
+			ss.drain++ // a start asked for from now on is in the next
 			return
 		}
 	}

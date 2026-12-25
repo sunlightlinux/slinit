@@ -880,7 +880,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - Services without a process that stop and start each other for ever, as one
   with `always-chain` does that conflicts with what it chains to, no longer
   keep slinit from everything else. After 50 starts in a row without a pause
-  the next start of that service fails, and the log names it.
+  the next start of that service fails, and the log names it. It
+  can be started again at once, and that restarts none of the services
+  `part-of` it.
 
 - A service with `restart = yes` or `on-failure` whose automatic restart fails
   because there is no process, memory or file descriptor to be had at that
