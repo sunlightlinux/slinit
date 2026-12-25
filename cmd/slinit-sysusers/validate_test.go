@@ -94,12 +94,12 @@ func TestIDFromPathAvoidsAnotherGroupsGID(t *testing.T) {
 
 	os.WriteFile(groupFile, []byte("other:x:"+me+":\n"), 0o644)
 	claimedIDs = map[string]bool{}
-	if e, err := parseLine("u svc " + f); err != nil || e.idOrGid != "" {
+	if e, err := parseResolved("u svc " + f); err != nil || e.idOrGid != "" {
 		t.Errorf("took UID %q, the GID of group other (err %v)", e.idOrGid, err)
 	}
 	os.WriteFile(groupFile, []byte("svc:x:"+me+":\n"), 0o644)
 	claimedIDs = map[string]bool{}
-	if e, _ := parseLine("u svc " + f); e.idOrGid != me {
+	if e, _ := parseResolved("u svc " + f); e.idOrGid != me {
 		t.Errorf("UID %q, want %s: the GID is svc's own group's", e.idOrGid, me)
 	}
 	os.WriteFile(groupFile, nil, 0o644)
@@ -110,7 +110,7 @@ func TestIDFromPathAvoidsAnotherGroupsGID(t *testing.T) {
 		return ""
 	}
 	claimedIDs = map[string]bool{}
-	if e, _ := parseLine("u svc " + f); e.idOrGid != "" {
+	if e, _ := parseResolved("u svc " + f); e.idOrGid != "" {
 		t.Errorf("took UID %q, the GID of NSS group ldapgroup", e.idOrGid)
 	}
 }

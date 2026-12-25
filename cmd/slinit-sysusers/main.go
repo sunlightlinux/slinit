@@ -253,6 +253,7 @@ func runNamed(confs map[string]string, dryRun bool, stdout, stderr io.Writer) in
 		}
 	}
 	setPool(rs)
+	p.resolvePaths()
 	if len(rs) > 0 {
 		p.reserveIDs()
 	}
@@ -350,6 +351,28 @@ func (p *plan) addImplicit() {
 			p.add(entry{kind: "g", name: m.arg, src: m.src}, io.Discard)
 		}
 	}
+}
+
+// resolvePaths replaces the IDs that are paths by the owner of that file (u:
+// its UID; g: its GID) when that is a free system ID; otherwise, or when the
+// file is missing, the ID is allocated, as sysusers.d(5) has it. After the r
+// lines of every file are known: they say which IDs can be taken.
+func (p *plan) resolvePaths() {
+	for _, list := range [][]entry{p.groups, p.users} {
+		for i := range list {
+			resolvePath(&list[i])
+		}
+	}
+}
+
+func resolvePath(e *entry) {
+	if !strings.HasPrefix(e.idOrGid, "/") {
+		return
+	}
+	if e.kind == "u" {
+		e.pathGID = groupIDFromPath(e.idOrGid)
+	}
+	e.idOrGid = idFromPath(*e)
 }
 
 // reserveIDs claims the IDs u and g lines name, for accounts that do not
@@ -529,7 +552,7 @@ func parseLine(line string) (entry, error) {
 		}
 	}
 	// The ID of a u or g line is a number the kernel can have, or a path
-	// (resolved below); anything else was passed to useradd, which then
+	// (resolvePath); anything else was passed to useradd, which then
 	// failed with its own message, after the group of the user had been
 	// made. systemd-sysusers refuses the line: "Failed to parse UID".
 	if (e.kind == "u" || e.kind == "g") && e.idOrGid != "" && !strings.HasPrefix(e.idOrGid, "/") && !validID(e.idOrGid) {
@@ -552,15 +575,6 @@ func parseLine(line string) (entry, error) {
 		if sh := simplifyPath(fields[5]); !validHome(sh) || sh == "/" || strings.HasSuffix(sh, "/..") {
 			return entry{}, fmt.Errorf("'%s' is not a valid login shell field", fields[5])
 		}
-	}
-	// An ID that is a path takes the owner of that file (u: its UID; g:
-	// its GID) when that is a free system ID; otherwise, or when the file
-	// is missing, the ID is allocated, as sysusers.d(5) has it.
-	if strings.HasPrefix(e.idOrGid, "/") && (e.kind == "u" || e.kind == "g") {
-		if e.kind == "u" {
-			e.pathGID = groupIDFromPath(e.idOrGid)
-		}
-		e.idOrGid = idFromPath(e)
 	}
 	if len(fields) > 3 && fields[3] != "-" {
 		e.gecos = fields[3]
@@ -638,8 +652,8 @@ func splitFields(line string) ([]string, error) {
 }
 
 // idFromPath is the ID a path names, or "" to allocate one. As
-// systemd-sysusers, a candidate that is 0, above the system range
-// (SYS_UID_MAX / SYS_GID_MAX in login.defs, 999 by default) or already
+// systemd-sysusers, a candidate that is 0, outside the range IDs are
+// allocated from (systemID) or already
 // someone's is not used: useradd --uid 0 failed with "not unique" and
 // left the user uncreated.
 func idFromPath(e entry) string {
@@ -647,11 +661,11 @@ func idFromPath(e entry) string {
 	if err := statInRoot(e.idOrGid, &st); err != nil {
 		return ""
 	}
-	id, file, db, key := st.Uid, passwdFile, "passwd", "SYS_UID_MAX"
+	id, file, db := st.Uid, passwdFile, "passwd"
 	if e.kind == "g" {
-		id, file, db, key = st.Gid, groupFile, "group", "SYS_GID_MAX"
+		id, file, db = st.Gid, groupFile, "group"
 	}
-	if id == 0 || id > loginDefsMax(key) {
+	if !systemID(e.kind, id) {
 		return ""
 	}
 	n := strconv.FormatUint(uint64(id), 10)
@@ -675,10 +689,24 @@ func idFromPath(e entry) string {
 // free is seen when the group is made.
 func groupIDFromPath(path string) string {
 	var st syscall.Stat_t
-	if err := statInRoot(path, &st); err != nil || st.Gid == 0 || st.Gid > loginDefsMax("SYS_GID_MAX") {
+	if err := statInRoot(path, &st); err != nil || !systemID("g", st.Gid) {
 		return ""
 	}
 	return strconv.FormatUint(uint64(st.Gid), 10)
+}
+
+// systemID reports whether id is one that could be allocated: one of the r
+// lines when there are any, else one of the system range of login.defs, with
+// the defaults of the shadow-utils.
+func systemID(kind string, id uint32) bool {
+	if len(idPool) > 0 {
+		return id != 0 && id != 0xFFFF && slices.ContainsFunc(idPool, func(r idRange) bool { return r.lo <= id && id <= r.hi })
+	}
+	key := "SYS_UID_"
+	if kind == "g" {
+		key = "SYS_GID_"
+	}
+	return id != 0 && id >= loginDefsID(key+"MIN", 101) && id <= loginDefsID(key+"MAX", 999)
 }
 
 // claimedIDs are the IDs path lines have taken in this run ("u1234",
@@ -692,8 +720,8 @@ var reservedIDs = map[string]bool{}
 // loginDefsPath is shadow's configuration; a variable for the tests.
 var loginDefsPath = "/etc/login.defs"
 
-// loginDefsMax is key from login.defs, 999 when unset.
-func loginDefsMax(key string) uint32 {
+// loginDefsID is key from login.defs, def when unset.
+func loginDefsID(key string, def uint32) uint32 {
 	if b, err := readFile(loginDefsPath); err == nil {
 		for _, l := range strings.Split(string(b), "\n") {
 			l, _, _ = strings.Cut(l, "#")
@@ -705,7 +733,7 @@ func loginDefsMax(key string) uint32 {
 			}
 		}
 	}
-	return 999
+	return def
 }
 
 // fileHasID reports whether a passwd- or group-format file has an entry

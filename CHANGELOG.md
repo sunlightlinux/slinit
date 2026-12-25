@@ -919,7 +919,9 @@ verified with `git tag -v`.
   which refused it, and the command ran at once.
 
 - `slinit-sysusers`: `u NAME /PATH` gives the group of the user the GID of
-  the file, as in systemd. It got the number of the UID.
+  the file, as in systemd. It got the number of the UID. Compat: the GID is
+  then taken: after `u y /f`, with `/f` in group 310, a later `u z 310` gets
+  another number.
 
 - `slinit-seedrng`: a seed that cannot be removed, as with a read-only
   `/var`, is mixed into the kernel's pool without crediting. It was not
@@ -939,6 +941,12 @@ verified with `git tag -v`.
   `PARTLABEL=`, as `/etc/fstab` does, and an NFS mount gets the `addr=` the
   kernel asks for, from the server's name. Both failed with "invalid
   argument" or "no such file". What cannot be found is named in the log.
+
+- `slinit-sysusers`: the IDs of a file named as `/PATH` are used only when
+  they lie in the ranges of the `r` lines, or without those between
+  `SYS_UID_MIN` and `SYS_UID_MAX` (`SYS_GID_`...) of `/etc/login.defs`, 101
+  and 999 by default, as in systemd. The `r` lines and the lower end were
+  not looked at.
 
 ## [4.23.1] — 2026-12-20
 

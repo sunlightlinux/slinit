@@ -441,37 +441,37 @@ func TestIDFromPath(t *testing.T) {
 	os.WriteFile(loginDefsPath, []byte("SYS_UID_MAX 2000000000\n"), 0o644)
 	os.WriteFile(passwdFile, nil, 0o644)
 
-	e, err := parseLine("u! _authd " + f + ` "Authorization user"`)
+	e, err := parseResolved("u! _authd " + f + ` "Authorization user"`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if os.Getuid() != 0 && e.idOrGid != me {
 		t.Errorf("uid %q, want the file's %s", e.idOrGid, me)
 	}
-	if e2, _ := parseLine("u _other " + f); e2.idOrGid != "" {
+	if e2, _ := parseResolved("u _other " + f); e2.idOrGid != "" {
 		t.Errorf("a second line took the same path ID %q", e2.idOrGid)
 	}
 	claimedIDs = map[string]bool{}
 	os.WriteFile(passwdFile, []byte("someone:x:"+me+":"+me+"::/:/bin/sh\n"), 0o644)
-	if e, _ := parseLine("u x " + f); e.idOrGid != "" {
+	if e, _ := parseResolved("u x " + f); e.idOrGid != "" {
 		t.Errorf("an ID in use was taken: %q", e.idOrGid)
 	}
 	os.WriteFile(loginDefsPath, []byte("SYS_UID_MAX 999\n"), 0o644)
 	os.WriteFile(passwdFile, nil, 0o644)
-	if e, _ := parseLine("u x " + f); os.Getuid() > 999 && e.idOrGid != "" {
+	if e, _ := parseResolved("u x " + f); os.Getuid() > 999 && e.idOrGid != "" {
 		t.Errorf("an ID above the system range was taken: %q", e.idOrGid)
 	}
-	if e, _ := parseLine("u x /"); e.idOrGid != "" {
+	if e, _ := parseResolved("u x /"); e.idOrGid != "" {
 		t.Errorf("root's ID was taken: %q", e.idOrGid)
 	}
-	if e, _ := parseLine("u x /nonexistent/file"); e.idOrGid != "" {
+	if e, _ := parseResolved("u x /nonexistent/file"); e.idOrGid != "" {
 		t.Errorf("missing file gave id %q", e.idOrGid)
 	}
-	if e, _ := parseLine("u x /nonexistent/a:grp"); e.gid != "" {
+	if e, _ := parseResolved("u x /nonexistent/a:grp"); e.gid != "" {
 		t.Errorf("a path with a colon was split: gid %q (systemd takes the path whole)", e.gid)
 	}
 	os.WriteFile(loginDefsPath, []byte("SYS_UID_MAX 2000000000 # comment\n"), 0o644)
-	if loginDefsMax("SYS_UID_MAX") != 2000000000 {
+	if loginDefsID("SYS_UID_MAX", 999) != 2000000000 {
 		t.Error("a login.defs comment broke the value")
 	}
 }
@@ -709,11 +709,11 @@ func TestGroupOfThePath(t *testing.T) {
 	if want == "0" {
 		want = "" // root's group is no system one to take
 	}
-	if e, err := parseLine("u svc " + f); err != nil || e.pathGID != want {
+	if e, err := parseResolved("u svc " + f); err != nil || e.pathGID != want {
 		t.Errorf("GID %q from the path (%v), want %q", e.pathGID, err, want)
 	}
 	os.WriteFile(loginDefsPath, []byte("SYS_GID_MAX 0\n"), 0o644)
-	if e, _ := parseLine("u svc " + f); e.pathGID != "" {
+	if e, _ := parseResolved("u svc " + f); e.pathGID != "" {
 		t.Errorf("GID %q is above the range", e.pathGID)
 	}
 
@@ -1088,6 +1088,51 @@ func TestMembershipAlreadyThere(t *testing.T) {
 		}
 		if ran != c.run {
 			t.Errorf("%s in %s: gpasswd run: %v, want %v", c.user, c.group, ran, c.run)
+		}
+	}
+}
+
+// parseResolved is parseLine with the path of an ID looked up.
+func parseResolved(line string) (entry, error) {
+	e, err := parseLine(line)
+	resolvePath(&e)
+	return e, err
+}
+
+// The ID of a file is taken only from where an ID could be allocated: the r
+// lines, in whatever file they are, or else the system range, which has a
+// lower end too.
+func TestPathIDRange(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "f")
+	os.WriteFile(f, nil, 0o644)
+	uid, gid := os.Getuid(), os.Getgid()
+	if uid < 2 || gid < 2 {
+		t.Skip("needs a file of an ordinary user")
+	}
+	oldDefs := loginDefsPath
+	defer func() { loginDefsPath = oldDefs }()
+	loginDefsPath = filepath.Join(t.TempDir(), "login.defs")
+	resetIDs(t)
+	id := func(n, m int) string { return strconv.Itoa(n) + ":" + strconv.Itoa(m) }
+	for _, c := range []struct {
+		name, defs, ranges, want string
+	}{
+		{"system range", "SYS_UID_MAX 2000000000\nSYS_GID_MAX 2000000000\n", "", id(uid, gid)},
+		{"below it", fmt.Sprintf("SYS_UID_MIN %d\nSYS_GID_MIN %d\nSYS_UID_MAX 2000000000\nSYS_GID_MAX 2000000000\n", uid+1, gid+1), "", ":"},
+		{"r lines without it", "SYS_UID_MAX 2000000000\nSYS_GID_MAX 2000000000\n", "r - 400-410\n", "410:410"},
+		{"r lines with it", "SYS_UID_MAX 0\nSYS_GID_MAX 0\n", fmt.Sprintf("r - 400-410\nr - %d\nr - %d\n", uid, gid), id(uid, gid)},
+	} {
+		claimedIDs, reservedIDs, idPool = map[string]bool{}, map[string]bool{}, nil
+		os.WriteFile(loginDefsPath, []byte(c.defs), 0o644)
+		if c.want == ":" {
+			if e, _ := parseResolved("u svc " + f); e.idOrGid != "" || e.pathGID != "" {
+				t.Errorf("%s: %q, %q", c.name, e.idOrGid, e.pathGID)
+			}
+			continue
+		}
+		runConfs(t, map[string]string{"a.conf": "u svc " + f + "\n", "z.conf": c.ranges})
+		if u, g, _, _ := fileUser("svc"); u+":"+g != c.want {
+			t.Errorf("%s: %s:%s, want %s", c.name, u, g, c.want)
 		}
 	}
 }

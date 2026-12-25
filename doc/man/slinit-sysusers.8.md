@@ -75,8 +75,10 @@ Directives:
     simplified (repeated slashes, *.* components and a trailing slash
     removed). Without *shell* the shell is */sbin/nologin*. A *uid* that
     is a path takes the UID of that file when it is a free system UID
-    (not 0, not above *SYS_UID_MAX* in */etc/login.defs*, 999 by
-    default, not anyone's yet), and is allocated otherwise or when the
+    (not 0, not anyone's yet, in one of the **r** ranges or, without
+    any, between *SYS_UID_MIN* and *SYS_UID_MAX* of */etc/login.defs*, 101
+    and 999 by default; before 4.24.0 only *SYS_UID_MAX* counted), and is
+    allocated otherwise or when the
     file is missing (since 4.6.0). Nor is it taken when a group of
     another name has that number as its GID, so the user's own group
     can have it (since 4.18.0, as **systemd-sysusers**). The user's own
