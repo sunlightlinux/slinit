@@ -83,6 +83,7 @@ type ProcessService struct {
 	readyCheckWaits    bool                // the command waits by itself: one run is the whole wait
 	readyCheckFor      string              // what such a command waits for, for the log
 	readyCheckUseful   func([]string) bool // false: it would wait in vain (SetReadyWaitCommand)
+	readyCheckFallback []string            // polled if such a command does not work
 	preStopHook        []string            // runs before SIGTERM in BringDown
 	controlCommands    map[string][]string // signal name → custom command
 	workingDir         string
@@ -557,7 +558,7 @@ func (s *ProcessService) SetPostStartCommand(cmd []string) { s.postStartCommand 
 
 // SetReadyCheckCommand sets the ready-check command and optional interval.
 func (s *ProcessService) SetReadyCheckCommand(cmd []string, interval time.Duration) {
-	s.readyCheckWaits, s.readyCheckFor, s.readyCheckUseful = false, "", nil
+	s.readyCheckWaits, s.readyCheckFor, s.readyCheckUseful, s.readyCheckFallback = false, "", nil, nil
 	s.readyCheckCommand = cmd
 	if interval > 0 {
 		s.readyCheckInterval = interval
@@ -576,6 +577,11 @@ func (s *ProcessService) SetReadyWaitCommand(cmd []string, what string, useful f
 	s.SetReadyCheckCommand(cmd, 0)
 	s.readyCheckWaits, s.readyCheckFor, s.readyCheckUseful = true, what, useful
 }
+
+// SetReadyWaitFallback gives a command to poll instead for the rest of a
+// start in which the one of SetReadyWaitCommand, set before, cannot be
+// started or gives up: a slinitctl older than slinit, say.
+func (s *ProcessService) SetReadyWaitFallback(cmd []string) { s.readyCheckFallback = cmd }
 
 // SetPreStopHook sets the pre-stop hook command.
 func (s *ProcessService) SetPreStopHook(cmd []string) { s.preStopHook = cmd }
@@ -5370,7 +5376,11 @@ func (s *ProcessService) watchReadyCheck(ch chan bool, done chan struct{}, start
 	// fails, fall through to the polling loop which will also serve
 	// any pending doneCh signal.
 	var left leftBehind
-	if s.runReadyCheck(ctx, &left) {
+	check := func() bool { return s.runReadyCheck(ctx, &left) }
+	if s.readyCheckWaits {
+		check = s.readyWait(ctx, &left, func() { interval = defaultReadyCheckInterval })
+	}
+	if check() {
 		ch <- true
 		return
 	}
@@ -5384,11 +5394,48 @@ func (s *ProcessService) watchReadyCheck(ch chan bool, done chan struct{}, start
 			ch <- false
 			return
 		case <-ticker.C:
-			if s.runReadyCheck(ctx, &left) {
+			if check() {
 				ch <- true
 				return
 			}
 		}
+	}
+}
+
+// readyWait gives the check of a watch whose command waits by itself
+// (SetReadyWaitCommand). Such a command ends only when the service is ready
+// or the watch is over. One that ends otherwise does not work: why is logged
+// once, and from then on the fallback is polled if there is one, after poll
+// was called; without one the command is run again. One killed by a signal
+// is just run again.
+func (s *ProcessService) readyWait(ctx context.Context, left *leftBehind, poll func()) func() bool {
+	fallback, told := false, false
+	return func() bool {
+		if fallback {
+			return s.runReadyCommand(ctx, left, s.readyCheckFallback, nil) == nil
+		}
+		stderr := &cappedBuffer{max: 300}
+		err := s.runReadyCommand(ctx, left, s.readyCheckCommand, stderr)
+		if err == nil {
+			return true
+		}
+		if ctx.Err() != nil || errors.Is(err, errLeftBehind) {
+			return false
+		}
+		if ws, ok := process.WaitStatusOf(err); ok && ws.Signaled() {
+			return false
+		}
+		instead := ""
+		if len(s.readyCheckFallback) > 0 {
+			fallback, instead = true, "; polling with another command instead"
+			poll()
+		}
+		if !told {
+			told = true
+			s.services.logger.Error("Service '%s': cannot wait for %s: %s: %v (%q)%s",
+				s.serviceName, s.readyCheckFor, s.readyCheckCommand[0], err, stderr.buf.String(), instead)
+		}
+		return false
 	}
 }
 
@@ -5410,26 +5457,36 @@ func (s *ProcessService) runReadyCheckOnce() bool {
 // the polling loop share it. hook-timeout does not bound it: a slow check
 // is still a check. left is the watch's.
 func (s *ProcessService) runReadyCheck(ctx context.Context, left *leftBehind) bool {
+	return s.runReadyCommand(ctx, left, s.readyCheckCommand, nil) == nil
+}
+
+// runReadyCommand is runReadyCheck for argv, which is the service's
+// ready-check-command, the command of SetReadyWaitCommand, which gets a
+// stderr, or its fallback.
+func (s *ProcessService) runReadyCommand(ctx context.Context, left *leftBehind, argv []string, stderr *cappedBuffer) error {
 	// Each attempt also has a bound of its own, well above hook-timeout,
 	// so one attempt that hangs (a stalled connect) is retried instead of
 	// holding the whole watch: with no start-timeout it would otherwise
 	// never end, and with one it would use it all up. Not a command that
-	// waits by itself (SetReadyWaitCommand).
-	if !s.readyCheckWaits {
+	// waits by itself.
+	if stderr == nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, readyCheckAttemptTimeout.Load())
 		defer cancel()
 	}
-	cmd := newHookCmd(ctx, s.readyCheckCommand)
+	cmd := newHookCmd(ctx, argv)
 	cmd.Dir = s.workingDir
 	if s.readyCheckWaits {
 		// A command of slinit's own, which needs no directory. The
 		// service's may be there only below its chroot.
 		cmd.Dir = "/"
 	}
+	if stderr != nil {
+		cmd.Stderr = stderr
+	}
 	cmd.Env = s.hookCmdEnv()
 	s.applyRunAs(cmd)
-	return left.run(ctx, hookKillGrace.Load(), func() error { return runHookAdhoc(cmd) }) == nil
+	return left.run(ctx, hookKillGrace.Load(), func() error { return runHookAdhoc(cmd) })
 }
 
 // execPreStopHook runs the pre-stop-hook synchronously, with a timeout.

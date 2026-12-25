@@ -1,10 +1,13 @@
 package service
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -100,10 +103,95 @@ func TestReadyWaitCommandWorkingDirInChroot(t *testing.T) {
 	s.SetWorkingDir("/nonexistent/only-in-the-chroot")
 	out := filepath.Join(t.TempDir(), "dir")
 	s.SetReadyWaitCommand([]string{"/bin/sh", "-c", "pwd > " + out}, "the file", nil)
-	if !s.runReadyCheckOnce() {
-		t.Fatal("the command did not run")
+	if err := s.runReadyCommand(context.Background(), new(leftBehind), s.readyCheckCommand, &cappedBuffer{}); err != nil {
+		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(out); string(b) != "/\n" {
 		t.Errorf("it ran in %q, want /", b)
+	}
+}
+
+// errorLogger keeps the errors as they are printed.
+type errorLogger struct {
+	*testLogger
+	mu   sync.Mutex
+	errs []string
+}
+
+func (l *errorLogger) Error(format string, args ...interface{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.errs = append(l.errs, fmt.Sprintf(format, args...))
+}
+
+func (l *errorLogger) about(sub string) (n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, e := range l.errs {
+		if strings.Contains(e, sub) {
+			n++
+		}
+	}
+	return n
+}
+
+// A command that gives up, as a slinitctl that does not know it, or that is
+// not there: the log says why, once, and the fallback is polled.
+func TestReadyWaitCommandFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name, why string
+		cmd       []string
+	}{
+		{"old", "Unknown command: wait", []string{"/bin/sh", "-c", "echo Unknown command: wait >&2; exit 2"}},
+		{"gone", "no such file", []string{"/nonexistent/slinitctl"}},
+	} {
+		_, tl := newTestSet()
+		log := &errorLogger{testLogger: tl}
+		set := NewServiceSet(log)
+		s := NewProcessService(set, tc.name)
+		ready, polled := filepath.Join(t.TempDir(), "ready"), filepath.Join(t.TempDir(), "polled")
+		s.SetReadyWaitCommand(tc.cmd, "the name", nil)
+		s.SetReadyWaitFallback([]string{"/bin/sh", "-c", ": > " + polled + "; test -e " + ready})
+		s.SetCommand([]string{"/bin/sleep", "30"})
+		set.AddService(s)
+		set.StartService(s)
+		for end := time.Now().Add(15 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(polled); err == nil {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatalf("%s: the fallback was not run", tc.name)
+			}
+		}
+		if st := s.State(); st != StateStarting {
+			t.Errorf("%s: state %v before the fallback passed", tc.name, st)
+		}
+		if err := os.WriteFile(ready, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mustState(t, s, StateStarted, 15*time.Second)
+		if n := log.about(tc.why); n != 1 {
+			t.Errorf("%s: %d errors with %q, want one: %q", tc.name, n, tc.why, log.errs)
+		}
+		set.StopService(s)
+		mustState(t, s, StateStopped, 10*time.Second)
+	}
+}
+
+// Without a fallback the reason is logged once however often it is tried,
+// and the start-timeout ends the start.
+func TestReadyWaitCommandGivesUpAlone(t *testing.T) {
+	_, tl := newTestSet()
+	log := &errorLogger{testLogger: tl}
+	set := NewServiceSet(log)
+	s := NewProcessService(set, "alone")
+	s.SetReadyWaitCommand([]string{"/bin/sh", "-c", "echo no such command >&2; exit 2"}, "the name", nil)
+	s.SetStartTimeout(2500 * time.Millisecond)
+	s.SetCommand([]string{"/bin/sleep", "30"})
+	set.AddService(s)
+	set.StartService(s)
+	mustState(t, s, StateStopped, 15*time.Second)
+	if n := log.about("no such command"); n != 1 {
+		t.Errorf("%d errors with the reason, want one", n)
 	}
 }

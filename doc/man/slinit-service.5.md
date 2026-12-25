@@ -6021,8 +6021,8 @@ state. (5) Winsize — after reset (reset would clobber it).
     the bus has no socket, and the service's environment has no address of
     it. With any of these the bus is waited for.
 
-    Before 4.24.0, or where **slinitctl** is not installed, the name is
-    looked up with `dbus-send` every **ready-check-interval** (100 ms
+    Before 4.24.0, or where **slinitctl** is not installed, cannot be run or
+    is of an older version (the log says so), the name is looked up with `dbus-send` every **ready-check-interval** (100 ms
     without one), and nothing is waited for where that is not in
     */usr/bin*, */bin* or */usr/local/bin*.
 

@@ -1281,7 +1281,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
   or `dbus-send` installed, no `dbus` service loaded, no socket and no
   `DBUS_SYSTEM_BUS_ADDRESS` (`DBUS_SESSION_BUS_ADDRESS`), the service is
   started at once, now with a warning. With `dbus-send` nothing else changes.
-  Where `slinitctl` is missing the name is looked up as before.
+  Where `slinitctl` is missing, or older than slinit, the name is looked up
+  with `dbus-send` as before.
 
 ## [4.23.1] — 2026-12-20
 

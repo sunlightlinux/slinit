@@ -3963,6 +3963,10 @@ func (dl *DirLoader) setReadyCheck(s *service.ProcessService, desc *ServiceDescr
 		cmd, what := busWaitCommand(ctl, desc.BusName, desc.BusNameScope)
 		scope := desc.BusNameScope
 		s.SetReadyWaitCommand(cmd, what, func(env []string) bool { return busMayCome(dl.set, scope, env) })
+		if dbusSendAvailable() {
+			// A slinitctl older than 4.24.0 does not know the command.
+			s.SetReadyWaitFallback(dbusReadyCheckCommand(desc.BusName, desc.BusNameScope))
+		}
 	case dbusSendAvailable():
 		interval := desc.ReadyCheckInterval
 		if interval == 0 {
