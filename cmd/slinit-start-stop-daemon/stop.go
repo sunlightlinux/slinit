@@ -54,8 +54,9 @@ func cmdStop(opts Options) int {
 			fmt.Fprintf(os.Stderr, "stop pid=%d: %v\n", r.pid, r.err)
 			final = exitInsufficientPri
 		}
-		// --retry 0 does not wait to see: OpenRC removes the pidfile then.
-		gone[r.pid] = r.gone || opts.Retry != "" && schedule[0].Timeout == noWait
+		// --retry 0 does not wait to see: OpenRC removes the pidfile then,
+		// but not with --oknodo.
+		gone[r.pid] = r.gone || opts.Retry != "" && !opts.OKnodo && schedule[0].Timeout == noWait
 	}
 
 	// Best-effort pidfile cleanup once the last matching pid is gone.

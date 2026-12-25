@@ -280,7 +280,7 @@ child before **exec**(2) — a peer task cannot set them from outside.
 
     - Integer seconds: **--retry 5** is shorthand for
       **--retry TERM/5/KILL/5**. **0** sends the signal, removes the
-      pidfile and returns, whether the process ends or not
+      pidfile (not with **--oknodo**) and returns, whether the process ends or not
       (since 4.24.0).
     - Slash-separated: **--retry TERM/30/KILL/5** sends SIGTERM, waits
       up to 30s, then sends SIGKILL and waits up to 5s.

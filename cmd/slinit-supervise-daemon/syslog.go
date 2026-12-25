@@ -59,7 +59,7 @@ func openStartReport() {
 		return
 	}
 	unix.CloseOnExec(startReportFD)
-	_ = unix.SetNonblock(startReportFD, true) // never wait for a --start that does not read
+	_ = unix.SetNonblock(startReportFD, true) // os.NewFile polls it then
 	startReport = os.NewFile(startReportFD, "start")
 }
 

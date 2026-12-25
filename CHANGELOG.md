@@ -1058,7 +1058,7 @@ does not finish a `u!` account that is not locked yet, whose comment in
   in a PID namespace of its own is now found by its pidfile only. Compat: with
   a `--pidfile` and `--exec PATH`, a process whose own root has another file at
   PATH (a container's nginx, named by a pidfile on the host) no longer matches;
-  give the `--pidfile` alone for it.
+  give the `--pidfile` alone for it, if that file is root's.
 
 - `slinit-start-stop-daemon --exec SCRIPT --pidfile FILE` finds the daemon
   again when SCRIPT is a script with a `#!` line. The process runs the
@@ -1164,7 +1164,7 @@ does not finish a `u!` account that is not locked yet, whose comment in
 
 - `slinit-start-stop-daemon` and `slinit-supervise-daemon` accept `--retry 0`
   (send the signal and do not wait) and `--ionice 0`, as OpenRC does. The
-  first removes the pidfile then, too.
+  first removes the pidfile then, too, unless `--oknodo` is given.
 
 - `slinit-start-stop-daemon --stop` stops several matching processes at the same
   time. Each waited for the ones before it: four with `--retry TERM/2/KILL/2`

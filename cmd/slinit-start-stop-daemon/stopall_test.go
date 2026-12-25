@@ -48,6 +48,7 @@ func TestRetryZeroRemovesThePidfile(t *testing.T) {
 		{Options{Retry: "0"}, true},
 		{Options{Retry: "0", SignalOnly: true}, false},
 		{Options{OKnodo: true}, false},
+		{Options{Retry: "0", OKnodo: true}, false},
 	} {
 		pid := startReady(t, "/bin/sh", "-c", `trap "" TERM; echo ready; read x`)
 		pidfile := filepath.Join(t.TempDir(), "pid")
@@ -59,7 +60,7 @@ func TestRetryZeroRemovesThePidfile(t *testing.T) {
 			t.Errorf("exit %d", code)
 		}
 		if _, err := os.Stat(pidfile); errors.Is(err, os.ErrNotExist) != tc.gone {
-			t.Errorf("--retry %q, signal only %v: pidfile gone is not %v (%v)", tc.opts.Retry, tc.opts.SignalOnly, tc.gone, err)
+			t.Errorf("--retry %q, signal only %v, oknodo %v: pidfile gone is not %v (%v)", tc.opts.Retry, tc.opts.SignalOnly, tc.opts.OKnodo, tc.gone, err)
 		}
 	}
 }
