@@ -93,6 +93,7 @@ func TestStopDuringStartWithoutDescriptors(t *testing.T) {
 // read again when it could not be at first.
 func TestDaemonStartTimeReadLater(t *testing.T) {
 	var calls atomic.Int32
+	swapVar(t, &watchDaemon, func(int) (*process.ExitNotice, error) { return nil, syscall.EMFILE })
 	swapVar(t, &procStartTime, func(int) string {
 		switch calls.Add(1) {
 		case 1:

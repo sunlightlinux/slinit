@@ -864,6 +864,14 @@ verified with `git tag -v`.
   gets another number, with a message, as in systemd, so that the user and
   its own group have the same one.
 
+- **A running `bgprocess` service costs slinit nothing.** The end of its
+  daemon is told by the kernel (a pidfd); each such service had a timer
+  that looked every second, about 1,800 wakeups and 340 ms of CPU time a
+  minute with 500 of them. A stop, and a restart after the daemon ended,
+  no longer wait up to a second for that look. The end of a daemon that
+  ran for less than a second is still acted on when the second is over.
+  Before Linux 5.3 it is looked for every second as it was.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

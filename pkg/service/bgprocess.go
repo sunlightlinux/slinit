@@ -19,8 +19,6 @@ import (
 )
 
 const (
-	// daemonPollInterval is how often we check if the daemon process is alive.
-	daemonPollInterval = 1 * time.Second
 	// pidFilePollInterval is how often we re-check for a forking daemon's
 	// pid file after its launcher has exited. Measured windows with real
 	// daemons are tens to a few hundred milliseconds, so this resolves
@@ -1734,7 +1732,23 @@ func (s *BGProcessService) pollForForkedDaemon() {
 	})
 }
 
-// monitorDaemon polls for daemon process existence.
+// daemonPollInterval is how often we check if the daemon process is alive,
+// where its end is not told (no pidfd). daemonMinRun is when the end of a
+// daemon that ran for less is acted on: a daemon that ends at once, with
+// restart-limit-count = 0, is not to be started in a loop without a pause.
+// Atomic for the tests.
+var daemonPollInterval, daemonMinRun atomicDuration
+
+// watchDaemon is process.WatchExit. A variable for the tests.
+var watchDaemon = process.WatchExit
+
+func init() {
+	daemonPollInterval.Store(time.Second)
+	daemonMinRun.Store(time.Second)
+}
+
+// monitorDaemon waits for the end of the daemon, on a pidfd: with a timer
+// each, a few hundred daemons kept slinit awake for as long as they ran.
 // Uses /proc/PID/stat start time to detect PID recycling.
 func (s *BGProcessService) monitorDaemon() {
 	if s.daemonPID <= 0 {
@@ -1747,13 +1761,53 @@ func (s *BGProcessService) monitorDaemon() {
 	// Record the process start time to detect PID recycling.
 	origStartTime := procStartTime(s.daemonPID)
 
-	ticker := time.NewTicker(daemonPollInterval)
-	defer ticker.Stop()
+	begun := time.Now()
+	var gone <-chan struct{}
+	var tick, held <-chan time.Time
+	var ticker *time.Ticker
+	watch := func() (release func()) {
+		n, err := watchDaemon(s.daemonPID)
+		switch {
+		case err == nil:
+			gone, tick = n.Gone(), nil
+			if ticker != nil {
+				ticker.Stop()
+			}
+			return n.Release
+		case errors.Is(err, process.ErrNotAlive):
+			now := make(chan struct{})
+			close(now)
+			gone, tick = now, nil
+		case ticker == nil:
+			ticker = time.NewTicker(daemonPollInterval.Load())
+			tick = ticker.C
+		}
+		return func() {}
+	}
+	release := watch()
+	defer func() {
+		release()
+		if ticker != nil {
+			ticker.Stop()
+		}
+	}()
 
 	for {
 		timer := s.getTimer()
 		select {
-		case <-ticker.C:
+		case <-gone:
+			if left := daemonMinRun.Load() - time.Since(begun); left > 0 && s.state.Load() == StateStarted {
+				gone, held = nil, time.After(left)
+				continue
+			}
+			s.handleDaemonTermination()
+			return
+
+		case <-held:
+			s.handleDaemonTermination()
+			return
+
+		case <-tick:
 			if s.daemonPID <= 0 {
 				s.handleDaemonTermination()
 				return
@@ -1781,12 +1835,16 @@ func (s *BGProcessService) monitorDaemon() {
 					return
 				}
 			}
+			release = watch() // there may be a descriptor for it now
 
 		case <-timerC(timer):
 			s.handleTimerExpired(timer)
 
 		case <-s.timerUpdateCh:
-			continue
+			if held != nil && s.state.Load() != StateStarted {
+				s.handleDaemonTermination() // a stop: no more reason to wait
+				return
+			}
 
 		case <-s.doneCh:
 			return

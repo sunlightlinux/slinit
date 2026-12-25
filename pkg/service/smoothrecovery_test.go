@@ -493,6 +493,7 @@ func TestBGStaleRecoveryPollStandsDown(t *testing.T) {
 	// has exited and its daemon's pid file is pending.
 	set.queueMu.Lock()
 	a.state.Store(StateStarted)
+	a.desired.Store(StateStarted) // else it stops by itself once adopted
 	a.pollForPIDFile(stalePF, nil) // the first recovery's poll
 	a.recoveryPoll = false         // ended elsewhere
 	a.pollForPIDFile(currentPF, nil)
