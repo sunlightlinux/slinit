@@ -74,6 +74,13 @@ case, so a *ttyS0* getty lands in *getty-ttys0* with
 
 ## Runlevels
 
+A **wait** or **bootwait** entry holds back the ones init starts after
+it: they get an **after:** line naming it (since 4.24.0). In a sysvinit
+file those are the later entries that share a runlevel with it (for
+**bootwait**, all that are not boot entries too); busybox runs every
+**wait** entry before any **once** or **respawn**. Before, they all
+started at the same time.
+
 slinit models a runlevel as a service whose **waits-for** list is its
 members, as **rc-update**(8) does. A service file cannot express its own
 membership, so the converter prints the commands instead:

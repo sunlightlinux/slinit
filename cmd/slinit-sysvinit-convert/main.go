@@ -322,6 +322,7 @@ type conversion struct {
 // elsewhere, and one with no equivalent at all.
 func convert(entries []entry, d dialect) conversion {
 	res := conversion{services: map[string]string{}}
+	var written []entry
 
 	for _, e := range entries {
 		switch e.action {
@@ -391,6 +392,7 @@ func convert(entries []entry, d dialect) conversion {
 				continue
 			}
 			res.services[name] = body
+			written = append(written, e)
 			res.notes = append(res.notes, notes...)
 			if d == dialectSysv {
 				if len(splitLevels(e.levels)) == 0 {
@@ -427,7 +429,54 @@ func convert(entries []entry, d dialect) conversion {
 				e.line, e.action))
 		}
 	}
+	for _, e := range written {
+		for _, w := range written {
+			if holdsBack(w, e, d) {
+				res.services[serviceName(e)] += "after: " + serviceName(w) + "\n"
+			}
+		}
+	}
 	return res
+}
+
+// holdsBack reports whether init starts e only when w has run to its end:
+// w is a wait or bootwait entry that comes before it. sysvinit goes
+// through the boot entries, then through those of the runlevel, in the
+// order of the file; busybox runs every wait entry before any once and
+// respawn, wherever they stand.
+//
+// It becomes after:, which orders the two when both start: waits-for would
+// start w too, in runlevels it is not for.
+func holdsBack(w, e entry, d dialect) bool {
+	if w.line == e.line || (w.action != "wait" && w.action != "bootwait") {
+		return false
+	}
+	phase := func(e entry) int {
+		switch e.action {
+		case "boot", "bootwait":
+			return 1
+		case "wait":
+			return 2
+		case "once", "respawn", "ondemand":
+			if d == dialectSysv {
+				return 2
+			}
+			return 3
+		case "askfirst":
+			return 3
+		}
+		return 0 // sysinit is before all, off never runs
+	}
+	if pw, pe := phase(w), phase(e); pw != pe {
+		return pw < pe
+	}
+	if w.line > e.line {
+		return false
+	}
+	// No runlevels is all of them. bootwait ignores the column, and
+	// busybox does for every entry.
+	return d == dialectBusybox || w.action == "bootwait" || w.levels == "" || e.levels == "" ||
+		strings.ContainsAny(w.levels, e.levels)
 }
 
 // serviceFor renders one entry as a slinit service file.

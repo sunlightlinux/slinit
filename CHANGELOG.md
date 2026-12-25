@@ -1074,6 +1074,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `/usr/sbin/openrc-run`: `/sbin` on Alpine, and it refuses to run on a
   system OpenRC did not boot. `--wrapper` still sets another.
 
+- `slinit-sysvinit-convert` keeps the order `wait` and `bootwait` entries
+  give: the entries init starts only after one has ended get an `after:`
+  line naming it. All of them started at once.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
