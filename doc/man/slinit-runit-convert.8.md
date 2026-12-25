@@ -59,7 +59,9 @@ in the svdir. They stay so where **chpst -u** makes a **run-as**
 (**+** before the command); with a *check* script, or with **chpst -C**
 and any of them, *run* is run by its shell and keeps **chpst**. With
 *finish* or a control script, **hook-timeout** is 60: **runsv** waits for
-them without a limit. It runs neither for the log service, so *log/finish*
+them without a limit. One that hangs holds a stop, and so a shutdown, up
+for that minute, whatever **stop-timeout** says; set **hook-timeout** lower
+where that is too long. **runsv** runs neither for the log service, so *log/finish*
 and *log/control* are left out. A script that is a program, or a link to
 one, is the command itself.
 
