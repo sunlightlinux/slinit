@@ -381,6 +381,12 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 			if c := withoutChecks(script, filepath.Join(cfg.runitDir, "run")); c != "" {
 				return c
 			}
+			for i := range warns {
+				warns[i].msg = strings.TrimSuffix(warns[i].msg, checkLeftOut)
+			}
+			warns = append(warns, warning{"WARN", fmt.Sprintf(
+				"the script is one for %s and keeps its `sv check`, which nothing answers under slinit — edit the script",
+				wrapName(script))})
 		}
 		return interpreterCommand(script, filepath.Join(cfg.runitDir, "run"))
 	}
@@ -405,7 +411,7 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 			for _, dep := range deps {
 				cfg.waitsFor = append(cfg.waitsFor, dep)
 				warns = append(warns, warning{"NOTE", fmt.Sprintf(
-					"`sv check %s` → `waits-for: %s`, and the check left out", dep, dep)})
+					"`sv check %s` → `waits-for: %s`%s", dep, dep, checkLeftOut)})
 			}
 			continue
 		}
@@ -676,12 +682,40 @@ func svChecks(script string) (checks map[int][]string, other string) {
 // that reads it. The script stays the one in the service directory. ""
 // where it is not a shell's.
 func withoutChecks(script, path string) string {
-	argv := interpreter(script)
-	switch filepath.Base(argv[0]) {
-	case "sh", "dash", "ash", "bash", "ksh", "mksh":
-		return joinCommand(append(argv, "-c", `sv() { :; }; . "$0"`, path))
+	argv := shellOf(script)
+	if argv == nil {
+		return ""
 	}
-	return ""
+	return joinCommand(append(argv, "-c", `sv() { :; }; . "$0"`, path))
+}
+
+// checkLeftOut ends the note about a check that no longer runs.
+const checkLeftOut = ", and the check left out"
+
+// shellOf is the interpreter of a script that sh can read, ready for more
+// options, or nil. It may be named through env, with or without -S, or
+// through busybox.
+func shellOf(script string) []string {
+	argv := interpreter(script)
+	name := argv[0]
+	if base := filepath.Base(name); len(argv) == 2 && (base == "env" || base == "busybox") {
+		words := strings.Fields(argv[1])
+		if base == "env" && words[0] == "-S" {
+			words = words[1:]
+		} else if len(words) > 1 {
+			return nil // the kernel gives it as one word: no such program
+		}
+		if len(words) == 0 {
+			return nil
+		}
+		name = words[0]
+		argv = append(argv[:1], words...)
+	}
+	switch filepath.Base(name) {
+	case "sh", "dash", "ash", "bash", "ksh", "mksh":
+		return argv
+	}
+	return nil
 }
 
 // shellFields splits a shell-ish command line on whitespace,

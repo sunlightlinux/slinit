@@ -86,3 +86,33 @@ func TestOtherUsesOfSvAreKept(t *testing.T) {
 		}
 	}
 }
+
+// The interpreter may be named through env. With one that is no shell the
+// check stays in the script, which has to be said.
+func TestChecksAndTheInterpreter(t *testing.T) {
+	const body = "\nsv check dbus >/dev/null || exit 1\nif [ -d / ]; then X=up; fi\nexec echo $X $-\n"
+	for line, option := range map[string]string{
+		"#!/usr/bin/env sh": "", "#! /usr/bin/env -S sh -e": "e", "#!/bin/sh": "",
+	} {
+		desc, warns := convertScriptOf(t, line+body)
+		if warned(warns) {
+			t.Errorf("%s: %v", line, warns)
+		}
+		out, err := exec.Command(desc.Command[0], desc.Command[1:]...).CombinedOutput()
+		if err != nil || !strings.HasPrefix(string(out), "up") || !strings.Contains(string(out), option) {
+			t.Errorf("%s: %q: %v, output %q", line, desc.Command, err, out)
+		}
+	}
+	for _, line := range []string{"#!/usr/bin/env fish", "#!/usr/bin/env sh -e", "#!/usr/bin/env -S", "#!/usr/bin/python3"} {
+		desc, warns := convertScriptOf(t, line+body)
+		if !warned(warns) {
+			t.Errorf("%s: no warning: %v", line, warns)
+		}
+		if slices.ContainsFunc(warns, func(w warning) bool { return strings.Contains(w.msg, "left out") }) {
+			t.Errorf("%s: %v, yet the check is there", line, warns)
+		}
+		if !slices.Equal(desc.WaitsFor, []string{"dbus"}) {
+			t.Errorf("%s: waits-for %v", line, desc.WaitsFor)
+		}
+	}
+}
