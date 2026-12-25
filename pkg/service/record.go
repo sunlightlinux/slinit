@@ -262,6 +262,9 @@ type ServiceRecord struct {
 	drainOfStarts uint64
 	propStart   bool
 	propStop    bool
+	// startAnew: a start asked for while the service was on its way down is
+	// not a restart of its run, and needs its milestones again (requireAnew).
+	startAnew bool
 	// conflictStop: propStop is the stop of stopConflicting alone, which a
 	// start that comes first calls off (startBeforeStop).
 	conflictStop bool
@@ -5570,6 +5573,7 @@ func (sr *ServiceRecord) doStart() {
 			// The pin may be gone once the stop has ended: the run
 			// that comes then is another one, as below.
 			sr.tellNext(nil)
+			sr.startAnew = true
 		}
 		return
 	}
@@ -5616,7 +5620,13 @@ func (sr *ServiceRecord) doStart() {
 			sr.startBeforeStop()
 			return
 		}
-		if !sr.CanInterruptStop() {
+		runs := sr.self.PID() > 0 || sr.upWithoutProcess()
+		interrupt := sr.CanInterruptStop()
+		if wasDesired == StateStopped && (sr.startFailed ||
+			!(interrupt && runs) && (!sr.restarting || sr.restartOff)) {
+			sr.requireAnew()
+		}
+		if !interrupt {
 			if wasDesired == StateStopped {
 				// Not a restart of this run: a dependent asks for
 				// another, which is not told of what started this one.
@@ -5624,7 +5634,7 @@ func (sr *ServiceRecord) doStart() {
 			}
 			return
 		}
-		if sr.self.PID() > 0 || sr.upWithoutProcess() {
+		if runs {
 			sr.nextEnv = nil // this run goes on
 		} else if sr.nextEnv == nil {
 			// Nothing of it does: the start runs its command again, for
@@ -5659,6 +5669,28 @@ func (sr *ServiceRecord) doStart() {
 
 	sr.autoStart = false // somebody asked for this one
 	sr.initiateStart()
+}
+
+// requireAnew is for a start of a service on its way down that is no restart
+// of its run: like a start from STOPPED it needs its dependencies, which the
+// stop has let go of. After a start that failed they are required at once, as
+// they would be had it left nothing to end. After a stop only a milestone is:
+// startCheckDependencies requires the regular ones when the start is made, and
+// the soft ones stay as they are. Caller holds queueMu.
+func (sr *ServiceRecord) requireAnew() {
+	sr.startAnew = true
+	if sr.propRelease {
+		if !sr.startFailed {
+			return // startCheckDependencies does it, after the release
+		}
+		sr.propRelease = false
+	}
+	for _, dep := range sr.dependsOn {
+		if !dep.HoldingAcq && (dep.DepType == DepMilestone || sr.startFailed && !dep.IsOnlyOrdering()) {
+			dep.To.Record().Require()
+			dep.HoldingAcq = true
+		}
+	}
 }
 
 // startBeforeStop is for a start of a service that is up and which a start of
@@ -5748,6 +5780,11 @@ func (sr *ServiceRecord) startCheckDependencies() bool {
 		if dep.IsOnlyOrdering() && to.Record().state.Load() != StateStarting {
 			continue
 		}
+		// Nothing brings a milestone back in a shutdown, which has stopped it.
+		if sr.startAnew && dep.DepType == DepMilestone && sr.services.IsShuttingDown() {
+			dep.WaitingOn = false
+			continue
+		}
 		// A soft link this service does not hold, and is not about to
 		// take (a fresh start's require is still queued), was broken
 		// when the dependency stopped: the dependency is not coming
@@ -5756,7 +5793,8 @@ func (sr *ServiceRecord) startCheckDependencies() bool {
 		// a cancelled stop); a new start requires the dependency again.
 		// An ordering edge is never held, and not a link to break: it is
 		// waited on while its target is STARTING (above), restart or not.
-		if !dep.IsHard() && !dep.IsOnlyOrdering() && !dep.HoldingAcq && !sr.propRequire {
+		if !dep.IsHard() && !dep.IsOnlyOrdering() && !dep.HoldingAcq && !sr.propRequire &&
+			!(sr.startAnew && dep.DepType == DepMilestone) {
 			// Nor may a wait left from an earlier start, stopped while
 			// it waited, hold this one: nothing would clear it. One on
 			// a dependency still STARTING is cleared by its Started.
@@ -5833,6 +5871,7 @@ func (sr *ServiceRecord) startCheckDependencies() bool {
 		}
 	}
 
+	sr.startAnew = false
 	return allStarted
 }
 
@@ -6548,6 +6587,9 @@ func (sr *ServiceRecord) Stopped() {
 		sr.services.upholdOnStopped(sr.self)
 	}
 
+	if !willRestart {
+		sr.startAnew = false
+	}
 	if willRestart {
 		// Record this as a supervisor-driven restart for heartbeat /
 		// health-signal accounting. First-boot BringUp does not count,

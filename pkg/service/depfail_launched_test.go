@@ -3,6 +3,8 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -317,4 +319,149 @@ func TestDependencyFailureKeepsReasonOverStop(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A start asked for while the failed one is still ending is a new start: it
+// has the dependency started again, and fails if that fails.
+func TestStartAfterDependencyFailureNeedsIt(t *testing.T) {
+	for _, dt := range []DependencyType{DepRegular, DepMilestone} {
+		for _, back := range []bool{true, false} {
+			t.Run(dt.String()+map[bool]string{true: " back", false: " gone"}[back], func(t *testing.T) {
+				set, _ := newTestSet()
+				dir := t.TempDir()
+				up, goOn := filepath.Join(dir, "up"), fifo(t, dir, "goon")
+				s := NewScriptedService(set, "s")
+				s.SetStartCommand([]string{"/bin/sh", "-c", "echo x >> " + up + "; [ $(wc -l < " + up + ") = 1 ] && read x < " + goOn + "; exit 0"})
+				set.AddService(s)
+				d := failWhileStarting(t, set, s, dt, func() bool { return linesIn(up) == 1 })
+				wantState(t, s, StateStopping)
+				wantState(t, d, StateStopped)
+				d.gone = !back
+				set.StartService(s)
+				wantState(t, s, StateStopping)
+				letGo(t, goOn)
+				if !back {
+					// STOPPED is also between the two starts.
+					waitUntil(t, "the end", func() (over bool) {
+						set.WithGraphLock(func() { over = s.State() == StateStopped })
+						return over
+					})
+					if n := linesIn(up); n != 1 || !s.DidStartFail() {
+						t.Errorf("launched %d times without its dependency", n)
+					}
+					wantActive(t, set, 0)
+					return
+				}
+				reached(t, s, StateStarted)
+				wantState(t, d, StateStarted)
+				set.StopService(s)
+				reached(t, s, StateStopped)
+				wantState(t, d, StateStopped)
+				wantActive(t, set, 0)
+			})
+		}
+	}
+}
+
+// The same for a start after a plain stop, with a milestone the stop has let
+// go of. A restart asked for is of the same run, which had its milestone.
+func TestStartWhileStoppingNeedsMilestone(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "start", true: "restart"}[restart], func(t *testing.T) {
+			set, _ := newTestSet()
+			svcs := addTestSvcs(t, set, "stone", "s")
+			stone, s := svcs[0], svcs[1]
+			if err := set.AddDependency(s, stone, DepMilestone); err != nil {
+				t.Fatal(err)
+			}
+			set.StartService(s)
+			s.autoStop = false
+			if restart {
+				set.MarkRestartingService(s)
+			}
+			set.StopService(s)
+			wantState(t, stone, StateStopped)
+			set.StartService(s)
+			stoppedNow(set, s)
+			wantState(t, s, StateStarted)
+			want := StateStarted
+			if restart {
+				want = StateStopped
+			}
+			wantState(t, stone, want)
+			s.autoStop = true
+			set.StopService(s)
+			wantState(t, stone, StateStopped)
+			wantActive(t, set, 0)
+		})
+	}
+}
+
+// A new run is under way while the stop still waits for a dependent, and its
+// dependency fails: the command ends, the stop-command undoes the run before,
+// and a start asked for meanwhile runs the command after that, once.
+func TestDependencyFailureOfNewRunThenStart(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	log, goOn := filepath.Join(dir, "log"), fifo(t, dir, "goon")
+	s := NewScriptedService(set, "job")
+	s.SetStartCommand([]string{"/bin/sh", "-c", "echo up >> " + log + "; [ $(wc -l < " + log + ") = 2 ] && read x < " + goOn + "; exit 0"})
+	s.SetStopCommand([]string{"/bin/sh", "-c", "echo down >> " + log})
+	set.AddService(s)
+	d := newFlakyDep(set)
+	s.AddDep(d, DepMilestone)
+	release := stopHeldByDependent(t, set, s)
+	set.StartService(d)
+	set.StartOnPath(s, "/y", func() {})
+	waitUntil(t, "the new run", func() bool { return linesIn(log) == 2 })
+	d.dies()
+	wantState(t, d, StateStopped)
+	d.gone = false
+	set.StartService(s)
+	wantState(t, d, StateStarted)
+	release()
+	letGo(t, goOn)
+	reached(t, s, StateStarted)
+	b, _ := os.ReadFile(log)
+	if got := strings.Fields(string(b)); !slices.Equal(got, []string{"up", "up", "down", "up"}) {
+		t.Errorf("commands %v", got)
+	}
+	set.StopService(s)
+	reached(t, s, StateStopped)
+	set.StopService(d)
+	wantState(t, d, StateStopped)
+	if n := linesIn(log); n != 5 {
+		t.Errorf("%d commands in the end, want 5", n)
+	}
+}
+
+// A shutdown that comes before such a start is made stops the milestone for
+// good: brought back, it was waited for by the stops-last service that the
+// start is for, and held by that one's dependency.
+func TestStartWhileStoppingInShutdown(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "stone", "mid", "last")
+	stone, mid, last := svcs[0], svcs[1], svcs[2]
+	last.Flags.StopsLast = true
+	if err := set.AddDependency(mid, stone, DepMilestone); err != nil {
+		t.Fatal(err)
+	}
+	if err := set.AddDependency(last, mid, DepRegular); err != nil {
+		t.Fatal(err)
+	}
+	set.StartService(last)
+	stone.autoStop, mid.autoStop = false, false
+	set.StopService(last)
+	wantState(t, stone, StateStopping)
+	wantState(t, mid, StateStopping)
+	set.StartService(last)
+	set.StopAllServices(ShutdownPoweroff)
+	mid.autoStop = true
+	stoppedNow(set, mid)
+	stone.autoStop = true
+	stoppedNow(set, stone)
+	for _, s := range svcs {
+		wantState(t, s, StateStopped)
+	}
+	wantActive(t, set, 0)
 }

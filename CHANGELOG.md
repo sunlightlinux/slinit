@@ -1615,6 +1615,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
   a stop comes while its process is still ending. It counted as a failure of
   its own, and `on-failure` ran without `dependency` in `failure-conditions`.
 
+- A start asked for while a service is still on its way down requires its
+  `depends-ms` services again, as one from STOPPED does; `slinitctl restart`
+  does not, as before. The service came up without them. While a failed start
+  is still ending, that start requires all the dependencies anew: a dependency
+  that could start again was not tried.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
