@@ -1330,6 +1330,14 @@ func main() {
 		logger.Debug("slinit-inetd discovered at %s", inetd)
 	}
 
+	// slinitctl waits for the bus-name of a service (wait-bus-name).
+	if ctl := findSlinitHelper("slinitctl"); ctl != "" {
+		serviceSet.SetCtlPath(ctl)
+		logger.Debug("slinitctl discovered at %s", ctl)
+	} else {
+		logger.Info("slinitctl was not found: bus-name is looked up with dbus-send, and not waited for without it")
+	}
+
 	// Set global CPU affinity (--cpu-affinity/-a)
 	if cpuAffinityStr != "" {
 		cpus, err := config.ParseCPUAffinity(cpuAffinityStr)
@@ -3757,7 +3765,9 @@ func findSlinitHelper(name string) string {
 	if path, err := exec.LookPath(name); err == nil {
 		return path
 	}
-	for _, p := range []string{"/usr/sbin/" + name, "/sbin/" + name, "/usr/local/sbin/" + name} {
+	// Without a PATH, as the kernel starts PID 1. slinitctl is in a bin.
+	for _, dir := range []string{"/usr/sbin/", "/sbin/", "/usr/local/sbin/", "/usr/bin/", "/bin/", "/usr/local/bin/"} {
+		p := dir + name
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}

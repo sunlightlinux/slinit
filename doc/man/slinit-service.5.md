@@ -5994,23 +5994,45 @@ number, next open reallocates clean. (2) Open TTY. (3) Hang up
 (**tty-vhangup**), then reopen. (4) Reset — after vhangup so it lands on fresh
 state. (5) Winsize — after reset (reset would clobber it).
 
-## D-BUS INTEGRATION (dbus-optional)
+## D-BUS INTEGRATION
 
 **bus-name**=*org.example.MyService*
-:   Well-known D-Bus name the service acquires. When set AND no
-    explicit **ready-check-command** is configured AND `dbus-send`
-    is found in */usr/bin*, */bin* or */usr/local/bin* at load time
-    (**type**=*process* only), slinit auto-installs a shell one-
-    liner that polls *NameHasOwner* via `dbus-send` (every 100 ms)
-    as the readiness gate. On hosts without `dbus-send`, **bus-name**
-    stays informational — one config file ports between "no
-    D-Bus" appliance hosts and GNOME/KDE workstations without
-    editing. slinit itself ships ZERO D-Bus client dependency.
+:   The well-known D-Bus name the service acquires. The service is
+    *STARTING* until the name has an owner on the bus, and what depends on
+    it waits as long: systemd's **BusName=** with **Type=dbus**. For a
+    **type** = *process* service without a **ready-check-command** of its
+    own, which goes first.
+
+    Since 4.24.0 **slinit** runs **slinitctl wait-bus-name** for this, one
+    process that listens to the bus until the name appears, as the service's
+    **run-as** user and with the service's environment. It waits for a bus
+    that is not up yet or that is started again, does not start an
+    activatable service of that name, and ends with the wait. When the name
+    has not appeared within **start-timeout**, or there is no bus, the start
+    fails; with **start-timeout** = *0* the wait has no end. For a service
+    that is to run without a bus too, leave **bus-name** out. The bus daemon
+    itself needs none; its own name, *org.freedesktop.DBus*, has an owner as
+    soon as the bus answers.
+
+    Before 4.24.0, or where **slinitctl** is not installed, the name is
+    looked up with `dbus-send` every **ready-check-interval** (100 ms
+    without one), and nothing is waited for where that is not in
+    */usr/bin*, */bin* or */usr/local/bin*.
+
+    The name is only waited for at the start. systemd also takes a
+    **Type=dbus** service for ended, and stops it, when it loses the name
+    later; slinit does not. A **healthcheck-command** can watch for that.
+
+    A name has at least two elements separated by dots, each of letters,
+    digits, *_* and *-* and not beginning with a digit, and at most 255
+    characters. Anything else is an error, a unique name (*:1.42*) too.
 
 **bus-name-scope**=*system*|*session*
-:   Picks system bus (default, what GNOME/KDE/dbus-broker expose
-    on `/run/dbus/system_bus_socket`) vs session bus
-    (`$DBUS_SESSION_BUS_ADDRESS`).
+:   The bus of **bus-name**. *system*, the default, is the one at
+    `$DBUS_SYSTEM_BUS_ADDRESS`, without that
+    */run/dbus/system_bus_socket*; *session* the one at
+    `$DBUS_SESSION_BUS_ADDRESS`, without that `$XDG_RUNTIME_DIR/bus`, or
+    */run/user/UID/bus*.
 
 **bus-policy**=*talk*|*see*|*own*
 :   Accepted-noop for config-parity. systemd removed **BusPolicy=**

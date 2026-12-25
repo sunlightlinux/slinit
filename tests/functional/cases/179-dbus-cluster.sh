@@ -1,18 +1,17 @@
 #!/bin/sh
-# Test: bus-name / bus-policy / bus-name-scope directives.
-# Validates: parse + start under the dbus-optional design. Both
-# scope=system and scope=session load cleanly and the services reach
-# STARTED without a running dbus daemon (the VM has none). The
-# auto-wired ready-check is only synthesised when dbus-send is
-# installed — absent here — so the record just stores the directive
-# and moves on.
-#
-# Semantics under test: pkg/config/loader.go dbusSendAvailable check
-# + dbusReadyCheckCommand injection.
+# Test: bus-name / bus-policy / bus-name-scope on a system without a bus
+# and without dbus-send (4.24.0). Both services parse and start, wait for
+# their name and fail at the start-timeout, as Type=dbus does in systemd;
+# they were STARTED at once. An empty bus-name waits for nothing.
 
-wait_for_service "dbus-svc" "STARTED" 10
-wait_for_service "dbus-session-svc" "STARTED" 10
-assert_service_state "dbus-svc" "STARTED" "bus-name (system scope) parses + service starts"
-assert_service_state "dbus-session-svc" "STARTED" "bus-name-scope=session parses + service starts"
+wait_for_service "dbus-none" "STARTED" 10
+assert_service_state "dbus-none" "STARTED" "an empty bus-name waits for nothing"
+
+for svc in dbus-svc dbus-session-svc; do
+    wait_for_service "$svc" "STOPPED" 30
+    slinitctl --system is-failed "$svc" >/dev/null 2>&1; rc=$?
+    assert_eq "$rc" "0" "$svc failed: its name never appeared"
+done
+assert_eq "$(pgrep -f 'wait-bus-name' | wc -l | tr -d ' ')" "0" "nothing waits for a name any more"
 
 test_summary

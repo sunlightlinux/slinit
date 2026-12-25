@@ -1,15 +1,11 @@
 #!/bin/sh
-# 190-dbus-name-e2e — when `dbus-send` is present on the system,
-# slinit auto-wires a ready-check-command that polls the D-Bus name
-# owner. The svc doesn't reach STARTED until the name is owned; this
-# test proves the auto-wire happens by:
-#   1. deploying a svc with bus-name = com.example.Acceptance190,
-#   2. registering the name via a background dbus-send loop,
-#   3. observing the svc transition from STARTING → STARTED once the
-#      auto-wired ready-check succeeds.
+# 190-dbus-name-e2e — a service with bus-name = com.example.Acceptance190,
+# a name nothing owns, is loaded and waits for it in STARTING. dbus-send is
+# used here to see whether there is a system bus; slinit waits with
+# slinitctl wait-bus-name since 4.24.0.
 #
 # Skips cleanly if the target system doesn't have dbus-send or a
-# session/system bus running.
+# system bus running.
 
 SVC="acceptance-test-dbus-name"
 BUS_NAME="com.example.Acceptance190"

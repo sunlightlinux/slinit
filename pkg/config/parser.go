@@ -963,17 +963,11 @@ type ServiceDescription struct {
 	SMACKProcessLabel string
 
 	// bus-name / bus-scope / bus-policy — config-parity with
-	// systemd D-Bus unit files. slinit ships NO D-Bus client
-	// dependency; instead, when bus-name is set AND no explicit
-	// ready-check-command is configured AND `dbus-send` is on
-	// PATH at load time, the loader auto-installs an equivalent
-	// ready-check-command that polls NameHasOwner. Systems
-	// without a D-Bus daemon (server appliances, embedded)
-	// silently keep bus-name as informational metadata only,
-	// which lets one config file port between "no D-Bus" and
-	// GNOME/KDE hosts without editing. bus-policy was removed
-	// from systemd around v242 with kdbus; accepted-warned so
-	// legacy unit-file copy-paste doesn't fail parsing.
+	// systemd D-Bus unit files. A bus-name without a
+	// ready-check-command holds the start until the name has an
+	// owner on the bus (DirLoader.setReadyCheck). bus-policy was
+	// removed from systemd around v242 with kdbus; accepted-warned
+	// so legacy unit-file copy-paste doesn't fail parsing.
 	BusName      string
 	BusPolicy    string // deprecated; accepted with warning
 	BusNameScope string // system (default) | session
@@ -3677,7 +3671,7 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 	case "bus-name":
 		v := strings.TrimSpace(value)
 		// Well-known D-Bus names are dot-separated (org.example.Foo).
-		// Empty is legal (accept + no auto-wire); anything with an
+		// Empty is legal (nothing is waited for); anything with an
 		// obviously-invalid char rejects.
 		if v != "" && !IsValidDBusName(v) {
 			return fmt.Errorf("bus-name: invalid D-Bus name %q (expected e.g. org.example.MyService)", value)

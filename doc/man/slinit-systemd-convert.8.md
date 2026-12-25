@@ -585,7 +585,8 @@ suffix stripped.
     left out and another user refuses the unit, as does
     **DynamicUser=yes**; a unit without **WorkingDirectory=** runs
     in the home directory; and the **BusName=** of a **Type=dbus** unit,
-    or of one without **Type=** (since 4.22.0), is waited for on the session bus (**bus-name-scope** = *session*;
+    or of one without **Type=** (since 4.22.0), is waited for (**bus-name** in
+    **slinit-service**(5)) on the session bus (**bus-name-scope** = *session*;
     before, on the system bus). The values are written into the output, so
     it is for the caller's own *~/.config/slinit.d*. Without **-user**,
     a unit from a *systemd/user* directory is converted for the system

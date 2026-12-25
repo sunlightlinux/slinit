@@ -80,6 +80,8 @@ type ProcessService struct {
 	postStartCommand   []string            // runs after Started(); non-zero exit only logs
 	readyCheckCommand  []string            // polls to verify service readiness
 	readyCheckInterval time.Duration       // polling interval (default 1s)
+	readyCheckWaits    bool                // the command waits by itself: one run is the whole wait
+	readyCheckFor      string              // what such a command waits for, for the log
 	preStopHook        []string            // runs before SIGTERM in BringDown
 	controlCommands    map[string][]string // signal name → custom command
 	workingDir         string
@@ -554,12 +556,22 @@ func (s *ProcessService) SetPostStartCommand(cmd []string) { s.postStartCommand 
 
 // SetReadyCheckCommand sets the ready-check command and optional interval.
 func (s *ProcessService) SetReadyCheckCommand(cmd []string, interval time.Duration) {
+	s.readyCheckWaits, s.readyCheckFor = false, ""
 	s.readyCheckCommand = cmd
 	if interval > 0 {
 		s.readyCheckInterval = interval
 	} else {
 		s.readyCheckInterval = time.Second
 	}
+}
+
+// SetReadyWaitCommand sets a ready check that does not poll: cmd exits 0
+// once the service is ready and runs until then, bounded by the
+// start-timeout alone. One that fails is run again after a second. what
+// says in the log what is waited for.
+func (s *ProcessService) SetReadyWaitCommand(cmd []string, what string) {
+	s.SetReadyCheckCommand(cmd, 0)
+	s.readyCheckWaits, s.readyCheckFor = true, what
 }
 
 // SetPreStopHook sets the pre-stop hook command.
@@ -5094,8 +5106,12 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 				return
 			}
 			sig, label := s.startTimeoutSignal()
-			s.services.logger.Error("Service '%s': start timeout exceeded, sending %s",
-				s.serviceName, label)
+			waited := ""
+			if s.readyCheckFor != "" {
+				waited = " waiting for " + s.readyCheckFor
+			}
+			s.services.logger.Error("Service '%s': start timeout exceeded%s, sending %s",
+				s.serviceName, waited, label)
 			if s.onDemandListening() {
 				// The service stays up; the exit re-arms the sockets.
 				s.endOnDemandProcessLocked(sig)
@@ -5387,9 +5403,13 @@ func (s *ProcessService) runReadyCheck(ctx context.Context, left *leftBehind) bo
 	// Each attempt also has a bound of its own, well above hook-timeout,
 	// so one attempt that hangs (a stalled connect) is retried instead of
 	// holding the whole watch: with no start-timeout it would otherwise
-	// never end, and with one it would use it all up.
-	ctx, cancel := context.WithTimeout(ctx, readyCheckAttemptTimeout.Load())
-	defer cancel()
+	// never end, and with one it would use it all up. Not a command that
+	// waits by itself (SetReadyWaitCommand).
+	if !s.readyCheckWaits {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, readyCheckAttemptTimeout.Load())
+		defer cancel()
+	}
 	cmd := newHookCmd(ctx, s.readyCheckCommand)
 	cmd.Dir = s.workingDir
 	cmd.Env = s.hookCmdEnv()

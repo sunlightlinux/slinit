@@ -996,22 +996,7 @@ func (dl *DirLoader) updateTypeSpecificFields(svc service.Service, desc *Service
 		s.SetFinishCommand(desc.FinishCommand)
 		s.SetPreStartCommand(desc.PreStartCommand)
 		s.SetPostStartCommand(desc.PostStartCommand)
-		// bus-name auto-wiring: if the operator declared a D-Bus
-		// well-known name AND did not also provide an explicit
-		// ready-check-command, we synthesise one that polls
-		// NameHasOwner via `dbus-send`. Requires dbus-send on
-		// PATH — degrades gracefully on hosts without dbus so
-		// one config file ports between "no D-Bus" and GNOME/KDE
-		// installations without editing.
-		rcc := desc.ReadyCheckCommand
-		rci := desc.ReadyCheckInterval
-		if desc.BusName != "" && len(rcc) == 0 && dbusSendAvailable() {
-			rcc = dbusReadyCheckCommand(desc.BusName, desc.BusNameScope)
-			if rci == 0 {
-				rci = 100 * time.Millisecond
-			}
-		}
-		s.SetReadyCheckCommand(rcc, rci)
+		dl.setReadyCheck(s, desc)
 		s.SetPreStopHook(desc.PreStopHook)
 		s.SetControlCommands(desc.ControlCommands)
 		s.SetWorkingDir(desc.WorkingDir)
@@ -3961,6 +3946,39 @@ func calcServiceDepth(svc service.Service) int {
 		}
 	}
 	return depth
+}
+
+// setReadyCheck sets how the service is known to be ready: its
+// ready-check-command or, for a bus-name without one, the name having an
+// owner. slinitctl waits for that, in one process that listens to the bus.
+// Where it is not installed the name is looked up with dbus-send every
+// 100 ms, as before 4.24.0, and with neither nothing is waited for.
+func (dl *DirLoader) setReadyCheck(s *service.ProcessService, desc *ServiceDescription) {
+	ctl := dl.set.CtlPath()
+	switch {
+	case desc.BusName == "" || len(desc.ReadyCheckCommand) > 0:
+		s.SetReadyCheckCommand(desc.ReadyCheckCommand, desc.ReadyCheckInterval)
+	case ctl != "":
+		s.SetReadyWaitCommand(busWaitCommand(ctl, desc.BusName, desc.BusNameScope))
+	case dbusSendAvailable():
+		interval := desc.ReadyCheckInterval
+		if interval == 0 {
+			interval = 100 * time.Millisecond
+		}
+		s.SetReadyCheckCommand(dbusReadyCheckCommand(desc.BusName, desc.BusNameScope), interval)
+	default:
+		s.SetReadyCheckCommand(nil, desc.ReadyCheckInterval)
+	}
+}
+
+// busWaitCommand is the command that waits for a bus-name, and what it
+// waits for in words.
+func busWaitCommand(ctl, name, scope string) (cmd []string, what string) {
+	flag, bus := "--system", "system"
+	if scope == "session" {
+		flag, bus = "--user", "session"
+	}
+	return []string{ctl, flag, "wait-bus-name", name}, "the D-Bus name " + name + " on the " + bus + " bus"
 }
 
 // dbusSendPath is the resolved path to the dbus-send binary or the

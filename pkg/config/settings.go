@@ -444,8 +444,8 @@ var KnownSettings = map[string]OperatorType{
 	// equivalents, serial-console handlers). Every knob no-ops
 	// unless tty-path is set; the others are refinements on top.
 	// bus-name / bus-policy — config-parity with systemd D-Bus
-	// unit files. See parser.go docstring: bus-name auto-wires
-	// ready-check-command via `dbus-send` when available; bus-policy
+	// unit files. See parser.go docstring: bus-name holds the start
+	// until the name has an owner on the bus; bus-policy
 	// is deprecated in systemd (removed with kdbus abandonment)
 	// and slinit accepts-warns.
 	"bus-name":       OpEquals,

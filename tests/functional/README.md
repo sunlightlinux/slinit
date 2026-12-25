@@ -60,7 +60,7 @@ TIMEOUT=120 ./tests/functional/run-tests.sh
   checksum is updated. The same goes for `musl-dev` and 125.
 - Alpine's `dbus`, `polkit-elogind` and the libraries they need (4 MB in 21
   packages, pinned sha256), fetched by `build-vm.sh` into a second image,
-  `bus.cpio.gz`, for 478 and 479, which are reported SKIP without it. Alpine
+  `bus.cpio.gz`, for 478, 479 and 613, which are reported SKIP without it. Alpine
   keeps only the newest build of a package, so the pins (`BUS_PKGS`) have to
   follow it now and then.
 
@@ -321,7 +321,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 176 | shares-console | `options = shares-console` parses and starts cleanly (flag round-trip through config → record) |
 | 177 | tty-cluster | Full TTY cluster (tty-path + columns/rows/vhangup/vt-disallocate/reset) — setupTTY opens /dev/tty1, wires stdin, applies knobs |
 | 178 | restrict-cluster | Full restrict-* cluster (realtime/namespaces/suidsgid/file-systems/address-families) stacks and installs cleanly; child sees Seccomp: 2 |
-| 179 | dbus-cluster | bus-name / bus-policy / bus-name-scope parse under the dbus-optional design (no dbus daemon in VM) |
+| 179 | dbus-cluster | bus-name / bus-policy / bus-name-scope parse; with no bus in the VM the services wait and fail at their start-timeout, which the log explains (4.24.0) |
 | 180 | psi-cpu-io-pressure | cpu-pressure-watch / io-pressure-watch arm a trigger: PID 1 holds the cgroup's cpu.pressure and io.pressure open |
 | 181 | path-activation-full | start-on-path-changed / -path-modified / -directory-not-empty each fire via pathwatch (uses /etc/slinit.d/-anchored markers) |
 | 182 | kill-signal-cluster | kill-mode/final-kill/restart-kill/watchdog-signal/survive-final-kill parse; `slinitctl restart` delivers `restart-kill-signal` (SIGUSR1) while a plain stop delivers SIGTERM |
@@ -588,6 +588,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 609 | sysctl-save-verify | `slinit-sysctl --save` (4.24.0) keeps settings for later runs, `--revert` takes them away, `--verify` fails for a value that reads back as another and puts the old one back |
 | 610 | journalctl-identifier-glob | `slinit-journalctl -t 'zz610*'` and `-T` take shell patterns (4.24.0), a `/` in the identifier included |
 | 612 | resource-table | a table of the scheduling, NUMA, limit and cgroup settings, each a service that runs `test-sandbox` and reads back what the kernel has for its main process, a child, the run after a restart and the reload-command; settings taken out of the file, `set-property`, and the same from systemd units. Boots linux-lts with two NUMA nodes |
+| 613 | bus-name-wait | `bus-name` on a real system bus: a service waits for a bus that comes later and is STARTED when its name appears, not before; its dependent waits as long; a name that never appears fails the start at `start-timeout` (4.24.0). Needs the bus image |
 
 ## How It Works
 
@@ -703,7 +704,7 @@ A few names inside the `.d/` directory are not services:
   as `slinit_test.result=`) instead of virtio-serial. A flavour that was
   not built is reported SKIP with the reason.
 - `image` names a second image to unpack over the base one; only `bus` is
-  built (478, 479): dbus-daemon, polkitd, slinit-logind, slinit-hostnamed,
+  built (478, 479, 613): dbus-daemon, polkitd, slinit-logind, slinit-hostnamed,
   slinit-timedated, slinit-localed and `probes/login-bus`. `lib/bus.sh`
   (`/test/bus.sh` in the guest) starts them and runs the probe's scenarios.
 - `firmware` is `bios` (the default, SeaBIOS) or `efi` (OVMF; 222).

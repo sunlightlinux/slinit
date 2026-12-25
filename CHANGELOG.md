@@ -1267,6 +1267,20 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `bus-name` takes a name with an element that begins with `-`, which D-Bus
   and systemd allow. The file was refused, and in a unit the line left out.
 
+- `bus-name` (`BusName=` of a `Type=dbus` unit): the service counts as started
+  once the name is on the bus, also where `dbus-send` is not installed.
+  There it was started at once, and what depends on it began too early.
+  slinit now runs one `slinitctl wait-bus-name` for the wait, where it ran a
+  shell with `dbus-send` ten times a second. Service files and units need no
+  change. When the start times out the log names the bus name. Compat: on a
+  system without `dbus-send`, a service whose name never appears, or that has
+  no bus at all, now fails its start after `start-timeout` (60 s, a unit's
+  `TimeoutStartSec=`), as in systemd; before it was started. If it is to run
+  without a bus, take the `bus-name` out, for example with an empty
+  `bus-name =` in a file of the same name in `/etc/slinit.conf.d`. With
+  `dbus-send` nothing else changes. Where `slinitctl` is missing the name is
+  looked up as before.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -306,6 +306,7 @@ type ServiceSet struct {
 	// fall back to ignoring those settings".
 	runnerPath string
 	inetdPath  string
+	ctlPath    string // slinitctl, for bus-name
 
 	// Ready notification fd (from --ready-fd/-F), -1 if unset
 	readyFD int
@@ -1776,6 +1777,8 @@ func (ss *ServiceSet) SetRunnerPath(p string)            { ss.runnerPath = p }
 func (ss *ServiceSet) RunnerPath() string                { return ss.runnerPath }
 func (ss *ServiceSet) SetInetdPath(p string)             { ss.inetdPath = p }
 func (ss *ServiceSet) InetdPath() string                 { return ss.inetdPath }
+func (ss *ServiceSet) SetCtlPath(p string)               { ss.ctlPath = p }
+func (ss *ServiceSet) CtlPath() string                   { return ss.ctlPath }
 func (ss *ServiceSet) SetReadyFD(fd int)                 { ss.readyFD = fd }
 func (ss *ServiceSet) ReadyFD() int                      { return ss.readyFD }
 

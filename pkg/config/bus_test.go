@@ -1,14 +1,15 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // TestParseBusDirectives round-trips the three D-Bus config knobs.
-// All three are storage-only — no runtime behaviour attached here
-// (loader-side auto-wire covered separately when dbus-send probing
-// can be mocked).
 func TestParseBusDirectives(t *testing.T) {
 	input := `
 type = process
@@ -118,5 +119,39 @@ func TestDBusReadyCheckCommandShape(t *testing.T) {
 	cmd = dbusReadyCheckCommand("org.example.Foo", "session")
 	if !strings.Contains(cmd[2], "--session") {
 		t.Errorf("session scope should switch flag: %s", cmd[2])
+	}
+}
+
+// How the start of a service with bus-name is held: slinitctl waits where
+// slinit found it, dbus-send is polled where only that is there, and a
+// ready-check-command of the service's own goes before both.
+func TestBusNameReadyCheck(t *testing.T) {
+	orig := dbusSendPath
+	defer func() { dbusSendPath = orig }()
+	dbusSendPath = os.Args[0] // stands in for one that is installed
+	const name = "bus-name = org.example.Foo\n"
+	for _, tc := range []struct{ ctl, lines, want string }{
+		{"/x/slinitctl", name, "/x/slinitctl --system wait-bus-name org.example.Foo"},
+		{"/x/slinitctl", name + "bus-name-scope = session\nready-check-interval = 5s\n", "/x/slinitctl --user wait-bus-name org.example.Foo"},
+		{"/x/slinitctl", name + "ready-check-command = /bin/mine\n", "/bin/mine"},
+		{"/x/slinitctl", name + "bus-name =\n", ""},
+		{"/x/slinitctl", "", ""},
+		{"", name, "/bin/sh -c " + os.Args[0] + " --system --dest=org.freedesktop.DBus"},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "s"), []byte("type = process\ncommand = /bin/true\n"+tc.lines), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		set := service.NewServiceSet(&testReloadLogger{})
+		set.SetCtlPath(tc.ctl)
+		svc, err := NewDirLoader(set, []string{dir}).LoadService("s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, got, _ := strings.Cut(service.RenderShow(svc), "\nExecReadyCheck=")
+		got, _, _ = strings.Cut(got, "\n")
+		if got != tc.want && (tc.ctl != "" || !strings.HasPrefix(got, tc.want)) {
+			t.Errorf("slinitctl %q, %q: ready check %q, want %q", tc.ctl, tc.lines, got, tc.want)
+		}
 	}
 }

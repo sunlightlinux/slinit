@@ -1,0 +1,5 @@
+type = process
+command = /bin/sleep 1000
+bus-name = org.example.Never
+start-timeout = 25
+restart = no

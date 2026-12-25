@@ -1,8 +1,8 @@
 type = process
 depends-on: system-init
-# Same idea with bus-name-scope = session — validates the alternate
-# scope value round-trips through the parser and loader without
-# affecting startup on a VM that has no session bus.
+# The same on the session bus, which there is none of either.
 bus-name       = com.example.slinit.session
 bus-name-scope = session
+start-timeout  = 5
+restart        = no
 command = /bin/sh -c "exec sleep 600"
