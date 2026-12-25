@@ -118,6 +118,9 @@ func (m *manager) watchSeatGraphical(id string, stop <-chan struct{}) {
 		every := graphicalProbeFast
 		if time.Since(start) > graphicalProbeFastFor {
 			every = graphicalProbeSlow
+			if m.ueventsLive.Load() { // which tell of a card
+				every = max(every, rescanListening)
+			}
 		}
 		select {
 		case <-stop:

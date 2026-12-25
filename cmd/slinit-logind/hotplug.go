@@ -123,8 +123,11 @@ func (m *manager) watchUevents() {
 		case err == nil:
 			m.dropGoneDevices() // what went while nobody listened
 			m.lookForButtons()  // and what came
+			m.ueventsLive.Store(true)
 			err = m.readUevents(f)
+			m.ueventsLive.Store(false)
 			_ = f.Close()
+			m.lookForButtons() // to look by itself from now on
 		case errors.Is(err, unix.EPERM), errors.Is(err, unix.EACCES),
 			errors.Is(err, unix.EAFNOSUPPORT), errors.Is(err, unix.EPROTONOSUPPORT):
 			m.dbgf("no uevents (%v): an unplugged device is noticed when it is next used", err)

@@ -885,6 +885,11 @@ verified with `git tag -v`.
 
 - `--sentinel-dir` no longer wakes slinit five times a second.
 
+- `slinit-logind` no longer wakes every second to look after the buttons,
+  only while the lid is closed. While it receives uevents, it looks for new
+  input devices and graphics cards every five minutes and not every ten
+  seconds, as an event tells it of them at once.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -221,6 +221,9 @@ type manager struct {
 	// its holdoff from inside the watcher's own action, while a reload
 	// may hold watchMu waiting for that action to return.
 	lidWatcher atomic.Pointer[buttonWatcher]
+	// ueventsLive is whether uevents are being listened to, so that nobody
+	// has to look for new devices.
+	ueventsLive atomic.Bool
 
 	// buttons is the lid/power-key configuration, read at start and on
 	// a reload.

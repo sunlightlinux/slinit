@@ -137,10 +137,13 @@ type buttonWatcher struct {
 	mods map[int]uint8
 
 	// look is sent to when an input device may have appeared: the loop
-	// scans at its next turn, at most a second later.
+	// scans at its next turn.
 	look chan struct{}
 
 	stop chan struct{}
+	// wakeFd is an eventfd that ends the loop's poll for either; -1
+	// while there is none. Guarded by mu.
+	wakeFd int
 	// done is closed when run returns; nil when it never started.
 	done chan struct{}
 }
@@ -153,7 +156,7 @@ type heldKey struct {
 }
 
 func newButtonWatcher(m *manager, cfg buttonConfig) *buttonWatcher {
-	w := &buttonWatcher{m: m, cfg: cfg, look: make(chan struct{}, 1), stop: make(chan struct{})}
+	w := &buttonWatcher{m: m, cfg: cfg, look: make(chan struct{}, 1), stop: make(chan struct{}), wakeFd: -1}
 	w.readLid = w.readLidSwitch
 	return w
 }
@@ -211,8 +214,12 @@ func (w *buttonWatcher) Start() {
 	}
 	w.armHoldoff()
 	w.done = make(chan struct{})
+	if fd, err := unix.Eventfd(0, unix.EFD_CLOEXEC|unix.EFD_NONBLOCK); err == nil {
+		w.wakeFd = fd
+	}
 	go func() {
 		defer close(w.done)
+		defer w.closeWake()
 		w.run()
 	}()
 }
@@ -225,6 +232,7 @@ func (w *buttonWatcher) Start() {
 // later sees the stop at its next turn.
 func (w *buttonWatcher) Stop() {
 	close(w.stop)
+	w.wake()
 	if w.done != nil {
 		select {
 		case <-w.done:
@@ -263,11 +271,56 @@ func (w *buttonWatcher) lookForDevices() {
 	case w.look <- struct{}{}:
 	default: // one is waiting already
 	}
+	w.wake()
+}
+
+// wake ends the loop's poll.
+func (w *buttonWatcher) wake() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.wakeFd >= 0 {
+		_, _ = unix.Write(w.wakeFd, []byte{1, 0, 0, 0, 0, 0, 0, 0})
+	}
+}
+
+func (w *buttonWatcher) closeWake() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.wakeFd >= 0 {
+		unix.Close(w.wakeFd)
+	}
+	w.wakeFd = -1
 }
 
 // buttonRescanEvery is how often run looks for devices that appeared when
-// nothing told it of one. A variable for the tests.
-var buttonRescanEvery = 10 * time.Second
+// nothing told it of one, rescanListening the same while uevents tell
+// it of them: a scan opens every input device, which wakes one that sleeps.
+// Variables for the tests, as is pollButtons.
+var (
+	buttonRescanEvery     = 10 * time.Second
+	rescanListening = 5 * time.Minute
+
+	pollButtons = unix.Poll
+)
+
+// rescanEvery is how often to look now.
+func (w *buttonWatcher) rescanEvery() time.Duration {
+	if w.m != nil && w.m.ueventsLive.Load() {
+		return max(buttonRescanEvery, rescanListening)
+	}
+	return buttonRescanEvery
+}
+
+// pollFor is how long the loop may sleep with the last scan so long ago: to
+// the next one, but a second while a closed lid is looked at again.
+func (w *buttonWatcher) pollFor(sinceScan time.Duration) time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.wakeFd < 0 || w.lidShut && w.lidConfigured() {
+		return time.Second
+	}
+	return max(w.rescanEvery()-sinceScan, time.Second)
+}
 
 // run is the event loop. Devices are re-scanned when the uevent listener
 // (hotplug.go) saw an input device appear, and periodically for a system
@@ -294,7 +347,7 @@ func (w *buttonWatcher) run() {
 		default:
 		}
 
-		if time.Since(lastScan) >= buttonRescanEvery {
+		if time.Since(lastScan) >= w.rescanEvery() {
 			files = w.rescanDevices()
 			lastScan = time.Now()
 			if w.m != nil && w.m.debug {
@@ -310,25 +363,28 @@ func (w *buttonWatcher) run() {
 				return
 			case <-w.look:
 				lastScan = time.Time{}
-			case <-time.After(buttonRescanEvery):
+			case <-time.After(w.rescanEvery()):
 			}
 			continue
 		}
 
-		pfds := make([]unix.PollFd, 0, len(files))
+		pfds := make([]unix.PollFd, 0, len(files)+1)
 		for _, f := range files {
 			pfds = append(pfds, unix.PollFd{Fd: int32(f.Fd()), Events: unix.POLLIN})
 		}
-		// A bounded timeout so the rescan happens and stop is noticed
-		// even on a machine where nothing is ever pressed.
-		n, err := unix.Poll(pfds, 1000)
+		pfds = append(pfds, unix.PollFd{Fd: int32(w.wakeFd), Events: unix.POLLIN})
+		n, err := pollButtons(pfds, int(w.pollFor(time.Since(lastScan)).Milliseconds()))
 		if err != nil {
 			if err == unix.EINTR {
 				continue
 			}
 			return
 		}
-		for i, pfd := range pfds {
+		if wake := pfds[len(files)]; wake.Revents != 0 {
+			var b [8]byte
+			_, _ = unix.Read(w.wakeFd, b[:])
+		}
+		for i, pfd := range pfds[:len(files)] {
 			if n == 0 {
 				break
 			}
@@ -345,7 +401,7 @@ func (w *buttonWatcher) run() {
 		// systemd re-checks a closed lid after every event its loop
 		// handles, at a priority below every event source, so what is
 		// queued is read first; here, after the events just read, and
-		// at most once a second (the loop wakes at least that often),
+		// at most once a second (with a closed lid the loop wakes that often),
 		// since deciding "docked" reads sysfs, and a keyboard watched
 		// for its power key can wake the loop at typing speed.
 		if time.Since(lastRecheck) >= time.Second {
