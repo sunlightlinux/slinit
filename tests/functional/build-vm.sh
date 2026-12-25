@@ -180,6 +180,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-systemd-convert" ./cmd/slinit-systemd-convert
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/test-bind-unspec" ./tests/functional/probes/bind-unspec
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/test-sandbox" ./tests/functional/probes/sandbox
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/test-net-iface" ./tests/functional/probes/net-iface
 
 # Prepare rootfs
 echo "[4/5] Preparing rootfs..."
@@ -397,9 +398,12 @@ fi
 # variables are there but the filesystem that exposes them is not, and
 # "efivarfs is not mounted read-write" would hold only because it could
 # not be mounted at all.
+#
+# And dummy.ko, vrf.ko and af_packet.ko, for 591-interface-leaving.
 mkdir -p "${ROOTFS_DIR}/lib/slinit-test-modules"
 if [ -f "${MODLOOP}" ]; then
-    for _mod in fs/autofs/autofs4.ko fs/efivarfs/efivarfs.ko fs/fuse/fuse.ko; do
+    for _mod in fs/autofs/autofs4.ko fs/efivarfs/efivarfs.ko fs/fuse/fuse.ko \
+            drivers/net/dummy.ko drivers/net/vrf.ko net/packet/af_packet.ko; do
         _ko="${ROOTFS_DIR}/lib/slinit-test-modules/${_mod##*/}"
         if command -v unsquashfs >/dev/null 2>&1; then
             _ml="${BUILD_DIR}/modloop"
@@ -432,6 +436,7 @@ install -m 755 "${BUILD_DIR}/slinit-openrc-convert" "${ROOTFS_DIR}/usr/bin/slini
 install -m 755 "${BUILD_DIR}/slinit-systemd-convert" "${ROOTFS_DIR}/usr/bin/slinit-systemd-convert"
 install -m 755 "${BUILD_DIR}/test-bind-unspec" "${ROOTFS_DIR}/usr/bin/test-bind-unspec"
 install -m 755 "${BUILD_DIR}/test-sandbox" "${ROOTFS_DIR}/usr/bin/test-sandbox"
+install -m 755 "${BUILD_DIR}/test-net-iface" "${ROOTFS_DIR}/usr/bin/test-net-iface"
 # journalctl symlink so systemd-muscle-memory scripts work unchanged.
 ln -sf slinit-journalctl "${ROOTFS_DIR}/usr/bin/journalctl"
 ln -sf slinit "${ROOTFS_DIR}/sbin/init"

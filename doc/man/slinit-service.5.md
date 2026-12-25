@@ -2962,7 +2962,12 @@ does when that directory is hidden by the sandbox, and a relative
     detached as **ip-address-allow**'s filter, with the same need for a
     cgroup of the service's own, the same failure when it cannot be
     attached, and the same sockets left alone (those **socket-listen**
-    hands the service). Beside **namespace-net** only *lo* is
+    hands the service). Packet sockets (*AF_PACKET*) are not IP sockets
+    and are not filtered: a service with *CAP_NET_RAW* can send and read
+    over any interface with one. If it needs the capability, add
+    **restrict-address-families** without *AF_PACKET*, for example
+    *AF_UNIX AF_NETLINK AF_INET AF_INET6*; if not, take it away
+    (**capability-bounding-set**). Beside **namespace-net** only *lo* is
     sure to be the same interface in the service's own namespace; any
     other gives a warning when the service is loaded. systemd's
     **RestrictNetworkInterfaces=**.
@@ -2971,13 +2976,16 @@ does when that directory is hidden by the sandbox, and a relative
 :   Every IPv4 and IPv6 socket the service's processes make is bound to
     *interface*, as **SO_BINDTODEVICE** does, by an eBPF program on the
     service's cgroup. With a VRF this is `ip vrf exec`: the service, which
-    need not know of VRFs, listens and connects in that one. A process
-    with *CAP_NET_RAW* can bind its socket to another interface
-    afterwards; **restrict-network-interfaces** is the setting that
-    confines. An interface that does not exist when the service starts
-    fails the start, where systemd starts the service on every interface
-    with a warning. Otherwise as **restrict-network-interfaces**. systemd's
-    **BindNetworkInterface=**.
+    need not know of VRFs, listens and connects in that one. The setting
+    chooses the interface for a service that names none; it does not
+    confine the service. An IPv4 packet that names an interface itself
+    (*IP_PKTINFO*) goes over that one, and a process with *CAP_NET_RAW*
+    can bind its socket to another. To confine the service, add
+    **restrict-network-interfaces** with the same interface; for a VRF,
+    list it and the interfaces in it. An interface that does not exist
+    when the service starts fails the start, where systemd starts the
+    service on every interface with a warning. Otherwise as
+    **restrict-network-interfaces**. systemd's **BindNetworkInterface=**.
 
 **device-allow**=*device* [*rwm*] (since 4.1.0)
 :   A device the filter lets through, with the access: **r** read,
