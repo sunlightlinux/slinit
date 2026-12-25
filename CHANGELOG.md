@@ -193,6 +193,12 @@ verified with `git tag -v`.
   slinit loads the unit itself. To have such a service started, add a
   `waits-for` on it.
 
+- `slinit-systemd-convert -verbose` names the services that a target the
+  unit pulls in would start, as the host key services of
+  `sshd-keygen.target` for `sshd.service`. slinit has no targets and does
+  not start them; that was not said. Of more than five it gives the number,
+  and for several units in one run it says the same only once.
+
 ### Fixed
 
 - `slinit-journald` marks a journal file it opens again as in use on the disk

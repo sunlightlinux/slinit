@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,6 +50,37 @@ func TestSystemdTargetStartsNoted(t *testing.T) {
 		})
 		if got != (want != "") {
 			t.Errorf("%q: want note %q: %v", unit, want, warns)
+		}
+	}
+}
+
+// Of a target that starts many, the number and the first few are said.
+func TestSystemdTargetStartsMany(t *testing.T) {
+	for n, want := range map[int]string{
+		5: "boot.target also starts s1 s2 s3 s4 s5, and slinit, which has no targets, does not: add `waits-for: NAME` for each that this service needs",
+		6: "boot.target also starts 6 services (s1 s2 s3 ...), and slinit, which has no targets, does not: they are to be started from the boot service",
+	} {
+		dir := t.TempDir()
+		target := "[Unit]\n"
+		for i := 1; i <= n; i++ {
+			s := fmt.Sprintf("s%d.service", i)
+			writeUnit(t, dir, s, "[Service]\nExecStart=/bin/true\n")
+			target += "Wants=" + s + "\n"
+		}
+		writeUnit(t, dir, "boot.target", target)
+		writeUnit(t, dir, "app.service", "[Unit]\nRequires=boot.target\n[Service]\nExecStart=/bin/true\n")
+		_, warns, err := ConvertSystemdUnitIn(filepath.Join(dir, "app.service"), []string{dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, w := range warns {
+			if IsTargetStartsNote(w) {
+				got = append(got, w.Msg)
+			}
+		}
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("%d services: %q, want %q", n, got, want)
 		}
 	}
 }

@@ -39,14 +39,27 @@ func noteTargetsStart(cfg *SystemdConfig) []SystemdWarning {
 		if len(names) == 0 {
 			continue
 		}
-		list := strings.Join(names, " ")
-		if n := len(names) - 5; n > 0 {
-			list = fmt.Sprintf("%s and %d more", strings.Join(names[:5], " "), n)
+		// A target of the boot (sysinit.target) starts dozens, which are
+		// the business of the boot, not of this service.
+		msg := fmt.Sprintf("%s also starts %s, and slinit, which has no targets, does not: add `waits-for: NAME` for "+
+			"each that this service needs", target, strings.Join(names, " "))
+		if len(names) > maxTargetNames {
+			msg = fmt.Sprintf("%s also starts %d services (%s ...), and slinit, which has no targets, does not: they are to "+
+				"be started from the boot service", target, len(names), strings.Join(names[:3], " "))
 		}
-		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s also starts %s, and slinit, which has no targets, "+
-			"does not: add `waits-for: NAME` for each that this service needs", target, list)})
+		warns = append(warns, SystemdWarning{"NOTE", msg})
 	}
 	return warns
+}
+
+// maxTargetNames is how many services a note about a target names, to be
+// added one by one; of more it gives the number.
+const maxTargetNames = 5
+
+// IsTargetStartsNote reports whether w is a noteTargetsStart note, which
+// says the same for each unit that pulls the target in.
+func IsTargetStartsNote(w SystemdWarning) bool {
+	return w.Level == "NOTE" && strings.Contains(w.Msg, ".target also starts ")
 }
 
 // targetStarts are the units that target pulls in: those its file names

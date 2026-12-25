@@ -125,6 +125,7 @@ Flags:
 		}
 	}
 	pairsDone := map[string]bool{}
+	targetsSaid := map[string]bool{} // config.IsTargetStartsNote
 	var hadErrors bool
 	for _, in := range inputs {
 		var dirs []string
@@ -195,6 +196,12 @@ Flags:
 		// needs --verbose. A warning that has to be asked for is not a
 		// warning: a plain conversion that lost something said nothing.
 		for _, w := range warns {
+			if config.IsTargetStartsNote(w) {
+				if targetsSaid[w.Msg] {
+					continue
+				}
+				targetsSaid[w.Msg] = true
+			}
 			if w.Level == "WARN" || verbose {
 				fmt.Fprintf(stderr, "[%s] %s: %s\n", w.Level, name, w.Msg)
 			}

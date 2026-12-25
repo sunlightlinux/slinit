@@ -55,3 +55,21 @@ func TestWarningsPrintByDefault(t *testing.T) {
 	os.WriteFile(unit, []byte("[Service]\nExecStart=/usr/bin/w\nNFTSet=cgroup:inet:filter:w\nExecReload=/bin/kill -HUP $MAINPID\n"), 0o644)
 	checkWarnsByDefault(t, "--output-dir", dir+"/out", unit)
 }
+
+// Units that pull the same target in have one note about it in a run.
+func TestTargetNoteOnce(t *testing.T) {
+	dir := t.TempDir()
+	const svc = "[Service]\nExecStart=/bin/true\n"
+	for name, text := range map[string]string{
+		"online.target": "[Unit]\nWants=wait.service\n", "wait.service": svc,
+		"a.service": "[Unit]\nWants=online.target\n" + svc, "b.service": "[Unit]\nWants=online.target\n" + svc,
+	} {
+		if err := os.WriteFile(dir+"/"+name, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := runConverter(t, "--verbose", "--output-dir", dir+"/out", dir+"/a.service", dir+"/b.service")
+	if n := strings.Count(out, "online.target also starts wait,"); n != 1 {
+		t.Errorf("%d notes, want 1:\n%s", n, out)
+	}
+}

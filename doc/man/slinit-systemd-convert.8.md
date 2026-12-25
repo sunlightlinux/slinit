@@ -380,7 +380,9 @@ reference to a **.target**, **.mount**, **.device**, **.slice**,
 since slinit has no such services (and **sysroot.mount** is no
 **sysroot** service). A note names the services that a target in **Wants**,
 **Requires** or **BindsTo** would start (since 4.24.0), such as the host key
-services of sshd's **sshd-keygen.target**: slinit does not start them. slinit fails to load a service whose
+services of sshd's **sshd-keygen.target**: slinit does not start them. It gives
+the number where there are more than five, and is printed once in a run that
+converts several units which pull the same target in. slinit fails to load a service whose
 dependency of any kind does not exist, so each name written must exist
 as a slinit service (or a unit slinit can load) on the target system.
 A unit loaded directly is more forgiving, as systemd is: see
