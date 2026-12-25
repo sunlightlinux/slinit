@@ -24,7 +24,7 @@ unset name description command command_args command_args_background \
 	pidfile procname directory chroot umask input_file output_log error_log \
 	output_logger error_logger capabilities secbits no_new_privs notify ready \
 	retry stopsig start_stop_daemon_args supervise_daemon_args supervisor \
-	respawn_delay respawn_max respawn_period healthcheck_delay \
+	netns vrf respawn_delay respawn_max respawn_period healthcheck_delay \
 	healthcheck_timer required_files required_dirs start_inactive rc_ulimit \
 	extra_commands extra_started_commands extra_stopped_commands
 
@@ -198,35 +198,29 @@ _sl_fail() {
 	exit 1
 }
 
-# _sl_opts [OPTION VALUE...] sets _sl_args to the options given and those
-# start-stop-daemon and supervise-daemon share, quoted for eval.
+# _sl_opts sets _sl_args to the options start-stop-daemon and
+# supervise-daemon share, and _sl_net to what puts the daemon into its
+# network. Both are for eval, unquoted, as openrc-run has them: a script
+# writes quotes and variables into its settings.
 _sl_opts() {
-	set -- "$@" \
-		"${chroot:+--chroot}" "${chroot:-}" \
-		"${directory:+--chdir}" "${directory:-}" \
-		"${input_file:+--stdin}" "${input_file:-}" \
-		"${output_log:+--stdout}" "${output_log:-}" \
-		"${error_log:+--stderr}" "${error_log:-}" \
-		"${output_logger:+--stdout-logger}" "${output_logger:-}" \
-		"${error_logger:+--stderr-logger}" "${error_logger:-}" \
-		"${capabilities:+--capabilities}" "${capabilities:-}" \
-		"${secbits:+--secbits}" "${secbits:-}" \
-		"${no_new_privs:+--no-new-privs}" \
-		"${command_user:+--user}" "${command_user:-}" \
-		"${umask:+--umask}" "${umask:-}" \
-		"${notify:+--notify}" "${notify:-}"
-	_sl_args=
-	for _sl_a; do
-		[ -n "$_sl_a" ] || continue
-		_sl_q=
-		while :; do
-			case $_sl_a in
-			*\'*) _sl_q="$_sl_q${_sl_a%%\'*}'\\''" _sl_a=${_sl_a#*\'} ;;
-			*) break ;;
-			esac
-		done
-		_sl_args="$_sl_args '$_sl_q$_sl_a'"
-	done
+	if [ -n "${ready:-}" ]; then
+		ewarn "$RC_SVCNAME: ready=$ready is notify=$ready now" || :
+		notify=$ready
+	fi
+	_sl_q='"' _sl_net=
+	if [ -n "${netns:-}${vrf:-}" ]; then
+		if ! _sl_have ip; then
+			eerror "$RC_SVCNAME: netns and vrf need the ip command" || :
+			return 1
+		fi
+		_sl_net="${netns:+ip netns exec $netns }${vrf:+ip vrf exec $vrf }"
+	fi
+	_sl_args="${chroot:+ --chroot $chroot}${directory:+ --chdir $directory}\
+${input_file:+ --stdin $input_file}${output_log:+ --stdout $output_log}${error_log:+ --stderr $error_log}\
+${output_logger:+ --stdout-logger $_sl_q$output_logger$_sl_q}${error_logger:+ --stderr-logger $_sl_q$error_logger$_sl_q}\
+${capabilities:+ --capabilities $_sl_q$capabilities$_sl_q}${secbits:+ --secbits $_sl_q$secbits$_sl_q}\
+${no_new_privs:+ --no-new-privs}${command_user:+ --user $command_user}${umask:+ --umask $umask}\
+${notify:+ --notify $notify}${pidfile:+ --pidfile $pidfile}"
 }
 
 _sl_ssd_start() {
@@ -234,7 +228,7 @@ _sl_ssd_start() {
 		ewarn "$RC_SVCNAME: no command and no start function, nothing to start" || :
 		return 0
 	fi
-	set --
+	_sl_bg=
 	if yesno "${command_background:-}"; then
 		if [ -z "${pidfile:-}" ]; then
 			eerror "$RC_SVCNAME: command_background needs a pidfile" || :
@@ -244,12 +238,13 @@ _sl_ssd_start() {
 			eerror "$RC_SVCNAME: command_background and command_args_background exclude each other" || :
 			return 1
 		fi
-		set -- --background --make-pidfile
+		_sl_bg="--background --make-pidfile"
 	fi
-	_sl_opts "$@" "${procname:+--name}" "${procname:-}" "${pidfile:+--pidfile}" "${pidfile:-}"
+	_sl_opts || return 1
+	_sl_args="$_sl_bg$_sl_args${procname:+ --name $procname}"
 	ebegin "Starting ${name:-$RC_SVCNAME}" || :
 	# eval, for the quotes a script writes into its arguments.
-	eval "\"\$_sl_ssd\" --start --exec $command $_sl_args ${start_stop_daemon_args:-} -- ${command_args:-} ${command_args_background:-}"
+	eval "$_sl_net\"\$_sl_ssd\" --start --exec $command $_sl_args ${start_stop_daemon_args:-} -- ${command_args:-} ${command_args_background:-}"
 	eend $? "Failed to start ${name:-$RC_SVCNAME}" || return 1
 	service_set_value command "$command"
 	service_set_value chroot "${chroot:-}"
@@ -286,14 +281,12 @@ _sl_sup_start() {
 		eerror "$RC_SVCNAME: no command to start" || :
 		return 1
 	fi
-	_sl_opts "${retry:+--retry}" "${retry:-}" "${pidfile:+--pidfile}" "${pidfile:-}" \
-		"${respawn_delay:+--respawn-delay}" "${respawn_delay:-}" \
-		"${respawn_max:+--respawn-max}" "${respawn_max:-}" \
-		"${respawn_period:+--respawn-period}" "${respawn_period:-}" \
-		"${healthcheck_delay:+--healthcheck-delay}" "${healthcheck_delay:-}" \
-		"${healthcheck_timer:+--healthcheck-timer}" "${healthcheck_timer:-}"
+	_sl_opts || return 1
+	_sl_args="$_sl_args${retry:+ --retry $retry}${respawn_delay:+ --respawn-delay $respawn_delay}\
+${respawn_max:+ --respawn-max $respawn_max}${respawn_period:+ --respawn-period $respawn_period}\
+${healthcheck_delay:+ --healthcheck-delay $healthcheck_delay}${healthcheck_timer:+ --healthcheck-timer $healthcheck_timer}"
 	ebegin "Starting ${name:-$RC_SVCNAME}" || :
-	eval "\"\$_sl_sup\" \"\$RC_SVCNAME\" --start $_sl_args ${supervise_daemon_args-${start_stop_daemon_args:-}} $command -- ${command_args:-} ${command_args_foreground:-}"
+	eval "$_sl_net\"\$_sl_sup\" \"\$RC_SVCNAME\" --start $_sl_args ${supervise_daemon_args-${start_stop_daemon_args:-}} $command -- ${command_args:-} ${command_args_foreground:-}"
 	eend $? "Failed to start ${name:-$RC_SVCNAME}" || return 1
 	service_set_value chroot "${chroot:-}"
 	service_set_value pidfile "${pidfile:-}"
@@ -329,7 +322,12 @@ stop() { default_stop; }
 status() { default_status; }
 
 # OpenRC's configuration, exported to the daemon.
-_sl_source() { [ -r "$1" ] && [ ! -d "$1" ] && . "$1"; }
+# True for a file that is there, however its last command ended.
+_sl_source() {
+	[ -r "$1" ] && [ ! -d "$1" ] || return 1
+	. "$1"
+	return 0
+}
 set -- "$RC_CMD"
 set -a
 _sl_source "$_sl_rc"
