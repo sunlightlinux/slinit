@@ -767,6 +767,14 @@ verified with `git tag -v`.
     `stop-command` never ran, and after a failure the service did not wait
     for its dependents. Now it does both.
 
+- **`slinit-sysusers`: a user always gets a group of its own name.** Where
+  `/etc/login.defs` has `USERGROUPS_ENAB no`, or is missing as on a first
+  boot with an empty `/etc`, `u NAME -` put the account in the default
+  group of `useradd` (100 or 1000), which it then shared with all others
+  made that way. Accounts that exist are not changed: look for system
+  users with that group in `/etc/passwd`, and give each its own with
+  `groupadd --system NAME` and `usermod -g NAME NAME`.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

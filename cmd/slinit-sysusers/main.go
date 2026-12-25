@@ -782,10 +782,11 @@ func applyUser(e entry, warn io.Writer) error {
 }
 
 // userAddArgs builds useradd's argv for e. groupExists is asked
-// whether a group named after the user is already there: with no
-// group given, useradd --system creates one of that name and exits 9
-// if it exists, where systemd-sysusers makes the user's primary group
-// the existing one — so `g foo` followed by `u foo` works there.
+// whether a group named after the user is already there: it becomes the
+// primary group, as with systemd-sysusers, where useradd would fail to
+// make it again. With none, useradd is told to make one (--user-group):
+// left to itself it does so only if login.defs has USERGROUPS_ENAB yes,
+// and otherwise puts every account in the one group it has as a default.
 func userAddArgs(e entry, groupExists func(string) bool) []string {
 	args := []string{"--system"}
 	if e.idOrGid != "" {
@@ -795,6 +796,8 @@ func userAddArgs(e entry, groupExists func(string) bool) []string {
 		args = append(args, "--gid", e.gid)
 	} else if groupExists(e.name) {
 		args = append(args, "--gid", e.name)
+	} else {
+		args = append(args, "--user-group")
 	}
 	if e.gecos != "" {
 		args = append(args, "--comment", e.gecos)

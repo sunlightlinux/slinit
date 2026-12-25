@@ -64,7 +64,11 @@ Directives:
     another **u** line) anywhere in the configuration. Without *gid*,
     a group named *name* — existing or declared by a **g** line —
     becomes the primary group, as with **systemd-sysusers**;
-    otherwise **useradd** creates it. The home directory is only
+    otherwise **useradd** creates it (**\--user-group** since 4.24.0,
+    whatever *USERGROUPS_ENAB* in */etc/login.defs* says; before, with
+    *no* there or without the file, the user got the default group of
+    **useradd**, the same one for all). An account that exists already
+    keeps its group. The home directory is only
     recorded, never created (**useradd --no-create-home**); without
     *home* it is */*, as with **systemd-sysusers** (before 4.18.0
     **useradd** recorded */home/*name*), and a given *home* is

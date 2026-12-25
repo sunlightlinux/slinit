@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -95,7 +96,7 @@ func TestUserAddArgs(t *testing.T) {
 	}
 	e, _ = parseLine(`u nobody -`)
 	got = strings.Join(userAddArgs(e, noGroups), " ")
-	want = "--system --home-dir / --no-create-home --shell /sbin/nologin nobody"
+	want = "--system --user-group --home-dir / --no-create-home --shell /sbin/nologin nobody"
 	if got != want {
 		t.Errorf("useradd args:\n got %q\nwant %q", got, want)
 	}
@@ -210,8 +211,9 @@ func (f *fakeShadow) run(bin string, args ...string) error {
 		if g != "" && !f.has(groupFile, g) {
 			return fmt.Errorf("useradd: group '%s' does not exist", g)
 		}
-		if g == "" {
-			if f.has(groupFile, name) {
+		// As with USERGROUPS_ENAB no: only --user-group makes a group.
+		if slices.Contains(args, "--user-group") {
+			if g != "" || f.has(groupFile, name) {
 				return fmt.Errorf("useradd: group %s exists", name)
 			}
 			f.appendLine(groupFile, name+":x:998:")
@@ -310,7 +312,7 @@ func TestMemberImplicit(t *testing.T) {
 	})
 	checkCmds(t, rc, cmds, stderr,
 		"groupadd --system wheelx",
-		"useradd --system --home-dir / --no-create-home --shell /sbin/nologin alice",
+		"useradd --system --user-group --home-dir / --no-create-home --shell /sbin/nologin alice",
 		"gpasswd -a alice wheelx")
 }
 
@@ -321,8 +323,8 @@ func TestMemberOfUserGroup(t *testing.T) {
 		"x.conf": "m alice svc\nu svc -\nu alice -\n",
 	})
 	checkCmds(t, rc, cmds, stderr,
-		"useradd --system --home-dir / --no-create-home --shell /sbin/nologin svc",
-		"useradd --system --home-dir / --no-create-home --shell /sbin/nologin alice",
+		"useradd --system --user-group --home-dir / --no-create-home --shell /sbin/nologin svc",
+		"useradd --system --user-group --home-dir / --no-create-home --shell /sbin/nologin alice",
 		"gpasswd -a alice svc")
 }
 
@@ -333,7 +335,7 @@ func TestUserGroupOfLaterUser(t *testing.T) {
 		"x.conf": "u foo -:bar\nu bar -\n",
 	})
 	checkCmds(t, rc, cmds, stderr,
-		"useradd --system --home-dir / --no-create-home --shell /sbin/nologin bar",
+		"useradd --system --user-group --home-dir / --no-create-home --shell /sbin/nologin bar",
 		"useradd --system --gid bar --home-dir / --no-create-home --shell /sbin/nologin foo")
 }
 
@@ -347,7 +349,7 @@ func TestDuplicateFirstWins(t *testing.T) {
 	})
 	checkCmds(t, rc, cmds, stderr,
 		"groupadd --system --gid 100 grp",
-		"useradd --system --home-dir / --no-create-home --shell /sbin/nologin u1",
+		"useradd --system --user-group --home-dir / --no-create-home --shell /sbin/nologin u1",
 		"gpasswd -a u1 grp")
 	if n := strings.Count(stderr, "conflict with earlier configuration for group 'grp'"); n != 1 {
 		t.Errorf("want one conflict warning, got %d:\n%s", n, stderr)
@@ -630,8 +632,8 @@ func TestSuggestedIDAlreadyUsed(t *testing.T) {
 		"groupadd --system --gid 60 free",
 		"groupadd --system --gid 70 first",
 		"useradd --system --uid 70 --gid first --comment First --home-dir / --no-create-home --shell /sbin/nologin first",
-		"useradd --system --comment Avahi --home-dir / --no-create-home --shell /sbin/nologin avahi",
-		"useradd --system --home-dir / --no-create-home --shell /sbin/nologin root2")
+		"useradd --system --user-group --comment Avahi --home-dir / --no-create-home --shell /sbin/nologin avahi",
+		"useradd --system --user-group --home-dir / --no-create-home --shell /sbin/nologin root2")
 	for _, want := range []string{
 		"Suggested group ID 59 for tss already used",
 		"Suggested user ID 70 for avahi already used",
@@ -657,10 +659,26 @@ func TestOwnGroupHasTheUsersNumber(t *testing.T) {
 		"groupadd --system --gid 105 same",
 		"groupadd --system --gid 65534 nobody",
 		"useradd --system --uid 65534 --gid nobody"+tail+"nobody",
-		"useradd --system --uid 70"+tail+"clash",
+		"useradd --system --uid 70 --user-group"+tail+"clash",
 		"useradd --system --uid 80 --gid own"+tail+"own",
-		"useradd --system"+tail+"auto",
+		"useradd --system --user-group"+tail+"auto",
 		"useradd --system --uid 105 --gid same"+tail+"same")
+}
+
+// useradd makes the user's own group only where login.defs says so, or
+// when told to. Elsewhere all accounts without a group of their name got
+// useradd's default group, and shared what it may read and write.
+func TestUserAlwaysGetsOwnGroup(t *testing.T) {
+	resetIDs(t)
+	rc, cmds, stderr := runConfs(t, map[string]string{"a.conf": "g other 70\nu one -\nu two 70\n"})
+	if rc != 0 {
+		t.Errorf("exit %d: %s", rc, stderr)
+	}
+	for _, name := range []string{"one", "two"} {
+		if !fileHasName(groupFile, name) {
+			t.Errorf("no group %s was made; commands: %q", name, cmds)
+		}
+	}
 }
 
 // useradd --system ignores --expiredate, so a u! account was not locked:
@@ -669,7 +687,7 @@ func TestLockedUserExpires(t *testing.T) {
 	const tail = " --home-dir / --no-create-home --shell /sbin/nologin "
 	rc, cmds, stderr := runConfs(t, map[string]string{"a.conf": "u! svc -\n"})
 	checkCmds(t, rc, cmds, stderr,
-		"useradd --system"+tail+"svc",
+		"useradd --system --user-group"+tail+"svc",
 		"usermod --expiredate 1 svc")
 }
 
@@ -677,7 +695,7 @@ func TestLockedUserExpires(t *testing.T) {
 // no other user has it, or, given a pool, is to get it.
 func TestGroupsNumberAlreadyAUsers(t *testing.T) {
 	const tail = " --home-dir / --no-create-home --shell /sbin/nologin "
-	const group, other = "groupadd --system --gid 105 same", "useradd --system --uid 105" + tail + "other"
+	const group, other = "groupadd --system --gid 105 same", "useradd --system --uid 105 --user-group" + tail + "other"
 	const free, taken = "useradd --system --uid 105 --gid same" + tail + "same", "useradd --system --gid same" + tail + "same"
 	for _, c := range []struct {
 		name, conf string
@@ -689,7 +707,7 @@ func TestGroupsNumberAlreadyAUsers(t *testing.T) {
 		{"a user before it", "g same 105\nu other 105\nu same -\n", false, nil, []string{group, other, taken}},
 		// First come, first served, as in systemd; an r line's pool is there
 		// for the one without an ID.
-		{"a user after it", "g same 105\nu same -\nu other 105\n", false, nil, []string{group, free, "useradd --system" + tail + "other"}},
+		{"a user after it", "g same 105\nu same -\nu other 105\n", false, nil, []string{group, free, "useradd --system --user-group" + tail + "other"}},
 		{"a user after it and a pool", "r - 800-804\ng same 105\nu same -\nu other 105\n", false, nil,
 			[]string{group, "useradd --system --uid 804 --gid same" + tail + "same", other}},
 		{"an account elsewhere", "g same 105\nu same -\n", true, nil, []string{group, taken}},
