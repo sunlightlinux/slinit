@@ -3270,7 +3270,7 @@ func systemdPath(key, p string, keepDash bool) (path string, ok bool, warns []Sy
 		ignore = true
 		path = path[1:]
 	}
-	if !filepath.IsAbs(path) || strings.ContainsAny(path, "%\\$ \t") ||
+	if !filepath.IsAbs(path) || strings.ContainsAny(path, "%\\$") || strings.ContainsFunc(path, unicode.IsSpace) ||
 		strings.Contains("/"+path+"/", "/../") {
 		return "", false, []SystemdWarning{{"WARN", fmt.Sprintf("%s: %q cannot be expressed in slinit — not applied", key, p)}}
 	}

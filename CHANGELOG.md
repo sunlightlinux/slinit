@@ -346,7 +346,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   space or another blank that is not ASCII stays one word. A unit with
   `Environment=NAME=a b`, with such a space, was not loaded at all: the rest
   of the value was taken for another variable. The converters made two
-  arguments of one.
+  arguments of one. A path with such a space in `ReadWritePaths=`,
+  `BindPaths=` and the like is left out with a warning, as one with an
+  ordinary space, and no longer keeps the unit from loading.
 
 - `slinit-tmpfiles`: `\U` with a number that Unicode keeps for no character,
   as `\U0000ffff`, fails the line, as with systemd-tmpfiles.

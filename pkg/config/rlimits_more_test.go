@@ -310,6 +310,11 @@ Environment=bad
 	if d, err := SystemdUnitToServiceDescription(p1, "n"); err != nil || strings.Join(d.Environment, "|") != "NAME=Caf\u00e9\u00a0Nord|B=a\u2003b" {
 		t.Errorf("no-break space: %+v, %v", d, err)
 	}
+	// Nor in a list of paths, which has no way to write such a path.
+	p1 = writeUnit(t, t.TempDir(), "l.service", "[Service]\nExecStart=/bin/true\nReadWritePaths=/srv/a\u00a0b /srv/c\nBindPaths=/srv/d\u00a0e\n")
+	if d, err := SystemdUnitToServiceDescription(p1, "l"); err != nil || strings.Join(d.ReadWritePaths, "|") != "/srv/c" || len(d.BindPaths) != 0 {
+		t.Errorf("no-break space in a path: %+v, %v", d, err)
+	}
 	p2 := writeUnit(t, t.TempDir(), "r.service", "[Service]\nExecStart=/bin/true\nEnvironment=A=1\nEnvironment=\nEnvironment=B=2\n")
 	if d, _ := SystemdUnitToServiceDescription(p2, "r"); strings.Join(d.Environment, "|") != "B=2" {
 		t.Errorf("reset: %q", d.Environment)
