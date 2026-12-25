@@ -1572,6 +1572,7 @@ func main() {
 	loader.EnableDefaultFallbackDirs(config.CurrentManagerScope(!systemMode))
 
 	serviceSet.SetLoader(loader)
+	shutdown.SetBeforeSweep(serviceSet.StopLoadScripts)
 
 	// Path-based activation: wire an inotify watcher for services that
 	// declare a start-on-path-* stanza. Hooked via OnServiceLoaded so
@@ -2169,6 +2170,8 @@ func main() {
 				for end := time.Now().Add(3 * time.Second); serviceSet.CountActiveServices() > 0 && time.Now().Before(end); {
 					time.Sleep(20 * time.Millisecond)
 				}
+				// The stop may not have begun yet, behind slow hooks.
+				serviceSet.StopLoadScripts()
 				// A remain keeps the watchdog fed now; the new
 				// init may not, and the exec drops the fd armed.
 				closeWatchdog(wd, logger)

@@ -1165,7 +1165,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
   two seconds together, and one that hangs is stopped with all it started.
   Where more than eight of them hang, the load runs the others under the
   lock, for about two seconds. A load by `chain-to`, `on-failure` or
-  `on-success` runs all of its scripts there.
+  `on-success` runs all of its scripts there. A shutdown stops the
+  scripts that run and starts no other.
 
 - The daemon of `slinit-supervise-daemon` has a session and a process group of
   its own, as under OpenRC. One that signals its own group (`kill 0`) hit the

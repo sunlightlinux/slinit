@@ -412,6 +412,15 @@ func (ss *ServiceSet) PrepareLoad(name string, reload bool) {
 	}
 }
 
+// StopLoadScripts has the loader end what PrepareLoad and loads run, and run
+// no more, for good: a shutdown is not taken back. It takes no lock, as a
+// load that waits for a script holds the graph lock.
+func (ss *ServiceSet) StopLoadScripts() {
+	if s, ok := ss.loader.(interface{ StopScripts() }); ok {
+		s.StopScripts()
+	}
+}
+
 // GetLoader returns the service loader.
 func (ss *ServiceSet) GetLoader() ServiceLoader { return ss.loader }
 
@@ -986,6 +995,7 @@ func (ss *ServiceSet) StartOnceService(svc Service) bool {
 
 // StopAllServices stops all services (for shutdown).
 func (ss *ServiceSet) StopAllServices(shutdownType ShutdownType) {
+	ss.StopLoadScripts()
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
 	// The snapshot is taken under queueMu (then ss.mu, the order

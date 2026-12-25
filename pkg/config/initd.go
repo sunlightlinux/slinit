@@ -6,6 +6,8 @@ package config
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -131,6 +133,13 @@ func ParseLSBHeaders(filePath string) (*LSBInfo, error) {
 // InitDToServiceDescription converts an init.d script path into a
 // ServiceDescription suitable for the slinit loader.
 func InitDToServiceDescription(scriptPath string) (*ServiceDescription, error) {
+	return initDToServiceDescription(context.Background(), scriptPath)
+}
+
+// initDToServiceDescription fails with errScriptsStopped if ctx is cancelled
+// and the script has not been read: without its dependencies the service
+// would start too early.
+func initDToServiceDescription(ctx context.Context, scriptPath string) (*ServiceDescription, error) {
 	// Verify the script is executable
 	fi, err := os.Stat(scriptPath)
 	if err != nil {
@@ -208,7 +217,11 @@ func InitDToServiceDescription(scriptPath string) (*ServiceDescription, error) {
 	// for a script that has LSB headers besides.
 	if header, err := readShebang(scriptPath); err == nil && LooksLikeOpenRCScript(header) {
 		if !lsbHasDeps(lsb) {
-			if dep, err := ParseOpenRCDepend(scriptPath); err == nil && dep.HasAny() {
+			dep, err := parseOpenRCDepend(ctx, scriptPath)
+			if errors.Is(err, errScriptsStopped) {
+				return nil, err
+			}
+			if err == nil && dep.HasAny() {
 				applyOpenRCDepend(desc, dep)
 			}
 		}

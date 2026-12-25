@@ -277,6 +277,14 @@ var (
 	logShutdownFunc    = utmp.LogShutdown
 )
 
+// beforeSweep runs before all processes are killed.
+var beforeSweep = func() {}
+
+// SetBeforeSweep installs the function that keeps slinit from starting
+// processes from then on. The stop of the services does the same, but a
+// shutdown can come without one (the menu of a failed boot).
+func SetBeforeSweep(fn func()) { beforeSweep = fn }
+
 // pid1Kill is kill(2) for PID 1 only: it serves the sweep, in one step
 // (pid -1) or process by process. Every caller is PID 1 and says so with
 // a check of its own (getpidFunc, which a test may fake); this one asks
@@ -749,6 +757,9 @@ func ExecuteImmediate(shutdownType service.ShutdownType, logger *logging.Logger)
 // grace period, then sends SIGKILL. This mirrors dinit's process cleanup in
 // shutdown.cc. The storage daemons of the root file system are left running
 // (internal/killsweep).
+//
+// The function of SetBeforeSweep comes first, so that slinit starts nothing
+// in place of what is killed.
 func KillAllProcesses(logger *logging.Logger) {
 	// kill(-1, ...) signals every process the caller may signal. From
 	// PID 1 that is the system, which is the intent; from anything else
@@ -764,6 +775,8 @@ func KillAllProcesses(logger *logging.Logger) {
 		logger.Debug("KillAllProcesses: not PID 1 (pid %d) — refusing kill(-1)", pid)
 		return
 	}
+
+	beforeSweep()
 
 	grace := killGracePeriod
 

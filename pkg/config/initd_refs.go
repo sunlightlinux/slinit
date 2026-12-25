@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -67,7 +68,7 @@ func (dl *DirLoader) settleInitDRefs(desc *ServiceDescription, name string, b *s
 			}
 			n = p
 		}
-		if dl.initDKeywordSkips(n) {
+		if dl.initDKeywordSkips(n, b) {
 			return ""
 		}
 		return n
@@ -122,7 +123,7 @@ func (dl *DirLoader) hasInitDScript() bool {
 
 // initDKeywordSkips reports whether name is an OpenRC script that says it
 // is not for this platform ("keyword -lxc").
-func (dl *DirLoader) initDKeywordSkips(name string) bool {
+func (dl *DirLoader) initDKeywordSkips(name string, b *scanBudget) bool {
 	if dl.platformSys == platform.None {
 		return false
 	}
@@ -130,14 +131,18 @@ func (dl *DirLoader) initDKeywordSkips(name string) bool {
 	if p == "" || !scriptMentions(p, "keyword") {
 		return false
 	}
-	dep, err := ParseOpenRCDepend(p)
+	dep, err := parseOpenRCDepend(dl.scripts, p)
+	b.stopped = b.stopped || errors.Is(err, errScriptsStopped)
 	return err == nil && platform.ShouldSkip(dep.Keyword, dl.platformSys)
 }
 
 // scanBudget is the time all searches of one load for a script that
 // provides a name may take, together: a load can hold the lock the state
 // machine works under, and a script can hang.
-type scanBudget struct{ left time.Duration }
+type scanBudget struct {
+	left    time.Duration
+	stopped bool // a script was not read, as StopScripts was called
+}
 
 const dependScanTime = 2 * time.Second
 
@@ -150,6 +155,7 @@ func (dl *DirLoader) initDProvider(virt, self string, b *scanBudget) string {
 	type candidate struct {
 		name, path string
 		provides   bool
+		err        error
 	}
 	var cands []*candidate
 	for _, dir := range dl.initDirs {
@@ -167,7 +173,7 @@ func (dl *DirLoader) initDProvider(virt, self string, b *scanBudget) string {
 	}
 	// Together, so that one that hangs does not use up the others' time.
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), max(b.left, 0))
+	ctx, cancel := context.WithTimeout(dl.scripts, max(b.left, 0))
 	defer cancel()
 	slots := make(chan struct{}, 8)
 	var wg sync.WaitGroup
@@ -176,7 +182,7 @@ func (dl *DirLoader) initDProvider(virt, self string, b *scanBudget) string {
 		slots <- struct{}{}
 		crashguard.Go("config.initDProvider", func() {
 			defer func() { <-slots; wg.Done() }()
-			c.provides = scriptProvides(ctx, c.path, virt)
+			c.provides, c.err = scriptProvides(ctx, c.path, virt)
 		})
 	}
 	wg.Wait()
@@ -184,6 +190,7 @@ func (dl *DirLoader) initDProvider(virt, self string, b *scanBudget) string {
 
 	var found string
 	for _, c := range cands {
+		b.stopped = b.stopped || errors.Is(c.err, errScriptsStopped)
 		if !c.provides {
 			continue
 		}
@@ -196,6 +203,13 @@ func (dl *DirLoader) initDProvider(virt, self string, b *scanBudget) string {
 	}
 	return found
 }
+
+// StopScripts ends the init.d scripts that are run for their dependencies,
+// with all they started, and lets no other be run, by a PrepareLoad or by a
+// load: a shutdown has begun. One that was started after the last processes
+// were killed would keep a file system busy, or, with slinit executed again,
+// run on for good. A load that needs one fails from now on. It does not wait.
+func (dl *DirLoader) StopScripts() { dl.stopScripts() }
 
 // PrepareLoad reads the init.d scripts a load of name will want, which
 // means running them, so that the load, which holds the state machine's
@@ -214,13 +228,13 @@ func (dl *DirLoader) PrepareLoad(name string, reload bool) {
 }
 
 func (dl *DirLoader) prepareLoad(name string, b *scanBudget, seen map[string]bool, root bool) {
-	if seen[name] || (!root && dl.set.FindService(name, false) != nil) {
+	if dl.scripts.Err() != nil || seen[name] || (!root && dl.set.FindService(name, false) != nil) {
 		return
 	}
 	seen[name] = true
 	var refs []string
 	if p := dl.initDScript(name); p != "" {
-		desc, err := InitDToServiceDescription(p)
+		desc, err := initDToServiceDescription(dl.scripts, p)
 		if err != nil {
 			return
 		}
@@ -320,17 +334,17 @@ func scriptMentions(path, word string) bool {
 	return err == nil && bytes.Contains(b, []byte(word))
 }
 
-func scriptProvides(ctx context.Context, path, virt string) bool {
+func scriptProvides(ctx context.Context, path, virt string) (bool, error) {
 	header, err := readShebang(path)
 	if err != nil {
-		return false
+		return false, err
 	}
 	if lsb, err := ParseLSBHeaders(path); err == nil && slices.Contains(lsb.Provides, virt) {
-		return true
+		return true, nil
 	}
 	if !LooksLikeOpenRCScript(header) {
-		return false
+		return false, nil
 	}
 	dep, err := cachedDepend(ctx, path)
-	return err == nil && slices.Contains(dep.Provide, virt)
+	return err == nil && slices.Contains(dep.Provide, virt), err
 }

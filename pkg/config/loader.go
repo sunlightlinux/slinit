@@ -183,6 +183,11 @@ type DirLoader struct {
 	vttyDir     string        // vtty attach socket dir; see SetVTTYDir
 	mu          sync.Mutex    // serialises loading + curDepth mutation
 	allErrs     bool          // see ReportAllParseErrors
+
+	// scripts is the context of the init.d scripts run for their
+	// dependencies; stopScripts ends it (StopScripts).
+	scripts     context.Context
+	stopScripts context.CancelFunc
 }
 
 // ReportAllParseErrors makes a description that does not parse fail
@@ -229,6 +234,7 @@ func UserOverlayDir() string {
 
 // NewDirLoader creates a new directory-based service loader.
 func NewDirLoader(set *service.ServiceSet, dirs []string) *DirLoader {
+	scripts, stop := context.WithCancel(context.Background())
 	return &DirLoader{
 		dirs:        dirs,
 		set:         set,
@@ -236,6 +242,8 @@ func NewDirLoader(set *service.ServiceSet, dirs []string) *DirLoader {
 		overlayDirs: []string{defaultOverlayDir},
 
 		systemdLoaded: make(map[string]bool),
+		scripts:       scripts,
+		stopScripts:   stop,
 	}
 }
 
@@ -2347,15 +2355,19 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 				}
 			}
 			if is {
-				desc, err := InitDToServiceDescription(path)
+				desc, err := initDToServiceDescription(dl.scripts, path)
+				if err == nil {
+					desc.sources = src
+					if dl.settleInitDRefs(desc, name, dl.scan, true); dl.scan.stopped {
+						err = errScriptsStopped
+					}
+				}
 				if err != nil {
 					return nil, "", &ServiceLoadError{
 						ServiceName: name,
 						Message:     fmt.Sprintf("init.d script '%s': %v", path, err),
 					}
 				}
-				desc.sources = src
-				dl.settleInitDRefs(desc, name, dl.scan, true)
 				return desc, path, nil
 			}
 		}

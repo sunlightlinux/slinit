@@ -45,7 +45,13 @@ func TestKillAllProcessesRefusesUnlessPID1(t *testing.T) {
 	// And it must still work where it is meant to, or the guard would
 	// have disabled the feature rather than scoped it.
 	getpidFunc = func() int { return 1 }
+	before := -1
+	defer SetBeforeSweep(beforeSweep)
+	SetBeforeSweep(func() { before = len(signalled) })
 	KillAllProcesses(testLogger())
+	if before != 0 {
+		t.Errorf("SetBeforeSweep's function: %d (-1: not called), want it called before the first signal", before)
+	}
 	if len(signalled) == 0 {
 		t.Fatal("KillAllProcesses signalled nothing as PID 1; the guard disabled the sweep")
 	}

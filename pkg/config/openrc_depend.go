@@ -93,10 +93,18 @@ type dependEntry struct {
 // as long as at least one directive line was emitted — partial parses
 // are more useful than none for a best-effort init.d compat path.
 func ParseOpenRCDepend(scriptPath string) (*OpenRCDepend, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), dependParseTimeout)
+	return parseOpenRCDepend(context.Background(), scriptPath)
+}
+
+func parseOpenRCDepend(ctx context.Context, scriptPath string) (*OpenRCDepend, error) {
+	ctx, cancel := context.WithTimeout(ctx, dependParseTimeout)
 	defer cancel()
 	return cachedDepend(ctx, scriptPath)
 }
+
+// errScriptsStopped is for a script that was not run, or was stopped, as
+// slinit is shutting down (StopScripts).
+var errScriptsStopped = errors.New("dependencies not read: slinit is shutting down")
 
 // cachedDepend is parseDepend, once for a script. One that failed is tried
 // again for a caller that has more time for it.
@@ -114,6 +122,10 @@ func cachedDepend(ctx context.Context, path string) (*OpenRCDepend, error) {
 		}
 		dependCache.Lock()
 	}
+	if ctx.Err() == context.Canceled {
+		dependCache.Unlock()
+		return nil, errScriptsStopped
+	}
 	if have <= 0 {
 		dependCache.Unlock()
 		return nil, fmt.Errorf("openrc depend() of %s not read: out of time", path)
@@ -122,8 +134,11 @@ func cachedDepend(ctx context.Context, path string) (*OpenRCDepend, error) {
 	dependCache.entries[path] = e
 	dependCache.Unlock()
 	e.dep, e.err = parseDepend(ctx, path)
+	if ctx.Err() == context.Canceled && e.err != nil {
+		e.err = errScriptsStopped
+	}
 	close(e.done)
-	if ctx.Err() != nil {
+	if ctx.Err() == context.DeadlineExceeded {
 		fmt.Fprintf(os.Stderr, "slinit: %s: reading its dependencies did not end in %v and was stopped\n", path, have.Round(100*time.Millisecond))
 	}
 	return e.dep, e.err
@@ -202,7 +217,7 @@ func parseDepend(ctx context.Context, scriptPath string) (*OpenRCDepend, error) 
 	// some lines; report the error only when there's nothing to
 	// return.
 	dep := parseDependOutput(stdout.String())
-	if err != nil && !dep.HasAny() {
+	if err != nil && (!dep.HasAny() || ctx.Err() == context.Canceled) {
 		if ctx.Err() == context.DeadlineExceeded {
 			return nil, fmt.Errorf("openrc depend() parse timed out: %s", strings.TrimSpace(stderr.String()))
 		}
