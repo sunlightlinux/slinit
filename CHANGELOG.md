@@ -186,11 +186,13 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - A daemon that `slinit-start-stop-daemon` or `slinit-supervise-daemon` starts
   gets what OpenRC gives it: the `HOME` and `USER` of its `--user`, a umask of
   at least 022, and none of the init script's variables (`RC_*`, `SSD_*`, `EINFO_*`,
-  `SVCNAME`). It had those of whoever called, so a daemon started from an
+  `SVCNAME`) or of the `rc/bin` and `rc/sbin` helper directories in its
+  `PATH`. It had those of whoever called, so a daemon started from an
   administrator's shell differed from one started at boot. A caller with
   a stricter umask, such as 077, passes it on, where OpenRC always takes 022;
   `--umask` decides alone. Compat: a caller with a umask of 002 that wants it
-  for the daemon gives `--umask 002`; `--env` sets a variable as before.
+  for the daemon gives `--umask 002`, and one that reads `SVCNAME` or the
+  caller's `HOME` or `USER` is given them with `--env`.
 
 - `slinitctl getallenv`, `getallenv-global` and `show-environment` print a
   value with a newline on one line, as `$'...'` with C escapes, as
@@ -1141,7 +1143,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
 
 - The daemon of `slinit-supervise-daemon` has a session and a process group of
   its own, as under OpenRC. One that signals its own group (`kill 0`) hit the
-  supervisor too, and nothing started it again.
+  supervisor too, and nothing started it again. Compat: a signal to the
+  supervisor's process group no longer reaches the daemon; `--signal` does.
 
 - `slinit-supervise-daemon` writes to the system log why its daemon does not
   run: it ended too often, and how the last time, or could not be started or
@@ -1170,6 +1173,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `eend` and `ewend` (`slinit-einfo`) print their message only for a status that
   is not 0, and on stderr, as OpenRC does. `eend $? "Failed to load"` said
   "Failed to load" next to `[ ok ]`, and a real failure was lost with stdout.
+  Compat: a script that discards or reads the message of a failure finds it
+  on stderr, no longer on stdout.
 
 - Stopping a service, or a service that ends, no longer looks at every
   loaded service for one with `stop-propagated-from`. With 4000 services each
