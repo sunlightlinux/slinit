@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
-// Serve answers scrapes on ln until it is closed.
+// Serve answers scrapes on ln until it is closed, or past its deadline
+// (Stop).
 //
 // The HTTP is written out by hand rather than with net/http, because
 // this runs inside PID 1: net/http is not currently linked into slinit
@@ -36,10 +38,11 @@ import (
 // connections and to spawn services.
 func Serve(ln net.Listener, ss *service.ServiceSet, version string, logf func(string, ...any)) {
 	slots := make(chan struct{}, maxConns)
+	var refused unixsock.Refuser
 	var delay time.Duration
 	for {
 		conn, err := ln.Accept()
-		if errors.Is(err, net.ErrClosed) {
+		if unixsock.Ended(err) {
 			return // the ordinary way out
 		}
 		if err != nil {
@@ -58,12 +61,11 @@ func Serve(ln net.Listener, ss *service.ServiceSet, version string, logf func(st
 		select {
 		case slots <- struct{}{}:
 		default:
-			conn.Close()
+			refused.Close(conn, nil)
 			continue
 		}
 		crashguard.Go("metrics.Serve", func() {
-			defer func() { <-slots }()
-			defer conn.Close()
+			defer unixsock.CloseConnFunc(conn, func() { <-slots })
 			// A scrape only reads; a panic in rendering it ends this
 			// connection, not PID 1 (one from inside the service set
 			// still does: see internal/crashguard).
@@ -73,6 +75,18 @@ func Serve(ln net.Listener, ss *service.ServiceSet, version string, logf func(st
 			}
 		})
 	}
+}
+
+// stopWait is how long Stop waits.
+const stopWait = time.Second
+
+// Stop ends the Serve of ln, which closes served when it has returned, and
+// closes ln.
+func Stop(ln net.Listener, served <-chan struct{}) {
+	if l, ok := ln.(interface{ SetDeadline(time.Time) error }); ok {
+		_ = l.SetDeadline(time.Unix(1, 0)) // Accept returns
+	}
+	unixsock.CloseWithin(ln, func() { <-served }, stopWait)
 }
 
 // maxRequestLine bounds what a client can make us read before it has
@@ -105,10 +119,13 @@ func readLine(r *bufio.Reader) (string, error) {
 
 var errLineTooLong = errors.New("line too long")
 
+// sentFDs closes what scrapers of a unix socket attach.
+var sentFDs unixsock.FDCloser
+
 func handle(conn net.Conn, ss *service.ServiceSet, version string) error {
 	_ = conn.SetDeadline(time.Now().Add(requestTimeout))
 
-	r := bufio.NewReaderSize(conn, maxRequestLine)
+	r := bufio.NewReaderSize(unixsock.StreamReader(conn, &sentFDs), maxRequestLine)
 	line, err := readLine(r)
 	if err == errLineTooLong {
 		return respond(conn, "431 Request Header Fields Too Large", "text/plain", "request line too long\n")

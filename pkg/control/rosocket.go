@@ -86,8 +86,13 @@ func listenUnixWorld(path string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	unixsock.RefuseFDs(listener.(*net.UnixListener))
+	ul := listener.(*net.UnixListener)
+	// closeROListener removes the path itself: its close may end later,
+	// when the path is another socket's.
+	ul.SetUnlinkOnClose(false)
+	unixsock.RefuseFDs(ul)
 	if err := os.Chmod(path, 0o666); err != nil {
+		os.Remove(path)
 		listener.Close()
 		return nil, err
 	}
@@ -114,26 +119,40 @@ func (s *Server) startReadOnly(stopCh chan struct{}) error {
 	}
 	s.wg.Add(1)
 	s.acceptWg.Add(1)
-	crashguard.Go2("control.startReadOnly/roAcceptLoop", s.roAcceptLoop, ln, stopCh)
+	done := make(chan struct{})
+	s.roDone = done
+	crashguard.Go("control.startReadOnly/roAcceptLoop", func() {
+		defer close(done)
+		s.roAcceptLoop(ln, stopCh)
+	})
 	s.logger.Info("Read-only control socket listening on %s", path)
 	return nil
+}
+
+// roCloseWait is how long closing the read-only listener may take.
+const roCloseWait = time.Second
+
+// closeROListener removes the read-only socket and closes its listener, once
+// its accept loop, told to stop by its caller, has ended.
+func (s *Server) closeROListener() {
+	if s.roListener == nil {
+		return
+	}
+	os.Remove(s.ROSockPath)
+	_ = s.roListener.(*net.UnixListener).SetDeadline(time.Unix(1, 0)) // Accept returns
+	done := s.roDone
+	unixsock.CloseWithin(s.roListener, func() { <-done }, roCloseWait)
 }
 
 // stopReadOnly closes the read-only listener and every open read-only
 // connection. Their goroutines are counted in s.wg.
 func (s *Server) stopReadOnly() {
-	if s.roListener != nil {
-		s.roListener.Close()
-		os.Remove(s.ROSockPath)
-	}
+	s.closeROListener()
+	// Their goroutines close them.
 	s.mu.Lock()
-	conns := make([]net.Conn, 0, len(s.roConns))
+	defer s.mu.Unlock()
 	for c := range s.roConns {
-		conns = append(conns, c)
-	}
-	s.mu.Unlock()
-	for _, c := range conns {
-		c.Close()
+		_ = c.SetDeadline(time.Unix(1, 0))
 	}
 }
 
@@ -172,7 +191,7 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 		s.mu.Lock()
 		if uidOK && s.roPerUID[uid] >= roMaxPerUID {
 			s.mu.Unlock()
-			conn.Close() // this user holds their share already
+			s.roRefused.Close(conn, stopCh) // this user holds their share already
 			continue
 		}
 		s.mu.Unlock()
@@ -181,7 +200,7 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 		default:
 			// Full: refuse rather than queue. A user holding every slot
 			// costs the others a retry; it cannot cost PID 1 its fds.
-			conn.Close()
+			s.roRefused.Close(conn, stopCh)
 			continue
 		}
 		s.mu.Lock()
@@ -195,7 +214,7 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 		case <-stopCh:
 			s.mu.Unlock()
 			<-s.roSlots
-			conn.Close()
+			s.roRefused.Close(conn, stopCh)
 			return
 		default:
 		}
@@ -203,6 +222,8 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 			s.roConns = make(map[net.Conn]struct{})
 		}
 		s.roConns[conn] = struct{}{}
+		// Under the lock: a stop shortens it.
+		_ = conn.SetDeadline(time.Now().Add(roConnLifetime))
 		if uidOK {
 			if s.roPerUID == nil {
 				s.roPerUID = make(map[uint32]int)
@@ -213,23 +234,28 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 		s.wg.Add(1)
 		crashguard.Go("control.roAcceptLoop", func() {
 			defer s.wg.Done()
-			defer func() { <-s.roSlots }()
 			serveReadOnly(s, conn)
 			s.mu.Lock()
 			delete(s.roConns, conn)
-			if uidOK {
-				if s.roPerUID[uid]--; s.roPerUID[uid] <= 0 {
-					delete(s.roPerUID, uid)
-				}
-			}
 			s.mu.Unlock()
-			conn.Close()
+			// Its place is taken for as long as it is open.
+			unixsock.CloseConnFunc(conn, func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if uidOK {
+					if s.roPerUID[uid]--; s.roPerUID[uid] <= 0 {
+						delete(s.roPerUID, uid)
+					}
+				}
+				<-s.roSlots
+			})
 		})
 	}
 }
 
 // serveReadOnly answers the read-only command set until the peer hangs
 // up, sends anything else, or the connection's lifetime runs out.
+// Its caller sets the deadline.
 func serveReadOnly(s *Server, conn net.Conn) {
 	// Anyone may connect here and nothing on this socket changes
 	// anything: a panic in this package's own code while answering ends
@@ -240,7 +266,7 @@ func serveReadOnly(s *Server, conn net.Conn) {
 	// unlocked by a defer (roListCache.get), and s.mu is taken only by
 	// the accept loop, around this function.
 	defer crashguard.Serving("a read-only control connection")()
-	_ = conn.SetDeadline(time.Now().Add(roConnLifetime))
+	in := unixsock.StreamReader(conn, &s.roFDs)
 	// Handles of this connection's CmdFindService answers: few, since a
 	// connection makes at most roMaxRequests requests.
 	var handles []service.Service
@@ -252,7 +278,7 @@ func serveReadOnly(s *Server, conn net.Conn) {
 		return handles[h-1]
 	}
 	for n := 0; n < roMaxRequests; n++ {
-		cmd, payload, err := ReadPacket(conn)
+		cmd, payload, err := ReadPacket(in)
 		if err != nil {
 			return
 		}

@@ -2354,8 +2354,12 @@ func main() {
 			logger.Error("Metrics endpoint disabled: %v", err)
 		} else {
 			logger.Notice("Metrics on %s/metrics", metricsListen)
-			crashguard.Go4("slinit.main/Serve", metrics.Serve, ln, serviceSet, version, logger.Debug)
-			defer ln.Close()
+			served := make(chan struct{})
+			crashguard.Go("slinit.main/Serve", func() {
+				defer close(served)
+				metrics.Serve(ln, serviceSet, version, logger.Debug)
+			})
+			defer metrics.Stop(ln, served)
 		}
 	}
 

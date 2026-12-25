@@ -143,6 +143,9 @@ type Server struct {
 	// disables it; cmd/slinit sets it for the system manager only.
 	ROSockPath string
 	roListener net.Listener
+	roDone     chan struct{}         // roListener's accept loop has ended
+	roFDs      unixsock.FDCloser     // for what its clients attach
+	roRefused  unixsock.Refuser      // for the connections it has no room for
 	roConns    map[net.Conn]struct{} // guarded by mu
 	roPerUID   map[uint32]int        // read-only connections per peer uid, guarded by mu
 	roList     roListCache
@@ -362,10 +365,8 @@ func (s *Server) Reopen() error {
 	if s.listener != nil {
 		s.listener.Close()
 	}
-	if s.roListener != nil {
-		s.roListener.Close()
-		s.roListener = nil
-	}
+	s.closeROListener()
+	s.roListener = nil
 
 	// Wait for the old acceptLoop goroutine to finish before starting a new one
 	s.acceptWg.Wait()

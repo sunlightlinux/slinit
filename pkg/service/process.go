@@ -22,6 +22,7 @@ import (
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/internal/safepath"
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -1986,7 +1987,7 @@ func (s *ProcessService) reopenDeadSockets() error {
 		}
 		path := s.socketOpened[i]
 		s.services.logger.Info("Service '%s': socket-listen %s was shut down, opening it again", s.serviceName, path)
-		(*slot).Close() // first, or a port is still taken
+		unixsock.CloseConn(*slot) // first, or a port is still taken
 		s.socketAttrs[i] = s.attrsNow(path, s.socketAttrs[i])
 		fd, err := s.openListener(path, s.socketAttrs[i])
 		if err != nil {
@@ -2206,12 +2207,14 @@ func (a listenerAttrs) set(chmod func(mode uint32) error, chown func(uid, gid in
 
 // closeSocket closes all activation sockets and removes Unix socket files.
 func (s *ProcessService) closeSocket() {
+	// With a socket goes what clients sent and nobody read: see
+	// unixsock.CloseWithin.
 	if s.socketFD != nil {
-		s.socketFD.Close()
+		unixsock.CloseConn(s.socketFD)
 		s.socketFD = nil
 	}
 	for _, fd := range s.socketFDs {
-		fd.Close()
+		unixsock.CloseConn(fd)
 	}
 	s.socketFDs = nil
 	s.socketOpened, s.socketAttrs = nil, nil
