@@ -224,6 +224,8 @@ type manager struct {
 	// ueventsLive is whether uevents are being listened to, so that nobody
 	// has to look for new devices.
 	ueventsLive atomic.Bool
+	// late looks once more at what the last uevents told of.
+	late lateLook
 
 	// buttons is the lid/power-key configuration, read at start and on
 	// a reload.

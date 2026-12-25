@@ -151,6 +151,51 @@ func (m *manager) lookForButtons() {
 	}
 }
 
+// lookFor has what appeared looked for.
+func (m *manager) lookFor(h ueventHints) {
+	if h.graphics {
+		masterDeviceSeen.wake()
+	}
+	if h.input {
+		m.lookForButtons()
+	}
+}
+
+// ueventLate is when what a uevent told of is looked for again: without
+// devtmpfs and udevd the node is made by somebody who may be later than the
+// look the uevent itself gives reason for. A variable for the tests.
+var ueventLate = 10 * time.Second
+
+// lateLook is that second look: at least ueventLate after each uevent, and
+// one in that time however many there are.
+type lateLook struct {
+	mu        sync.Mutex
+	armed     bool
+	due, next ueventHints // for this look, and since it was arranged
+}
+
+func (l *lateLook) after(h ueventHints, look func(ueventHints)) {
+	if !h.graphics && !h.input {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.armed {
+		l.next.graphics = l.next.graphics || h.graphics
+		l.next.input = l.next.input || h.input
+		return
+	}
+	l.armed, l.due = true, h
+	time.AfterFunc(ueventLate, func() {
+		l.mu.Lock()
+		due, next := l.due, l.next
+		l.armed, l.next = false, ueventHints{}
+		l.mu.Unlock()
+		look(due)
+		l.after(next, look)
+	})
+}
+
 // ueventHints is what a batch of messages gives reason to look at.
 type ueventHints struct {
 	removed  bool // a device a session may hold
@@ -179,12 +224,8 @@ func (m *manager) readUevents(f *os.File) error {
 		if h.removed {
 			m.dropGoneDevices()
 		}
-		if h.graphics {
-			masterDeviceSeen.wake()
-		}
-		if h.input {
-			m.lookForButtons()
-		}
+		m.lookFor(h)
+		m.late.after(h, m.lookFor)
 		if rerr != nil {
 			return rerr
 		}
