@@ -954,6 +954,10 @@ verified with `git tag -v`.
   and 999 by default, as in systemd. The `r` lines and the lower end were
   not looked at.
 
+- `slinit-journald`: an I/O error on opening today's journal file no longer
+  keeps events from being stored until the next day. The file is rotated as
+  it is and a new one started, unless that fails too.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

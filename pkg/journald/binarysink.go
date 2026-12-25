@@ -285,13 +285,16 @@ func (s *BinarySink) Close() error {
 	return err
 }
 
+// newBinaryWriter is a variable for the tests.
+var newBinaryWriter = journalbin.NewWriterWithOptions
+
 // openCurrent creates/opens today's file. Caller holds s.mu (or is
 // running in the constructor before any Handle can race).
 func (s *BinarySink) openCurrent() error {
 	name := binaryCurrentFileName(time.Now().UTC())
 	path := filepath.Join(s.dir, name)
 	open := func() (*journalbin.Writer, error) {
-		return journalbin.NewWriterWithOptions(path, journalbin.WriterOptions{
+		return newBinaryWriter(path, journalbin.WriterOptions{
 			BootID:    s.bootID,
 			MachineID: s.machineID,
 			FSSKey:    s.fssKey,
@@ -326,6 +329,23 @@ func (s *BinarySink) openCurrent() error {
 		fmt.Fprintf(os.Stderr, "slinit-journald: %s cannot be appended to (%v); rotated to %s, starting a new file\n",
 			path, err, filepath.Base(aside))
 		w, err = open()
+	} else if errors.Is(err, syscall.EIO) {
+		// A bad place in today's file, met by the reads and writes of
+		// opening it: no event was stored for the rest of the UTC day.
+		// Rotated too, but only for a file that can be written. On a
+		// disk that fails for good it goes back, or each attempt
+		// would leave one more file.
+		aside := fmt.Sprintf("%s.%d.journal", path[:len(path)-len(".journal")], time.Now().UnixNano())
+		if os.Rename(path, aside) != nil {
+			return err
+		}
+		cause := err
+		if w, err = open(); err != nil {
+			_ = os.Rename(aside, path)
+			return cause
+		}
+		fmt.Fprintf(os.Stderr, "slinit-journald: %s cannot be opened (%v); rotated to %s, starting a new file\n",
+			path, cause, filepath.Base(aside))
 	}
 	if err != nil {
 		return err

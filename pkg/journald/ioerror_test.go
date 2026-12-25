@@ -1,6 +1,8 @@
 package journald
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -138,5 +140,65 @@ func TestBinarySinkKeepsEmptyFileWithoutANewOne(t *testing.T) {
 	s.Close()
 	if n := countBinaryEntries(t, dir); n != 1 {
 		t.Errorf("%d entries, want 1", n)
+	}
+}
+
+// Opening today's file reads its header and tail and marks it as in use:
+// a bad place there kept the daemon from storing anything until the next
+// UTC day. Not when no file can be written.
+func TestBinarySinkOpensPastIOError(t *testing.T) {
+	old := newBinaryWriter
+	defer func() { newBinaryWriter = old }()
+	dir := t.TempDir()
+	s, err := NewBinarySink(BinarySinkOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Handle(journalEvent(0, "")); err != nil {
+		t.Fatal(err)
+	}
+	path := s.CurrentPath()
+	s.Close()
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	broken := true
+	newBinaryWriter = func(p string, o journalbin.WriterOptions) (*journalbin.Writer, error) {
+		if _, err := os.Stat(p); err == nil || broken {
+			return nil, fmt.Errorf("journalbin: read header %s: %w", p, syscall.EIO)
+		}
+		return old(p, o)
+	}
+	files := func() []string {
+		names, _ := filepath.Glob(filepath.Join(dir, "*"))
+		return names
+	}
+	if _, err := NewBinarySink(BinarySinkOptions{Dir: dir}); !errors.Is(err, syscall.EIO) {
+		t.Errorf("a disk that is broken for good: %v", err)
+	}
+	if got := files(); len(got) != 1 || got[0] != path {
+		t.Errorf("files after that: %q", got)
+	}
+	broken = false
+	s, err = NewBinarySink(BinarySinkOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Handle(journalEvent(1, "")); err != nil {
+		t.Error(err)
+	}
+	got := files()
+	if len(got) != 2 {
+		t.Fatalf("files: %q", got)
+	}
+	for _, f := range got {
+		if f != s.CurrentPath() {
+			if kept, _ := os.ReadFile(f); !bytes.Equal(kept, before) {
+				t.Errorf("%s is not the file as it was", f)
+			}
+		}
 	}
 }
