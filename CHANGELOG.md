@@ -1347,6 +1347,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   started with the service. Nothing started it, so the log went nowhere and
   a daemon that writes much stood still once the pipe was full.
 
+- `slinit-runit-convert` writes `restart-limit-count = 0`: `runsv` starts a
+  service again as long as it takes, and slinit gave up after three starts
+  in ten seconds, as when the service waits for another in its `run`.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

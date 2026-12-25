@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
@@ -77,5 +78,19 @@ func TestLogServiceIsStarted(t *testing.T) {
 	}
 	if log == nil || log.ConsumerOf != "svc" {
 		t.Errorf("log service %+v", log)
+	}
+}
+
+// runsv starts a service again for ever; three failures in ten seconds
+// ended the converted one.
+func TestRestartsAreNotLimited(t *testing.T) {
+	cfg, _, _ := convertService(func() string {
+		dir, _, _, _ := convertDir(t, map[string]string{"run": "#!/bin/sh\nexec sleep 1\n"})
+		return dir
+	}())
+	var buf bytes.Buffer
+	emitSlinitFile(&buf, cfg)
+	if !strings.Contains(buf.String(), "\nrestart-limit-count = 0\n") {
+		t.Errorf("no restart-limit-count = 0 in:\n%s", buf.String())
 	}
 }

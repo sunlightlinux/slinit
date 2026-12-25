@@ -213,6 +213,7 @@ type slinitConfig struct {
 	manual        bool // `down` file present
 	restart       string
 	restartDelay  string
+	restartLimit  string
 
 	waitsFor    []string      // auto-emitted from `sv check DEP` in run script
 	consumerOf  string        // set only on log-companion configs
@@ -256,6 +257,7 @@ func convertService(dir string) (*slinitConfig, []warning, error) {
 		workingDir:   absDir,
 		restart:      "yes", // runit default is auto-respawn
 		restartDelay: "1",   // runit default respawn cooldown
+		restartLimit: "0",   // and runsv never gives up
 	}
 
 	var warns []warning
@@ -981,6 +983,9 @@ func emitSlinitFile(w io.Writer, c *slinitConfig) {
 	}
 	if c.restartDelay != "" {
 		fmt.Fprintf(w, "restart-delay = %s\n", c.restartDelay)
+	}
+	if c.restartLimit != "" {
+		fmt.Fprintf(w, "restart-limit-count = %s\n", c.restartLimit)
 	}
 	if c.consumerOf != "" {
 		fmt.Fprintf(w, "consumer-of = %s\n", c.consumerOf)
