@@ -293,6 +293,9 @@ func TestNetworkNamespace(t *testing.T) {
 			{[]string{"VRF=red"}, "ip netns exec blue, ip vrf exec red, start-stop-daemon [--start]"},
 		} {
 			out, err := r.run(ActionStart, c.env...)
+			if strings.Contains(out, "multi-call binary") {
+				t.Skip("this busybox runs its own ip, not the one in PATH")
+			}
 			if err != nil || !strings.Contains(out, c.want) {
 				t.Errorf("%v: %v\n%s\nwant %s", c.env, err, out, c.want)
 			}
