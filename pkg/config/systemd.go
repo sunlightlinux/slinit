@@ -4028,9 +4028,11 @@ func SystemdUnitMasked(path string) bool { return systemdUnitMasked(path) }
 // search; the unit is not loaded from any later directory.
 func systemdUnitMasked(path string) bool {
 	fi, err := os.Stat(path)
-	if err != nil {
-		return false
-	}
+	return err == nil && unitFileMasks(fi)
+}
+
+// unitFileMasks is systemdUnitMasked for a file whose os.Stat is there.
+func unitFileMasks(fi os.FileInfo) bool {
 	if fi.Mode().IsRegular() {
 		return fi.Size() == 0
 	}

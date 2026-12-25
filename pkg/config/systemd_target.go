@@ -15,6 +15,9 @@ import (
 // service of a target's file and one linked in its .wants or .requires
 // directory are named alike, also those of a target it pulls in.
 func noteTargetsStart(cfg *SystemdConfig) []SystemdWarning {
+	if len(cfg.pullsTargets) == 0 {
+		return nil
+	}
 	var warns []SystemdWarning
 	seen := map[string]bool{cfg.svcName + ".service": true}
 	for _, n := range slices.Concat(cfg.depends, cfg.waitsFor, cfg.wants) {

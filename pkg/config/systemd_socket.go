@@ -106,6 +106,9 @@ func sdSocketIsFor(cfg *SystemdConfig, path, name string, unitDirs []string) boo
 // no reason to start its service, and systemd has a unit wait for the
 // socket, not for the service, so that the two may name each other.
 func noteSocketOwners(cfg *SystemdConfig, val string) {
+	if !strings.Contains(val, ".socket") {
+		return
+	}
 	dirs := append(slices.Clone(cfg.unitDirs), filepath.Dir(cfg.unitPath))
 	for _, n := range strings.Fields(val) {
 		base, ok := strings.CutSuffix(n, ".socket")
@@ -181,10 +184,11 @@ func findOwnSocket(name string, dirs []string) (path string, masked bool) {
 	path = findOwnUnit(name, func(n string) string {
 		for _, d := range dirs {
 			p := filepath.Join(d, n)
-			if masked = systemdUnitMasked(p); masked {
-				return p
+			st, err := os.Stat(p)
+			if err != nil {
+				continue
 			}
-			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			if masked = unitFileMasks(st); masked || st.Mode().IsRegular() {
 				return p
 			}
 		}
