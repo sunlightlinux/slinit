@@ -51,6 +51,8 @@ func TestAssignmentsAreReadAsShellWords(t *testing.T) {
 			[]string{"/usr/bin/foo", "--name", "a b", "--p", "x y"}, ""},
 		{"escaped backslash", "command=/usr/bin/foo\ncommand_args=\"-a \\\"x\\\\\\\\y\\\"\"\ncommand_background=yes\n",
 			[]string{"/usr/bin/foo", "-a", `x\y`}, ""},
+		{"no-break space", "command=/usr/bin/foo\ncommand_args=\"--name a\u00a0b\"\ncommand_background=yes\n",
+			[]string{"/usr/bin/foo", "--name", "a\u00a0b"}, ""},
 		{"empty argument", "command=/usr/bin/foo\ncommand_args='-a \"\" -b'\ncommand_background=yes\n",
 			[]string{"/usr/bin/foo", "-a", "", "-b"}, ""},
 	} {

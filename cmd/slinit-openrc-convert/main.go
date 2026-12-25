@@ -32,6 +32,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/sunlightlinux/slinit/internal/atomicfile"
 )
@@ -1244,12 +1245,12 @@ func evalWords(s string) (words []string, ok bool) {
 }
 
 // quoteWords writes words back as a slinit command line: a word with a
-// blank, a quote or a backslash in it is double-quoted with " and \
-// escaped, and an empty one is "".
+// blank (any of Unicode), a quote or a backslash in it is double-quoted,
+// with " and \ escaped, and an empty one is "".
 func quoteWords(words []string) string {
 	out := make([]string, len(words))
 	for i, w := range words {
-		if w == "" || strings.ContainsAny(w, " \t\"'\\") {
+		if w == "" || strings.ContainsAny(w, "\"'\\") || strings.ContainsFunc(w, unicode.IsSpace) {
 			w = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(w) + `"`
 		}
 		out[i] = w
