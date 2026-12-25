@@ -213,7 +213,6 @@ func TestAnalyzeRunScriptCases(t *testing.T) {
 		script       string
 		wantCommand  string
 		wantRunAs    string
-		wantEnvFile  string
 		wantFallback bool
 		wantNoteHint string
 	}{
@@ -252,10 +251,9 @@ func TestAnalyzeRunScriptCases(t *testing.T) {
 			wantNoteHint: "setup logic",
 		},
 		{
-			name:        "conf sourced",
+			name:        "conf that is not there",
 			script:      "#!/bin/sh\n[ -r conf ] && . ./conf\nexec daemon",
 			wantCommand: "daemon",
-			wantEnvFile: "/tmp/dir/conf",
 		},
 		{
 			// Nothing answers sv under slinit: the check becomes the
@@ -288,9 +286,6 @@ func TestAnalyzeRunScriptCases(t *testing.T) {
 			if c.wantRunAs != "" && cfg.runAs != c.wantRunAs {
 				t.Errorf("runAs = %q, want %q", cfg.runAs, c.wantRunAs)
 			}
-			if c.wantEnvFile != "" && cfg.envFile != c.wantEnvFile {
-				t.Errorf("envFile = %q, want %q", cfg.envFile, c.wantEnvFile)
-			}
 			if c.wantNoteHint != "" {
 				var found bool
 				for _, w := range warns {
@@ -316,7 +311,6 @@ func TestEmitSlinitFile(t *testing.T) {
 		svcType:       "process",
 		command:       "/usr/bin/daemon --flag",
 		runAs:         "nobody:nogroup",
-		envFile:       "/etc/svc/conf",
 		workingDir:    "/var/lib/svc",
 		lockFile:      "/run/svc.lock",
 		rlimitNofile:  "1024",
@@ -340,8 +334,6 @@ func TestEmitSlinitFile(t *testing.T) {
 		"type = process",
 		"command = /usr/bin/daemon --flag",
 		"run-as = nobody:nogroup",
-		"env-file = /etc/svc/conf",
-		"env-file-format = systemd",
 		"working-dir = /var/lib/svc",
 		"lock-file = /run/svc.lock",
 		"rlimit-nofile = 1024",
@@ -404,10 +396,6 @@ func TestConvertServiceAuxFiles(t *testing.T) {
 	}
 	if !cfg.manual {
 		t.Errorf("manual should be true when down file exists")
-	}
-	wantConf := filepath.Join(svcDir, "conf")
-	if cfg.envFile != wantConf {
-		t.Errorf("envFile = %q, want %q", cfg.envFile, wantConf)
 	}
 	// workingDir defaults to svcDir so finish's ${PWD##*-} works and
 	// the wrapped run script can source ./conf relatively.
@@ -528,31 +516,6 @@ func TestConvertServiceLogChildAlsoSetsLogTypePipe(t *testing.T) {
 	emitSlinitFile(&buf, cfg)
 	if !strings.Contains(buf.String(), "log-type = pipe") {
 		t.Errorf("primary output should contain `log-type = pipe`; got:\n%s", buf.String())
-	}
-}
-
-// TestConvertServiceEnvFileMissingDropped — void run scripts guard
-// their conf sourcing with `[ -r conf ]` and ship without the conf
-// file when there's nothing to configure. Emitting env-file for a
-// non-existent file would fail slinit-check; drop the directive
-// silently instead.
-func TestConvertServiceEnvFileMissingDropped(t *testing.T) {
-	dir := t.TempDir()
-	svcDir := filepath.Join(dir, "no-conf")
-	if err := os.MkdirAll(svcDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// Run script references conf but the file itself doesn't exist.
-	if err := os.WriteFile(filepath.Join(svcDir, "run"),
-		[]byte("#!/bin/sh\n[ -r conf ] && . ./conf\nexec /usr/bin/daemon\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cfg, _, err := convertService(svcDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.envFile != "" {
-		t.Errorf("envFile = %q, want empty (file doesn't exist on disk)", cfg.envFile)
 	}
 }
 

@@ -1339,6 +1339,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   gives a command that makes one. Compat: `fsck-root`, `root-rw`, `fsck` and
   `swap` are no longer free as the `--name` of the boot service.
 
+- `slinit-runit-convert` leaves a `conf` file to the shell that runs the
+  `run` script. Read as an `env-file`, what void's `conf` sets in an `if`
+  for one tty was set for all of them.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

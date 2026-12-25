@@ -195,8 +195,7 @@ type slinitConfig struct {
 	argv0      string
 	runAs      string
 	supGroups  []string // chpst -u user:group:group2...
-	envFile    string
-	envDir     string // chpst -e (runit envdir)
+	envDir     string   // chpst -e (runit envdir)
 	workingDir string
 	chroot     string
 
@@ -281,22 +280,6 @@ func convertService(dir string) (*slinitConfig, []warning, error) {
 		cfg.manual = true
 	}
 
-	// conf (void convention) — auto-detected inside analyzeRunScript
-	// via the ". ./conf" pattern; if not detected there but the file
-	// exists, assume it's sourced anyway. Void run scripts guard
-	// sourcing with `[ -r conf ]` so a missing conf is expected and
-	// harmless at runtime — but slinit's env-file directive is
-	// unconditional and warns on missing files, so drop the directive
-	// if the file isn't actually there.
-	if cfg.envFile == "" {
-		if _, err := os.Stat(filepath.Join(absDir, "conf")); err == nil {
-			cfg.envFile = filepath.Join(absDir, "conf")
-		}
-	} else {
-		if _, err := os.Stat(cfg.envFile); err != nil {
-			cfg.envFile = ""
-		}
-	}
 	// chpst runs from the svdir (runsv chdirs there), so a relative
 	// `chpst -e ./env` names a directory inside it. slinit resolves
 	// env-dir against its own cwd, not working-dir — anchor it.
@@ -396,10 +379,14 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		// Detect conf sourcing (void convention).
-		if strings.Contains(line, ". ./conf") || strings.Contains(line, "source ./conf") {
-			cfg.envFile = filepath.Join(cfg.runitDir, "conf")
-			continue
+		// `[ -r conf ] && . ./conf` with no conf there does nothing. One
+		// that exists is shell code, read by the shell that runs the
+		// script: as an env-file its `if` lines were errors, and what
+		// it assigns in one branch was set for every service.
+		if confRe.MatchString(line) {
+			if _, err := os.Stat(filepath.Join(cfg.runitDir, "conf")); os.IsNotExist(err) {
+				continue
+			}
 		}
 		// Detect `sv check DEP` — this is runit's ordering primitive.
 		// Emit as slinit `waits-for: DEP` (semantically stronger:
@@ -629,6 +616,8 @@ var (
 		`\s*(?:\|\|\s*exit(?:\s+\d+)?)?\s*;?\s*(?:#.*)?$`)
 	// svNameRe is a name, and not "$DEP" or a path.
 	svNameRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@+-]*$`)
+	// confRe is how Void's scripts read a conf file that may not be there.
+	confRe   = regexp.MustCompile(`^\[ -[efr] (?:\./)?conf \] && (?:\.|source) \./conf$`)
 	svWordRe = regexp.MustCompile(`(?:^|[\s;&|(!{` + "`" + `/])sv\s`)
 )
 
@@ -930,11 +919,6 @@ func emitSlinitFile(w io.Writer, c *slinitConfig) {
 	}
 	if len(c.supGroups) > 0 {
 		fmt.Fprintf(w, "supplementary-groups = %s\n", strings.Join(c.supGroups, " "))
-	}
-	if c.envFile != "" {
-		fmt.Fprintf(w, "env-file = %s\n", lit(c.envFile))
-		// The script sources it: quotes are not part of a value.
-		fmt.Fprintln(w, "env-file-format = systemd")
 	}
 	if c.envDir != "" {
 		fmt.Fprintf(w, "env-dir = %s\n", lit(c.envDir))
