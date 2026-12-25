@@ -1110,10 +1110,14 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `slinit-runit-convert` runs an `exec` line with a file name pattern
   (`/etc/foo.d/*.conf`) through the shell; the daemon was given the pattern.
 
-- Reading the dependencies of init.d scripts runs each script once, and no
-  longer holds up the state machine when a client or the boot loads the
-  service. The scripts that may provide a name another one needs have two
-  seconds together, and one that hangs is stopped with all it started.
+- What an init.d script prints for its dependencies is kept for up to a
+  minute while the script and its configuration are unchanged. A load asked
+  for by a client or the boot runs the scripts before it takes the state
+  machine's lock. The scripts that may provide a name another one needs have
+  two seconds together, and one that hangs is stopped with all it started.
+  Where more than eight of them hang, the load runs the others under the
+  lock, for about two seconds. A load by `chain-to`, `on-failure` or
+  `on-success` runs all of its scripts there.
 
 - The daemon of `slinit-supervise-daemon` has a session and a process group of
   its own, as under OpenRC. One that signals its own group (`kill 0`) hit the
