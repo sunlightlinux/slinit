@@ -356,7 +356,8 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     Flags:
 
     - **\--unit** *NAME*, **-u** *NAME* — transient unit name (default
-      *run-\<rand-hex\>*).
+      *run-\<rand-hex\>*). The name of another service, or of an earlier
+      transient one that has not stopped, is refused (since 4.24.0).
     - **\--description** *STR*
     - **\--type** *process*|*scripted* (default *process*)
     - **\--service-type** *TYPE* (since 4.15.0, as are **-u**, **-E**,

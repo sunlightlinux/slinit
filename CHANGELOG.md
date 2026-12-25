@@ -1194,6 +1194,17 @@ does not finish a `u!` account that is not locked yet, whose comment in
   that is not valid fails the command before anything is set; it was left
   out, with exit status 0 when another was good.
 
+- `slinitctl run --unit NAME` started another command than its own, with
+  exit status 0, when a service of that name was loaded, an earlier
+  transient one included; one that was not loaded was replaced by the
+  transient one until the next boot. A name that is taken is refused, and a
+  transient service that has stopped makes room. Compat: a repeated
+  `run --unit NAME` of a scripted service, which stays started, fails now;
+  with `--collect` it is unloaded when it ends.
+
+- `slinitctl set-environment` sets nothing when one of its words is no
+  `KEY=VALUE`, as systemctl; it kept those before it.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

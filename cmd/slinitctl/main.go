@@ -641,10 +641,8 @@ doneFlags:
 			return cmdReloadOrRestart(conn, name, command == "try-reload-or-restart", pinFlag, forceFlag, noWait)
 		})
 	case "set-environment":
-		for _, kv := range cmdArgs {
-			if err = cmdSetEnvGlobal(conn, kv); err != nil {
-				break
-			}
+		if err = checkAssignments(cmdArgs); err == nil {
+			err = eachServiceArg(cmdArgs, func(kv string) error { return cmdSetEnvGlobal(conn, kv) })
 		}
 	case "import-environment":
 		err = cmdImportEnvironment(conn, cmdArgs, os.Environ(), os.Stderr)
@@ -4874,6 +4872,9 @@ commandStart:
 		return fmt.Errorf("run: mkdir %s: %w", dir, err)
 	}
 	path := filepath.Join(dir, unitName)
+	if err := claimRunName(conn, unitName, path, searched); err != nil {
+		return fmt.Errorf("run: %w", err)
+	}
 	envPath := ""
 	if len(setenvs) > 0 {
 		envPath = path + ".env"
@@ -6879,6 +6880,14 @@ func cmdListProfiles(conn net.Conn) error {
 }
 
 func cmdUnload(conn net.Conn, name string) error {
+	if err := unloadService(conn, name); err != nil {
+		return err
+	}
+	info("Service '%s' unloaded.\n", name)
+	return nil
+}
+
+func unloadService(conn net.Conn, name string) error {
 	handle, err := loadServiceHandle(conn, name)
 	if err != nil {
 		return err
@@ -6895,7 +6904,6 @@ func cmdUnload(conn net.Conn, name string) error {
 
 	switch rply {
 	case control.RplyACK:
-		info("Service '%s' unloaded.\n", name)
 	case control.RplyNotStopped:
 		return fmt.Errorf("could not unload service '%s'; service is not stopped", name)
 	case control.RplyNAK:

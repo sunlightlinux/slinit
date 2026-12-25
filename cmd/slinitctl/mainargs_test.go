@@ -67,6 +67,7 @@ func TestEveryArgumentCounts(t *testing.T) {
 	}
 	run(0, "setenv-global", "G=1", "H=2")
 	run(2, "setenv-global", "G=5", "H")
+	run(2, "set-environment", "G=5", "H")
 	if _, out, _ := runMain(t, nil, sock, "getallenv-global"); out != "G=1\nH=2\n" {
 		t.Errorf("setenv-global of two: %q", out)
 	}
