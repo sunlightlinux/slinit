@@ -3,6 +3,7 @@ package service
 import (
 	"bufio"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -235,7 +236,14 @@ func TestReadPIDFileInfoSeesSymlinks(t *testing.T) {
 	if err := os.Mkdir(real, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(real, "x.pid"), []byte(strconv.Itoa(os.Getppid())+"\n"), 0o644); err != nil {
+	// A process of our own: the parent is pid 0 where the test is a
+	// container's first process.
+	daemon := exec.Command("sleep", "60")
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { daemon.Process.Kill(); daemon.Wait() }()
+	if err := os.WriteFile(filepath.Join(real, "x.pid"), []byte(strconv.Itoa(daemon.Process.Pid)+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("real", filepath.Join(dir, "link")); err != nil {
