@@ -1085,6 +1085,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   other call of `sv` gets a warning. `sv check "$DEP"` no longer writes a
   file that does not load.
 
+- `slinit-runit-convert` runs an `exec` line with a file name pattern
+  (`/etc/foo.d/*.conf`) through the shell; the daemon was given the pattern.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

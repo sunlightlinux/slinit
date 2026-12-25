@@ -589,8 +589,30 @@ func stripShellComment(s string) string {
 // redirects, pipes, backgrounding, command substitution). Any of
 // these mean the extracted daemon command line would misbehave when
 // passed straight to execve.
+//
+// A file name pattern (* ? [) is one where it is not quoted: the daemon
+// got the pattern itself.
 func hasShellMetachars(s string) bool {
-	return strings.ContainsAny(s, "$>|<&`;")
+	return strings.ContainsAny(s, "$>|<&`;") || hasPattern(s)
+}
+
+func hasPattern(s string) bool {
+	quote := byte(0)
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' && quote != '\'':
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '*' || c == '?' || c == '[':
+			return true
+		}
+	}
+	return false
 }
 
 var (
