@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -53,13 +54,32 @@ func setPropertySettings(props []string, notes io.Writer) ([]config.CgroupSettin
 		return p.name != old.name || old.settings != nil
 	}
 	var kept []given
+	var resets []string
 	for at, text := range props {
 		p := given{at: at, text: text}
 		k, v, ok := strings.Cut(text, "=")
 		if !ok || k == "" {
 			return nil, fmt.Errorf("property %q is not NAME=VALUE", text)
 		}
+		if native := ioDeviceNames[k]; native != "" && strings.TrimSpace(v) == "" {
+			// For every device, under either name.
+			left := kept[:0]
+			for _, old := range kept {
+				had := len(old.limits)
+				old.limits, old.settings = withoutDevices(native, old.limits, old.settings)
+				if had == 0 || len(old.limits) > 0 {
+					left = append(left, old)
+				}
+			}
+			kept, resets = left, append(resets, text)
+			continue
+		}
 		if k[0] >= 'A' && k[0] <= 'Z' {
+			// Before a later value drops it: one that is not valid fails
+			// the command wherever it stands.
+			if err := checkProperty(k, text); err != nil {
+				return nil, err
+			}
 			p.name = k
 			if s, ok := plainValue(k, strings.TrimSpace(v)); ok {
 				p.settings = []config.CgroupSetting{s}
@@ -67,7 +87,7 @@ func setPropertySettings(props []string, notes io.Writer) ([]config.CgroupSettin
 			} else if native := ioDeviceNames[k]; native != "" {
 				if s, err := nativeSettings(native + "=" + v); err == nil {
 					p.limits = limitsOf(s...)
-				} else if strings.TrimSpace(v) != "" {
+				} else {
 					return nil, fmt.Errorf("%s: %w", k, err)
 				}
 			} else if file := propertyFiles[k]; file != "" {
@@ -129,6 +149,9 @@ func setPropertySettings(props []string, notes io.Writer) ([]config.CgroupSettin
 			return nil, fmt.Errorf("%s sets nothing", p.text)
 		}
 	}
+	for _, r := range resets {
+		fmt.Fprintf(notes, "slinitctl: NOTE: %s takes back what was given before it; to change a limit the service has, name the device\n", r)
+	}
 	if len(all) == 0 {
 		if len(props) == 0 {
 			return nil, fmt.Errorf("no property given")
@@ -141,6 +164,52 @@ func setPropertySettings(props []string, notes io.Writer) ([]config.CgroupSettin
 		settings[i] = s.CgroupSetting
 	}
 	return settings, nil
+}
+
+// checkProperty is the error of a value the converter would leave out with
+// a warning.
+func checkProperty(name, text string) error {
+	if propertyFiles[name] == "" && ioDeviceNames[name] == "" {
+		return nil
+	}
+	_, warns, err := config.SystemdProperties([]string{text})
+	if err != nil {
+		return err
+	}
+	for _, w := range warns {
+		if w.Level == "WARN" && strings.Contains(w.Msg, " ignored") {
+			return errors.New(w.Msg)
+		}
+	}
+	return nil
+}
+
+// withoutDevices takes the limits out that native, a setting with a
+// device, makes for any device.
+func withoutDevices(native string, limits []string, settings []config.CgroupSetting) ([]string, []config.CgroupSetting) {
+	of := deviceLimits[native]
+	n := len(limits)
+	limits = slices.DeleteFunc(slices.Clone(limits), func(l string) bool {
+		f := strings.Fields(l) // see limitsOf
+		return f[0] == of.file && len(f) > 1 && strings.Join(f[2:], " ") == of.key
+	})
+	if len(limits) == n {
+		return limits, settings
+	}
+	var left []config.CgroupSetting
+	for _, s := range settings {
+		if s.File == of.file {
+			if of.key == "" {
+				continue
+			}
+			f := slices.DeleteFunc(strings.Fields(s.Value), func(kv string) bool { return strings.HasPrefix(kv, of.key+"=") })
+			if s.Value = strings.Join(f, " "); !strings.Contains(s.Value, "=") {
+				continue
+			}
+		}
+		left = append(left, s)
+	}
+	return limits, left
 }
 
 // nativeSettings is the cgroup settings one line of a description makes.
@@ -230,6 +299,14 @@ var ioDeviceNames = map[string]string{
 	"IOReadBandwidthMax": "cgroup-io-read-bandwidth-max", "IOWriteBandwidthMax": "cgroup-io-write-bandwidth-max",
 	"IOReadIOPSMax": "cgroup-io-read-iops-max", "IOWriteIOPSMax": "cgroup-io-write-iops-max",
 	"IODeviceWeight": "cgroup-io-device-weight", "IODeviceLatencyTargetSec": "cgroup-io-device-latency-target",
+}
+
+// deviceLimits are the file, and the key in a device's line of it, that
+// slinit's settings with a device write.
+var deviceLimits = map[string]struct{ file, key string }{
+	"cgroup-io-read-bandwidth-max": {"io.max", "rbps"}, "cgroup-io-write-bandwidth-max": {"io.max", "wbps"},
+	"cgroup-io-read-iops-max": {"io.max", "riops"}, "cgroup-io-write-iops-max": {"io.max", "wiops"},
+	"cgroup-io-device-weight": {"io.weight", ""}, "cgroup-io-device-latency-target": {"io.latency", "target"},
 }
 
 func cmdSetProperty(w io.Writer, conn net.Conn, args []string) error {

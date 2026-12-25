@@ -1189,7 +1189,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   given counts, whatever name it was given under.
   `cgroup-memory-max=1G MemoryMax=infinity` left the limit at 1G. A value
   that is not valid fails the command before anything is set; it was left
-  out, with exit status 0 when another was good.
+  out, with exit status 0 when another was good. An empty property with a
+  device (`IOReadBandwidthMax=`) takes back what was given before it, under
+  either name.
 
 - `slinitctl run --unit NAME` started another command than its own, with
   exit status 0, when a service of that name was loaded, an earlier

@@ -107,6 +107,13 @@ func TestSetPropertyLastWins(t *testing.T) {
 		{"IOReadBandwidthMax=8:0 1K,cgroup-io-read-bandwidth-max=8:0 2K", "io.max=8:0 rbps=2000"},
 		{"IOReadBandwidthMax=8:0 1K,cgroup-io-write-bandwidth-max=8:0 2K", "io.max=8:0 rbps=1000,io.max=8:0 wbps=2000"},
 		{"cgroup-setting=io.max 8:0 rbps=1 wbps=2,IOReadBandwidthMax=8:0 infinity", "io.max=8:0 rbps=1 wbps=2,io.max=8:0 rbps=max"},
+		// An empty one takes back every device, under both names.
+		{"cgroup-io-read-bandwidth-max=8:0 1K,IOReadBandwidthMax=,TasksMax=5", "pids.max=5"},
+		{"IOReadBandwidthMax=8:0 1K,IOReadBandwidthMax=8:16 1K,IOReadBandwidthMax=,IOReadBandwidthMax=8:0 2K", "io.max=8:0 rbps=2000"},
+		{"IOWriteBandwidthMax=8:0 1K,IOReadBandwidthMax=", "io.max=8:0 wbps=1000"},
+		{"cgroup-setting=io.max 8:0 rbps=1 wbps=2,IOReadBandwidthMax=", "io.max=8:0 wbps=2"},
+		{"IOWeight=40,cgroup-io-device-weight=8:0 30,IODeviceWeight=", "io.weight=40"},
+		{"cgroup-io-device-latency-target=8:0 20ms,IODeviceLatencyTargetSec=,CPUWeight=5", "cpu.weight=5"},
 		// A list adds up under its own name; an empty one starts again.
 		{"AllowedCPUs=0,AllowedCPUs=2", "cpuset.cpus=0,2"},
 		{"AllowedCPUs=0,AllowedCPUs=,AllowedCPUs=2", "cpuset.cpus=2"},
@@ -123,7 +130,11 @@ func TestSetPropertyLastWins(t *testing.T) {
 		}
 	}
 	// One of them refused, all are: nothing says the others were set.
-	for _, bad := range []string{"MemoryMax=abc", "CPUWeight=60,MemoryMax=abc", "CPUWeight=60,IOReadBandwidthMax=sda x", "CPUQuotaPeriodSec=10ms,TasksMax=5"} {
+	for _, bad := range []string{"MemoryMax=abc", "CPUWeight=60,MemoryMax=abc", "CPUWeight=60,IOReadBandwidthMax=sda x", "CPUQuotaPeriodSec=10ms,TasksMax=5",
+		// also one that a later or an earlier value would hide
+		"MemoryMax=1G,MemoryMax=abc", "MemoryMax=abc,MemoryMax=1G", "MemoryMax=abc,cgroup-memory-max=1G", "CPUQuota=50%,CPUQuota=abc",
+		"CPUQuota=50%,CPUQuotaPeriodSec=abc", "AllowedCPUs=0,AllowedCPUs=abc", "AllowedCPUs=x,cgroup-cpuset-cpus=1",
+		"cgroup-io-read-bandwidth-max=8:0 1K,IOReadBandwidthMax=", "IOReadBandwidthMax=8:0 1K,IOReadBandwidthMax=", "IOReadBandwidthMax="} {
 		if got, err := setPropertySettings(strings.Split(bad, ","), io.Discard); err == nil {
 			t.Errorf("%s: accepted: %+v", bad, got)
 		}
