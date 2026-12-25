@@ -1129,7 +1129,9 @@ func unescapeOne(s string) (string, int, error) {
 			n = 8
 		}
 		v, err := digits(1, n, 16, 32)
-		if err == nil && (v > utf8.MaxRune || !utf8.ValidRune(rune(v))) {
+		if err == nil && (v > utf8.MaxRune || !utf8.ValidRune(rune(v)) ||
+			// Noncharacters: systemd takes them of \u alone.
+			c == 'U' && (v >= 0xFDD0 && v <= 0xFDEF || v&0xFFFE == 0xFFFE)) {
 			err = fmt.Errorf("bad escape \\%s", s[:1+n])
 		}
 		return string(rune(v)), 1 + n, err

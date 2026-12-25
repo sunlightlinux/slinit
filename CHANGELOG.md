@@ -1431,6 +1431,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `READY=1`, `FDSTORE=1` and the other flags count wherever they are. slinit
   took the last one, so a `READY=0` after `READY=1` undid it.
 
+- `slinit-tmpfiles`: `\U` with a number that Unicode keeps for no character,
+  as `\U0000ffff`, fails the line, as with systemd-tmpfiles.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -37,7 +37,7 @@ func TestColumnEscapes(t *testing.T) {
 	}
 	for _, line := range []string{
 		`d /run/a\qb 0700`, `d /run/a\`, `d /run/a\ b 0700`, `d /run/a\x2 0700`,
-		`d /run/a\x00b 0700`, `x /tmp/\*`, `L /run/l - - - - /a\qb`,
+		`d /run/a\x00b 0700`, `x /tmp/\*`, `L /run/l - - - - /a\qb`, `d /run/\U0000ffff`, `d /run/\ud800`,
 	} {
 		if e, err := parseLine(line); err == nil {
 			t.Errorf("%s: accepted as %q", line, e.path)
