@@ -37,13 +37,16 @@ func TestBusNameReadiness(t *testing.T) {
 	}
 	rt := filepath.Join(dir, "rt")
 	files := map[string]string{
-		"sd/boot":                      "type = internal\n",
-		"sd/sess":                      "type = process\ncommand = /bin/sleep 1000\nbus-name = org.example.Sess\nbus-name-scope = session\n",
-		"sd/sys":                       "type = process\ncommand = /bin/sleep 1000\nbus-name = org.example.Sys\n",
-		"sd/after":                     "type = process\ncommand = /bin/sleep 1000\ndepends-on: sess\n",
-		"sd/never":                     "type = process\ncommand = /bin/sleep 1000\nbus-name = org.example.Never\nstart-timeout = 2\nrestart = no\n",
-		"sd/driver":                    "type = process\ncommand = /bin/sleep 1000\nbus-name = org.freedesktop.DBus\nbus-name-scope = session\n",
-		"cfg/systemd/user/unit.service":"[Service]\nBusName=org.example.Unit\nExecStart=/bin/sleep 1000\n",
+		"sd/boot":   "type = internal\n",
+		"sd/sess":   "type = process\ncommand = /bin/sleep 1000\nbus-name = org.example.Sess\nbus-name-scope = session\n",
+		"sd/sys":    "type = process\ncommand = /bin/sleep 1000\nbus-name = org.example.Sys\n",
+		"sd/after":  "type = process\ncommand = /bin/sleep 1000\ndepends-on: sess\n",
+		"sd/never":  "type = process\ncommand = /bin/sleep 1000\nbus-name = org.example.Never\nstart-timeout = 2\nrestart = no\n",
+		"sd/driver": "type = process\ncommand = /bin/sleep 1000\nbus-name = org.freedesktop.DBus\nbus-name-scope = session\n",
+		// The host's environment.d (/etc/environment on Ubuntu) may name its
+		// own session bus.
+		"cfg/environment.d/zzz.conf":    "XDG_RUNTIME_DIR=" + rt + "\nDBUS_SESSION_BUS_ADDRESS=unix:path=" + filepath.Join(rt, "bus") + "\n",
+		"cfg/systemd/user/unit.service": "[Service]\nBusName=org.example.Unit\nExecStart=/bin/sleep 1000\n",
 	}
 	for f, body := range files {
 		p := filepath.Join(dir, f)

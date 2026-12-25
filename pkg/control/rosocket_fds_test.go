@@ -15,11 +15,13 @@ import (
 // connections over a user's share, nor Stop.
 func TestReadOnlySocketDoesNotWaitForDescriptors(t *testing.T) {
 	s, _, ro := setupROServer(t)
-	s.mu.Lock() // nothing is read yet
-	for range roMaxPerUID + 2 {
-		unixsocktest.Send(t, ro, unix.SOCK_STREAM, "x", unixsocktest.SlowToClose(t))
-	}
-	s.mu.Unlock()
+	func() {
+		s.mu.Lock()         // nothing is read yet
+		defer s.mu.Unlock() // Send may skip the test, whose cleanup stops s
+		for range roMaxPerUID + 2 {
+			unixsocktest.Send(t, ro, unix.SOCK_STREAM, "x", unixsocktest.SlowToClose(t))
+		}
+	}()
 	unixsocktest.Within(t, 20*time.Second, "an answer", func() {
 		for {
 			c := connectTest(t, ro)
