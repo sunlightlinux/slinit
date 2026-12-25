@@ -35,6 +35,10 @@ func (ss *ServiceSet) stopConflicting(svc Service) {
 	ss.eachNamerLocked(relConflicts, svc, add)
 	ss.mu.RUnlock()
 	for _, s := range hit {
-		ss.stopForAnother(s, "it conflicts with '"+name+"', which is starting")
+		r := s.Record()
+		queued := r.propStop
+		if ss.stopForAnother(s, "it conflicts with '"+name+"', which is starting") {
+			r.conflictStop = !queued
+		}
 	}
 }

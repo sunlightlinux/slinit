@@ -296,3 +296,69 @@ func TestConflictsThroughAnAlias(t *testing.T) {
 		t.Fatalf("a is %v after x started", got)
 	}
 }
+
+// A service that is stopped for a conflict and started again in the same
+// breath, by always-chain or on-success of the one it conflicts with, takes
+// that stop back: the start came last. It stayed STOPPING, waiting for a dependent that
+// nothing had told to stop.
+func TestStartTakesBackConflictStop(t *testing.T) {
+	for _, by := range []string{"always-chain", "on-success"} {
+		t.Run(by, func(t *testing.T) {
+			set, _ := newTestSet()
+			svcs := addTestSvcs(t, set, "x", "app", "other")
+			x, app, other := svcs[0], svcs[1], svcs[2]
+			for _, s := range svcs {
+				s.SetAutoRestart(RestartAlways)
+			}
+			other.SetConflicts([]string{"x"})
+			other.autoStop = false
+			if err := set.AddDependency(app, x, DepRegular); err != nil {
+				t.Fatal(err)
+			}
+			if by == "always-chain" {
+				other.SetChainTo("x")
+				other.Flags.AlwaysChain = true
+			} else {
+				other.SetOnSuccess([]string{"x"})
+				app.SetUpholds([]string{"other"})
+			}
+			set.StartService(other)
+			set.StartService(app) // brings x up, which stops other
+			wantState(t, x, StateStarted)
+			wantState(t, app, StateStarted)
+			wantState(t, other, StateStopping)
+			if by == "always-chain" {
+				set.StartService(other) // once it has stopped
+			}
+			other.autoStop = true
+			stoppedNow(set, other)
+
+			if by == "always-chain" {
+				wantState(t, x, StateStarted)
+				wantState(t, app, StateStarted)
+				wantState(t, other, StateStopped)
+				wantCounts(t, app, 1, 0)
+			} else if xs, os := x.State(), other.State(); xs != app.State() || xs == os || xs == StateStopping || os == StateStopping {
+				// app wants both: one side wins, and all come to rest.
+				t.Errorf("x %v, app %v, other %v", xs, app.State(), os)
+			}
+			set.StopAllServices(ShutdownPoweroff)
+			wantActive(t, set, 0)
+		})
+	}
+}
+
+// propagates-stop and always-chain to the same service are a restart of it.
+func TestStopPropagatedAndChainedRestarts(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "x", "by")
+	x, by := svcs[0], svcs[1]
+	by.SetStopPropagation([]string{"x"}, nil)
+	by.SetChainTo("x")
+	by.Flags.AlwaysChain = true
+	set.StartService(x)
+	set.StartService(by)
+	set.StopService(by)
+	wantState(t, x, StateStarted)
+	wantCounts(t, x, 2, 1)
+}

@@ -1606,6 +1606,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
   under the pinned service, and with a `stops-last` service in between a
   shutdown waited for its timeout.
 
+- A service that another one stops through `conflicts` and starts again at once
+  (`always-chain`, `on-success`) stays up, and the other one goes. With a
+  dependent it stayed STOPPING for good, waiting for that one, which had not
+  been told to stop; without one, both could end up running.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

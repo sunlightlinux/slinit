@@ -262,6 +262,9 @@ type ServiceRecord struct {
 	drainOfStarts uint64
 	propStart   bool
 	propStop    bool
+	// conflictStop: propStop is the stop of stopConflicting alone, which a
+	// start that comes first calls off (startBeforeStop).
+	conflictStop bool
 	propPinDpt  bool
 
 	// releasedStop: desired is STOPPED because its last holder let it go
@@ -5424,7 +5427,7 @@ func (sr *ServiceRecord) DoPropagation() {
 	}
 
 	if sr.propStop {
-		sr.propStop = false
+		sr.propStop, sr.conflictStop = false, false
 		sr.doStop(sr.inUserRestart)
 	}
 
@@ -5601,6 +5604,7 @@ func (sr *ServiceRecord) doStart() {
 					sr.services.AddPropQueue(sr.self)
 				}
 			}
+			sr.startBeforeStop()
 			return
 		}
 		if !sr.CanInterruptStop() {
@@ -5646,6 +5650,21 @@ func (sr *ServiceRecord) doStart() {
 
 	sr.autoStart = false // somebody asked for this one
 	sr.initiateStart()
+}
+
+// startBeforeStop is for a start of a service that is up and which a start of
+// one it conflicts with has just stopped, before that stop has begun. This
+// start is the later of the two and takes the stop back, as it does one that
+// waits for the dependents. The stop went on, as if for a restart of its own:
+// it told no dependent, and waited for them for good. Not for part-of and
+// propagates-stop: a start there asks for a restart. Caller holds queueMu.
+func (sr *ServiceRecord) startBeforeStop() {
+	if !sr.conflictStop || sr.state.Load() != StateStarted || sr.forceStop || sr.inUserRestart {
+		return
+	}
+	sr.propStop, sr.conflictStop, sr.propRelease = false, false, false
+	sr.services.stopConflicting(sr.self)
+	sr.followStoppingDependency()
 }
 
 func (sr *ServiceRecord) initiateStart() {
