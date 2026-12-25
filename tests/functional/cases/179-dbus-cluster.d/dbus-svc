@@ -1,9 +1,7 @@
 type = process
 depends-on: system-init
-# There is no bus in this VM: the start waits for the name and times out.
+# There is no D-Bus in this VM: the start does not wait for the name.
 bus-name       = com.example.slinit.demo
 bus-policy     = strict
 bus-name-scope = system
-start-timeout  = 5
-restart        = no
 command = /bin/sh -c "exec sleep 600"

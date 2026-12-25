@@ -3,4 +3,5 @@ depends-on: system-init
 waits-for: dbus-svc
 waits-for: dbus-session-svc
 waits-for: dbus-none
+waits-for: dbus-addr-svc
 waits-for: test-runner

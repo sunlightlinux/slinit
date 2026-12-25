@@ -3952,14 +3952,17 @@ func calcServiceDepth(svc service.Service) int {
 // ready-check-command or, for a bus-name without one, the name having an
 // owner. slinitctl waits for that, in one process that listens to the bus.
 // Where it is not installed the name is looked up with dbus-send every
-// 100 ms, as before 4.24.0, and with neither nothing is waited for.
+// 100 ms, as before 4.24.0, and with neither nothing is waited for. Nor is
+// anything where there is no D-Bus at all (busMayCome).
 func (dl *DirLoader) setReadyCheck(s *service.ProcessService, desc *ServiceDescription) {
 	ctl := dl.set.CtlPath()
 	switch {
 	case desc.BusName == "" || len(desc.ReadyCheckCommand) > 0:
 		s.SetReadyCheckCommand(desc.ReadyCheckCommand, desc.ReadyCheckInterval)
 	case ctl != "":
-		s.SetReadyWaitCommand(busWaitCommand(ctl, desc.BusName, desc.BusNameScope))
+		cmd, what := busWaitCommand(ctl, desc.BusName, desc.BusNameScope)
+		scope := desc.BusNameScope
+		s.SetReadyWaitCommand(cmd, what, func(env []string) bool { return busMayCome(dl.set, scope, env) })
 	case dbusSendAvailable():
 		interval := desc.ReadyCheckInterval
 		if interval == 0 {

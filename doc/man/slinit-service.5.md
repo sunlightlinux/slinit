@@ -6008,11 +6008,18 @@ state. (5) Winsize — after reset (reset would clobber it).
     **run-as** user and with the service's environment. It waits for a bus
     that is not up yet or that is started again, does not start an
     activatable service of that name, and ends with the wait. When the name
-    has not appeared within **start-timeout**, or there is no bus, the start
-    fails; with **start-timeout** = *0* the wait has no end. For a service
-    that is to run without a bus too, leave **bus-name** out. The bus daemon
-    itself needs none; its own name, *org.freedesktop.DBus*, has an owner as
+    has not appeared within **start-timeout** the start fails; with
+    **start-timeout** = *0* the wait has no end. The bus daemon itself needs
+    no **bus-name**; its own name, *org.freedesktop.DBus*, has an owner as
     soon as the bus answers.
+
+    On a system with no D-Bus at all the service is started at once, with a
+    warning, so one file serves both kinds of system. That is one where, as
+    the service starts, no *dbus-daemon*, *dbus-broker* or *dbus-send* is
+    installed (in the usual directories or the service's **PATH**), no
+    service *dbus*, *dbus-daemon*, *dbus-broker* or *messagebus* is loaded,
+    the bus has no socket, and the service's environment has no address of
+    it. With any of these the bus is waited for.
 
     Before 4.24.0, or where **slinitctl** is not installed, the name is
     looked up with `dbus-send` every **ready-check-interval** (100 ms

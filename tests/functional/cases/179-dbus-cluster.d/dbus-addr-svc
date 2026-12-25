@@ -1,0 +1,8 @@
+type = process
+depends-on: system-init
+# A bus is promised here, and never comes.
+bus-name      = com.example.slinit.addr
+environment   = DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/no/bus
+start-timeout = 5
+restart       = no
+command = /bin/sh -c "exec sleep 600"

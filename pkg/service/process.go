@@ -82,6 +82,7 @@ type ProcessService struct {
 	readyCheckInterval time.Duration       // polling interval (default 1s)
 	readyCheckWaits    bool                // the command waits by itself: one run is the whole wait
 	readyCheckFor      string              // what such a command waits for, for the log
+	readyCheckUseful   func([]string) bool // false: it would wait in vain (SetReadyWaitCommand)
 	preStopHook        []string            // runs before SIGTERM in BringDown
 	controlCommands    map[string][]string // signal name → custom command
 	workingDir         string
@@ -556,7 +557,7 @@ func (s *ProcessService) SetPostStartCommand(cmd []string) { s.postStartCommand 
 
 // SetReadyCheckCommand sets the ready-check command and optional interval.
 func (s *ProcessService) SetReadyCheckCommand(cmd []string, interval time.Duration) {
-	s.readyCheckWaits, s.readyCheckFor = false, ""
+	s.readyCheckWaits, s.readyCheckFor, s.readyCheckUseful = false, "", nil
 	s.readyCheckCommand = cmd
 	if interval > 0 {
 		s.readyCheckInterval = interval
@@ -568,10 +569,12 @@ func (s *ProcessService) SetReadyCheckCommand(cmd []string, interval time.Durati
 // SetReadyWaitCommand sets a ready check that does not poll: cmd exits 0
 // once the service is ready and runs until then, bounded by the
 // start-timeout alone. One that fails is run again after a second. what
-// says in the log what is waited for.
-func (s *ProcessService) SetReadyWaitCommand(cmd []string, what string) {
+// says in the log what is waited for. useful, which may be nil, is asked at
+// each start with the command's environment, not under a lock: where it says
+// false the service is ready at once, with a warning.
+func (s *ProcessService) SetReadyWaitCommand(cmd []string, what string, useful func(env []string) bool) {
 	s.SetReadyCheckCommand(cmd, 0)
-	s.readyCheckWaits, s.readyCheckFor = true, what
+	s.readyCheckWaits, s.readyCheckFor, s.readyCheckUseful = true, what, useful
 }
 
 // SetPreStopHook sets the pre-stop hook command.
@@ -5354,6 +5357,13 @@ func (s *ProcessService) watchReadyCheck(ch chan bool, done chan struct{}, start
 		case <-ctx.Done():
 		}
 	})
+
+	if useful := s.readyCheckUseful; useful != nil && !useful(s.hookCmdEnv()) {
+		logWarn(s.services.logger, "Service '%s': started without waiting for %s: there is no D-Bus on this system",
+			s.serviceName, s.readyCheckFor)
+		ch <- true
+		return
+	}
 
 	// Immediate first check. The doneCh race is handled by the loop
 	// below — if we return here on success, all good; if the command

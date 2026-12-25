@@ -1273,13 +1273,15 @@ does not finish a `u!` account that is not locked yet, whose comment in
   slinit now runs one `slinitctl wait-bus-name` for the wait, where it ran a
   shell with `dbus-send` ten times a second. Service files and units need no
   change. When the start times out the log names the bus name. Compat: on a
-  system without `dbus-send`, a service whose name never appears, or that has
-  no bus at all, now fails its start after `start-timeout` (60 s, a unit's
-  `TimeoutStartSec=`), as in systemd; before it was started. If it is to run
-  without a bus, take the `bus-name` out, for example with an empty
-  `bus-name =` in a file of the same name in `/etc/slinit.conf.d`. With
-  `dbus-send` nothing else changes. Where `slinitctl` is missing the name is
-  looked up as before.
+  system without `dbus-send` that has a bus, a service whose name never
+  appears now fails its start after `start-timeout` (60 s, a unit's
+  `TimeoutStartSec=`), as in systemd; before it was started. An empty
+  `bus-name =` in a file of the same name in `/etc/slinit.conf.d` takes the
+  wait away. A system with no D-Bus at all is as before: with no bus daemon
+  or `dbus-send` installed, no `dbus` service loaded, no socket and no
+  `DBUS_SYSTEM_BUS_ADDRESS` (`DBUS_SESSION_BUS_ADDRESS`), the service is
+  started at once, now with a warning. With `dbus-send` nothing else changes.
+  Where `slinitctl` is missing the name is looked up as before.
 
 ## [4.23.1] — 2026-12-20
 

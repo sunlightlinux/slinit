@@ -321,7 +321,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 176 | shares-console | `options = shares-console` parses and starts cleanly (flag round-trip through config → record) |
 | 177 | tty-cluster | Full TTY cluster (tty-path + columns/rows/vhangup/vt-disallocate/reset) — setupTTY opens /dev/tty1, wires stdin, applies knobs |
 | 178 | restrict-cluster | Full restrict-* cluster (realtime/namespaces/suidsgid/file-systems/address-families) stacks and installs cleanly; child sees Seccomp: 2 |
-| 179 | dbus-cluster | bus-name / bus-policy / bus-name-scope parse; with no bus in the VM the services wait and fail at their start-timeout, which the log explains (4.24.0) |
+| 179 | dbus-cluster | bus-name / bus-policy / bus-name-scope parse; with nothing of D-Bus in the VM the services start at once; one that is given a bus address waits for it and fails at its start-timeout (4.24.0) |
 | 180 | psi-cpu-io-pressure | cpu-pressure-watch / io-pressure-watch arm a trigger: PID 1 holds the cgroup's cpu.pressure and io.pressure open |
 | 181 | path-activation-full | start-on-path-changed / -path-modified / -directory-not-empty each fire via pathwatch (uses /etc/slinit.d/-anchored markers) |
 | 182 | kill-signal-cluster | kill-mode/final-kill/restart-kill/watchdog-signal/survive-final-kill parse; `slinitctl restart` delivers `restart-kill-signal` (SIGUSR1) while a plain stop delivers SIGTERM |
