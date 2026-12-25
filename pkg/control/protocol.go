@@ -1368,7 +1368,7 @@ func ReadBootTime(read func() (uint8, []byte, error)) (BootTimeInfo, error) {
 			}
 			return DecodeBootTime(payload)
 		default:
-			return BootTimeInfo{}, fmt.Errorf("unexpected reply: %d", rply)
+			return BootTimeInfo{}, fmt.Errorf("unexpected reply: %s", ReplyWord(rply))
 		}
 	}
 }

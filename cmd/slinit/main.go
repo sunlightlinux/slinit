@@ -3434,7 +3434,7 @@ func sendShutdownAndExit(socketFlag string, systemFlag bool, shutType service.Sh
 	}
 
 	if rply != control.RplyACK {
-		fmt.Fprintf(os.Stderr, "slinit: shutdown not acknowledged (reply: %d)\n", rply)
+		fmt.Fprintf(os.Stderr, "slinit: shutdown not acknowledged (reply: %s)\n", control.ReplyWord(rply))
 		os.Exit(1)
 	}
 
@@ -3470,8 +3470,8 @@ func startServiceAndExit(socketFlag string, systemFlag bool, name string) {
 	}
 	if rply != control.RplyServiceRecord {
 		fmt.Fprintf(os.Stderr,
-			"slinit: cannot start %s (reply: %d) — define a %q service to use this runlevel alias\n",
-			name, rply, name)
+			"slinit: cannot start %s (reply: %s) — define a %q service to use this runlevel alias\n",
+			name, control.ReplyWord(rply), name)
 		os.Exit(1)
 	}
 	if len(payload) < 5 {
@@ -3501,7 +3501,7 @@ func startServiceAndExit(socketFlag string, systemFlag bool, name string) {
 		fmt.Fprintln(os.Stderr, "slinit: system is shutting down")
 		os.Exit(1)
 	default:
-		fmt.Fprintf(os.Stderr, "slinit: start %s not acknowledged (reply: %d)\n", name, rply)
+		fmt.Fprintf(os.Stderr, "slinit: start %s not acknowledged (reply: %s)\n", name, control.ReplyWord(rply))
 		os.Exit(1)
 	}
 }

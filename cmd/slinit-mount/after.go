@@ -164,7 +164,7 @@ func (s *controlSession) handshake() error {
 		return fmt.Errorf("version handshake: %w", err)
 	}
 	if rply != control.RplyCPVersion || len(payload) < 2 {
-		return fmt.Errorf("version handshake: unexpected reply %d", rply)
+		return fmt.Errorf("version handshake: unexpected reply %s", control.ReplyWord(rply))
 	}
 	// Payload is min(2)+actual(2); a lone version is the older form.
 	ver := binary.LittleEndian.Uint16(payload)
@@ -224,7 +224,7 @@ func (s *controlSession) Load(name string) (bool, error) {
 	case rply == control.RplyNoService:
 		return false, fmt.Errorf("service %q not found", name)
 	case rply != control.RplyServiceRecord || len(data) < 5:
-		return false, fmt.Errorf("loading service %q: unexpected reply %d", name, rply)
+		return false, fmt.Errorf("loading service %q: unexpected reply %s", name, control.ReplyWord(rply))
 	}
 	s.names[binary.LittleEndian.Uint32(data[1:5])] = name
 	return service.ServiceState(data[0]) == service.StateStarted, nil

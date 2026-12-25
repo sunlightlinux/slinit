@@ -169,7 +169,7 @@ func (m *manager) ScheduleShutdown(sender dbus.Sender, msg dbus.Message, kind st
 	}
 	if rply != control.RplyACK {
 		return dbus.NewError("org.freedesktop.DBus.Error.Failed",
-			[]any{fmt.Sprintf("PID 1 refused to schedule the %s (reply %d)", kind, rply)})
+			[]any{fmt.Sprintf("PID 1 refused to schedule the %s (reply %s)", kind, control.ReplyWord(rply))})
 	}
 	m.noteUserPower(sender, "scheduled "+verb)
 	if time.Until(at) < 0 {

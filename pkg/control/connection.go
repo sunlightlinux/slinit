@@ -2328,7 +2328,7 @@ func (c *Connection) handleAddDep(payload []byte) error {
 
 	// Reject self-dependencies
 	if from == to {
-		return c.writePacket(RplyNAK, nil)
+		return c.writePacket(RplyNAK, []byte(service.ErrDependencySelf.Error()))
 	}
 
 	if depType > uint8(service.DepPreparedBy) {
@@ -2342,10 +2342,9 @@ func (c *Connection) handleAddDep(payload []byte) error {
 	// the add there would also let two opposite add-deps each pass
 	// against the pre-add graph and between them build a cycle.
 	//
-	// Cycle and depth-limit both answer NAK, as before — the client
-	// distinguishes them from the daemon's log, not from the wire.
+	// Every refusal answers NAK, with its reason (since 4.24.0).
 	if err := c.server.services.AddDependency(from, to, service.DependencyType(depType)); err != nil {
-		return c.writePacket(RplyNAK, nil)
+		return c.writePacket(RplyNAK, []byte(err.Error()))
 	}
 
 	return c.writePacket(RplyACK, nil)

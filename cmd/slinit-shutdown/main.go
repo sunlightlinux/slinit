@@ -169,7 +169,7 @@ func main() {
 	}
 
 	if rply != control.RplyACK {
-		fmt.Fprintf(os.Stderr, "Shutdown command failed (reply: %d)\n", rply)
+		fmt.Fprintf(os.Stderr, "Shutdown command failed (reply: %s)\n", control.ReplyWord(rply))
 		os.Exit(1)
 	}
 
@@ -442,7 +442,7 @@ func checkProtocolVersion(conn net.Conn) error {
 		return err
 	}
 	if rply != control.RplyCPVersion {
-		return fmt.Errorf("unexpected reply to version query: %d", rply)
+		return fmt.Errorf("unexpected reply to version query: %s", control.ReplyWord(rply))
 	}
 	return checkVersionPayload(payload)
 }
@@ -525,7 +525,7 @@ func scheduleOrCancel(useCFD bool, st service.ShutdownType, delay time.Duration,
 	case !cancel && rply == control.RplyNAK && len(why) > 0:
 		return fmt.Errorf("slinit refused the request: %s", why)
 	default:
-		return fmt.Errorf("slinit refused the request (reply %d)", rply)
+		return fmt.Errorf("slinit refused the request (reply %s)", control.ReplyWord(rply))
 	}
 	return nil
 }
@@ -563,7 +563,7 @@ func wallNotice(conn net.Conn, text string) error {
 		return err
 	}
 	if rply != control.RplyACK {
-		return fmt.Errorf("slinit refused the warning (reply %d)", rply)
+		return fmt.Errorf("slinit refused the warning (reply %s)", control.ReplyWord(rply))
 	}
 	return nil
 }

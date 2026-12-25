@@ -78,7 +78,7 @@ func listServiceEntries(conn net.Conn) ([]control.SvcInfoEntry, error) {
 			return entries, nil
 		}
 		if rply != control.RplySvcInfo {
-			return nil, fmt.Errorf("unexpected reply: %s", replyWord(rply))
+			return nil, fmt.Errorf("unexpected reply: %s", control.ReplyWord(rply))
 		}
 		entry, _, err := control.DecodeSvcInfo(payload)
 		if err != nil {

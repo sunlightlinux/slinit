@@ -173,7 +173,7 @@ func runEnvMonitor(conn net.Conn, cfg config) {
 		fatal("listen-env reply: %v", err)
 	}
 	if rply != control.RplyACK {
-		fatal("listen-env: unexpected reply %d", rply)
+		fatal("listen-env: unexpected reply %s", control.ReplyWord(rply))
 	}
 
 	// If --initial, get current env and fire commands
@@ -266,7 +266,7 @@ func loadService(conn net.Conn, name string, queue *[]packet) (handle uint32, st
 		return
 	}
 	if rply != control.RplyServiceRecord {
-		err = fmt.Errorf("unexpected reply: %d", rply)
+		err = fmt.Errorf("unexpected reply: %s", control.ReplyWord(rply))
 		return
 	}
 
@@ -425,7 +425,7 @@ func versionHandshake(conn net.Conn) error {
 		return fmt.Errorf("version handshake read: %w", err)
 	}
 	if rply != control.RplyCPVersion {
-		return fmt.Errorf("unexpected version reply: %d", rply)
+		return fmt.Errorf("unexpected version reply: %s", control.ReplyWord(rply))
 	}
 
 	if len(payload) >= 4 {

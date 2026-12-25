@@ -55,7 +55,7 @@ func cmdListTimers(conn net.Conn, patterns []string, now time.Time, user bool) e
 			break
 		}
 		if rply != control.RplySvcInfo {
-			return fmt.Errorf("unexpected reply: %s", replyWord(rply))
+			return fmt.Errorf("unexpected reply: %s", control.ReplyWord(rply))
 		}
 		entry, _, err := control.DecodeSvcInfo(payload)
 		if err != nil {
@@ -103,7 +103,7 @@ func showBody(conn net.Conn, name string) (string, error) {
 		return "", errNotLoaded
 	}
 	if rply != control.RplyServiceRecord || len(payload) < 5 {
-		return "", fmt.Errorf("find %s: unexpected reply %s", name, replyWord(rply))
+		return "", fmt.Errorf("find %s: unexpected reply %s", name, control.ReplyWord(rply))
 	}
 	handle := binary.LittleEndian.Uint32(payload[1:5])
 	if err := control.WritePacket(conn, control.CmdServiceShow, control.EncodeHandle(handle)); err != nil {
@@ -114,7 +114,7 @@ func showBody(conn net.Conn, name string) (string, error) {
 		return "", err
 	}
 	if rply != control.RplyServiceShow {
-		return "", fmt.Errorf("show: unexpected reply %s", replyWord(rply))
+		return "", fmt.Errorf("show: unexpected reply %s", control.ReplyWord(rply))
 	}
 	return string(payload), nil
 }

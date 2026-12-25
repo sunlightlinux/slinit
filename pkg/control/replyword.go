@@ -1,39 +1,35 @@
-package main
+package control
 
-import (
-	"fmt"
+import "fmt"
 
-	"github.com/sunlightlinux/slinit/pkg/control"
-)
-
-// replyWord is what an error says about a reply the command did not
+// ReplyWord is what an error says about a reply the command did not
 // expect: the number, which a bug report needs, and for a refusal its
 // meaning. The number alone ("unexpected reply: 52") told an operator
 // nothing.
-func replyWord(rply uint8) string {
+func ReplyWord(rply uint8) string {
 	var why string
 	switch rply {
-	case control.RplyNAK:
+	case RplyNAK:
 		why = "the daemon refused the request"
-	case control.RplyBadReq:
-		why = "the daemon does not know this request or refuses its arguments; it may be older than this slinitctl"
-	case control.RplyOOM, control.RplyServiceOOM:
+	case RplyBadReq:
+		why = "the daemon does not know this request or refuses its arguments; it may be older than this program"
+	case RplyOOM, RplyServiceOOM:
 		why = "the daemon is out of memory"
-	case control.RplyServiceLoadErr, control.RplyServiceLoadErr2, control.RplyServiceDescErr:
+	case RplyServiceLoadErr, RplyServiceLoadErr2, RplyServiceDescErr:
 		why = "the service description could not be loaded"
-	case control.RplyCPVersion:
+	case RplyCPVersion:
 		why = "the daemon speaks another version of the protocol"
-	case control.RplyNoService:
+	case RplyNoService:
 		why = "no such service"
-	case control.RplyPinnedStopped:
+	case RplyPinnedStopped:
 		why = "the service is pinned stopped"
-	case control.RplyPinnedStarted:
+	case RplyPinnedStarted:
 		why = "the service is pinned started"
-	case control.RplyShuttingDown:
+	case RplyShuttingDown:
 		why = "the system is shutting down"
-	case control.RplyNotStopped:
+	case RplyNotStopped:
 		why = "the service is not stopped"
-	case control.RplyManualRefused:
+	case RplyManualRefused:
 		why = "the service refuses a manual start or stop"
 	default:
 		return fmt.Sprintf("%d", rply)

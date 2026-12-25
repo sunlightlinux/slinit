@@ -874,7 +874,7 @@ func queryDaemon(socketPath string) ([]string, map[string]string, error) {
 		return nil, nil, fmt.Errorf("read service dirs reply: %v", err)
 	}
 	if rply != control.RplyServiceDscDir || len(payload) < 2 {
-		return nil, nil, fmt.Errorf("unexpected reply for service dirs: %d", rply)
+		return nil, nil, fmt.Errorf("unexpected reply for service dirs: %s", control.ReplyWord(rply))
 	}
 
 	count := int(binary.LittleEndian.Uint16(payload))
@@ -902,7 +902,7 @@ func queryDaemon(socketPath string) ([]string, map[string]string, error) {
 		return dirs, nil, fmt.Errorf("read env reply: %v", err)
 	}
 	if rply != control.RplyEnvList {
-		return dirs, nil, fmt.Errorf("unexpected reply for env: %d", rply)
+		return dirs, nil, fmt.Errorf("unexpected reply for env: %s", control.ReplyWord(rply))
 	}
 
 	env, err := control.DecodeEnvList(payload)

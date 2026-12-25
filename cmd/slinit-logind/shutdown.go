@@ -133,7 +133,7 @@ func (m *manager) wallShutdownMessage() {
 	payload := append([]byte{byte(len(message)), byte(len(message) >> 8)}, message...)
 	rply, _, err := pid1Request(control.CmdWallNotice, payload)
 	if err == nil && rply != control.RplyACK {
-		err = fmt.Errorf("PID 1 refused it (reply %d)", rply)
+		err = fmt.Errorf("PID 1 refused it (reply %s)", control.ReplyWord(rply))
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: wall message not sent: %v\n", err)

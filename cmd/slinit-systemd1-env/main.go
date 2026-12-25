@@ -225,7 +225,7 @@ func controlSetenv(sock string) func(key, value string, unset bool) error {
 				continue
 			}
 			if rply != control.RplyACK {
-				return fmt.Errorf("the slinit user instance refused %s (reply %d)", key, rply)
+				return fmt.Errorf("the slinit user instance refused %s (reply %s)", key, control.ReplyWord(rply))
 			}
 			return nil
 		}

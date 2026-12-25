@@ -39,7 +39,7 @@ func listServices5(conn net.Conn) ([]control.SvcInfoEntry5, error) {
 			return out, nil
 		}
 		if rply != control.RplySvcInfo {
-			return nil, fmt.Errorf("unexpected reply: %s", replyWord(rply))
+			return nil, fmt.Errorf("unexpected reply: %s", control.ReplyWord(rply))
 		}
 		e, _, err := control.DecodeSvcInfo5(payload)
 		if err != nil {

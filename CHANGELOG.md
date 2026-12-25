@@ -1205,6 +1205,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `slinitctl set-environment` sets nothing when one of its words is no
   `KEY=VALUE`, as systemctl; it kept those before it.
 
+- `slinitctl add-dep` says why it was refused, "a service cannot depend on
+  itself" or that it would make a cycle, and every other command, `shutdown`
+  and slinit-logind too, says what a refusal means and not its number alone.
+  `list-dependencies` with a bad `--depth` exits 2, as other usage errors.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

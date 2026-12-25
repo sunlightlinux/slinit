@@ -146,7 +146,7 @@ func queryRequirements(conn net.Conn, h uint32) ([]uint32, error) {
 		return nil, err
 	}
 	if rply != control.RplyDependencies || len(payload) < 4 {
-		return nil, fmt.Errorf("dependencies query failed: reply %d", rply)
+		return nil, fmt.Errorf("dependencies query failed: reply %s", control.ReplyWord(rply))
 	}
 	count := int(binary.LittleEndian.Uint32(payload))
 	seen := map[uint32]bool{}
@@ -202,7 +202,7 @@ func queryAllDependents(conn net.Conn, h uint32) ([]uint32, error) {
 		return nil, err
 	}
 	if rply != control.RplyDependents || len(payload) < 4 {
-		return nil, fmt.Errorf("dependents query failed: reply %d", rply)
+		return nil, fmt.Errorf("dependents query failed: reply %s", control.ReplyWord(rply))
 	}
 	count := int(binary.LittleEndian.Uint32(payload))
 	var out []uint32
@@ -221,7 +221,7 @@ func handleName(conn net.Conn, h uint32) (string, error) {
 		return "", err
 	}
 	if rply != control.RplyServiceName {
-		return "", fmt.Errorf("name query failed: reply %d", rply)
+		return "", fmt.Errorf("name query failed: reply %s", control.ReplyWord(rply))
 	}
 	name, _, err := control.DecodeServiceName(payload)
 	return name, err
@@ -237,7 +237,7 @@ func parseListDepsArgs(args []string) (name string, reverse bool, depth int, err
 			reverse = true
 		case a == "--depth" || a == "--level":
 			if i+1 >= len(args) {
-				return "", false, 0, fmt.Errorf("%s needs a number", a)
+				return "", false, 0, usagef("%s needs a number", a)
 			}
 			i++
 			a = "--depth=" + args[i]
@@ -245,18 +245,18 @@ func parseListDepsArgs(args []string) (name string, reverse bool, depth int, err
 		case strings.HasPrefix(a, "--depth=") || strings.HasPrefix(a, "--level="):
 			v := a[strings.IndexByte(a, '=')+1:]
 			if _, e := fmt.Sscanf(v, "%d", &depth); e != nil || depth < 0 || fmt.Sprint(depth) != v {
-				return "", false, 0, fmt.Errorf("bad depth %q", v)
+				return "", false, 0, usagef("bad depth %q", v)
 			}
 		case strings.HasPrefix(a, "-"):
-			return "", false, 0, fmt.Errorf("unknown option %s", a)
+			return "", false, 0, usagef("unknown option %s", a)
 		case name != "":
-			return "", false, 0, fmt.Errorf("one service at a time")
+			return "", false, 0, usagef("one service at a time")
 		default:
 			name = a
 		}
 	}
 	if name == "" {
-		return "", false, 0, fmt.Errorf("usage: slinitctl list-dependencies [--reverse] [--depth N] SERVICE")
+		return "", false, 0, usagef("usage: slinitctl list-dependencies [--reverse] [--depth N] SERVICE")
 	}
 	return name, reverse, depth, nil
 }

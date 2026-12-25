@@ -110,3 +110,28 @@ func TestFullDiskFails(t *testing.T) {
 		}
 	}
 }
+
+func TestRefusalsInWords(t *testing.T) {
+	set, conn := editTestDaemon(t)
+	for _, n := range []string{"a", "b"} {
+		addEditTestService(set, n, t.TempDir())
+	}
+	sock := conn.RemoteAddr().String()
+	if rc, _, errs := runMain(t, nil, sock, "add-dep", "a", "waits-for", "b"); rc != 0 {
+		t.Fatalf("add-dep: exit %d, %s", rc, errs)
+	}
+	for _, c := range []struct {
+		rc   int
+		want string
+		args []string
+	}{
+		{1, "a service cannot depend on itself", []string{"add-dep", "a", "waits-for", "a"}},
+		{1, "cycle", []string{"add-dep", "b", "waits-for", "a"}},
+		{2, `bad depth "x"`, []string{"list-dependencies", "--depth", "x", "a"}},
+		{2, `bad depth "-1"`, []string{"list-dependencies", "a", "--depth=-1"}},
+	} {
+		if rc, _, errs := runMain(t, nil, sock, c.args...); rc != c.rc || !strings.Contains(errs, c.want) {
+			t.Errorf("%q: exit %d, want %d and %q: %s", c.args, rc, c.rc, c.want, errs)
+		}
+	}
+}
