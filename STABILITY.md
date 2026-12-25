@@ -73,7 +73,7 @@ by anything else that implements it (`pkg/control/protocol.go`).
 - `CPVersion` stays `7` and `MinCompatVersion` stays `1` throughout
   **4.x**, as it did across 2.x and 3.x. 4.0.0 does not change it.
 - Existing command codes and reply codes keep their numbers, payload
-  layout and meaning. Commands 0–28 and replies 50–79 are dinit's and
+  layout and meaning. Commands 0–30 and replies 50–79 are dinit's and
   keep the numbers of dinit's `cp_cmd` / `cp_rply` enums. The packet
   framing is slinit's own (dinit has no length prefix), so this is not
   wire compatibility; `slinitctl` speaks dinit's framing when it finds
@@ -308,6 +308,22 @@ Either way, the change is listed under `Security` or `Changed` with a
 ## History
 
 Changes this policy would not have allowed:
+
+- **v4.0.3 and v4.0.4 carried behaviour changes onto the LTS line, in
+  patches, on purpose.** Both followed audits of the whole tree. 4.0.3
+  has 23 entries under *Changed* and 4.0.4 has 13: each fixes a fault,
+  but in a way a working setup could notice (several of 4.0.4's refuse
+  a FIFO where slinit expects a file, which used to freeze PID 1). By
+  this policy they belonged in 4.1. They shipped on 4.0.x because they
+  remove real bugs from the line people run, and each carries a
+  *Compat* note in the CHANGELOG saying what differs; both entries say
+  in their first paragraph that they are an exception. The cost showed
+  at once: 4.0.4 also reserved OS threads at start-up, and as PID 1 of
+  a container with a small pids limit it asked for more than the limit
+  allowed and exited. 4.0.5 fixed that the same day. The container
+  suite, whose cases 18 and 26 catch that regression, was not run by
+  CI when 4.0.4 was cut; it is since v4.15.0 on `main` and since
+  2026-12-24 on `lts/v4.0`.
 
 - **v3.2.0 made a stop wait for its stop-command, in a minor.** The
   main process exiting is not the stop having finished, so slinit was

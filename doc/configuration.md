@@ -437,6 +437,7 @@ installed for any service that uses these directives.
 | `namespace-net` | bool | Own network namespace, with its loopback interface up (since 4.15.0) and a `/sys` of its own (since 4.24.0) |
 | `namespace-ipc` | bool | Own IPC namespace, with a `/dev/mqueue` of its own (since 4.24.0) |
 | `namespace-mount` | bool | Own mount namespace; its mounts no longer propagate to the host (since 4.15.0) |
+| `private-users` | `yes` \| `no` \| `self` \| `identity` | Own user namespace that maps IDs to themselves: root and the service's own user and groups (`self`, or `yes`), or the IDs 0 to 65535 (`identity`); the service's capabilities hold only inside it (since 4.21.0) |
 
 Two more settings act on the service's sockets, by eBPF programs on its
 cgroup and without `slinit-runner`. Where they cannot be applied, the service
