@@ -2942,7 +2942,10 @@ does when that directory is hidden by the sandbox, and a relative
     detached as **ip-address-allow**'s filter, with the same need for a
     cgroup of the service's own, the same failure when it cannot be
     attached, and the same sockets left alone (those **socket-listen**
-    hands the service). systemd's **RestrictNetworkInterfaces=**.
+    hands the service). Beside **namespace-net** only *lo* is
+    sure to be the same interface in the service's own namespace; any
+    other gives a warning when the service is loaded. systemd's
+    **RestrictNetworkInterfaces=**.
 
 **bind-network-interface**=*interface* (since 4.24.0)
 :   Every IPv4 and IPv6 socket the service's processes make is bound to

@@ -1916,6 +1916,7 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 	}
 	dl.warnSharedCgroupSettings(name, desc)
 	warnCapsOutsideBounding(name, desc)
+	warnInterfacesOfOtherNetns(name, desc)
 	if desc.Chroot != "" {
 		if opts := chrootMountConflicts(desc); len(opts) > 0 {
 			return &ServiceLoadError{

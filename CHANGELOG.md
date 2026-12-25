@@ -240,7 +240,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
   network interfaces a service's packets may go over, or with `~` may not,
   by an eBPF filter on its cgroup. And `bind-network-interface`, systemd's
   `BindNetworkInterface=`: every IP socket of the service is bound to one
-  interface or VRF, as `ip vrf exec` does for a command.
+  interface or VRF, as `ip vrf exec` does for a command. Beside
+  `namespace-net` an interface other than `lo` gives a warning.
 
 - `slinitctl analyze restart-delays SERVICE...`, as in systemd 263: how
   long each automatic restart of a service that keeps failing waits, how
