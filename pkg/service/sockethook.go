@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
@@ -31,6 +32,8 @@ var socketHookTimeout = 90 * time.Second
 type socketHook struct {
 	cancel context.CancelFunc
 	done   chan struct{} // closed when it has ended
+	label  string
+	told   bool // an unload was refused for it, and that was logged; under queueMu
 }
 
 // ended reports whether h, which may be nil, is over.
@@ -105,7 +108,7 @@ func (s *ProcessService) launchSocketHookLocked(argv []string, label string, end
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &socketHook{cancel: cancel, done: make(chan struct{})}
+	h := &socketHook{cancel: cancel, done: make(chan struct{}), label: label}
 	s.socketHook.Store(h)
 	// KillActiveServices stores finalKill, then cancels the run it loads.
 	if s.services.finalKill.Load() {
@@ -129,6 +132,21 @@ func (s *ProcessService) launchSocketHookLocked(argv []string, label string, end
 	})
 }
 
+// socketHookHoldsLocked reports whether a command that runs beside the service
+// keeps it from being unloaded, and logs that once for each run: a client asks
+// again. Caller holds queueMu.
+func (s *ProcessService) socketHookHoldsLocked() bool {
+	h := s.socketHook.Load()
+	if h.ended() {
+		return false
+	}
+	if !h.told {
+		h.told = true
+		s.services.notice("Service '%s': not unloaded: its %s still runs", s.serviceName, h.label)
+	}
+	return true
+}
+
 // cancelSocketHook ends a socket command that runs beside the service. Safe
 // without queueMu.
 func (s *ProcessService) cancelSocketHook() {
@@ -148,7 +166,12 @@ func (s *ProcessService) runSocketHook(parent context.Context, argv []string, la
 	cmd := newHookCmd(ctx, argv)
 	cmd.Env = s.socketHookEnv()
 	s.services.logger.Info("Service '%s': running %s", s.serviceName, label)
-	return annotateHookTimeout(runHook(ctx, s.leftHook(label, argv...), cmd), ctx, socketHookTimeout)
+	err := runHook(ctx, s.leftHook(label, argv...), cmd)
+	if err != nil && ctx.Err() == context.DeadlineExceeded {
+		// Not annotateHookTimeout, which names hook-timeout: that is not for these.
+		return fmt.Errorf("timed out after %v: %w", socketHookTimeout, err)
+	}
+	return err
 }
 
 // socketHookEnv is slinit's own environment with setenv-global's: nothing of

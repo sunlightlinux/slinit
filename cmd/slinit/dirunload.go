@@ -19,7 +19,7 @@ type dirUnloadOutcome int
 const (
 	dirUnloadNotLoaded  dirUnloadOutcome = iota // nothing by that name
 	dirUnloadRunning                            // not STOPPED: left loaded
-	dirUnloadReferenced                         // a dependent or a client holds it: left loaded
+	dirUnloadReferenced                         // a dependent, a client or a socket command holds it: left loaded
 	dirUnloadDone                               // unloaded
 )
 

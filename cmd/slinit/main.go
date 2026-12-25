@@ -1873,7 +1873,7 @@ func main() {
 					logger.Warn("svcdirwatch: '%s' file removed but service is running; leaving loaded",
 						name)
 				case dirUnloadReferenced:
-					logger.Warn("svcdirwatch: '%s' file removed but a dependent or client still holds it; leaving loaded",
+					logger.Warn("svcdirwatch: '%s' file removed but a dependent, a client or a command of its sockets still holds it; leaving loaded",
 						name)
 				case dirUnloadDone:
 					logger.Info("svcdirwatch: '%s' disappeared, unloaded", name)

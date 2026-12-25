@@ -1266,13 +1266,14 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     goes on reading, and loading the service again takes it back. The
     placeholder is not listed.
     Also refused while another client — **slinit-monitor**(8), say —
-    holds the service open, as **dinitctl**(8) is (since 4.0.3), and for
-    as long as it does. As one that looks at every service, such as
-    **slinitctl graph** or **list-timers**, does so for a moment only,
-    **unload** asks again for a second (since 4.24.0). A client that has ended does not count, also when
-    slinit has yet to see its connection end (since 4.24.0; before, an
-    unload right after another **slinitctl** command was refused now and
-    then).
+    holds the service open, as **dinitctl**(8) is (since 4.0.3), and
+    while a **socket-post-stop-command** of the service still runs, which
+    slinit's log says. As one that looks at every service, such as
+    **slinitctl graph** or **list-timers**, holds it for a moment only,
+    **unload** asks again for a second (since 4.24.0). A client that has
+    ended does not count, also when slinit has yet to see its connection
+    end (since 4.24.0; before, an unload right after another **slinitctl**
+    command was refused now and then).
 
 **add-dep** *from* *kind* *to*, **add-dep** *kind* *from* *to*
 :   Add a dependency edge of *kind* (`depends-on`/`regular`,

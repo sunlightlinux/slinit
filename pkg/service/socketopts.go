@@ -469,10 +469,7 @@ func (s *ProcessService) linkSocket() {
 			if errors.Is(err, errLinkTaken) {
 				// No fault: /dev/log is there before systemd-journald
 				// opens its sockets on every system that has a logger.
-				report = s.services.logger.Info
-				if l, ok := s.services.logger.(interface{ Notice(string, ...any) }); ok {
-					report = l.Notice
-				}
+				report = s.services.notice
 			}
 			report("Service '%s': socket-symlinks: %v", s.serviceName, err)
 		}

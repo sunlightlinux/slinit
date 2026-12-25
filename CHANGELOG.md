@@ -376,7 +376,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `socket-pre-start-command`, `socket-post-start-command` and
   `socket-post-stop-command`: commands that slinit runs as itself before it
   opens a service's sockets, once they are open, and after it has closed them.
-  A failure of the first fails the start.
+  A failure of the first fails the start. While the last one runs, the next
+  start waits for it and the service cannot be unloaded.
 
 - `socket-symlinks` of a service with several Unix sockets: `LINK=SOCKET` names
   the one a link points to. So `Symlinks=` of a systemd socket unit works

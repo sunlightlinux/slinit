@@ -196,3 +196,58 @@ func TestSocketHookEnvironment(t *testing.T) {
 		t.Error("wrong environment")
 	}
 }
+
+// An unload waits for the socket-post-stop-command: a service loaded again
+// under the name does not know of it, and lost its socket's file to it.
+func TestNoUnloadWhileSocketPostStopRuns(t *testing.T) {
+	log := &fmtLogger{}
+	set := NewServiceSet(log)
+	s, sock, _ := hookedSocket(t, set, "/bin/sleep", "60")
+	gate := sock + ".go"
+	o := SocketOptions{PostStop: []string{"/bin/sh", "-c", `until [ -e "$2" ]; do sleep 0.01; done; rm -f "$1"`, "sh", sock, gate}}
+	s.Record().SetSocketOptions(o)
+	set.StartService(s)
+	mustState(t, s, StateStarted, 20*time.Second)
+	stopAndWait(t, set, s)
+	for range 3 {
+		if set.UnloadServiceIfLone(s, nil) {
+			t.Error("unloaded while the command runs")
+			break
+		}
+	}
+	if set.FindService("hooked", false) != nil {
+		if _, infos := log.logged(); strings.Count(infos, "not unloaded: its socket-post-stop-command still runs") != 1 {
+			t.Errorf("the reason is not logged once: %q", infos)
+		}
+		os.WriteFile(gate, nil, 0o600)
+		<-s.socketHook.Load().done
+		if !set.UnloadServiceIfLone(s, nil) {
+			t.Error("not unloaded after the command has ended")
+		}
+	}
+
+	n := NewProcessService(set, "hooked")
+	set.AddService(n)
+	n.SetCommand([]string{"/bin/sleep", "60"})
+	n.Record().SetSocketDetails(sock, 0600, -1, -1)
+	n.Record().SetSocketPaths([]string{sock})
+	set.StartService(n)
+	mustState(t, n, StateStarted, 20*time.Second)
+	os.WriteFile(gate, nil, 0o600)
+	<-s.socketHook.Load().done
+	if _, err := os.Lstat(sock); err != nil {
+		t.Errorf("the new service's socket is gone: %v", err)
+	}
+	stopAndWait(t, set, n)
+}
+
+// socketHookTimeout is not the service's hook-timeout.
+func TestSocketHookTimeoutMessage(t *testing.T) {
+	swapVar(t, &socketHookTimeout, 20*time.Millisecond)
+	set, _ := newTestSet()
+	s, _, _ := hookedSocket(t, set, "/bin/sleep", "60")
+	err := s.runSocketHook(t.Context(), []string{"/bin/sleep", "60"}, "socket-pre-start-command")
+	if err == nil || !strings.Contains(err.Error(), "timed out after 20ms") || strings.Contains(err.Error(), "hook-timeout") {
+		t.Errorf("got %v", err)
+	}
+}

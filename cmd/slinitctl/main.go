@@ -6958,7 +6958,7 @@ func unloadService(conn net.Conn, name string, patience time.Duration) error {
 				return fmt.Errorf("could not unload service '%s'; service is a dependency of another service, or another client is using it", name)
 			}
 			if !time.Now().Before(giveUp) {
-				return fmt.Errorf("could not unload service '%s'; another client, such as slinit-monitor, is using it", name)
+				return fmt.Errorf("could not unload service '%s'; another client, such as slinit-monitor, is using it, or its socket-post-stop-command still runs", name)
 			}
 		default:
 			return fmt.Errorf("unexpected reply: %s", control.ReplyWord(rply))

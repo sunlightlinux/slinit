@@ -532,6 +532,15 @@ func (ss *ServiceSet) RemoveService(svc Service) {
 	}
 }
 
+// notice logs at the level notice where the logger has it, as PID 1's does.
+func (ss *ServiceSet) notice(format string, args ...any) {
+	if l, ok := ss.logger.(interface{ Notice(string, ...any) }); ok {
+		l.Notice(format, args...)
+		return
+	}
+	ss.logger.Info(format, args...)
+}
+
 // UnloadService removes a service from the set after cleaning up all dependency links.
 // The service must be STOPPED before calling this.
 //
@@ -556,7 +565,8 @@ func (ss *ServiceSet) UnloadService(svc Service) {
 // lock that the unload and the removal from the set take, so no
 // dependent can attach and no client can take a handle in between (a
 // client allocating one re-checks, under the same lock, that the service
-// is still in the set). It reports whether the service was unloaded.
+// is still in the set). A command of its sockets that still runs refuses it
+// too. It reports whether the service was unloaded.
 // This is the gate the unload control command applies; a caller that
 // skips it strips a hard dependency from every dependent, which then
 // starts without it.
@@ -585,6 +595,13 @@ func (ss *ServiceSet) unloadService(svc Service, allowed func() bool) bool {
 	if stateHookBusy(svc) {
 		ss.queueMu.Unlock()
 		ss.logger.Error("Service '%s': not unloaded: a hook of it still runs", svc.Name())
+		return false
+	}
+	// Nor may a command of its sockets run on: a service loaded again under
+	// the name would not wait for it, and a socket-post-stop-command that
+	// removes the socket's file took that service's.
+	if p, ok := svc.(*ProcessService); ok && p.socketHookHoldsLocked() {
+		ss.queueMu.Unlock()
 		return false
 	}
 	if consumer := rec.logConsumer; consumer != nil {

@@ -4631,7 +4631,8 @@ mlockall       = current+future
 
     This command and the two below belong to the sockets, not to the
     service. They run once each time the sockets are opened or closed, so
-    not at an automatic restart, which keeps them open. They run as slinit
+    not at an automatic restart, which keeps them open; **slinitctl
+    restart** closes and opens them, and runs the commands. They run as slinit
     itself (root under PID 1), without the service's **run-as**,
     **working-dir**, environment and sandbox, whether or not a *+* comes
     before the command, and have 90 seconds each. They need a
@@ -4647,9 +4648,10 @@ mlockall       = current+future
 **socket-post-stop-command**=*command* (since 4.24.0)
 :   A command that runs when the sockets have been closed, or could not be
     opened: a socket unit's **ExecStopPost=**. The service is stopped
-    meanwhile; its next start waits for the command. A failure is only
+    meanwhile; its next start waits for the command, and it cannot be
+    unloaded before the command has ended. A failure is only
     logged. At a shutdown, a command still running is killed with
-    everything else.
+    everything else; a user instance that exits does not wait for it.
 
 **socket-directory-mode**=*octal* (since 4.22.0)
 :   The mode of the directories slinit makes for a Unix socket or a FIFO
