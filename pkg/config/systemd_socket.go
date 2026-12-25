@@ -177,7 +177,9 @@ func socketOwnerOf(cfg *SystemdConfig, n string, dirs []string) string {
 // nobody has, which slinit does not load. The loader, which reads the unit
 // itself, leaves them out in dropMissingSystemdRefs; a Requires= goes to
 // the owner in requireSocketOwners. A name with no unit at all stays: it
-// can be a service of the system the file is for. So does a service the
+// can be a service of the system the file is for. A socket of the service
+// of its own name (syslog.socket) may have one too, in a slinit description
+// that is not known here: that is a warning. A service stays that the
 // line names itself, beside the socket (After=x.service x.socket).
 func dropSocketOnlyRefs(cfg *SystemdConfig, dirs []string, exists func(string) bool) []SystemdWarning {
 	var warns []SystemdWarning
@@ -200,14 +202,17 @@ func dropSocketOnlyRefs(cfg *SystemdConfig, dirs []string, exists func(string) b
 		if len(keys) == 0 {
 			continue
 		}
-		why := "there is no service of that name"
+		level, why := "NOTE", fmt.Sprintf("there is no %s.service; if slinit has a service %s, name it", base, base)
 		switch owner := socketOwnerOf(cfg, n, dirs); {
+		case owner == "" || owner == base:
+			// A slinit description may well have that name (syslog).
+			level = "WARN"
 		case owner == cfg.svcName:
 			why = "it is a socket of this service"
 		case owner != "" && exists(owner):
 			why = fmt.Sprintf("it is a socket of %s, which opens it; name %s if this service is to wait for it", owner, owner)
 		}
-		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s %s left out: %s", strings.Join(keys, " and "), n, why)})
+		warns = append(warns, SystemdWarning{level, fmt.Sprintf("%s %s left out: %s", strings.Join(keys, " and "), n, why)})
 	}
 	return warns
 }

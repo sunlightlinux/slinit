@@ -490,7 +490,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   unit directly does: `systemd-journald-dev-log.socket` is a socket of
   `systemd-journald.service` itself, and `systemd-udevd-kernel.socket` one of
   `systemd-udevd.service`. The file named a service that nobody has, and
-  slinit did not load it, nor anything that depends on it. A socket with
+  slinit did not load it, nor anything that depends on it. It is a warning
+  when the socket belongs to the service of its own name (`syslog.socket`):
+  slinit may have a `syslog` that is no unit, to be named then. A socket with
   `Accept=yes` and its template (`foo.socket`, `foo@.service`) are the service
   `foo`, and a service named beside its socket stays.
 

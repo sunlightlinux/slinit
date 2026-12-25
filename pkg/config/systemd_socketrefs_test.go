@@ -27,7 +27,7 @@ func TestConvertedSocketRefsLoad(t *testing.T) {
 			"after: and waits-for: dev-kernel.socket left out: it is a socket of dev, which opens it"},
 		{"another's, wanted before", "[Unit]\nWants=dev-kernel.socket\nBefore=dev-kernel.socket\n", nil, "before: and wants: dev-kernel.socket left out"},
 		{"another's, required", "[Unit]\nRequires=dev-kernel.socket\n", []string{"dev"}, ""},
-		{"nobody's", "[Unit]\nAfter=syslog.socket\n", nil, "after: syslog.socket left out: there is no service of that name"},
+		{"nobody's", "[Unit]\nAfter=syslog.socket\n", nil, "after: syslog.socket left out: there is no syslog.service; if slinit has a service syslog, name it"},
 		{"masked", "[Unit]\nAfter=off.socket\n", nil, "after: off.socket left out"},
 		{"one of a pair with Accept=yes", "[Unit]\nWants=acc.socket\nAfter=acc.socket\n", []string{"acc", "acc"}, ""},
 		{"its service is named too", "[Unit]\nAfter=syslog.service syslog.socket\n", []string{"syslog", "syslog"}, ""},
@@ -62,7 +62,10 @@ func TestConvertedSocketRefsLoad(t *testing.T) {
 				t.Errorf("dependencies %q, want %q", got, c.deps)
 			}
 			if noted := slices.ContainsFunc(warns, func(w SystemdWarning) bool {
-				return w.Level == "NOTE" && (strings.Contains(w.Msg, "left out") || strings.Contains(w.Msg, "is read as a socket")) &&
+				if strings.Contains(w.Msg, "left out") && (w.Level == "WARN") != strings.Contains(w.Msg, "if slinit has a service") {
+					t.Errorf("level %s: %s", w.Level, w.Msg)
+				}
+				return (strings.Contains(w.Msg, "left out") || strings.Contains(w.Msg, "is read as a socket")) &&
 					(c.note == "" || strings.Contains(w.Msg, c.note))
 			}); noted != (c.note != "") {
 				t.Errorf("want note %q: %v", c.note, warns)
