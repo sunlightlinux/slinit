@@ -15,6 +15,7 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/persist"
 	"github.com/sunlightlinux/slinit/pkg/service"
+	"golang.org/x/sys/unix"
 )
 
 // listenUnixRestricted creates a Unix socket at path with mode 0600. The
@@ -433,6 +434,71 @@ func (s *Server) heldElsewhere(c *Connection, svc service.Service) bool {
 // outside this package that unload must check it too.
 func (s *Server) HeldByClient(svc service.Service) bool {
 	return s.heldElsewhere(nil, svc)
+}
+
+// endedClientWait is the longest an unload waits for the connections of
+// clients that have ended.
+var endedClientWait = 2 * time.Second
+
+// waitForEndedClients waits until no connection other than c holds svc for
+// a client that is gone. The server learns of the end of a client when the
+// connection's goroutine reads it, which may be after the next client's
+// request: a script's "slinitctl stop x; slinitctl unload x" was refused now
+// and then. A client that is there is not waited for. The commands it sent
+// before it ended are still carried out first. Not under the graph lock.
+func (s *Server) waitForEndedClients(c *Connection, svc service.Service) {
+	limit := time.NewTimer(endedClientWait)
+	defer limit.Stop()
+	for _, o := range s.connList() {
+		if _, ok := o.findHandle(svc); o == c || !ok || o.ended == nil || !peerEnded(o.conn) {
+			continue
+		}
+		select {
+		case <-o.ended:
+		case <-limit.C:
+			return
+		}
+	}
+}
+
+// peerEnded reports whether the other end of conn is closed, or will at
+// least send nothing more, on which the connection ends too.
+func peerEnded(conn net.Conn) bool {
+	sc, ok := conn.(syscall.Conn)
+	if !ok {
+		return false
+	}
+	raw, err := sc.SyscallConn()
+	if err != nil {
+		return false
+	}
+	ended := false
+	err = raw.Control(func(fd uintptr) {
+		p := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLRDHUP}}
+		for {
+			_, err := unix.Poll(p, 0)
+			if err != unix.EINTR {
+				break
+			}
+		}
+		ended = p[0].Revents&(unix.POLLRDHUP|unix.POLLHUP|unix.POLLERR) != 0
+	})
+	return err != nil || ended
+}
+
+// UnloadIfLone unloads svc under the gate of the unload command: STOPPED,
+// no dependent but ordering ones, no client that holds it.
+func (s *Server) UnloadIfLone(svc service.Service) bool { return s.unloadIfLone(nil, svc) }
+
+// unloadIfLone is UnloadIfLone for c, whose own handle does not count.
+func (s *Server) unloadIfLone(c *Connection, svc service.Service) bool {
+	held := func(svc service.Service) bool { return s.heldElsewhere(c, svc) }
+	if s.services.UnloadServiceIfLone(svc, held) {
+		return true
+	}
+	// Perhaps refused only for a client that has just ended.
+	s.waitForEndedClients(c, svc)
+	return s.services.UnloadServiceIfLone(svc, held)
 }
 
 // replaceService moves every connection's handles from old to new,

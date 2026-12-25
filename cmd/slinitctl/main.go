@@ -6899,7 +6899,12 @@ func cmdUnload(conn net.Conn, name string) error {
 	case control.RplyNotStopped:
 		return fmt.Errorf("could not unload service '%s'; service is not stopped", name)
 	case control.RplyNAK:
-		return fmt.Errorf("could not unload service '%s'; service is a dependency of another service", name)
+		// Refused for a dependent or for another client; the daemon does
+		// not say which, but without any dependent it is a client.
+		if deps, err := queryAllDependents(conn, handle); err == nil && len(deps) == 0 {
+			return fmt.Errorf("could not unload service '%s'; another client, such as slinit-monitor, is using it", name)
+		}
+		return fmt.Errorf("could not unload service '%s'; service is a dependency of another service, or another client is using it", name)
 	default:
 		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}

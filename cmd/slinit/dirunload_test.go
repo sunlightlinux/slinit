@@ -14,7 +14,10 @@ func (quietSvcLogger) ServiceFailed(string, bool)   {}
 func (quietSvcLogger) Error(string, ...interface{}) {}
 func (quietSvcLogger) Info(string, ...interface{})  {}
 
-func noClient(service.Service) bool { return false }
+// unloadHeld is the gate with held as the clients' hold.
+func unloadHeld(set *service.ServiceSet, held func(service.Service) bool) func(service.Service) bool {
+	return func(svc service.Service) bool { return set.UnloadServiceIfLone(svc, held) }
+}
 
 // Removing the file of a stopped service that another loaded service
 // depends-on must not unload it: the unload strips the hard edge, and
@@ -29,7 +32,7 @@ func TestUnloadDisappearedKeepsHardDependency(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := unloadDisappeared(set, "b", noClient); got != dirUnloadReferenced {
+	if got := unloadDisappeared(set, "b", unloadHeld(set, nil)); got != dirUnloadReferenced {
 		t.Errorf("outcome = %v, want dirUnloadReferenced", got)
 	}
 	if set.FindService("b", false) == nil {
@@ -52,7 +55,7 @@ func TestUnloadDisappearedKeepsClientHeld(t *testing.T) {
 	set.AddService(b)
 
 	held := func(s service.Service) bool { return s == b }
-	if got := unloadDisappeared(set, "b", held); got != dirUnloadReferenced {
+	if got := unloadDisappeared(set, "b", unloadHeld(set, held)); got != dirUnloadReferenced {
 		t.Errorf("outcome = %v, want dirUnloadReferenced", got)
 	}
 	if set.FindService("b", false) == nil {
@@ -65,7 +68,7 @@ func TestUnloadDisappearedUnloadsLoneService(t *testing.T) {
 	set := service.NewServiceSet(quietSvcLogger{})
 	b := service.NewInternalService(set, "b")
 	set.AddService(b)
-	if got := unloadDisappeared(set, "b", noClient); got != dirUnloadDone {
+	if got := unloadDisappeared(set, "b", unloadHeld(set, nil)); got != dirUnloadDone {
 		t.Errorf("outcome = %v, want dirUnloadDone", got)
 	}
 	if set.FindService("b", false) != nil {

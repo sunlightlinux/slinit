@@ -24,11 +24,12 @@ const (
 )
 
 // unloadDisappeared unloads the service named by a removed file, under
-// the same gate as the unload control command: STOPPED, no dependent
-// but ordering ones (HasLoneRef), and no control client holding a
-// handle. Skipping the gate stripped the depends-on edge from every
-// dependent, which then started without its hard dependency.
-func unloadDisappeared(set *service.ServiceSet, name string, heldByClient func(service.Service) bool) dirUnloadOutcome {
+// the same gate as the unload control command, which unload applies
+// (control.Server.UnloadIfLone): STOPPED, no dependent but ordering ones
+// (HasLoneRef), and no control client holding a handle. Skipping the gate
+// stripped the depends-on edge from every dependent, which then started
+// without its hard dependency.
+func unloadDisappeared(set *service.ServiceSet, name string, unload func(service.Service) bool) dirUnloadOutcome {
 	svc := set.FindService(name, false)
 	if svc == nil {
 		return dirUnloadNotLoaded
@@ -36,7 +37,7 @@ func unloadDisappeared(set *service.ServiceSet, name string, heldByClient func(s
 	if svc.Record().State() != service.StateStopped {
 		return dirUnloadRunning
 	}
-	if !set.UnloadServiceIfLone(svc, heldByClient) {
+	if !unload(svc) {
 		return dirUnloadReferenced
 	}
 	return dirUnloadDone

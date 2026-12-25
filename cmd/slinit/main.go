@@ -1822,11 +1822,13 @@ func main() {
 			Disappeared: func(name string) {
 				// The control server is created further down; until
 				// it exists no client can hold a handle.
-				held := func(svc service.Service) bool {
-					srv := watcherCtrlServer.Load()
-					return srv != nil && srv.HeldByClient(svc)
+				unload := func(svc service.Service) bool {
+					if srv := watcherCtrlServer.Load(); srv != nil {
+						return srv.UnloadIfLone(svc)
+					}
+					return serviceSet.UnloadServiceIfLone(svc, nil)
 				}
-				switch unloadDisappeared(serviceSet, name, held) {
+				switch unloadDisappeared(serviceSet, name, unload) {
 				case dirUnloadRunning:
 					logger.Warn("svcdirwatch: '%s' file removed but service is running; leaving loaded",
 						name)

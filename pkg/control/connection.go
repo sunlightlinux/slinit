@@ -104,6 +104,8 @@ type Connection struct {
 	// has taken its snapshot of the services to unsubscribe from, so a
 	// listener added later would outlive the connection.
 	closing bool
+	// ended is closed once closing is set: the handles no longer count.
+	ended chan struct{}
 
 	// Events waiting to be written (eventqueue.go).
 	evMu       sync.Mutex
@@ -123,6 +125,7 @@ func newConnection(server *Server, conn net.Conn) *Connection {
 		handles:    make(map[uint32]service.Service, 8),
 		revHandles: make(map[service.Service]uint32, 8),
 		nextHandle: 1,
+		ended:      make(chan struct{}),
 	}
 	if uid, ok := peerUID(conn); ok {
 		ownUID := uint32(os.Getuid())
@@ -271,6 +274,9 @@ func (c *Connection) close() {
 			svcs = append(svcs, svc)
 		}
 		c.handlesMu.Unlock()
+		if c.ended != nil {
+			close(c.ended)
+		}
 		for _, svc := range svcs {
 			svc.Record().RemoveListener(c)
 		}
@@ -2208,9 +2214,7 @@ func (c *Connection) handleUnloadService(payload []byte) error {
 	// from another client in between got a handle to the detached
 	// object: a start through it ran a service that was in no list,
 	// could not be found, and was not stopped at shutdown.
-	if !c.server.services.UnloadServiceIfLone(svc, func(svc service.Service) bool {
-		return c.server.heldElsewhere(c, svc)
-	}) {
+	if !c.server.unloadIfLone(c, svc) {
 		return c.writePacket(RplyNAK, nil)
 	}
 
