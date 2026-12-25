@@ -464,6 +464,15 @@ does not finish a `u!` account that is not locked yet, whose comment in
   no `CPUSchedulingPolicy=fifo` or `rr`, and says why. It wrote a file that
   slinit does not load. systemd fails each start of such a service.
 
+- `slinit-systemd-convert` leaves out an `After=`, `Before=` or `Wants=` on a
+  socket unit that has no service of its name, with a note, as loading the
+  unit directly does: `systemd-journald-dev-log.socket` is a socket of
+  `systemd-journald.service` itself, and `systemd-udevd-kernel.socket` one of
+  `systemd-udevd.service`. The file named a service that nobody has, and
+  slinit did not load it, nor anything that depends on it. A socket with
+  `Accept=yes` and its template (`foo.socket`, `foo@.service`) are the service
+  `foo`, and a service named beside its socket stays.
+
 - systemd units: a `Requires=` or `BindsTo=` on a socket unit whose `Service=`
   names another service (`Requires=virtlogd-admin.socket`, which belongs to
   `virtlogd.service`) is a dependency on that service. It was one on a service

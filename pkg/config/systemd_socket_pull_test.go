@@ -62,7 +62,7 @@ func TestSystemdSocketPulledInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := cfg.hasMapped("socket-listen"); v != "/run/ctl@7.7.7" || !slices.Equal(cfg.waitsFor, []string{"jd-varlink@x"}) {
+	if v, _ := cfg.hasMapped("socket-listen"); v != "/run/ctl@7.7.7" || len(cfg.waitsFor) != 0 {
 		t.Errorf("socket-listen %q, waits-for %v", v, cfg.waitsFor)
 	}
 }

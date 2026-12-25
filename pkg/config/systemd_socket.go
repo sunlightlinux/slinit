@@ -58,8 +58,19 @@ var sdSocketPullKeys = map[string]bool{
 // noteSocketPulls records the socket units of a Requires=, BindsTo= or
 // Wants= line, which applySystemdSockets reads when they say they are
 // for this service (mariadb-extra.socket). After=, Before= and an
-// [Install] Also= name a socket without starting it, and are not here.
+// [Install] Also= name a socket without starting it, and are not here; the
+// first two and Wants= are in socketRefs, for dropSocketOnlyRefs.
 func noteSocketPulls(cfg *SystemdConfig, key, val string) {
+	if key == "After" || key == "Before" || key == "Wants" {
+		for _, n := range strings.Fields(val) {
+			if strings.HasSuffix(n, ".socket") && !slices.Contains(cfg.socketRefs, n) {
+				cfg.socketRefs = append(cfg.socketRefs, n)
+			}
+			if base, ok := strings.CutSuffix(n, ".service"); ok {
+				cfg.serviceRefs = append(cfg.serviceRefs, key+"="+base)
+			}
+		}
+	}
 	if !sdSocketPullKeys[key] {
 		return
 	}
@@ -116,39 +127,89 @@ func noteSocketOwners(cfg *SystemdConfig, val string) {
 		if !ok {
 			continue
 		}
-		cfg.sources.ownUnits(n, dirs)
-		path := findOwnUnit(n, func(n string) string { return findUnitFile(n, dirs) })
-		if path == "" {
-			continue
-		}
-		texts, _, _, err := readUnitAndDropins(cfg.sources, cfg.scope, path, cfg.unitDirs, n)
-		if err != nil {
-			continue
-		}
-		owner := ""
-		// The socket's own %n, %i, %p, not this service's.
-		self := &SystemdConfig{svcName: base, specUnit: n, scope: cfg.scope, live: cfg.live}
-		for _, t := range texts {
-			for _, v := range unitValues(t, "Socket", "Service") {
-				u, _ := expandSpecifiers(self, "Service", v)
-				if v == "" || strings.HasSuffix(u, ".service") { // else systemd ignores it
-					owner = u
-				}
-			}
-		}
-		if owner == "" {
-			continue
-		}
-		if id, _, err := systemdUnitNames(dirs, owner); err == nil {
-			owner = id
-		}
-		if owner = strings.TrimSuffix(owner, ".service"); owner != cfg.svcName && owner != base {
+		if owner := socketOwnerOf(cfg, n, dirs); owner != "" && owner != cfg.svcName && owner != base {
 			if cfg.socketOwner == nil {
 				cfg.socketOwner = map[string]string{}
 			}
 			cfg.socketOwner[base] = owner
 		}
 	}
+}
+
+// socketOwnerOf is the service the socket unit n names in its Service=,
+// or "" when it names none or cannot be read.
+func socketOwnerOf(cfg *SystemdConfig, n string, dirs []string) string {
+	cfg.sources.ownUnits(n, dirs)
+	path := findOwnUnit(n, func(n string) string { return findUnitFile(n, dirs) })
+	if path == "" {
+		return ""
+	}
+	texts, _, _, err := readUnitAndDropins(cfg.sources, cfg.scope, path, cfg.unitDirs, n)
+	if err != nil {
+		return ""
+	}
+	owner := ""
+	// The socket's own %n, %i, %p, not this service's.
+	self := &SystemdConfig{svcName: strings.TrimSuffix(n, ".socket"), specUnit: n, scope: cfg.scope, live: cfg.live}
+	for _, t := range texts {
+		for _, v := range unitValues(t, "Socket", "Service") {
+			u, _ := expandSpecifiers(self, "Service", v)
+			if v == "" || strings.HasSuffix(u, ".service") { // else systemd ignores it
+				owner = u
+			}
+		}
+	}
+	if owner == "" {
+		return ""
+	}
+	if id, _, err := systemdUnitNames(dirs, owner); err == nil {
+		owner = id
+	}
+	return strings.TrimSuffix(owner, ".service")
+}
+
+// dropSocketOnlyRefs leaves out of a converted file the ordering and
+// Wants= references to a socket unit that is installed and has no service
+// of its name (exists): systemd-journald.service has
+// After=systemd-journald-dev-log.socket, a socket of its own, and
+// multipathd.service Wants=systemd-udevd-kernel.socket, one of
+// systemd-udevd.service. Each became a dependency on a service that
+// nobody has, which slinit does not load. The loader, which reads the unit
+// itself, leaves them out in dropMissingSystemdRefs; a Requires= goes to
+// the owner in requireSocketOwners. A name with no unit at all stays: it
+// can be a service of the system the file is for. So does a service the
+// line names itself, beside the socket (After=x.service x.socket).
+func dropSocketOnlyRefs(cfg *SystemdConfig, dirs []string, exists func(string) bool) []SystemdWarning {
+	var warns []SystemdWarning
+	for _, n := range cfg.socketRefs {
+		base := strings.TrimSuffix(n, ".socket")
+		var keys []string
+		for _, l := range []struct {
+			key, from string
+			refs      *[]string
+		}{{"after:", "After=", &cfg.after}, {"before:", "Before=", &cfg.before}, {"waits-for:", "Wants=", &cfg.waitsFor}, {"wants:", "Wants=", &cfg.wants}} {
+			if !slices.Contains(*l.refs, base) || slices.Contains(cfg.serviceRefs, l.from+base) || l.key == "wants:" && slices.Contains(cfg.stopFrom, base) { // a Requires=
+				continue
+			}
+			if path, masked := findOwnSocket(n, dirs); path == "" && !masked || exists(base) {
+				break
+			}
+			*l.refs = slices.DeleteFunc(*l.refs, func(d string) bool { return d == base })
+			keys = append(keys, l.key)
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		why := "there is no service of that name"
+		switch owner := socketOwnerOf(cfg, n, dirs); {
+		case owner == cfg.svcName:
+			why = "it is a socket of this service"
+		case owner != "" && exists(owner):
+			why = fmt.Sprintf("it is a socket of %s, which opens it; name %s if this service is to wait for it", owner, owner)
+		}
+		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s %s left out: %s", strings.Join(keys, " and "), n, why)})
+	}
+	return warns
 }
 
 // requireSocketOwners has depends, the services a unit requires, name the
@@ -248,7 +309,9 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 		if !explicit && !pulled[name] && cfg.svcType == "process" { // or it is not opened
 			warns = append(warns, warnSocketNotEnabled(cfg, name, path, s, dirs)...)
 		}
-		if pulled[name] {
+		// The loader may have a service of a socket's name that no unit
+		// describes: a reference to one that Sockets= names stays there.
+		if pulled[name] || !cfg.live && name != cfg.svcName+".socket" {
 			warns = append(warns, cfg.dropSocketRef(name, dirs)...)
 		}
 		listens = append(listens, s.listens...)
@@ -395,7 +458,7 @@ func (cfg *SystemdConfig) dropSocketRef(name string, dirs []string) []SystemdWar
 		return nil
 	}
 	n := 0
-	for _, l := range []*[]string{&cfg.depends, &cfg.waitsFor, &cfg.after, &cfg.before} {
+	for _, l := range []*[]string{&cfg.depends, &cfg.waitsFor, &cfg.wants, &cfg.after, &cfg.before} {
 		before := len(*l)
 		*l = slices.DeleteFunc(*l, func(d string) bool { return d == base })
 		n += before - len(*l)

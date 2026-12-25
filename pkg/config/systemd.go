@@ -196,6 +196,8 @@ type SystemdConfig struct {
 	socketPulls []string          // .socket units Requires=, BindsTo= or Wants= name: read when they are for this service
 	installAlso []string          // [Install] Also=: the units enabled with this one
 	socketsRead []string          // the socket units applySystemdSockets read
+	socketRefs  []string          // .socket units After=, Before= or Wants= name (dropSocketOnlyRefs)
+	serviceRefs []string          // "After=x" for each x.service those three name themselves
 	before      []string          // before: X (ordering only)
 	aliases     []string          // [Install] Alias= .service names, bare
 	installed   bool              // [Install] WantedBy=/RequiredBy=: started at boot in systemd
@@ -600,11 +602,18 @@ func convertSystemdUnit(cfg *SystemdConfig, abs, name string, unitDirs []string)
 	warns := append(readWarns, parseSystemdUnit(cfg, texts[0], texts[1:]...)...)
 	warns = append(warns, applySystemdSockets(cfg, unitDirs)...)
 	if !cfg.live { // the loader knows more services than the units
-		cfg.depends = requireSocketOwners(cfg.depends, cfg.socketOwner, func(name string) bool {
-			dirs := append(slices.Clone(unitDirs), filepath.Dir(abs))
+		dirs := append(slices.Clone(unitDirs), filepath.Dir(abs))
+		exists := func(name string) bool {
 			prefix, _, inst := cutInstance(name)
-			return findUnitFile(name+".service", dirs) != "" || inst && findUnitFile(prefix+"@.service", dirs) != ""
-		})
+			if findUnitFile(name+".service", dirs) != "" || inst && findUnitFile(prefix+"@.service", dirs) != "" {
+				return true
+			}
+			// foo.socket with Accept=yes and foo@.service are the service foo.
+			_, accept, err := SystemdAcceptTemplate(cfg.scope, dirs, name)
+			return err == nil && accept
+		}
+		cfg.depends = requireSocketOwners(cfg.depends, cfg.socketOwner, exists)
+		warns = append(warns, dropSocketOnlyRefs(cfg, dirs, exists)...)
 	}
 	if !cfg.acceptTmpl {
 		warns = append(warns, applySystemdTimer(cfg, unitDirs)...)

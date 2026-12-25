@@ -122,8 +122,9 @@ func TestSystemdSocketOfAnotherService(t *testing.T) {
 	if got, want := strings.Join(cfg.depends, " "), "x y back both z@1 w v self gone"; got != want {
 		t.Errorf("depends-on: %q, want %q", got, want)
 	}
-	// systemd has the unit wait for the socket, not for its service.
-	if got := strings.Join(cfg.waitsFor, " ") + "|" + strings.Join(cfg.after, " "); got != "x-admin|x-admin" {
+	// systemd has the unit wait for the socket, not for its service, and a
+	// service of the socket's name is none (dropSocketOnlyRefs).
+	if got := strings.Join(cfg.waitsFor, " ") + "|" + strings.Join(cfg.after, " "); got != "|" {
 		t.Errorf("waits-for|after: %q", got)
 	}
 }

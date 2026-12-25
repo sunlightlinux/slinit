@@ -373,7 +373,10 @@ not started by it (since 4.21.0) and what to do if it should be; see
 dependencies, a socket as the service it activates
 (**Requires=dm-event.socket** is **depends-on: dm-event**); a unit's
 reference to itself, such as its own socket, is dropped with a note. A
-reference to a **.target**, **.mount**, **.device**, **.slice**,
+socket unit that has no service of its name is one of another service's,
+or one more of this service: **After**, **Before** and **Wants** on it are
+dropped with a note (since 4.24.0), and **Requires** and **BindsTo** name
+the service its **Service=** does. A reference to a **.target**, **.mount**, **.device**, **.slice**,
 **.path**, **.timer** or any other unit type is dropped with a note,
 since slinit has no such services (and **sysroot.mount** is no
 **sysroot** service). A note names the services that a target in **Wants**,
