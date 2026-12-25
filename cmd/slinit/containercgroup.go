@@ -20,6 +20,7 @@ type sysCgroup struct {
 	// The controllers that could not be handed down, and why.
 	refused error
 	vacate  func() bool // process.CgroupLevels.Vacate, nil: nothing was moved
+	late    bool        // no cgroup v2 is mounted yet: to be asked again
 }
 
 const cgroupMount = "/sys/fs/cgroup"
@@ -50,18 +51,23 @@ const cgroupMount = "/sys/fs/cgroup"
 // is in the same cgroup (docker run --init). Elsewhere its cgroup is
 // another manager's, or a login's.
 //
+// Where a service mounts the hierarchy (a machine's PID 1; a container of
+// slinit-nspawn), it is asked again when a service with a cgroup starts.
+//
 // proc and mount are /proc and /sys/fs/cgroup, parameters for the tests.
 func systemCgroup(proc, mount string, isPID1 bool) sysCgroup {
 	whole := sysCgroup{root: mount}
 	if isPID1 {
 		whole.top = mount
 	}
+	unmounted := whole
+	unmounted.late = isPID1
 	own, ok := cgroupV2Of(filepath.Join(proc, "self", "cgroup"))
 	if !ok {
-		return whole // cgroup v1, or not mounted yet: PID 1 of a machine
+		return unmounted // or cgroup v1
 	}
 	if _, err := os.Stat(filepath.Join(mount, "cgroup.controllers")); err != nil {
-		return whole // none here, or a hybrid hierarchy
+		return unmounted // or a hybrid hierarchy
 	}
 	if !isPID1 {
 		if first, ok := cgroupV2Of(filepath.Join(proc, "1", "cgroup")); !ok || first != own || (own != "/" && own != "/init.scope") {

@@ -1181,6 +1181,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   container's own cgroup, as in systemd. They asked the host's root, which
   has them all.
 
+- A cgroup file system that a service of a container mounts is used by the
+  services after it. slinit looked for it only once, at its own start.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

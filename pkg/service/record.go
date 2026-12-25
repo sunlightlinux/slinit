@@ -4274,6 +4274,9 @@ func (sr *ServiceRecord) enterCgroup() {
 	if sr.runCgroup.Load() != nil {
 		return
 	}
+	if f := sr.services.cgroupFinder; f != nil && (sr.slice != "" || sr.cgroupPath != "") && f() {
+		sr.services.cgroupFinder = nil
+	}
 	c := sr.configuredCgroup()
 	sr.runCgroup.Store(&c)
 }

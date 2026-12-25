@@ -135,6 +135,31 @@ func TestSystemCgroup(t *testing.T) {
 	}
 }
 
+// Mounted only by a service: asked again until it is there.
+func TestSystemCgroupNotMountedYet(t *testing.T) {
+	proc, mount := t.TempDir(), t.TempDir()
+	check := func(what string, late bool) {
+		t.Helper()
+		if got := systemCgroup(proc, mount, true); got.root != mount || got.top != mount || got.late != late || got.err != nil {
+			t.Errorf("%s: %+v", what, got)
+		}
+	}
+	check("no /proc", true)
+	if err := os.Mkdir(proc+"/self", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(proc+"/self/cgroup", []byte("0::/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check("no cgroup file system", true)
+	for _, f := range []string{"cgroup.controllers", "cgroup.procs"} {
+		if err := os.WriteFile(filepath.Join(mount, f), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("mounted", false)
+}
+
 // What came into the cgroup since is moved out when a controller is refused.
 func TestHandControllersDownVacates(t *testing.T) {
 	dir := t.TempDir()

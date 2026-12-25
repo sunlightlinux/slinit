@@ -1028,7 +1028,8 @@ its PID 1 moves itself, and what else runs in that cgroup, into the
 (*cpu* when a service first needs it), and makes **slice** cgroups beside it,
 with their limits (since 4.24.0; before, a service with a limit in a slice
 did not start there). It is the container's own cgroup also where the host's
-whole */sys/fs/cgroup* is visible (no cgroup namespace). Services without a cgroup
+whole */sys/fs/cgroup* is visible (no cgroup namespace), and when a service
+of the container mounts the cgroup file system. Services without a cgroup
 setting run in *init.scope*, and so does what **docker exec** starts. With
 **docker run \--init**, where slinit is not PID 1, the same is done.
 Processes that cannot be moved, of another PID namespace, are counted in the

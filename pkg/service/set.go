@@ -281,10 +281,12 @@ type ServiceSet struct {
 	// sliceRoot is the cgroup a slice setting is made under:
 	// /sys/fs/cgroup for the system instance (the zero value), the
 	// instance's own delegated cgroup for a user one, as systemd --user
-	// makes its slices under user@UID.service. slicesOff: a user instance
+	// makes its slices under user@UID.service. Empty: an instance
 	// with no cgroup it may write, whose services stay in its own.
-	sliceRoot string
-	slicesOff bool
+	sliceRoot atomic.Pointer[string] // nil: /sys/fs/cgroup; "": off
+	// cgroupFinder sets the two when no cgroup file system was there at
+	// start; true once it was. Under queueMu.
+	cgroupFinder func() bool
 	// cgroupTop is the highest cgroup whose controllers this instance may
 	// hand down; "" when the hierarchy is another manager's.
 	cgroupTop string
@@ -1731,15 +1733,19 @@ func (ss *ServiceSet) SetDefaultCgroupPath(p string) { ss.defaultCgroupPath = p 
 func (ss *ServiceSet) DefaultCgroupPath() string     { return ss.defaultCgroupPath }
 
 // SetSliceRoot sets the cgroup slices are made under; "" turns slices
-// off (a user instance with no delegated cgroup). Set once at start.
-func (ss *ServiceSet) SetSliceRoot(p string) {
-	ss.sliceRoot, ss.slicesOff = p, p == ""
-}
+// off (a user instance with no delegated cgroup). Set at start, or by the
+// cgroup finder.
+func (ss *ServiceSet) SetSliceRoot(p string) { ss.sliceRoot.Store(&p) }
+
+// SetCgroupFinder has f asked for the two when a service with a cgroup
+// starts, until it returns true: no cgroup file system is mounted yet. It is
+// called with queueMu held.
+func (ss *ServiceSet) SetCgroupFinder(f func() bool) { ss.cgroupFinder = f }
 
 // SetCgroupTop sets the highest cgroup whose controllers this instance
 // enables for the cgroups below: the root for PID 1, its delegated cgroup
 // for a user instance. Unset, only the parent of a service's cgroup is
-// written: another manager owns what is above. Set once at start.
+// written: another manager owns what is above. Set as SetSliceRoot is.
 func (ss *ServiceSet) SetCgroupTop(p string) { ss.cgroupTop = p }
 
 // SetCgroupVacate sets what moves the processes that came into that cgroup
@@ -1749,13 +1755,10 @@ func (ss *ServiceSet) SetCgroupVacate(f func() bool) { ss.cgroupVacate = f }
 // SliceRoot is where a slice setting puts a service's cgroup; false when
 // slices are off.
 func (ss *ServiceSet) SliceRoot() (string, bool) {
-	if ss.slicesOff {
-		return "", false
+	if p := ss.sliceRoot.Load(); p != nil {
+		return *p, *p != ""
 	}
-	if ss.sliceRoot == "" {
-		return "/sys/fs/cgroup", true
-	}
-	return ss.sliceRoot, true
+	return "/sys/fs/cgroup", true
 }
 func (ss *ServiceSet) SetDefaultCPUAffinity(cpus []uint) { ss.defaultCPUAffinity = cpus }
 func (ss *ServiceSet) DefaultCPUAffinity() []uint        { return ss.defaultCPUAffinity }
