@@ -2332,7 +2332,8 @@ func mapEnvironment(cfg *SystemdConfig, key, val string) []SystemdWarning {
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %q holds a newline, which a slinit setting cannot — ignored", key, k)})
 			continue
 		}
-		if strings.ContainsAny(w, " \t\"'\\") {
+		// splitCommand splits at every blank of Unicode, systemd at ASCII's.
+		if strings.ContainsAny(w, "\"'\\") || strings.ContainsFunc(w, unicode.IsSpace) {
 			w = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(w) + `"`
 		}
 		words = append(words, w)

@@ -26,6 +26,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/sunlightlinux/slinit/internal/atomicfile"
 )
@@ -560,8 +561,9 @@ func resolveBareCommand(s string) string {
 }
 
 // joinCommand writes argv back as a slinit command line. A word with a
-// blank, a quote or a backslash in it is double-quoted, escaping " and
-// \, which slinit's command parser reads back as the same one word;
+// blank (any of Unicode: slinit splits at each), a quote or a backslash in
+// it is double-quoted, escaping " and \, which slinit's command parser
+// reads back as the same one word;
 // joined with bare spaces, `touch "/tmp/a b"` ran touch with two
 // arguments.
 func joinCommand(fields []string) string {
@@ -569,7 +571,7 @@ func joinCommand(fields []string) string {
 	for i, f := range fields {
 		// slinit expands $VAR in a command when it loads the file.
 		f = strings.ReplaceAll(f, "$", "$$")
-		if f == "" || strings.ContainsAny(f, " \t\"'\\") {
+		if f == "" || strings.ContainsAny(f, "\"'\\") || strings.ContainsFunc(f, unicode.IsSpace) {
 			f = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(f) + `"`
 		}
 		out[i] = f

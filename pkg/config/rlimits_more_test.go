@@ -304,6 +304,12 @@ Environment=bad
 	if got := strings.Join(desc.Environment, "|"); got != want {
 		t.Errorf("environment %q, want %q", got, want)
 	}
+	// A no-break space parts no words in systemd. Written without quotes it
+	// did when the service was loaded, which failed.
+	p1 := writeUnit(t, t.TempDir(), "n.service", "[Service]\nExecStart=/bin/true\nEnvironment=NAME=Caf\u00e9\u00a0Nord \"B=a\u2003b\"\n")
+	if d, err := SystemdUnitToServiceDescription(p1, "n"); err != nil || strings.Join(d.Environment, "|") != "NAME=Caf\u00e9\u00a0Nord|B=a\u2003b" {
+		t.Errorf("no-break space: %+v, %v", d, err)
+	}
 	p2 := writeUnit(t, t.TempDir(), "r.service", "[Service]\nExecStart=/bin/true\nEnvironment=A=1\nEnvironment=\nEnvironment=B=2\n")
 	if d, _ := SystemdUnitToServiceDescription(p2, "r"); strings.Join(d.Environment, "|") != "B=2" {
 		t.Errorf("reset: %q", d.Environment)

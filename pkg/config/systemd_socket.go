@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -1319,7 +1320,7 @@ func sdSocketSetEnvironment(cfg *SystemdConfig, unit, val string) (env []string,
 		a, w := expandSpecifiers(cfg, "ExecStartPost", a)
 		warns = append(warns, w...)
 		k, v, has := strings.Cut(a, "=")
-		if !has || !isEnvName(k) || !service.ValidEnvAssignment(k, v) || strings.ContainsAny(v, " \t") {
+		if !has || !isEnvName(k) || !service.ValidEnvAssignment(k, v) || strings.ContainsFunc(v, unicode.IsSpace) {
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: ExecStartPost= sets %q, which slinit's socket-set-environment cannot (NAME=VALUE without spaces); left out", unit, a)})
 			continue
 		}

@@ -583,6 +583,7 @@ func TestQuotedExecArgsSurvive(t *testing.T) {
 		args []string
 	}{
 		{`exec touch "/tmp/file with space"`, []string{"/tmp/file with space"}},
+		{"exec touch /tmp/a\u00a0b", []string{"/tmp/a\u00a0b"}},
 		{`exec chpst -u nobody /bin/echo 'a b' "c\"d" x`, []string{"a b", `c"d`, "x"}},
 		// An absolute path with no chpst was copied through as written,
 		// and slinit's parser does not read shell quotes the same way:

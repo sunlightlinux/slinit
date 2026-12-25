@@ -342,6 +342,24 @@ does not finish a `u!` account that is not locked yet, whose comment in
   foreground job has ended takes note of it and reads on; a second later it
   gets another hangup if it waits for input.
 
+- systemd units and the OpenRC and runit converters: a word with a no-break
+  space or another blank that is not ASCII stays one word. A unit with
+  `Environment=NAME=a b`, with such a space, was not loaded at all: the rest
+  of the value was taken for another variable. The converters made two
+  arguments of one.
+
+- `slinit-tmpfiles`: `\U` with a number that Unicode keeps for no character,
+  as `\U0000ffff`, fails the line, as with systemd-tmpfiles.
+
+- `slinit-sysusers` refuses a line whose GECOS, home or shell is not valid
+  UTF-8, as systemd-sysusers does. It made the user, with U+FFFD in place of
+  each byte that was not: another home directory than the one in the line.
+
+- A notify message that has a field twice is read as systemd reads it: the
+  first `STATUS=`, `MAINPID=`, `WATCHDOG=`, `FDNAME=` and so on counts, and
+  `READY=1`, `FDSTORE=1` and the other flags count wherever they are. slinit
+  took the last one, so a `READY=0` after `READY=1` undid it.
+
 - `slinit-journald` marks a journal file it opens again as in use on the disk
   before it adds anything. After a power cut at the wrong moment the next
   start took the file for a closed one and wrote over its newest entries.
@@ -1421,18 +1439,6 @@ does not finish a `u!` account that is not locked yet, whose comment in
 
 - slinit(8) says what is moved into `init.scope` when slinit runs as root in
   a container without being its PID 1: all of the container's top cgroup.
-
-- `slinit-sysusers` refuses a line whose GECOS, home or shell is not valid
-  UTF-8, as systemd-sysusers does. It made the user, with U+FFFD in place of
-  each byte that was not: another home directory than the one in the line.
-
-- A notify message that has a field twice is read as systemd reads it: the
-  first `STATUS=`, `MAINPID=`, `WATCHDOG=`, `FDNAME=` and so on counts, and
-  `READY=1`, `FDSTORE=1` and the other flags count wherever they are. slinit
-  took the last one, so a `READY=0` after `READY=1` undid it.
-
-- `slinit-tmpfiles`: `\U` with a number that Unicode keeps for no character,
-  as `\U0000ffff`, fails the line, as with systemd-tmpfiles.
 
 ## [4.23.1] — 2026-12-20
 
