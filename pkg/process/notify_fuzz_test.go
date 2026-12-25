@@ -12,7 +12,7 @@ import (
 func FuzzNotifyRepeatedFields(f *testing.F) {
 	for _, s := range []string{
 		"STATUS=a\nSTATUS=b", "READY=1\nREADY=0", "MAINPID=x\nMAINPID=5", "WATCHDOG=1\nWATCHDOG=trigger",
-		"FDSTORE=0\nFDSTORE=1\nFDNAME=a\nFDNAME=b", "ERRNO=5\nERRNO=\nBUSERROR=\nBUSERROR=x",
+		"FDSTORE=0\nFDSTORE=1\nFDNAME=a\nFDNAME=b", "status=x\nSTATUS=y\nstatus=z", "ERRNO=5\nERRNO=\nBUSERROR=\nBUSERROR=x",
 	} {
 		f.Add(s)
 	}
@@ -22,8 +22,8 @@ func FuzzNotifyRepeatedFields(f *testing.F) {
 		seen := map[string]bool{}
 		for line := range strings.SplitSeq(msg, "\n") {
 			line = strings.TrimSpace(line)
-			key, val, ok := strings.Cut(line, "=")
-			key = strings.ToUpper(key)
+			spelled, val, ok := strings.Cut(line, "=")
+			key := strings.ToUpper(spelled)
 			flag := false
 			for _, n := range flags {
 				flag = flag || n == key
@@ -31,7 +31,7 @@ func FuzzNotifyRepeatedFields(f *testing.F) {
 			if !ok || strings.HasPrefix(line, "#") || seen[key] || flag && val != "1" {
 				continue
 			}
-			seen[key] = true
+			seen[key] = key == spelled
 			read = append(read, line)
 		}
 		got, want := ParseNotifyMessage([]byte(msg)), ParseNotifyMessage([]byte(strings.Join(read, "\n")))
