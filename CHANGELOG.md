@@ -53,7 +53,77 @@ Behaviour that changes with the second batch, all of it for security:
 - `slinit-logind` refuses a session whose seat name is not of the form
   `seat[A-Za-z0-9_-]*`.
 
+A third batch, eight commits, is two groups that only go in whole: one
+commit of each alone would have left the line worse off. Their entries
+are at the very start of Security and Fixed, and are marked like those
+of the second batch.
+
+Behaviour that changes with the third batch:
+
+- Under `protect-system = strict`, `/run` is read-only. The service's
+  own directories (`runtime-directory` and the like) stay writable; a
+  `pid-file`, a socket or anything else the service writes directly in
+  `/run` needs a `runtime-directory` or a `read-write-paths` entry.
+- Under any `protect-system`, a symbolic link below the base of a
+  service directory fails the start in `slinit-runner` as well, and so
+  does a `bind-read-only-paths` mount that covers a service directory
+  from a tree that does not hold it.
+- `slinit` and `slinit-runner` must be of the same release: an older
+  `slinit-runner` does not know the option the new `slinit` passes, and
+  an older `slinit` still running after the package is replaced does
+  not pass it, so a `strict` service restarted before the re-exec or
+  reboot cannot write its `runtime-directory`.
+- Descriptors sent with a message to `/dev/log` or to the journal's
+  socket used to be dropped by the kernel. They now arrive and are
+  closed, so that the sender can be told from a process that took its
+  PID.
+
 ### Security
+
+- **`protect-system = strict` makes `/run` read-only, and keeps the
+  service's own directories writable.** `/run` was always excepted from
+  the read-only remount, so a strict service could write the host's
+  `/run` — plant sockets, pid files or credentials other services trust.
+  systemd 263 closed the same hole (6fb25f93b6); strict now excepts only
+  `/dev`, `/proc` and `/sys` (and `/tmp`, `/var/tmp` where they are
+  separate mounts). The service's `runtime-`, `state-`, `cache-` and
+  `logs-directory` are made writable under any `protect-system`, as
+  systemd makes them; a `state-directory` under strict used to be
+  read-only, and a `runtime-directory` worked only because all of `/run`
+  was. *Compat:* a strict service that writes elsewhere under `/run`
+  needs a `runtime-directory` or a `read-write-paths` entry.
+  Backported from 4.6.0 (`ef68ca08`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `bcb3ae17` says what differs.
+
+- **slinit-runner follows no symlink in a service's own directory when
+  protect-system keeps it writable.** The runtime-, state-, cache- and
+  logs-directory were passed to the runner as read-write paths and bound
+  by path, so a symlink below the base was followed: PID 1 follows one
+  in a directory only root can write, which a root service's own
+  `/var/lib/foo` is, and with `state-directory = foo/sub/x` a `sub` the
+  service had pointed at `/etc` made `/etc/x` writable under
+  `protect-system = strict` at its next start (a non-root service's
+  link was already refused). A link swapped in between PID 1's check and
+  the runner's bind was followed for any user. The runner now gets them
+  as `--service-dir`, opens each component below the base
+  (`/var/lib`...) with `O_NOFOLLOW` and binds the directory onto itself
+  through its descriptor, before anything is made read-only, so
+  protect-system and protect-home pass over it and the mounts below it
+  keep the host's flags, as systemd binds them. Where systemd binds the
+  directory by path, slinit is stricter. Compat: under protect-system, a
+  symlink below the base of a service directory fails the start
+  (`slinit-runner: service directory /var/lib/foo/sub/x: sub is a
+  symbolic link, in the service's own part of the path`), and so does a
+  `temporary-filesystem` or `bind-paths` mount above a service directory
+  that hides it (it failed already where the path did not exist under
+  the mount; where it did, the service got that directory instead). A
+  symlink in the base itself (`/var/log` on another disk) is followed as
+  before; `read-only-paths` on or below the directory and
+  `inaccessible-paths` on or above it win as before.
+  Backported from 4.15.0 (`cb1a9240`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `75e2ee6e` says what differs.
 
 - **PID 1 follows no symlink below the base of a service directory,
   except a root-made link directly in the base for a directory that is
@@ -403,6 +473,36 @@ Behaviour that changes with the second batch, all of it for security:
   Backported from 4.22.0 (`0f7336f4`).
 
 ### Fixed
+
+- The journal does not give a message the name of another process. The
+  sender's `_comm`, `_exe` and `_cmdline` are read from `/proc` after the
+  message arrives; a sender that had exited by then, and whose PID had been
+  taken over, was recorded with the new process's. Both the journal's
+  socket and `/dev/log` now check, by the pidfd of the sender, that the PID
+  was still its own, and leave the fields empty when it was not. Needs
+  Linux 6.5; before it, as until now.
+  Backported from 4.22.0 (`5f25bb32`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `3231e321` says what differs.
+
+- Descriptors that come with a message to `/dev/log`, or to the journal's
+  socket, are closed. Before Linux 6.16 the kernel cannot be told to
+  refuse them.
+  Backported from 4.22.0 (`68ef5a86`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `a9343198` says what differs.
+
+- Sandbox: a read-only bind above a service directory leaves it writable.
+  Backported from main (`5fe26199`).
+  Adapted to the 4.0 line: the commit `f4adac99` says what differs.
+
+- Sandbox: bind a service directory again inside a mount that covers it.
+  Backported from main (`a280607f`).
+  Adapted to the 4.0 line: the commit `9c290d3e` says what differs.
+
+- Sandbox: bind a service directory again only under a covering mount.
+  Backported from main (`b018ecbc`).
+  Adapted to the 4.0 line: the commit `793a9cb7` says what differs.
 
 - **PID 1 follows no symlink below the base of a service directory when
   it creates, chmods, chowns or removes one.** Creating them followed a
