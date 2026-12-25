@@ -627,13 +627,9 @@ func main() {
 	// so `-k` was empty. startKmsg is tried here and again after
 	// InitPID1/InitContainer; the reader replays the kernel ring buffer
 	// from its start, so the later start loses nothing.
-	//
-	// Not in a user instance: root's may open the device too, and its events
-	// go to the system journal, where each one started added every kernel
-	// message again.
 	var kmsgReader *journal.KmsgReader
 	startKmsg := func() {
-		if !systemMode || kmsgReader != nil {
+		if kmsgReader != nil {
 			return
 		}
 		if r, err := journal.NewKmsgReader(journalEmitter); err == nil {

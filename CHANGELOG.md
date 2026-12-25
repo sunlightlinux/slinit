@@ -702,14 +702,6 @@ where it speaks of a later release, that is where the fix was made.
   as a request to reboot.
   Backported from 4.23.0 (`e100c54c`).
 
-- The kernel's messages are in the journal once. `slinit --user` run by
-  root, which a login of root starts, read them as well and sent them to the
-  system journal, all of them again at each start; with
-  `kernel.dmesg_restrict=0` so did every user's. Compat: a user instance
-  itself holds no kernel messages any more, so `slinit-journalctl --user -k`
-  finds none; root reads them with `slinit-journalctl --system -k`.
-  Backported from 4.23.1 (`30a5fdda`).
-
 - A second slinit no longer takes the control socket away from a running one
   whose queue of connections is full. It took that one for dead, removed its
   socket, and left it running but out of reach of `slinitctl`.
