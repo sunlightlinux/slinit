@@ -696,6 +696,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
   while a write of slinit's own hangs on a disk that does not answer. The
   exec of the new init would have waited for it for good, with the old root
   gone; there is a shell on the console now, as for any switch that fails.
+  A close gets 30 seconds. A second switch-root works from that shell: its
+  end, when the switch killed it, rebooted the machine.
 
 - `slinit-journald` goes on taking commands (`--flush`, `--relinquish-var`)
   after a failed read from its admin socket, as after a moment without

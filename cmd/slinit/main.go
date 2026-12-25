@@ -2054,6 +2054,20 @@ func main() {
 	ctrlServer.ShutdownFunc = shutdownGate.Request
 	// Whether a switch-root is being carried out: see switchRootBusy.
 	var switchRootActive atomic.Bool
+	// shellThenReboot gives the console a shell, and reboots when it is
+	// left. Not when a switch-root asked for in it has ended it: that one
+	// goes on, or ends in a shell of its own.
+	var switchRoots atomic.Int32 // those that came to stop the services
+	shellThenReboot := func(label string) {
+		before := switchRoots.Load()
+		runRescueShell(label, logger)
+		if switchRoots.Load() != before {
+			return
+		}
+		// Through the gate: after a remain, the loop there was is no
+		// longer the one running.
+		shutdownGate.Request(service.ShutdownReboot, 0)
+	}
 	// The boot-failure menus run with no event loop and no services
 	// up: a request held while one is up is carried out here, as the
 	// menu's own reboot / poweroff choices are.
@@ -2141,9 +2155,9 @@ func main() {
 				logger.Error("%v", err)
 				return err
 			}
-			defer switchRootActive.Store(false)
 			resolved, err := switchroot.Precheck(newroot, newinit)
 			if err != nil {
+				switchRootActive.Store(false)
 				logger.Error("switch-root: precheck: %v", err)
 				return err
 			}
@@ -2156,6 +2170,7 @@ func main() {
 				// service and clears the state machine without
 				// triggering a reboot.
 				loop := currentLoop.Load()
+				switchRoots.Add(1)
 				shutdownGate.Request(service.ShutdownRemain, 0)
 				// A shutdown that was there first goes ahead; the
 				// remain was ignored.
@@ -2182,16 +2197,15 @@ func main() {
 			// every service stopped and every process killed the
 			// console is the only way back in.
 			logger.Error("%v", err)
+			switchRootActive.Store(false) // the shell may ask for another
 			if stopped {
-				switchRootActive.Store(false)
 				// Closed for the exec (SettleForExec). The shell may ask
 				// for a reboot over it.
 				if err := ctrlServer.Reopen(); err != nil {
 					logger.Error("Failed to reopen control socket: %v", err)
 				}
 				logger.Error("switch-root failed: shell on /dev/console (exit shell to reboot)")
-				runRescueShell("switch-root", logger)
-				shutdownGate.Request(service.ShutdownReboot, 0)
+				shellThenReboot("switch-root")
 			}
 			return err
 		}
@@ -2608,12 +2622,7 @@ func main() {
 				logger.Warn("bootmode=%s: shell active on /dev/console (exit shell or `slinitctl shutdown` to reboot)", kOpts.Mode)
 			}
 			label := fmt.Sprintf("bootmode=%s", kOpts.Mode)
-			crashguard.Go("slinit.main rescue shell", func() {
-				runRescueShell(label, logger)
-				// Through the gate: after a remain, this loop is
-				// no longer the one running.
-				shutdownGate.Request(service.ShutdownReboot, 0)
-			})
+			crashguard.Go("slinit.main rescue shell", func() { shellThenReboot(label) })
 		}
 
 		currentLoop.Store(loop)

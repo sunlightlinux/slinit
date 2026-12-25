@@ -94,12 +94,19 @@ func SettleForExec(logger *logging.Logger) error {
 		return errLateWrite
 	}
 	beforeExec()
-	settleCloses(logger)
-	if lateWriteStuck.Load() {
+	// Not settleCloses: after its short limit there is a reboot instead of
+	// the exec, here there is no boot. And one that ends later is no reason
+	// to refuse the next switch-root.
+	if !unixsock.Settle(switchCloseWait) {
+		logger.Error("Closing files: not done after %v, the switch ends here", switchCloseWait)
 		return errLateWrite
 	}
 	return nil
 }
+
+// switchCloseWait is what the closes get before the exec of a switch-root. A
+// var for tests.
+var switchCloseWait = 30 * time.Second
 
 // beforeExec closes what an execve would close itself: see SetBeforeExec.
 var beforeExec = func() {}
