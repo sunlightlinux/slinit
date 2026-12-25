@@ -78,7 +78,198 @@ Behaviour that changes with the third batch:
   closed, so that the sender can be told from a process that took its
   PID.
 
+A fourth batch, eighteen commits, is fixes that had to be rewritten for
+the 4.0 line, because `main` had reworked the code around them. Each
+was first shown to be a defect of 4.0 by a test that fails here. Their
+entries are at the very start of Security and Fixed and are marked like
+those of the second batch; more than there, an entry may describe parts
+that 4.0 did not receive.
+
+Behaviour that changes with the fourth batch:
+
+- `socket-listen`: a socket directory reached through a symbolic link
+  that a user other than root owns fails the start. At stop, and after
+  a failed open, only the socket files slinit itself bound are removed.
+- `namespace-user` without `run-as`, with a map that leaves slinit's
+  user out: the service runs as the namespace's root (the mapped host
+  ID), not as slinit's user. With `run-as`, the service's directories,
+  credentials and delegated cgroup belong to the mapped host ID; files
+  already in a state directory have to be given to it once by hand. A
+  map without the ID the service is to run as fails the start.
+- `dynamic-user`: an existing `configuration-directory` is left as it
+  is, and a new one is root's. One that an earlier release gave to a
+  pool UID is taken back by root at the next start, in PID 1, with one
+  line logged. The UID of a service with its own cgroup stays reserved
+  while that cgroup has processes.
+- A scripted service with no start command and a `run-as` user that
+  cannot be found fails to start. It used to start, and its
+  stop-command then ran as slinit's own user.
+- A service whose `cgroup` lies in a tree another user controls is
+  started in slinit's own cgroup, through `slinit-runner`, and moved
+  before its command runs; asking for a cgroup namespace there is
+  refused.
+- Limits: an `env-file` over 1 MiB (slinit's own `--env-file` too) or
+  an `env-dir` with more than 4096 entries is logged and not read; an
+  `env-dir` value over 128 KiB is left out. A value from `env-dir` or
+  `env-generator` now replaces every earlier one of its name and comes
+  last in the environment. A stop signal other than SIGKILL reaches at
+  most 4096 cgroups of a service, and a service that left more than
+  1024 stays STOPPING up to 10 seconds while they are removed.
+- A `failure-action`, `success-action` or `start-limit-action` of a
+  service that ended before the event loop started takes effect; it
+  used to be dropped. A machine with `failure-action = reboot` on a
+  boot service that cannot start will now reboot, as configured.
+- A file system mounted inside a `runtime-directory` is not emptied
+  when the service stops; the mount point and the directories above it
+  stay, and the log says so.
+- A service with `tty-path` starts without waiting for the line's
+  carrier; opening the terminal no longer holds every other start and
+  stop.
+- Shell completion inserts a service name with special characters
+  quoted, and never runs what a name says.
+
 ### Security
+
+- **A `dynamic-user` UID is not given to another service while
+  processes of the last one still run under it.** The stop gave the UID
+  back to the pool whatever was left running: a process that had left
+  the service's process group, or that `kill-mode = process` spared,
+  kept the UID, and the next service the pool gave it to shared its
+  identity with that process (signals, ptrace, its files). While the
+  service's own cgroup holds a process at the stop, the UID now stays
+  reserved for the service; the pool takes it back at a later
+  allocation once that cgroup is empty, also when the service was
+  unloaded meanwhile. Nothing more is killed than before. A service
+  with no cgroup of its own (neither `cgroup` nor `slice`) cannot be
+  checked this way; slinit-service(5) lists it under "Not covered".
+  Backported from 4.18.0 (`d35b9dce`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `230900dc` says what differs.
+
+- **A dynamic-user service's `configuration-directory` was given to
+  its UID, and stayed that UID's after the stop** (since 4.15.0). The
+  directory is the administrator's: it is not re-owned with the
+  service and not closed when the service stops, as slinit-service(5)
+  says. But each start still chowned the directory itself to the
+  dynamic UID and set its mode, and that UID goes back to the pool at
+  the stop: the next `dynamic-user` service given it owned `/etc/NAME`
+  and could remove and replace the files in it, root's included. A
+  dynamic-user start now leaves an existing configuration directory
+  exactly as it finds it (owner, group and mode), as systemd leaves
+  an existing one, and one it creates is root's, with
+  `configuration-directory-mode` less group and other write. The
+  stop does nothing to it. `slinit` at load and `slinit-check` warn
+  about a dynamic-user service whose `configuration-directory-mode`
+  lacks o+rx. A service that is not dynamic-user is unchanged: its
+  directory is chowned to `run-as` with the mode as written.
+
+  Compat: a dynamic-user service no longer owns its configuration
+  directory and cannot create, remove or rewrite anything in it;
+  `state-directory` is the place for what it writes. It reads the
+  directory as any other user does: one created with a mode that
+  lacks o+rx (0750, 0700) is no longer readable by it, and is warned
+  about; give the mode o+rx, or prepare the directory yourself with
+  the access you want (an existing directory's mode is no longer
+  changed to the configured one). A directory left to a pool UID by
+  4.15 to 4.17 is taken back to root at the service's first start:
+  the directory and every entry in it that a pool UID owns become
+  root:root, lose setuid/setgid, group and other write and their
+  POSIX ACLs (no link is followed; entries of root and of other
+  users are not touched), the directory keeps its mode less group
+  and other write, and the start logs one line naming it. If that
+  cannot be completed the start fails and the next start resumes
+  (the directory is marked with the extended attribute
+  `trusted.slinit.config-restore` and closed, root:root 0700,
+  meanwhile). A directory you already chowned back to root by hand
+  is not looked into: check it for files a pool UID (61184 to 65519
+  by default) still owns.
+  Backported from 4.18.0 (`64a37e47`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `63d29245` says what differs.
+
+- **A `namespace-user` service is the user its ID map gives it.** With a
+  `namespace-uid-map` that leaves slinit's user out, such as
+  `0:100000:65536`, and no `run-as`, the service kept slinit's user on the
+  host and had no ID in its own namespace; it is the namespace's root now,
+  100000 on the host. A `run-as` service in such a namespace no longer
+  keeps slinit's supplementary groups. With `run-as`, its credentials, its
+  service directories, its pressure files and its delegated cgroup were
+  given to the host's user of that number, and `remove-ipc` removed that
+  user's objects; they follow the map now. The sandbox settings work with
+  such a map, where the start failed. Compat: see Changed.
+  Backported from 4.23.0 (`e28005bc`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `fd29eca7` says what differs.
+
+- **A service's user can no longer have root replace another socket
+  through a symlink.** For a `socket-listen` path (and `fifo:`,
+  `unixgram:`, `unixpacket:` paths and `socket-symlinks` links) PID 1
+  ran `MkdirAll` on the directory, removed the old socket by path and
+  bound, chmod'ed and chown'ed by path. A `sub` symlink planted in a
+  directory the service's user can write let that user make root
+  delete a socket of the same name elsewhere (another daemon's, such
+  as `/run/dbus/system_bus_socket` for a matching name), bind its own
+  there, and set its mode and owner; a FIFO or link could be made in
+  any directory. The directory is now resolved and made under the same
+  `safepath` rule as log files, the stale socket removed with
+  `unlinkat` and the mode and owner set relative to it; `bind(2)` still
+  binds the path as named (so `getsockname` is unchanged), and the
+  start fails if the socket did not land in the resolved directory.
+  *Compat:* such a link on a socket path now fails the start with an
+  error naming it.
+  Backported from 4.15.0 (`095adcd9`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `4e14c1a1` says what differs.
+
+- **The user of a delegated service can no longer stop slinit.** With
+  `delegate` and `run-as` the service's user owns its cgroup. He could make
+  the `delegate-subgroup` or the `.control` cgroup his own and freeze it just
+  as slinit started a process there: the fork never returned, and PID 1 was
+  held with its scheduling lock, so nothing started or stopped any more. The
+  same held for an explicit `cgroup` inside one another user controls. Such a
+  process now begins in slinit's own cgroup, in `slinit-runner`, and is moved
+  before it runs the command. One that cannot be moved is killed there, with
+  a log line, instead of running outside its limits. Compatibility: these
+  starts now go through `slinit-runner`; without it the process is moved only
+  after it has started, and a service with a device, IP or bind filter is
+  refused. `namespace-cgroup` in a `cgroup` another user controls is refused.
+  Backported from 4.21.0 (`2eb92c1e`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `7d6b8c53` says what differs.
+
+- **What a service leaves behind is cleaned up without holding up the
+  others.** Some of slinit's work for one service while every other start
+  and stop waits grew with what that service's user had made. Each piece
+  now has a limit:
+  - taking the controllers out of a cgroup before a start looks at 512
+    cgroups, and takes them out of 3 levels; with more the start of that
+    service fails and says so, and nothing is forked;
+  - the stop of a service with `delegate = yes` removes up to 1024 of the
+    cgroups it left at once. For more it stays STOPPING, up to 10 s, while
+    the rest is removed and other services go on;
+  - a stop signal sent to the whole cgroup reaches the processes of 4096
+    cgroups. With more, once the main process is gone the others get the
+    final kill signal before the service is STOPPED, or the stop signal
+    with `survive-final-kill-signal`.
+  Backported from 4.21.0 (`e4026d5a`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `62609aab` says what differs.
+
+- **Bash completion no longer runs what a name says.** The scripts in
+  `completions/` (slinitctl's and the companion tools') passed service,
+  session and user names through `compgen -W`, which expands each word:
+  a service named `$(cmd)` or `` `cmd` `` (from a package, or a user's
+  own instance when root completes `slinitctl --user`), or an NSS user
+  name in loginctl, ran `cmd` as whoever pressed Tab. Names are now read
+  a line each and offered as they are, so one with a space is one
+  candidate and a glob is not expanded; the socket path given with
+  `--socket-path` reaches slinitctl as one word. fish drops a name with
+  a tab (it would read the rest as a description) and zsh adds
+  slinitctl's service names with `compadd` rather than `_describe`,
+  which split them at a colon; neither ran a name before.
+  Backported from 4.15.0 (`77cf35f0`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `36cda89b` says what differs.
 
 - **`protect-system = strict` makes `/run` read-only, and keeps the
   service's own directories writable.** `/run` was always excepted from
@@ -473,6 +664,110 @@ Behaviour that changes with the third batch:
   Backported from 4.22.0 (`0f7336f4`).
 
 ### Fixed
+
+- `namespace-user` with a map that leaves root out: files the service wrote
+  as root, and the contents of its state, cache and logs directories, have
+  to be given to its user on the host once (for `0:100000:65536` and no
+  `run-as`, `chown -R 100000:100000`; with `run-as = 1000`, `101000`). The
+  directories themselves are re-owned at the start. The same holds for what
+  it only reads or enters and root alone may: a `working-dir` of mode 0700,
+  configuration files and keys of mode 0600, a pid file or a socket it makes
+  in a directory of root's. In its own namespace the service has uid 0 and
+  every capability now, where it had neither; on the host they are worth
+  nothing. A map that has neither
+  slinit's user nor ID 0 needs a `run-as` it does have: the start fails
+  otherwise and says so. Maps that hold root (`0:0:65536`) and
+  `private-users` are not affected.
+  Backported from 4.23.0 (`e28005bc`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `fd29eca7` says what differs.
+
+- **A failure-action, success-action or start-limit-action of a service
+  that ended before the event loop started was lost.** The callback
+  that carries it out was wired after the boot services were started,
+  so a boot service whose command did not exist, or that exited at
+  once, never rebooted, powered off or exited the container as asked.
+  Such an action is now kept and run once the callback is there.
+  Backported from 4.6.0 (`90f80c27`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `4b839f6e` says what differs.
+
+- **What is mounted below a service's runtime directory is left alone when
+  the service stops.** The removal of the directory went into a file system
+  mounted inside it (a disk or a bind mount left in */run/foo*) and deleted
+  what it held; so did `slinitctl clean`, for the state, cache and log
+  directories too. Both stop at a mount point now, as systemd does, remove
+  the rest and report the one left. Without a limit on the directories held
+  open, a very deep tree could also take all of PID 1's descriptors; that
+  is bounded, and so is the depth (50000), in `slinit-tmpfiles` and
+  `slinit-checkpath` as well.
+  Backported from 4.22.0 (`422a54da`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `717122c9` says what differs.
+
+- `tty-path`: starting a service no longer waits for its terminal. A serial
+  line without carrier, or with `tty-reset` one whose output was stalled
+  (Ctrl-S, flow control), held every other start and stop, and so the whole
+  init. Compat: such a service starts at once instead of when the line gets a
+  carrier.
+  Backported from 4.22.0 (`4b98d4ee`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `2e3abe6e` says what differs.
+
+- `bgprocess` with `smooth-recovery` and a `stop-command`: a stop that came
+  while the daemon was being launched again could hang for good, with the new
+  daemon running and no stop timeout, when the launcher ended before the
+  stop-command. With a launcher that failed, the service was reported stopped
+  with its stop-command still running.
+  Backported from 4.22.0 (`44e33757`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `4bbae4d3` says what differs.
+
+- **Closing a service's sockets removed the files its current
+  `socket-listen` named, not the sockets it had bound.** After a reload
+  that changed `socket-listen` while the socket was open, stopping the
+  service left the old socket file behind and removed the new path,
+  which slinit had never bound and which could be anyone's file. When a
+  `socket-listen` failed to open because a regular file stood at its
+  path, the cleanup removed that file. slinit now records each socket
+  file when it binds it (path, inode, and the directory's inode) and on
+  close removes only those, and only while the same socket inode is
+  still there, through the directory opened without following a
+  symlink.
+  Backported from 4.14.0 (`134114fc`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `39c388c7` says what differs.
+
+- **`env-dir` and `env-generator` win over a variable that both the global
+  environment and an `env-file` set.** Only one of the two entries was
+  replaced or removed, and the other one could reach the program.
+  Backported from 4.21.0 (`21659dfc`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `bfe74969` says what differs.
+
+- A scripted service with a `stop-command` and no start command, whose
+  `run-as` user did not exist when it was loaded, came up all the same and
+  ran its `stop-command` as slinit's own user. The user is looked up at the
+  start now, which fails without it, as for any other service.
+  Backported from 4.23.0 (`f800231e`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `41eced10` says what differs.
+
+- Service: identify the socket file root bound, not any socket of its name.
+  Backported from main (`42d1f122`).
+  Adapted to the 4.0 line: the commit `09eee0fe` says what differs.
+
+- Service: remove a dead delegated cgroup at the start.
+  Backported from main (`e071f2cb`).
+  Adapted to the 4.0 line: the commit `40b0dbcb` says what differs.
+
+- Service: remove a delegated cgroup at the start only after a run.
+  Backported from main (`2cfc29ef`).
+  Adapted to the 4.0 line: the commit `2f0fc8b9` says what differs.
+
+- Completions: insert a completed name shell-quoted.
+  Backported from main (`5440f77e`).
+  Adapted to the 4.0 line: the commit `8864707f` says what differs.
 
 - The journal does not give a message the name of another process. The
   sender's `_comm`, `_exe` and `_cmdline` are read from `/proc` after the
