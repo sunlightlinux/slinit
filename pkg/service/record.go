@@ -3286,7 +3286,11 @@ func (sr *ServiceRecord) DoPropagation() {
 	if sr.propFailure {
 		sr.propFailure = false
 		sr.stopReason = ReasonDepFailed
-		if sr.startUnderWay() {
+		if sr.state.Load() == StateStopping {
+			// A stop came between the failure and this, such as that of
+			// the one dependent, which failed too: it ends what runs.
+			sr.failedToStart(true, false)
+		} else if sr.startUnderWay() {
 			// It was launched before its dependency went down, to fail
 			// when it came back. Declared STOPPED here, what runs of it
 			// ran on with nothing supervising it, past a shutdown too,
