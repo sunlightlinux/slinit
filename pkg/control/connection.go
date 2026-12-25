@@ -2460,6 +2460,8 @@ func (c *Connection) handleEnableService(payload []byte, v7 bool) error {
 	// retries it. A failure does not undo the runtime change; as in
 	// dinitctl, the service is enabled for now and the client is told
 	// the persistent enable failed.
+	// An exit waits for the link, and for it to be on the disk.
+	persisted := statefile.Begin()
 	made, persistErr := persistEnable(c.enableDir(fromSvc), svc, c.otherName(svc))
 	if persistErr != nil {
 		fmt.Fprintf(os.Stderr, "slinit: enable: persist waits-for.d link: %v\n", persistErr)
@@ -2477,6 +2479,7 @@ func (c *Connection) handleEnableService(payload []byte, v7 bool) error {
 	for _, dir := range made {
 		statefile.SyncDir(dir)
 	}
+	persisted()
 
 	if persistErr != nil {
 		// NAK carrying the reason; slinitctl prints it.
@@ -2656,6 +2659,7 @@ func persistDisable(waitsDir string, toSvc service.Service, otherName string) er
 	if waitsDir == "" {
 		return nil
 	}
+	defer statefile.Begin()() // an exit waits for this
 	removed := false
 	defer func() {
 		if removed { // and stays so after a power cut

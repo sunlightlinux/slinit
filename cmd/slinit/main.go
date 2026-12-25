@@ -2147,7 +2147,7 @@ func main() {
 		logger.Error("Failed to start control socket: %v", err)
 		// Non-fatal: continue without control socket
 	} else {
-		defer ctrlServer.Stop()
+		defer stopControlServer(ctrlServer)
 		exitCtrlServer = ctrlServer
 	}
 
@@ -3860,18 +3860,34 @@ func exitFlushed(cal *logging.CatchAllLogger, code int) {
 		exitSyslog.CloseSyslog()
 	}
 	if exitCtrlServer != nil {
-		done := make(chan struct{})
-		crashguard.Go("slinit.exitFlushed", func() {
-			exitCtrlServer.Stop()
-			close(done)
-		})
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-		}
+		stopControlServer(exitCtrlServer)
 	}
 	stopCatchAllBounded(cal)
 	os.Exit(code)
+}
+
+// How long an exit waits for the control server's connections, and then for
+// what one of them is writing to the disk (an enable's link, a pin), which a
+// slow disk still gets done. Vars for tests.
+var (
+	controlStopTimeout = 2 * time.Second
+	stateWriteTimeout  = 5 * time.Second
+)
+
+// stopControlServer stops the control server, for an exit. Bounded: Stop
+// waits for the commands under way, and one whose sync is on a disk that
+// does not answer never ends.
+func stopControlServer(srv *control.Server) {
+	done := make(chan struct{})
+	crashguard.Go("slinit.stopControlServer", func() {
+		srv.Stop()
+		close(done)
+	})
+	select {
+	case <-done:
+	case <-time.After(controlStopTimeout):
+		statefile.Settle(stateWriteTimeout)
+	}
 }
 
 // stopCatchAllForExec is what runs before slinit executes a copy of

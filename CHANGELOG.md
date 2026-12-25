@@ -894,6 +894,10 @@ verified with `git tag -v`.
   was read again for every entry it keeps. They are read once and tried
   together, and a query whose client has gone ends.
 
+- `slinit --user` did not exit while an `enable` or `disable` waited for a
+  disk that does not answer. It waits for a few seconds now, enough for a
+  slow disk.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
