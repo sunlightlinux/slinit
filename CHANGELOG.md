@@ -930,6 +930,16 @@ verified with `git tag -v`.
   `/mnt/nfs/` or `/mnt//nfs`. Such a mount was taken for one that fstab
   does not list.
 
+- `slinit-mount`: one bad `.mount` file no longer keeps the others from
+  being set up. It is named in a warning and skipped; on a reload the unit
+  it gave before stays as it was. The exit status is 1 only when no file
+  can be used.
+
+- `slinit-mount`: `what =` takes `UUID=`, `LABEL=`, `PARTUUID=` and
+  `PARTLABEL=`, as `/etc/fstab` does, and an NFS mount gets the `addr=` the
+  kernel asks for, from the server's name. Both failed with "invalid
+  argument" or "no such file". What cannot be found is named in the log.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

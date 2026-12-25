@@ -246,7 +246,7 @@ type = ext4
 		t.Fatal(err)
 	}
 
-	units, err := LoadMountUnits([]string{dir})
+	units, _, err := LoadMountUnits([]string{dir})
 	if err != nil {
 		t.Fatalf("LoadMountUnits failed: %v", err)
 	}
@@ -259,7 +259,7 @@ type = ext4
 }
 
 func TestLoadMountUnitsNonExistentDir(t *testing.T) {
-	units, err := LoadMountUnits([]string{"/nonexistent/path"})
+	units, _, err := LoadMountUnits([]string{"/nonexistent/path"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -355,7 +355,7 @@ where = /home
 type = nfs
 `), 0644)
 
-	units, err := LoadMountUnits([]string{dir1, dir2})
+	units, _, err := LoadMountUnits([]string{dir1, dir2})
 	if err != nil {
 		t.Fatalf("LoadMountUnits: %v", err)
 	}
@@ -432,7 +432,7 @@ func TestLoadMountUnitsSkipsSubdirectories(t *testing.T) {
 	// Create a subdirectory named "foo.mount" — should be skipped
 	os.Mkdir(filepath.Join(dir, "foo.mount"), 0755)
 
-	units, err := LoadMountUnits([]string{dir})
+	units, _, err := LoadMountUnits([]string{dir})
 	if err != nil {
 		t.Fatalf("LoadMountUnits: %v", err)
 	}

@@ -114,12 +114,27 @@ func mountUnitChanged(old, new *autofs.MountUnit) bool {
 // files that name the same one the later is used, with a warning. It is
 // the one that was on top while both were mounted, and a reload then told
 // the two apart only by chance.
-func loadUnits(dirs []string, logger *log.Logger) ([]*autofs.MountUnit, error) {
-	all, err := autofs.LoadMountUnits(dirs)
+//
+// A file that is no usable unit is named and skipped; bad is their number.
+// If one of the units in use came from it, that is kept as it was: a slip in
+// an edit, or a reload in the middle of one, is no reason to unmount.
+func loadUnits(dirs []string, inUse []*autofs.MountUnit, logger *log.Logger) (units []*autofs.MountUnit, bad int, err error) {
+	all, badUnits, err := autofs.LoadMountUnits(dirs)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	var units []*autofs.MountUnit
+	for _, b := range badUnits {
+		i := slices.IndexFunc(inUse, func(mu *autofs.MountUnit) bool { return mu.File == b.File })
+		if i < 0 {
+			logger.Printf("WARNING: %v; skipped", b.Err)
+			continue
+		}
+		logger.Printf("WARNING: %v; %s stays as it was", b.Err, inUse[i].Where)
+		if !slices.ContainsFunc(all, func(mu *autofs.MountUnit) bool { return mu.Where == inUse[i].Where }) {
+			all = append(all, inUse[i])
+		}
+	}
+	slices.SortStableFunc(all, func(a, b *autofs.MountUnit) int { return strings.Compare(a.Where, b.Where) })
 	for _, mu := range all { // sorted by mount point
 		if n := len(units); n > 0 && mountUnitKey(units[n-1]) == mountUnitKey(mu) {
 			logger.Printf("WARNING: %s and %s are both for %s; using %s",
@@ -129,7 +144,7 @@ func loadUnits(dirs []string, logger *log.Logger) ([]*autofs.MountUnit, error) {
 		}
 		units = append(units, mu)
 	}
-	return units, nil
+	return units, len(badUnits), nil
 }
 
 // below reports whether path lies under the directory dir.
@@ -269,7 +284,14 @@ func (d *daemon) reloadConfig() {
 	logger := d.logger
 	logger.Println("reloading mount unit configuration...")
 
-	newUnits, err := loadUnits(d.cfg.mountDirs, logger)
+	var inUse []*autofs.MountUnit
+	for _, mi := range d.fdMap {
+		inUse = append(inUse, mi.unit)
+	}
+	for _, pu := range d.pending {
+		inUse = append(inUse, pu.unit)
+	}
+	newUnits, _, err := loadUnits(d.cfg.mountDirs, inUse, logger)
 	if err != nil {
 		logger.Printf("reload failed: load mount units: %v", err)
 		return
@@ -294,6 +316,13 @@ func (d *daemon) reloadConfig() {
 	oldByKey := make(map[string]int) // key → pipe fd
 	for fd, mi := range d.fdMap {
 		oldByKey[mountUnitKey(mi.unit)] = fd
+	}
+
+	// A unit that stays may have moved to another file.
+	for _, mu := range inUse {
+		if nu := newByKey[mountUnitKey(mu)]; nu != nil {
+			mu.File = nu.File
+		}
 	}
 
 	// Phase 1: remove units that are gone or changed
@@ -382,9 +411,12 @@ func main() {
 	logger := log.New(os.Stderr, "slinit-mount: ", log.LstdFlags)
 
 	// Load mount units
-	units, err := loadUnits(cfg.mountDirs, logger)
+	units, bad, err := loadUnits(cfg.mountDirs, nil, logger)
 	if err != nil {
 		fatal("load mount units: %v", err)
+	}
+	if len(units) == 0 && bad > 0 {
+		fatal("none of the mount units can be used")
 	}
 
 	if len(units) == 0 {

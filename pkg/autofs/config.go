@@ -24,6 +24,7 @@ type MountUnit struct {
 	AutofsType  string        // "indirect" (default) or "direct"
 	DirMode     os.FileMode   // permissions for auto-created directories (default 0755)
 	After       []string      // slinit services that must be running first
+	File        string        // the file LoadMountUnits read it from
 }
 
 // ParseMountUnit parses a .mount configuration file.
@@ -131,8 +132,10 @@ func ValidateMountUnit(mu *MountUnit) error {
 // LoadMountUnits scans directories for .mount files and parses them. The
 // units come ordered by mount point, one above another before it: set up
 // the other way round, the outer mount point hid the inner one.
-func LoadMountUnits(dirs []string) ([]*MountUnit, error) {
-	var units []*MountUnit
+//
+// A file that is no usable unit is left out and returned in bad: one such
+// file used to leave every mount point without its unit.
+func LoadMountUnits(dirs []string) (units []*MountUnit, bad []BadUnit, err error) {
 
 	for _, dir := range dirs {
 		entries, err := os.ReadDir(dir)
@@ -140,7 +143,7 @@ func LoadMountUnits(dirs []string) ([]*MountUnit, error) {
 			if os.IsNotExist(err) {
 				continue
 			}
-			return nil, fmt.Errorf("read dir %s: %w", dir, err)
+			return nil, nil, fmt.Errorf("read dir %s: %w", dir, err)
 		}
 
 		for _, e := range entries {
@@ -149,28 +152,39 @@ func LoadMountUnits(dirs []string) ([]*MountUnit, error) {
 			}
 
 			path := filepath.Join(dir, e.Name())
-			name := strings.TrimSuffix(e.Name(), ".mount")
-
-			f, err := os.Open(path)
+			mu, err := loadMountUnit(path)
 			if err != nil {
-				return nil, fmt.Errorf("open %s: %w", path, err)
+				bad = append(bad, BadUnit{File: path, Err: err})
+				continue
 			}
-
-			mu, err := ParseMountUnit(f, name)
-			f.Close()
-			if err != nil {
-				return nil, fmt.Errorf("parse %s: %w", path, err)
-			}
-
-			if err := ValidateMountUnit(mu); err != nil {
-				return nil, err
-			}
-			mu.Where = filepath.Clean(mu.Where)
-
 			units = append(units, mu)
 		}
 	}
 
 	slices.SortStableFunc(units, func(a, b *MountUnit) int { return strings.Compare(a.Where, b.Where) })
-	return units, nil
+	return units, bad, nil
+}
+
+// BadUnit is a .mount file that LoadMountUnits left out, and why. Err names
+// the file or the unit.
+type BadUnit struct {
+	File string
+	Err  error
+}
+
+func loadMountUnit(path string) (*MountUnit, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	mu, err := ParseMountUnit(f, strings.TrimSuffix(filepath.Base(path), ".mount"))
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if err := ValidateMountUnit(mu); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	mu.Where, mu.File = filepath.Clean(mu.Where), path
+	return mu, nil
 }

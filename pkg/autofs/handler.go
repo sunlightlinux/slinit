@@ -308,6 +308,15 @@ func sourceMountFlags(path string) (uintptr, error) {
 // mount(8), the flags apply to the top mount of an rbind only.
 func mountWithOptions(source, target, fstype, options string) error {
 	mo := parseMountOptions(options)
+	source, err := resolveSource(source)
+	if err != nil {
+		return err
+	}
+	if mo.flags&(unix.MS_BIND|unix.MS_REMOUNT) == 0 && (fstype == "nfs" || fstype == "nfs4") {
+		if mo.data, err = nfsData(source, mo.data); err != nil {
+			return err
+		}
+	}
 	if err := unix.Mount(source, target, fstype, mo.flags, mo.data); err != nil {
 		return err
 	}

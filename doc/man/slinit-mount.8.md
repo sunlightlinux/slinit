@@ -73,7 +73,10 @@ ignored, and an unrecognised key is an error. Recognised keys:
 :   Free-form description.
 
 **what**
-:   Source device or path (e.g. */dev/sda1*; required).
+:   Source device or path (e.g. */dev/sda1*; required). Since 4.24.0
+    **UUID=**, **LABEL=**, **PARTUUID=** and **PARTLABEL=** name a
+    device as in **fstab**(5). It is looked for in */dev/disk* at each
+    mount request, so **udev**(7) or an equivalent has to run.
 
 **where**
 :   Mount point (absolute path; required). Of two files with the same one
@@ -84,7 +87,13 @@ ignored, and an unrecognised key is an error. Recognised keys:
     inner one is taken down and set up again on it.
 
 **type**
-:   Filesystem type (required).
+:   Filesystem type (required). The filesystem is mounted with
+    **mount**(2); no **mount.***type* helper is run. For **nfs** and
+    **nfs4** the server's address is looked up and passed as **addr=**
+    unless **options** has one (since 4.24.0). The rest of what
+    **mount.nfs**(8) does is left out: give **vers=** where the kernel's
+    default is not the server's, and **nolock** where no
+    **rpc.statd**(8) runs for version 3.
 
 **options**
 :   Comma-separated mount options, split as **mount**(8) splits them.
@@ -155,9 +164,11 @@ key: the unit is torn down (or stops waiting) and is then deferred
 again until its new **after** services are all started.
 
 This is the recommended way to deploy a new mount unit without
-disturbing in-flight access to the others. If any file fails to parse
-or validate, the whole reload is abandoned and the running state is
-kept.
+disturbing in-flight access to the others. A file that fails to parse
+or validate is named in a warning and skipped, and a unit in use that
+came from it stays as it was (before 4.24.0 the whole reload was
+abandoned). If a directory cannot be read, the reload is abandoned and
+the running state is kept.
 
 # EXIT STATUS
 
@@ -166,8 +177,9 @@ kept.
     units were found at start-up — the daemon logs that and exits.
 
 **1**
-:   Fatal error: a mount-unit file failed to parse or validate at
-    start-up (one bad file stops all of them), no autofs mount could be
+:   Fatal error: every mount-unit file failed to parse or validate at
+    start-up (before 4.24.0, any of them), a directory could not be
+    read, no autofs mount could be
     established and no unit is waiting for its **after** services, an
     unknown option, or a runtime failure.
 

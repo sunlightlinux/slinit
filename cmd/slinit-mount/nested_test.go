@@ -27,7 +27,7 @@ func TestLoadUnitsOrderAndDuplicates(t *testing.T) {
 		}
 	}
 	var logged bytes.Buffer
-	units, err := loadUnits([]string{dir}, log.New(&logged, "", 0))
+	units, _, err := loadUnits([]string{dir}, nil, log.New(&logged, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +41,57 @@ func TestLoadUnitsOrderAndDuplicates(t *testing.T) {
 	}
 	if n := strings.Count(logged.String(), "WARNING"); n != 1 || !strings.Contains(logged.String(), "both for /opt/x; using d-new") {
 		t.Errorf("logged: %s", logged.String())
+	}
+}
+
+// One file with a slip in it kept the daemon from starting, and a reload
+// from doing anything. It is named and skipped; the unit in use that came
+// from it stays.
+func TestBadUnitFile(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "x", "net")
+	writeUnit(t, dir, "y", "net")
+	d := newTestDaemon(t, newFakeServices(), dir)
+	defer stopAll(d)
+	var logged bytes.Buffer
+	d.logger = log.New(&logged, "", 0)
+
+	d.reloadConfig()
+	x := d.pending["/mnt/x"]
+	if x == nil || d.pending["/mnt/y"] == nil {
+		t.Fatalf("pending: %v", d.pending)
+	}
+	for _, f := range []string{"x.mount", "new.mount"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("what = tmpfs\nwher"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.Remove(filepath.Join(dir, "y.mount"))
+	writeUnit(t, dir, "z", "net")
+	d.reloadConfig()
+	if d.pending["/mnt/x"] != x || d.pending["/mnt/y"] != nil || d.pending["/mnt/z"] == nil {
+		t.Errorf("after the reload: %v", d.pending)
+	}
+	for _, want := range []string{dir + "/x.mount: line 2", "/mnt/x stays as it was", dir + "/new.mount: line 2"} {
+		if !strings.Contains(logged.String(), want) {
+			t.Errorf("not in the log: %q\n%s", want, logged.String())
+		}
+	}
+
+	// At the start there is nothing to keep.
+	units, bad, err := loadUnits([]string{dir}, nil, d.logger)
+	if err != nil || bad != 2 || len(units) != 1 || units[0].Where != "/mnt/z" {
+		t.Errorf("at the start: %v, %d bad, %v", units, bad, err)
+	}
+
+	// The unit moved to another file, which then breaks.
+	os.Rename(filepath.Join(dir, "z.mount"), filepath.Join(dir, "w.mount"))
+	d.reloadConfig()
+	z := d.pending["/mnt/z"]
+	os.WriteFile(filepath.Join(dir, "w.mount"), []byte("wher"), 0o644)
+	d.reloadConfig()
+	if z == nil || d.pending["/mnt/z"] != z {
+		t.Errorf("the unit of a renamed file: %v, was %v", d.pending["/mnt/z"], z)
 	}
 }
 

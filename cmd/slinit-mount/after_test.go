@@ -289,7 +289,7 @@ func TestReloadDetectsAfterChange(t *testing.T) {
 	d := newTestDaemon(t, newFakeServices(), dir)
 	defer stopAll(d)
 
-	units, err := autofs.LoadMountUnits([]string{dir})
+	units, _, err := autofs.LoadMountUnits([]string{dir})
 	if err != nil {
 		t.Fatal(err)
 	}
