@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-// What systemd 257's tools made of these words.
+// As extract-word.c and escape.c of systemd 262 have it; before, \ud800
+// made three bytes.
 func TestSplit(t *testing.T) {
 	for _, c := range []struct {
 		line     string

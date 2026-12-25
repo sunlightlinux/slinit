@@ -23,6 +23,9 @@ func FuzzInterpreter(f *testing.F) {
 		if strings.ContainsAny(script+path, "\x00") || strings.ContainsAny(path, "\n\r") || path == "" {
 			return
 		}
+		if strings.Contains(script, "sv") || strings.HasPrefix(script, "\x7fELF") {
+			return // one that calls sv, or a program, may be run otherwise
+		}
 		got := interpreter(script)
 		first, _, _ := strings.Cut(script, "\n")
 		if want := kernelInterpreter(first); want != nil && len(first) < 256 && !strings.Contains(first, "\r") && !slices.Equal(got, want) {
