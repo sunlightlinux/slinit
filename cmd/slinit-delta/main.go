@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/getopt"
 )
 
@@ -598,10 +599,11 @@ func run(argv []string, stdout, stderr io.Writer, tty bool) int {
 }
 
 func main() {
+	var stdout util.Stdout
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		fmt.Printf("slinit-delta %s\n", version)
-		return
+		fmt.Fprintf(&stdout, "slinit-delta %s\n", version)
+		stdout.Exit("slinit-delta", 0)
 	}
 	_, err := unix.IoctlGetTermios(int(os.Stdout.Fd()), unix.TCGETS)
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, err == nil))
+	stdout.Exit("slinit-delta", run(os.Args[1:], &stdout, os.Stderr, err == nil))
 }

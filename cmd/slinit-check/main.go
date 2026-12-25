@@ -39,7 +39,8 @@ var version = "dev"
 // into a pipe): a file checked before it is trusted cannot act on the
 // terminal of whoever checks it.
 var (
-	stdout = util.EscapeWriter{W: os.Stdout}
+	out    util.Stdout
+	stdout = util.EscapeWriter{W: &out}
 	stderr = util.EscapeWriter{W: os.Stderr}
 )
 
@@ -52,7 +53,7 @@ func main() {
 	// build (-X main.version=...).
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
 		fmt.Fprintf(stdout, "slinit-check version %s\n", version)
-		return
+		out.Exit("slinit-check", 0)
 	}
 	// STABILITY.md's deprecation rule: a deprecated directive keeps
 	// working and says so, so an operator hears about a removal before
@@ -133,7 +134,7 @@ func main() {
 			socketPath = args[i]
 		case "--help", "-h":
 			printUsage()
-			os.Exit(0)
+			out.Exit("slinit-check", 0)
 		default:
 			if strings.HasPrefix(args[i], "-") {
 				fatal("unknown option: %s", args[i])
@@ -425,7 +426,7 @@ func main() {
 	warnings += loadWarnings
 	if errors == 0 && warnings == 0 {
 		fmt.Fprintln(stdout, "No problems found.")
-		os.Exit(0)
+		out.Exit("slinit-check", 0)
 	}
 
 	parts := []string{}
@@ -440,6 +441,7 @@ func main() {
 	if errors > 0 {
 		os.Exit(1)
 	}
+	out.Exit("slinit-check", 0)
 }
 
 // checkConsumerOf validates the consumer-of relationship for svcName.
@@ -824,7 +826,7 @@ func defaultUserDirs() []string {
 }
 
 func printUsage() {
-	fmt.Println(`Usage: slinit-check [options] [service-name ...]
+	fmt.Fprintln(stdout, `Usage: slinit-check [options] [service-name ...]
 
 Configuration linter for slinit service files.
 

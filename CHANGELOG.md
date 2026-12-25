@@ -972,12 +972,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   variable given, and `pause`, `continue`, `freeze`, `thaw`, `once`,
   `unpin`, `untrigger`, `reload-signal` and `reset-env` every service. The
   second and later ones were left out in silence. Compat: a word that is no
-  `KEY=VALUE` after the first (`setenv web A=two words`) is an error now.
-
-- `slinitctl list`, `status` without a name or with `--json`, `cat`,
-  `catlog`, `getallenv`, `graph`, `list-dependencies` and `list-unit-files`
-  fail when their output cannot be written, on a full disk, and `status`
-  reports every service it does not find.
+  `KEY=VALUE` after the first (`setenv web A=two words`) is an error now, and
+  a service after the first is acted on, with exit status 1 when one is not
+  known.
 
 - `slinit-runit-convert` runs a wrapped `run`, `finish` or `check` script
   with the interpreter of its `#!` line and that line's argument, as `runsv`
@@ -1215,6 +1212,14 @@ does not finish a `u!` account that is not locked yet, whose comment in
   systemctl does: its second line read as another variable. So is a value
   with another control character than tab, one that is not UTF-8 and one
   that begins with `$'`. Every other value is printed as before.
+
+- `slinitctl`, `slinit-check`, `slinit-delta`, `slinit-escape`,
+  `slinit-hostnamectl`, `slinit-localectl`, `slinit-loginctl`,
+  `slinit-machinectl` and `slinit-timedatectl` exit 1 when their output
+  cannot be written, on a full disk or with a closed stdout; it was lost with
+  exit status 0. The `is-*` queries of `slinitctl` keep the exit status that
+  is their answer, and a command that did what it was asked keeps its 0.
+  `slinitctl status` reports every service it does not find.
 
 ## [4.23.1] — 2026-12-20
 

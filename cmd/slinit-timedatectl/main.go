@@ -27,6 +27,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 // version stamped at build time via ldflags -X main.version=vX.Y.Z.
@@ -59,27 +61,29 @@ type options struct {
 }
 
 func main() {
+	var stdout util.Stdout
 	opts, err := parseArgs(os.Args[1:])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "timedatectl: %v\n", err)
 		os.Exit(2)
 	}
 	if opts.showHelp {
-		printHelp(os.Stdout)
-		return
+		printHelp(&stdout)
+		stdout.Exit("timedatectl", 0)
 	}
 	if opts.showVersion {
-		fmt.Println(version)
-		return
+		fmt.Fprintln(&stdout, version)
+		stdout.Exit("timedatectl", 0)
 	}
 	if opts.host != "" || opts.machine != "" {
 		fmt.Fprintln(os.Stderr, "timedatectl: --host / --machine are not supported by slinit-timedatectl")
 		os.Exit(1)
 	}
-	if err := dispatch(os.Stdout, opts); err != nil {
+	if err := dispatch(&stdout, opts); err != nil {
 		fmt.Fprintf(os.Stderr, "timedatectl: %v\n", err)
 		os.Exit(1)
 	}
+	stdout.Exit("timedatectl", 0)
 }
 
 func parseArgs(argv []string) (options, error) {

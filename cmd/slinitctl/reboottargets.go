@@ -93,10 +93,10 @@ func applyRebootTargets(r rebootTargets) error {
 		}
 		entries, _ := v.Value().([]string)
 		if len(entries) == 0 {
-			fmt.Println("No boot loader entries (systemd-boot publishes them; GRUB does not).")
+			fmt.Fprintln(&stdout, "No boot loader entries (systemd-boot publishes them; GRUB does not).")
 		}
 		for _, e := range entries {
-			fmt.Println(e)
+			fmt.Fprintln(&stdout, e)
 		}
 		return nil
 	}

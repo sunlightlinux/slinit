@@ -235,7 +235,8 @@ emitted as **ERROR**.
 
 **1**
 :   At least one error was reported, including a named service that
-    could not be loaded.
+    could not be loaded, or the report could not be written (a full
+    disk; since 4.24.0).
 
 **2**
 :   A usage error or unrecoverable startup failure (bad option, missing

@@ -780,7 +780,7 @@ func writeJSON(w io.Writer, mode string, rows []map[string]any) error {
 
 // isTerminal says whether w is a terminal, for -j.
 func isTerminal(w io.Writer) bool {
-	f, ok := w.(*os.File)
+	f, ok := w.(interface{ Fd() uintptr })
 	if !ok {
 		return false
 	}

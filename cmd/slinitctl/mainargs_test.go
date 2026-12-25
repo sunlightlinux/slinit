@@ -104,9 +104,29 @@ func TestFullDiskFails(t *testing.T) {
 	for _, args := range [][]string{
 		{"list"}, {"list", "--json=short"}, {"status", "a", "--json=short"}, {"status"}, {"getallenv-global"},
 		{"graph"}, {"list-dependencies", "a"},
+		{"status", "a"}, {"status5", "a"}, {"show", "a"}, {"boot-time"}, {"list5"}, {"dependents", "a"},
+		{"query-name", "a"}, {"query-load-mech"}, {"log-level"}, {"getallenv", "a"},
+		{"platform"}, {"help"}, {"--help"}, {"--version"}, {"status", "--help"}, {"completion", "bash"},
 	} {
 		if rc, _, errs := runMain(t, full, conn.RemoteAddr().String(), args...); rc != 1 || !strings.Contains(errs, "no space left") {
 			t.Errorf("%q to a full disk: exit %d, %q", args, rc, errs)
+		}
+	}
+}
+
+// The exit status of an is-* query is its answer, and a command that did
+// what it was asked did it, wherever the words went.
+func TestFullDiskKeepsAnswers(t *testing.T) {
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer full.Close()
+	set, conn := editTestDaemon(t)
+	addEditTestService(set, "a", t.TempDir())
+	for want, args := range map[int][]string{0: {"setenv", "a", "A=1"}, 3: {"is-active", "a"}} {
+		if rc, _, errs := runMain(t, full, conn.RemoteAddr().String(), args...); rc != want {
+			t.Errorf("%q to a full disk: exit %d, want %d: %s", args, rc, want, errs)
 		}
 	}
 }

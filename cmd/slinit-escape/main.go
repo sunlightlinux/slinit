@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/getopt"
 	"github.com/sunlightlinux/slinit/pkg/unitname"
 )
@@ -301,9 +302,10 @@ func splitLines(data []byte, atEOF bool) (advance int, token []byte, err error) 
 }
 
 func main() {
+	var stdout util.Stdout
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		fmt.Printf("slinit-escape %s\n", version)
-		return
+		fmt.Fprintf(&stdout, "slinit-escape %s\n", version)
+		stdout.Exit("slinit-escape", 0)
 	}
-	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	stdout.Exit("slinit-escape", run(os.Args[1:], os.Stdin, &stdout, os.Stderr))
 }

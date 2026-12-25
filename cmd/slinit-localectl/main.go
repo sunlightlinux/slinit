@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/locale"
 )
 
@@ -46,23 +47,25 @@ type options struct {
 }
 
 func main() {
+	var stdout util.Stdout
 	opts, err := parseArgs(os.Args[1:])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "localectl: %v\n", err)
 		os.Exit(2)
 	}
 	if opts.help {
-		printHelp(os.Stdout)
-		return
+		printHelp(&stdout)
+		stdout.Exit("localectl", 0)
 	}
 	if opts.version {
-		fmt.Println(version)
-		return
+		fmt.Fprintln(&stdout, version)
+		stdout.Exit("localectl", 0)
 	}
-	if err := dispatch(os.Stdout, opts); err != nil {
+	if err := dispatch(&stdout, opts); err != nil {
 		fmt.Fprintf(os.Stderr, "localectl: %v\n", err)
 		os.Exit(1)
 	}
+	stdout.Exit("localectl", 0)
 }
 
 func parseArgs(argv []string) (options, error) {

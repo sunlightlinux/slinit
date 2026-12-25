@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -79,10 +78,10 @@ func cmdListTimers(conn net.Conn, patterns []string, now time.Time, user bool) e
 		}
 	}
 	if len(rows) == 0 && len(patterns) > 0 {
-		fmt.Printf("No loaded service matching %s has a timer.\n", strings.Join(patterns, " "))
+		fmt.Fprintf(&stdout, "No loaded service matching %s has a timer.\n", strings.Join(patterns, " "))
 		return nil
 	}
-	printTimers(os.Stdout, rows, now)
+	printTimers(&stdout, rows, now)
 	return nil
 }
 

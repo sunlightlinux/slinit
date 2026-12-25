@@ -154,9 +154,9 @@ func printBufferedLog(conn net.Conn, handle uint32, n int) bool {
 		return true
 	}
 	lines := lastLines(data, n)
-	fmt.Printf("\n  Log (last %d of the buffered output; slinitctl catlog for all):\n", len(lines))
+	fmt.Fprintf(&stdout, "\n  Log (last %d of the buffered output; slinitctl catlog for all):\n", len(lines))
 	for _, l := range lines {
-		fmt.Printf("    %s\n", printable(l))
+		fmt.Fprintf(&stdout, "    %s\n", printable(l))
 	}
 	return true
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -64,10 +63,10 @@ func cmdListSockets(conn net.Conn, patterns []string) error {
 		rows = append(rows, socketRowsFrom(e.Name, e.State, body)...)
 	}
 	if len(rows) == 0 && len(patterns) > 0 {
-		fmt.Printf("No loaded service matching %s has a socket-listen.\n", strings.Join(patterns, " "))
+		fmt.Fprintf(&stdout, "No loaded service matching %s has a socket-listen.\n", strings.Join(patterns, " "))
 		return nil
 	}
-	printSockets(os.Stdout, rows)
+	printSockets(&stdout, rows)
 	return nil
 }
 

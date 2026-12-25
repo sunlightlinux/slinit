@@ -67,22 +67,23 @@ type options struct {
 }
 
 func main() {
+	var stdout util.Stdout
 	opts, err := parseArgs(os.Args[1:])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "loginctl: %v\n", err)
 		os.Exit(2)
 	}
 	if opts.help {
-		printHelp(os.Stdout)
-		return
+		printHelp(&stdout)
+		stdout.Exit("loginctl", 0)
 	}
 	if opts.outputHelp {
-		fmt.Println(strings.Join(journalOutputs, "\n"))
-		return
+		fmt.Fprintln(&stdout, strings.Join(journalOutputs, "\n"))
+		stdout.Exit("loginctl", 0)
 	}
 	if opts.showVersion {
-		fmt.Println(version)
-		return
+		fmt.Fprintln(&stdout, version)
+		stdout.Exit("loginctl", 0)
 	}
 	bus, err := connect()
 	if err != nil {
@@ -92,10 +93,11 @@ func main() {
 	// polkit may ask for a password through an agent, as loginctl lets
 	// it unless --no-ask-password.
 	bus.interactive = !opts.noAskPassword
-	if err := dispatch(os.Stdout, bus, opts); err != nil {
+	if err := dispatch(&stdout, bus, opts); err != nil {
 		fmt.Fprintf(os.Stderr, "loginctl: %s\n", errText(err))
 		os.Exit(1)
 	}
+	stdout.Exit("loginctl", 0)
 }
 
 // errText is an error for the terminal. The daemon's refusals quote what

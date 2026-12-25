@@ -29,6 +29,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 // version stamped at build time via ldflags -X main.version=vX.Y.Z.
@@ -65,27 +67,29 @@ func (s scope) any() bool        { return s != 0 }
 func (s scope) all() scope       { return scopeTransient | scopeStatic | scopePretty }
 
 func main() {
+	var stdout util.Stdout
 	opts, err := parseArgs(os.Args[1:])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hostnamectl: %v\n", err)
 		os.Exit(2)
 	}
 	if opts.showHelp {
-		printHelp(os.Stdout)
-		return
+		printHelp(&stdout)
+		stdout.Exit("hostnamectl", 0)
 	}
 	if opts.showVersion {
-		fmt.Println(version)
-		return
+		fmt.Fprintln(&stdout, version)
+		stdout.Exit("hostnamectl", 0)
 	}
 	if opts.host != "" || opts.machine != "" {
 		fmt.Fprintln(os.Stderr, "hostnamectl: --host / --machine are not supported by slinit-hostnamectl")
 		os.Exit(1)
 	}
-	if err := dispatch(os.Stdout, opts); err != nil {
+	if err := dispatch(&stdout, opts); err != nil {
 		fmt.Fprintf(os.Stderr, "hostnamectl: %v\n", err)
 		os.Exit(1)
 	}
+	stdout.Exit("hostnamectl", 0)
 }
 
 // parseArgs walks argv, letting flags appear before or after the

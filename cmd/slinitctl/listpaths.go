@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -56,10 +55,10 @@ func cmdListPaths(conn net.Conn, patterns []string) error {
 		rows = append(rows, pathRowsFrom(e.Name, e.State, body)...)
 	}
 	if len(rows) == 0 && len(patterns) > 0 {
-		fmt.Printf("No loaded service matching %s watches a path.\n", strings.Join(patterns, " "))
+		fmt.Fprintf(&stdout, "No loaded service matching %s watches a path.\n", strings.Join(patterns, " "))
 		return nil
 	}
-	printPaths(os.Stdout, rows)
+	printPaths(&stdout, rows)
 	return nil
 }
 

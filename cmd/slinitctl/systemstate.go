@@ -146,7 +146,7 @@ func cmdListFailed(conn net.Conn, f listFilter) error {
 	}
 	for _, s := range svcs {
 		if control.StatusShowsFailure(s.Status) && f.selects(s.Name, s.Status) {
-			fmt.Printf("%s (%s)\n", paint(colorRed, s.Name), stopReasonStr(s.Status.StopReason))
+			fmt.Fprintf(&stdout, "%s (%s)\n", paint(colorRed, s.Name), stopReasonStr(s.Status.StopReason))
 		}
 	}
 	return nil

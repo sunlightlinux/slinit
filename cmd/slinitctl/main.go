@@ -63,7 +63,19 @@ var peerCPVersion uint16
 // through their signatures — matching the existing pattern for quiet.
 var waitTimeout time.Duration
 
+// stdout is where a command's result goes: main fails when it was lost.
+// Not through it: what info says, for the action was done, and the words
+// of the is-* queries, whose exit status is the answer.
+var stdout util.Stdout
+
 func main() {
+	runCommand()
+	stdout.Exit("slinitctl", 0)
+}
+
+// runCommand reads the command line and runs it; it returns when that
+// worked.
+func runCommand() {
 	args := os.Args[1:]
 
 	// Parse global flags
@@ -166,11 +178,11 @@ func main() {
 			quietMode = true
 			args = args[1:]
 		case args[0] == "--help" || args[0] == "-h":
-			printUsage(os.Stdout)
-			os.Exit(0)
+			printUsage(&stdout)
+			stdout.Exit("slinitctl", 0)
 		case args[0] == "--version":
-			fmt.Printf("slinitctl version %s\n", version)
-			os.Exit(0)
+			fmt.Fprintf(&stdout, "slinitctl version %s\n", version)
+			stdout.Exit("slinitctl", 0)
 		case isGlobalNoOp(args[0]):
 			args = args[1:]
 		default:
@@ -193,8 +205,8 @@ doneFlags:
 	// the verb is the verb's help.
 	va, optErr := checkOptions(command, args[0], cmdArgs)
 	if va.help {
-		printCommandHelp(os.Stdout, command)
-		os.Exit(0)
+		printCommandHelp(&stdout, command)
+		stdout.Exit("slinitctl", 0)
 	}
 	if optErr != nil {
 		usageFatal("%v", optErr)
@@ -255,14 +267,14 @@ doneFlags:
 	if command == "help" {
 		// systemctl help: here the command list, or a command's help.
 		if len(cmdArgs) == 0 {
-			printUsage(os.Stdout)
+			printUsage(&stdout)
 			return
 		}
 		verb, _ := systemctlAlias(cmdArgs[0], nil)
 		if _, ok := commands[verb]; !ok {
 			usageFatal("help: %s is not a command (systemctl help NAME shows a unit's documentation; slinitctl cat NAME shows a service's files)", cmdArgs[0])
 		}
-		printCommandHelp(os.Stdout, verb)
+		printCommandHelp(&stdout, verb)
 		return
 	}
 	if command == "completion" {
@@ -274,7 +286,7 @@ doneFlags:
 		return
 	}
 	if command == "analyze" && isOfflineAnalyze(cmdArgs) {
-		if err := runOfflineAnalyze(os.Stdout, cmdArgs, time.Now()); err != nil {
+		if err := runOfflineAnalyze(&stdout, cmdArgs, time.Now()); err != nil {
 			var ue usageError
 			if errors.As(err, &ue) {
 				usageFatal("%v", err)
@@ -333,8 +345,8 @@ doneFlags:
 			usageFatal("%v", err)
 		}
 		if lf.helpTypes || lf.helpStates {
-			printListHelp(os.Stdout, lf, listStateWords)
-			os.Exit(0)
+			printListHelp(&stdout, lf, listStateWords)
+			stdout.Exit("slinitctl", 0)
 		}
 	}
 	if command == "list-unit-files" {
@@ -343,14 +355,11 @@ doneFlags:
 			usageFatal("%v", err)
 		}
 		if lf.helpTypes || lf.helpStates {
-			printListHelp(os.Stdout, lf, unitFileStateWords)
-			os.Exit(0)
+			printListHelp(&stdout, lf, unitFileStateWords)
+			stdout.Exit("slinitctl", 0)
 		}
 		rc := cmdListUnitFiles(&stdout, maskSearchDirs, lf)
-		if stdout.err != nil {
-			fatal("Error: %v", stdout.err)
-		}
-		os.Exit(rc)
+		stdout.Exit("slinitctl", rc)
 	}
 
 	// analyze security reads the descriptions on disk, as is-enabled
@@ -359,9 +368,9 @@ doneFlags:
 	if command == "analyze" && len(cmdArgs) > 0 {
 		switch cmdArgs[0] {
 		case "security":
-			os.Exit(cmdAnalyzeSecurity(os.Stdout, os.Stderr, cmdArgs[1:], newAnalyzeLoader(maskSearchDirs, catUserScope)))
+			stdout.Exit("slinitctl", cmdAnalyzeSecurity(&stdout, os.Stderr, cmdArgs[1:], newAnalyzeLoader(maskSearchDirs, catUserScope)))
 		case "restart-delays":
-			os.Exit(cmdAnalyzeRestartDelays(os.Stdout, os.Stderr, cmdArgs[1:], newAnalyzeLoader(maskSearchDirs, catUserScope)))
+			stdout.Exit("slinitctl", cmdAnalyzeRestartDelays(&stdout, os.Stderr, cmdArgs[1:], newAnalyzeLoader(maskSearchDirs, catUserScope)))
 		case "verify":
 			usageFatal("analyze verify: run slinit-check NAME... (-d DIR to search another directory), the offline checker")
 		}
@@ -590,11 +599,11 @@ doneFlags:
 		}
 		for i, name := range statusArgs {
 			if i > 0 {
-				fmt.Println()
+				fmt.Fprintln(&stdout)
 			}
 			st := cmdStatusN
 			if sockPath == control.ReadOnlySocketPath(defaultSystemSocket) {
-				st = func(conn net.Conn, name string, _ bool, _ int) error { return cmdStatusReadOnly(conn, name, os.Stdout) }
+				st = func(conn net.Conn, name string, _ bool, _ int) error { return cmdStatusReadOnly(conn, name, &stdout) }
 			}
 			if e := st(conn, name, statusLong, statusLines); e != nil {
 				if err != nil { // the last one is said below
@@ -614,9 +623,9 @@ doneFlags:
 		filter, showArgs := parseShowArgs(showArgs)
 		// Every name, a blank line between them, as systemctl show
 		// (since 4.15.0; only the first used to be shown).
-		err = showEach(os.Stdout, conn, trailingNames(showArgs), filter)
+		err = showEach(&stdout, conn, trailingNames(showArgs), filter)
 	case "clean":
-		err = cmdClean(conn, cmdArgs, os.Stdout)
+		err = cmdClean(conn, cmdArgs, &stdout)
 	case "rusage":
 		// launchd takes self|children only; a service name is slinit's
 		// addition. A service actually named "self" or "children" is
@@ -899,9 +908,6 @@ doneFlags:
 		usageFatal("Unknown command: %s", command)
 	}
 
-	if err == nil {
-		err = stdout.err
-	}
 	if err != nil {
 		var ue usageError
 		if errors.As(err, &ue) {
@@ -3364,13 +3370,13 @@ func cmdStatusN(conn net.Conn, name string, long bool, lines int) error {
 	if err != nil {
 		return err
 	}
-	printStatusText(os.Stdout, v)
+	printStatusText(&stdout, v)
 
 	// systemctl-style extras: cgroup tree + recent journal. Both are
 	// best-effort — no error is fatal because status still worked, and
 	// the state/PID lines above are the authoritative wire truth.
 	if v.PID != 0 {
-		printProcesses(os.Stdout, v.PID, v.show.value("ControlGroup"), "/sys/fs/cgroup", "/proc")
+		printProcesses(&stdout, v.PID, v.show.value("ControlGroup"), "/sys/fs/cgroup", "/proc")
 	}
 	// The log: the journal's, else the buffer catlog prints. A service
 	// that keeps neither, and runs a process that has output to keep,
@@ -3378,7 +3384,7 @@ func cmdStatusN(conn net.Conn, name string, long bool, lines int) error {
 	// whether it printed nothing.
 	if lines > 0 && !printRecentJournal(name, lines) {
 		if !printBufferedLog(conn, v.handle, lines) && canBeSkipped(v.svcType) {
-			fmt.Println("  Log:     none kept for status to show (log-type = buffer, or file with logfile = /path, keeps one)")
+			fmt.Fprintln(&stdout, "  Log:     none kept for status to show (log-type = buffer, or file with logfile = /path, keeps one)")
 		}
 	}
 
@@ -3387,10 +3393,10 @@ func cmdStatusN(conn net.Conn, name string, long bool, lines int) error {
 	// symmetric. Uses the same CmdServiceShow wire as `slinitctl show`.
 	if long {
 		if body, ok := v.show.get(); ok {
-			fmt.Println()
-			fmt.Println("  Details:")
+			fmt.Fprintln(&stdout)
+			fmt.Fprintln(&stdout, "  Details:")
 			for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
-				fmt.Printf("    %s\n", line)
+				fmt.Fprintf(&stdout, "    %s\n", line)
 			}
 		}
 	}
@@ -3701,9 +3707,9 @@ func printRecentJournal(name string, n int) bool {
 	if err != nil || len(out) == 0 {
 		return false
 	}
-	fmt.Printf("\n  Journal (last %d):\n", n)
+	fmt.Fprintf(&stdout, "\n  Journal (last %d):\n", n)
 	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
-		fmt.Printf("    %s\n", line)
+		fmt.Fprintf(&stdout, "    %s\n", line)
 	}
 	return true
 }
@@ -3754,12 +3760,12 @@ func cmdRusage(conn net.Conn, target string) error {
 	if rply != control.RplyServiceRusage {
 		return fmt.Errorf("rusage: unexpected reply %s", control.ReplyWord(rply))
 	}
-	fmt.Print(string(body))
+	fmt.Fprint(&stdout, string(body))
 
-	fmt.Printf("# not maintained by the Linux kernel, so not reported: %s\n",
+	fmt.Fprintf(&stdout, "# not maintained by the Linux kernel, so not reported: %s\n",
 		strings.Join(rusage.Unmaintained, "; "))
 	if target != "self" && target != "children" {
-		fmt.Println("# covers the service's main process only; " +
+		fmt.Fprintln(&stdout, "# covers the service's main process only; "+
 			"use `slinitctl show` for its cgroup subtree totals")
 	}
 	return nil
@@ -3865,7 +3871,7 @@ func cmdShow(conn net.Conn, name string, f showFilter) error {
 	if err != nil {
 		return err
 	}
-	fmt.Print(text)
+	fmt.Fprint(&stdout, text)
 	return nil
 }
 
@@ -5719,7 +5725,7 @@ func cmdQueryShutdown(conn net.Conn) error {
 		return err
 	}
 	if rply == control.RplyNAK {
-		fmt.Println("No shutdown is scheduled.")
+		fmt.Fprintln(&stdout, "No shutdown is scheduled.")
 		return nil
 	}
 	if rply != control.RplyShutdownStatus || len(payload) < 5 {
@@ -5730,7 +5736,7 @@ func cmdQueryShutdown(conn net.Conn) error {
 	secs := uint32(payload[1])<<24 | uint32(payload[2])<<16 |
 		uint32(payload[3])<<8 | uint32(payload[4])
 	typeName := shutdownTypeToString(st)
-	fmt.Printf("Shutdown (%s) scheduled in %s.\n", typeName, formatHumanDuration(time.Duration(secs)*time.Second))
+	fmt.Fprintf(&stdout, "Shutdown (%s) scheduled in %s.\n", typeName, formatHumanDuration(time.Duration(secs)*time.Second))
 	return nil
 }
 
@@ -6146,7 +6152,7 @@ func cmdRunAction(conn net.Conn, svcName, actionName string) error {
 	switch rply {
 	case control.RplyActionOutput:
 		if len(data) > 0 {
-			fmt.Print(string(data))
+			fmt.Fprint(&stdout, string(data))
 		}
 		return nil
 	case control.RplyNAK:
@@ -6175,7 +6181,7 @@ func cmdListActions(conn net.Conn, svcName string) error {
 		if len(data) == 0 {
 			info("No extra actions defined for '%s'.\n", svcName)
 		} else {
-			fmt.Println(string(data))
+			fmt.Fprintln(&stdout, string(data))
 		}
 		return nil
 	default:
@@ -6203,25 +6209,25 @@ func cmdBootTime(conn net.Conn) error {
 	if bootReady {
 		userspaceTime := time.Duration(info.BootReadyNs - info.BootStartNs)
 		if kernelKnown {
-			fmt.Printf("Startup finished in %s (kernel) + %s (userspace) = %s\n",
+			fmt.Fprintf(&stdout, "Startup finished in %s (kernel) + %s (userspace) = %s\n",
 				formatDuration(kernelTime),
 				formatDuration(userspaceTime),
 				formatDuration(kernelTime+userspaceTime))
 		} else {
-			fmt.Printf("Startup finished in %s (userspace); kernel time not carried across the soft reboot\n",
+			fmt.Fprintf(&stdout, "Startup finished in %s (userspace); kernel time not carried across the soft reboot\n",
 				formatDuration(userspaceTime))
 		}
-		fmt.Printf("%s reached after %s in userspace.\n",
+		fmt.Fprintf(&stdout, "%s reached after %s in userspace.\n",
 			info.BootSvcName,
 			formatDuration(userspaceTime))
 	} else {
 		if kernelKnown {
-			fmt.Printf("Startup in progress: %s (kernel) + ... (userspace)\n",
+			fmt.Fprintf(&stdout, "Startup in progress: %s (kernel) + ... (userspace)\n",
 				formatDuration(kernelTime))
 		} else {
-			fmt.Printf("Startup in progress: kernel time not carried across the soft reboot\n")
+			fmt.Fprintf(&stdout, "Startup in progress: kernel time not carried across the soft reboot\n")
 		}
-		fmt.Printf("Boot service '%s' has not yet reached STARTED.\n",
+		fmt.Fprintf(&stdout, "Boot service '%s' has not yet reached STARTED.\n",
 			info.BootSvcName)
 	}
 
@@ -6234,7 +6240,7 @@ func cmdBootTime(conn net.Conn) error {
 		if kernelKnown {
 			line += "; the kernel figure is from the original boot"
 		}
-		fmt.Println(line + ".")
+		fmt.Fprintln(&stdout, line+".")
 	}
 
 	// Collect services with timing data
@@ -6251,15 +6257,15 @@ func cmdBootTime(conn net.Conn) error {
 			return timed[i].StartupNs > timed[j].StartupNs
 		})
 
-		fmt.Println()
-		fmt.Println("Service startup times:")
+		fmt.Fprintln(&stdout)
+		fmt.Fprintln(&stdout, "Service startup times:")
 		for _, entry := range timed {
 			dur := time.Duration(entry.StartupNs)
 			suffix := ""
 			if entry.PID > 0 {
 				suffix = " (pid: " + strconv.FormatInt(int64(entry.PID), 10) + ")"
 			}
-			fmt.Printf("  %8s %s%s\n", formatDuration(dur), entry.Name, suffix)
+			fmt.Fprintf(&stdout, "  %8s %s%s\n", formatDuration(dur), entry.Name, suffix)
 		}
 	}
 
@@ -6434,7 +6440,7 @@ func cmdAnalyzeCriticalChain(conn net.Conn, startSvc string) error {
 	// parent_dur - max_child_dur — how much of the parent's wait
 	// was its OWN work vs waiting on this specific child. That's
 	// what actually answers "who did work" vs "who waited".
-	fmt.Printf("Critical dependency chain for %q:\n\n", startSvc)
+	fmt.Fprintf(&stdout, "Critical dependency chain for %q:\n\n", startSvc)
 	chain := append([]string{startSvc}, m.chain...)
 	for i, name := range chain {
 		indent := strings.Repeat("  ", i)
@@ -6456,7 +6462,7 @@ func cmdAnalyzeCriticalChain(conn net.Conn, startSvc string) error {
 			// Leaf: whole duration is self.
 			selfNote = fmt.Sprintf("  (+%s self)", formatDuration(dur))
 		}
-		fmt.Printf("%s%s%s%s\n",
+		fmt.Fprintf(&stdout, "%s%s%s%s\n",
 			prefix, padRight(name, 32-len(prefix)+2),
 			formatDuration(dur), selfNote)
 	}
@@ -6718,9 +6724,9 @@ func cmdLogLevel(conn net.Conn, args []string) error {
 			return nil // set: silent on success, as systemctl
 		}
 		if console == main {
-			fmt.Println(console.Name())
+			fmt.Fprintln(&stdout, console.Name())
 		} else {
-			fmt.Printf("%s (main log: %s)\n", console.Name(), main.Name())
+			fmt.Fprintf(&stdout, "%s (main log: %s)\n", console.Name(), main.Name())
 		}
 		return nil
 	case control.RplyBadReq:
@@ -6851,7 +6857,7 @@ func cmdActiveProfile(conn net.Conn) error {
 	if name == "" {
 		info("(no active profile)\n")
 	} else {
-		fmt.Println(name)
+		fmt.Fprintln(&stdout, name)
 	}
 	return nil
 }
@@ -6875,7 +6881,7 @@ func cmdListProfiles(conn net.Conn) error {
 		return fmt.Errorf("list-profiles: bad reply: %w", derr)
 	}
 	for _, p := range profiles {
-		fmt.Println(p)
+		fmt.Fprintln(&stdout, p)
 	}
 	return nil
 }
@@ -6950,7 +6956,7 @@ func cmdCatLog(conn net.Conn, name string, clear bool) error {
 		}
 		stdout.Write(logData)
 		if logData[len(logData)-1] != '\n' {
-			fmt.Println()
+			fmt.Fprintln(&stdout)
 		}
 		return nil
 	default:
@@ -6980,13 +6986,13 @@ var signalTable = []struct {
 func printSignalList() {
 	signals := signalTable
 	for _, s := range signals {
-		fmt.Printf("%2d) SIG%-8s", s.num, s.name)
+		fmt.Fprintf(&stdout, "%2d) SIG%-8s", s.num, s.name)
 		if s.num%4 == 0 {
-			fmt.Println()
+			fmt.Fprintln(&stdout)
 		}
 	}
 	if len(signals)%4 != 0 {
-		fmt.Println()
+		fmt.Fprintln(&stdout)
 	}
 }
 
@@ -7140,7 +7146,7 @@ func cmdGetAllEnv(conn net.Conn, svcName string) error {
 	}
 
 	if len(env) == 0 {
-		fmt.Printf("Service '%s': no runtime environment variables set.\n", svcName)
+		fmt.Fprintf(&stdout, "Service '%s': no runtime environment variables set.\n", svcName)
 		return nil
 	}
 
@@ -7225,7 +7231,7 @@ func cmdGetAllEnvGlobal(conn net.Conn) error {
 	}
 
 	if len(env) == 0 {
-		fmt.Println("No global environment variables set.")
+		fmt.Fprintln(&stdout, "No global environment variables set.")
 		return nil
 	}
 
@@ -7783,7 +7789,7 @@ func cmdQueryServiceName(conn net.Conn, svcName string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(name)
+	fmt.Fprintln(&stdout, name)
 	return nil
 }
 
@@ -7793,7 +7799,7 @@ func cmdQueryServiceDscDir(conn net.Conn) error {
 		return err
 	}
 	for _, d := range dirs {
-		fmt.Println(d)
+		fmt.Fprintln(&stdout, d)
 	}
 	return nil
 }
@@ -7881,11 +7887,11 @@ func cmdDependents(conn net.Conn, name string) error {
 	off := 4
 
 	if count == 0 {
-		fmt.Printf("Service '%s' has no dependents.\n", name)
+		fmt.Fprintf(&stdout, "Service '%s' has no dependents.\n", name)
 		return nil
 	}
 
-	fmt.Printf("Service '%s' has %d dependent(s):\n", name, count)
+	fmt.Fprintf(&stdout, "Service '%s' has %d dependent(s):\n", name, count)
 	for i := 0; i < count; i++ {
 		if len(payload) < off+4 {
 			return fmt.Errorf("truncated response at dependent %d", i)
@@ -7895,16 +7901,16 @@ func cmdDependents(conn net.Conn, name string) error {
 
 		// Query the name of each dependent
 		if err := control.WritePacket(conn, control.CmdQueryServiceName, control.EncodeHandle(depHandle)); err != nil {
-			fmt.Printf("  handle=%d (name query failed)\n", depHandle)
+			fmt.Fprintf(&stdout, "  handle=%d (name query failed)\n", depHandle)
 			continue
 		}
 		rply2, payload2, err := readReply(conn)
 		if err != nil || rply2 != control.RplyServiceName {
-			fmt.Printf("  handle=%d\n", depHandle)
+			fmt.Fprintf(&stdout, "  handle=%d\n", depHandle)
 			continue
 		}
 		depName, _, _ := control.DecodeServiceName(payload2)
-		fmt.Printf("  %s\n", depName)
+		fmt.Fprintf(&stdout, "  %s\n", depName)
 	}
 	return nil
 }
@@ -8148,9 +8154,9 @@ func cmdQueryLoadMech(conn net.Conn) error {
 	numDirs := int(binary.LittleEndian.Uint32(payload[off:]))
 	off += 4
 
-	fmt.Printf("Loader type: %d (directory)\n", loaderType)
-	fmt.Printf("Working dir: %s\n", cwd)
-	fmt.Printf("Service directories (%d):\n", numDirs)
+	fmt.Fprintf(&stdout, "Loader type: %d (directory)\n", loaderType)
+	fmt.Fprintf(&stdout, "Working dir: %s\n", cwd)
+	fmt.Fprintf(&stdout, "Service directories (%d):\n", numDirs)
 	for i := 0; i < numDirs; i++ {
 		if len(payload) < off+4 {
 			return fmt.Errorf("truncated dir %d", i)
@@ -8160,7 +8166,7 @@ func cmdQueryLoadMech(conn net.Conn) error {
 		if len(payload) < off+dirLen {
 			return fmt.Errorf("truncated dir %d", i)
 		}
-		fmt.Printf("  %s\n", string(payload[off:off+dirLen]))
+		fmt.Fprintf(&stdout, "  %s\n", string(payload[off:off+dirLen]))
 		off += dirLen
 	}
 	return nil
@@ -8215,15 +8221,15 @@ func cmdListServices5(conn net.Conn) error {
 		target := service.ServiceState(entry.Status.TargetState).String()
 		reason := stopReasonStr(entry.Status.StopReason)
 
-		fmt.Printf("%-20s state=%-10s target=%-10s stop-reason=%-20s",
+		fmt.Fprintf(&stdout, "%-20s state=%-10s target=%-10s stop-reason=%-20s",
 			entry.Name, state, target, reason)
 		if entry.Status.Flags&control.StatusFlagHasPID != 0 {
-			fmt.Printf(" [has-pid]")
+			fmt.Fprintf(&stdout, " [has-pid]")
 		}
 		if entry.Status.ExecStage != 0 {
-			fmt.Printf(" exec-stage=%d", entry.Status.ExecStage)
+			fmt.Fprintf(&stdout, " exec-stage=%d", entry.Status.ExecStage)
 		}
-		fmt.Println()
+		fmt.Fprintln(&stdout)
 	}
 	return nil
 }
@@ -8270,35 +8276,35 @@ func cmdServiceStatus5(conn net.Conn, svcName string, long bool) error {
 	target := service.ServiceState(status.TargetState).String()
 	reason := stopReasonStr(status.StopReason)
 
-	fmt.Printf("Service: %s\n", svcName)
+	fmt.Fprintf(&stdout, "Service: %s\n", svcName)
 	if haveV1 {
-		fmt.Printf("  Type:        %s\n", v1.SvcType)
+		fmt.Fprintf(&stdout, "  Type:        %s\n", v1.SvcType)
 	}
 	if desc, err := fetchDescription(conn, handle); err == nil && desc != "" {
-		fmt.Printf("  Description: %s\n", desc)
+		fmt.Fprintf(&stdout, "  Description: %s\n", desc)
 	}
-	fmt.Printf("  State:       %s\n", state)
-	fmt.Printf("  Target:      %s\n", target)
-	fmt.Printf("  Stop-reason: %s\n", reason)
-	fmt.Printf("  Flags:       0x%02x", status.Flags)
+	fmt.Fprintf(&stdout, "  State:       %s\n", state)
+	fmt.Fprintf(&stdout, "  Target:      %s\n", target)
+	fmt.Fprintf(&stdout, "  Stop-reason: %s\n", reason)
+	fmt.Fprintf(&stdout, "  Flags:       0x%02x", status.Flags)
 	if status.Flags&control.StatusFlagHasPID != 0 {
-		fmt.Printf(" [has-pid]")
+		fmt.Fprintf(&stdout, " [has-pid]")
 	}
 	if status.Flags&control.StatusFlagMarkedActive != 0 {
-		fmt.Printf(" [active]")
+		fmt.Fprintf(&stdout, " [active]")
 	}
 	if status.Flags&control.StatusFlagWaitingDeps != 0 {
-		fmt.Printf(" [waiting-deps]")
+		fmt.Fprintf(&stdout, " [waiting-deps]")
 	}
 	if status.Flags&control.StatusFlagHasConsole != 0 {
-		fmt.Printf(" [console]")
+		fmt.Fprintf(&stdout, " [console]")
 	}
 	if status.Flags&control.StatusFlagStartFailed != 0 {
-		fmt.Printf(" [start-failed]")
+		fmt.Fprintf(&stdout, " [start-failed]")
 	}
-	fmt.Println()
+	fmt.Fprintln(&stdout)
 	if haveV1 && status.Flags&control.StatusFlagHasPID != 0 {
-		fmt.Printf("  PID:         %d\n", v1.PID)
+		fmt.Fprintf(&stdout, "  PID:         %d\n", v1.PID)
 	}
 	// -1 is the sentinel for "no status": the daemon sends it while the
 	// service is running, and for a process killed by a signal (the code
@@ -8306,7 +8312,7 @@ func cmdServiceStatus5(conn net.Conn, svcName string, long bool) error {
 	// >= 0 — `> 0` hid every clean exit, which is the one an operator
 	// most often wants confirmed.
 	if haveV1 && v1.ExitStatus >= 0 {
-		fmt.Printf("  Exit:        %d\n", v1.ExitStatus)
+		fmt.Fprintf(&stdout, "  Exit:        %d\n", v1.ExitStatus)
 	}
 	// A fork-time failure puts the stage in ExecStage and the errno in
 	// the SiCode field (see EncodeServiceStatus5 in
@@ -8327,17 +8333,17 @@ func cmdServiceStatus5(conn net.Conn, svcName string, long bool) error {
 	execFailed := status.Flags&control.StatusFlagExecFailed != 0 ||
 		service.StoppedReason(status.StopReason) == service.ReasonExecFailed
 	if execFailed {
-		fmt.Printf("  Exec-stage:  %d (%s)\n", status.ExecStage, execStageName(status.ExecStage))
-		fmt.Printf("  Exec-errno:  %d (%s)\n", status.SiCode, errnoName(status.SiCode))
+		fmt.Fprintf(&stdout, "  Exec-stage:  %d (%s)\n", status.ExecStage, execStageName(status.ExecStage))
+		fmt.Fprintf(&stdout, "  Exec-errno:  %d (%s)\n", status.SiCode, errnoName(status.SiCode))
 		if hint := execErrnoHint(status.ExecStage, status.SiCode); hint != "" {
-			fmt.Printf("  Exec-hint:   %s\n", hint)
+			fmt.Fprintf(&stdout, "  Exec-hint:   %s\n", hint)
 		}
 	} else {
-		fmt.Printf("  si_code:     %d (%s)\n", status.SiCode, siCodeName(status.SiCode))
+		fmt.Fprintf(&stdout, "  si_code:     %d (%s)\n", status.SiCode, siCodeName(status.SiCode))
 		if status.SiCode == 2 /*CLD_KILLED*/ || status.SiCode == 3 /*CLD_DUMPED*/ {
-			fmt.Printf("  si_status:   %d (%s)\n", status.SiStatus, signalNameByNum(status.SiStatus))
+			fmt.Fprintf(&stdout, "  si_status:   %d (%s)\n", status.SiStatus, signalNameByNum(status.SiStatus))
 		} else {
-			fmt.Printf("  si_status:   %d\n", status.SiStatus)
+			fmt.Fprintf(&stdout, "  si_status:   %d\n", status.SiStatus)
 		}
 	}
 
@@ -8348,10 +8354,10 @@ func cmdServiceStatus5(conn net.Conn, svcName string, long bool) error {
 	if long {
 		if err := control.WritePacket(conn, control.CmdServiceShow, control.EncodeHandle(handle)); err == nil {
 			if r, p, err := readReply(conn); err == nil && r == control.RplyServiceShow {
-				fmt.Println()
-				fmt.Println("  Details:")
+				fmt.Fprintln(&stdout)
+				fmt.Fprintln(&stdout, "  Details:")
 				for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
-					fmt.Printf("    %s\n", line)
+					fmt.Fprintf(&stdout, "    %s\n", line)
 				}
 			}
 		}
@@ -8526,9 +8532,9 @@ func errnoName(n int32) string {
 func cmdPlatform() {
 	detected := platform.Detect()
 	if detected == platform.None {
-		fmt.Println("Platform: bare-metal")
+		fmt.Fprintln(&stdout, "Platform: bare-metal")
 	} else {
-		fmt.Printf("Platform: %s\n", detected)
+		fmt.Fprintf(&stdout, "Platform: %s\n", detected)
 	}
 }
 
@@ -8585,7 +8591,7 @@ func cmdFileCompare(op, a, b string) {
 func cmdCompletion(shell string) {
 	switch shell {
 	case "bash", "zsh", "fish":
-		fmt.Print(completionScript(shell))
+		fmt.Fprint(&stdout, completionScript(shell))
 	default:
 		usageFatal("Unsupported shell: %s (use bash, zsh, or fish)", shell)
 	}

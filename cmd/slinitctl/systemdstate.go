@@ -372,7 +372,7 @@ func cmdListFiltered(conn net.Conn, f listFilter) error {
 		if len(f.states) > 0 && !have || !f.selects(e.Name, st) {
 			continue
 		}
-		fmt.Printf("[%s] %s%s\n", paint(stateColor(e.State), formatIndicator(e)), e.Name, formatSuffix(e))
+		fmt.Fprintf(&stdout, "[%s] %s%s\n", paint(stateColor(e.State), formatIndicator(e)), e.Name, formatSuffix(e))
 	}
 	return nil
 }

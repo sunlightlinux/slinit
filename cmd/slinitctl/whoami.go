@@ -58,7 +58,7 @@ func cmdWhoami(conn net.Conn, args []string) error {
 			errs = append(errs, err)
 			continue
 		}
-		fmt.Println(name)
+		fmt.Fprintln(&stdout, name)
 	}
 	return errors.Join(errs...)
 }
