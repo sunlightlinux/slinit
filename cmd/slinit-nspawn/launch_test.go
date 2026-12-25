@@ -155,6 +155,22 @@ while read -r _ _ _ _ mp opts _; do echo "MNT $mp $opts"; done </proc/self/mount
 	}
 }
 
+// The pipe says that the init runs also before anybody has read it.
+func TestHungUp(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if hungUp(r) {
+		t.Error("hung up with the other end open")
+	}
+	w.Close()
+	if !hungUp(r) {
+		t.Error("not hung up with the other end closed")
+	}
+}
+
 // A signal the init does not catch yet waits for its handler, and one that
 // waits does not hold up another the init does catch.
 func TestStopWaitsForHandler(t *testing.T) {

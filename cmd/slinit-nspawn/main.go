@@ -381,6 +381,21 @@ func runParent(p childPayload) error {
 		initStart = time.Now()
 		close(initRuns)
 	}()
+	// The goroutine above may be late on a busy machine; what the pipe says
+	// is not, and an init that runs must not be killed for one that does
+	// not.
+	running := func() bool {
+		select {
+		case <-initRuns:
+			return true
+		default:
+		}
+		if !hungUp(execR) {
+			return false
+		}
+		<-initRuns
+		return true
+	}
 	stopped := make(chan syscall.Signal, 1) // before there was an init
 	done := make(chan struct{})
 	var holding sync.Map // the signals held; one of a kind is enough, as for the kernel
@@ -392,8 +407,7 @@ func runParent(p childPayload) error {
 					s = syscall.SIGTERM
 				}
 				sig := s.(syscall.Signal)
-				select {
-				case <-initRuns:
+				if running() {
 					// Send to the child directly. Inside the container's
 					// PID namespace it appears as PID 1, so init handles
 					// it via its own signal wiring, once it is there. One
@@ -419,7 +433,7 @@ func runParent(p childPayload) error {
 						}
 						_ = cmd.Process.Signal(sig)
 					}()
-				default:
+				} else {
 					// The child setting the container up is the PID 1 of
 					// its namespace, for which the kernel drops a signal
 					// without a handler; the container then came up as if
@@ -460,6 +474,21 @@ func runParent(p childPayload) error {
 		return fmt.Errorf("wait: %w", err)
 	}
 	return nil
+}
+
+// hungUp reports whether the other end of the pipe r has been closed.
+func hungUp(r *os.File) bool {
+	c, err := r.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var up bool
+	err = c.Control(func(fd uintptr) {
+		p := []unix.PollFd{{Fd: int32(fd)}} // POLLHUP is always looked for
+		n, err := unix.Poll(p, 0)
+		up = err == nil && n > 0 && p[0].Revents&unix.POLLHUP != 0
+	})
+	return err == nil && up
 }
 
 // signalGrace is the time after its start in which a signal to stop waits
