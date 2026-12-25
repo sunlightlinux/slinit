@@ -38,7 +38,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/base64"
 	"errors"
 	"flag"
@@ -716,11 +715,16 @@ const inlineConf = "(argument)"
 
 // parseConf is parseFile over r; path names it in messages.
 func parseConf(path string, r io.Reader, warn io.Writer) (out, unused []entry, bad int, err error) {
-	sc := bufio.NewScanner(r)
+	// Read whole: a bufio.Scanner stops at a line over 64 KiB, and every
+	// line of the file, those before it too, went with it.
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, nil, 0, err
+	}
 	lineno := 0
-	for sc.Scan() {
+	for raw := range strings.SplitSeq(string(data), "\n") {
 		lineno++
-		line := strings.TrimSpace(sc.Text())
+		line := strings.TrimSpace(raw)
 		if line == "" || line[0] == '#' {
 			continue
 		}
@@ -745,7 +749,7 @@ func parseConf(path string, r io.Reader, warn io.Writer) (out, unused []entry, b
 			out = append(out, e)
 		}
 	}
-	return out, unused, bad, sc.Err()
+	return out, unused, bad, nil
 }
 
 // unusedLine is what a line parseLine refuses may name, so that --remove

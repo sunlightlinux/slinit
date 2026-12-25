@@ -848,6 +848,9 @@ verified with `git tag -v`.
   as 0644, with which nobody but root could enter it, and reported success.
   An `e` line passes over what is not a directory, with a message.
 
+- `slinit-tmpfiles`: a line of more than 64 KiB no longer makes the whole
+  file unread. Lines may be of any length.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
