@@ -1382,7 +1382,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
   graph`, `list-timers`) was enough for one; `run --collect` left its unit
   loaded then, and its description in `/run/slinit.d`. Compat: an unload
   that is refused for a client that stays, such as `slinit-monitor`, takes
-  a second. One refused for a dependent is refused at once, as before.
+  a second. One refused for a dependent is refused at once, as before; a
+  service that is only ordered `after` or `before` it does not count.
 
 - Reading and closing slinit's sockets no longer depends on how long a
   received descriptor takes to close.

@@ -1059,7 +1059,8 @@ Commands:
                            /etc/slinit.conf.d overlay) in $VISUAL/$EDITOR;
                            installed and reloaded only if it parses
   revert <service>         Remove the overlay edit --overlay made, and reload
-  reload-all               Reload every loaded service from disk (skips transitional)
+  reload-all               Reload every loaded service from disk (asks a busy
+                           one, as in a transition, again for up to a second)
   start-all                Start every service not already STARTED (skips
                            transitional, manual=yes, refuse-manual-start,
                            stop-pinned)
@@ -6948,10 +6949,12 @@ func unloadService(conn net.Conn, name string, patience time.Duration) error {
 			return fmt.Errorf("could not unload service '%s'; service is not stopped", name)
 		case control.RplyNAK:
 			// Refused for a dependent or for another client; the daemon does
-			// not say which, but without any dependent it is a client. One
-			// that looks at every service (graph, list-timers) has it for a
-			// moment only: ask again.
-			if deps, err := queryAllDependents(conn, handle); err != nil || len(deps) > 0 {
+			// not say which, but without any dependent, other than one that
+			// is only ordered (HasLoneRef), it is a client. One that looks
+			// at every service (graph, list-timers) has it for a moment
+			// only: ask again.
+			holds := func(t service.DependencyType) bool { return t != service.DepBefore && t != service.DepAfter }
+			if deps, err := queryDependentsBy(conn, handle, holds); err != nil || len(deps) > 0 {
 				return fmt.Errorf("could not unload service '%s'; service is a dependency of another service, or another client is using it", name)
 			}
 			if !time.Now().Before(giveUp) {

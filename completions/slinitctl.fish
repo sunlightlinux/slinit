@@ -94,7 +94,7 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a query-na
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a reboot -d 'Shortcut for "shutdown <that kind>", taking the same time argument and flags'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a release -d 'Remove active mark (stop if unrequired)'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a reload -d 'Re-read the description from disk; the process is not told (systemctls reload is reload-signal, or reload-or-restart)'
-complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a reload-all -d 'Reload every loaded service from disk (skips transitional)'
+complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a reload-all -d 'Reload every loaded service from disk (asks a busy one, as in a transition, again for up to a second)'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a reload-or-restart -d 'Reload if it has a reload, else restart (start if stopped)'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a reload-or-try-restart -d 'reload-or-try-restart'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a reload-signal -d 'Send services configured reload-signal to its process'

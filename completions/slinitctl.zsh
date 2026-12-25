@@ -89,7 +89,7 @@ _slinitctl() {
         'reboot:Shortcut for "shutdown <that kind>", taking the same time argument and flags'
         'release:Remove active mark (stop if unrequired)'
         'reload:Re-read the description from disk; the process is not told (systemctls reload is reload-signal, or reload-or-restart)'
-        'reload-all:Reload every loaded service from disk (skips transitional)'
+        'reload-all:Reload every loaded service from disk (asks a busy one, as in a transition, again for up to a second)'
         'reload-or-restart:Reload if it has a reload, else restart (start if stopped)'
         'reload-or-try-restart:reload-or-try-restart'
         'reload-signal:Send services configured reload-signal to its process'

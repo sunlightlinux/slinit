@@ -167,11 +167,16 @@ func queryDependencies(conn net.Conn, h uint32, keep func(service.DependencyType
 	return out, nil
 }
 
-// queryDependents is the services that require h, once each. The
-// daemon's dependents list carries no edge types and holds the
-// ordering-only before/after edges too, so each one's own dependencies
-// are asked whether one of them requires h, as the forward tree follows.
+// queryDependents is the services that require h, once each.
 func queryDependents(conn net.Conn, h uint32) ([]uint32, error) {
+	return queryDependentsBy(conn, h, requiresEdge)
+}
+
+// queryDependentsBy is the services with an edge to h that keep wants,
+// once each. The daemon's dependents list carries no edge types and holds
+// the ordering-only before/after edges too, so each one's own dependencies
+// are asked for h, as the forward tree follows.
+func queryDependentsBy(conn net.Conn, h uint32, keep func(service.DependencyType) bool) ([]uint32, error) {
 	all, err := queryAllDependents(conn, h)
 	if err != nil {
 		return nil, err
@@ -183,7 +188,7 @@ func queryDependents(conn net.Conn, h uint32) ([]uint32, error) {
 			continue
 		}
 		seen[d] = true
-		reqs, err := queryRequirements(conn, d)
+		reqs, err := queryDependencies(conn, d, keep)
 		if err != nil {
 			return out, err
 		}

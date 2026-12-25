@@ -514,3 +514,58 @@ func TestReloadAllRunningHook(t *testing.T) {
 		}
 	}
 }
+
+type countingLoader struct {
+	*config.DirLoader
+	reloads chan string
+}
+
+func (l countingLoader) ReloadService(svc service.Service) (service.Service, error) {
+	defer func() { l.reloads <- svc.Name() }()
+	return l.DirLoader.ReloadService(svc)
+}
+
+// Stop waits for the connections: a reload-all that waits for a service to
+// settle does not hold it up.
+func TestReloadAllEndsWithTheServer(t *testing.T) {
+	old := reloadAllPatience
+	reloadAllPatience = time.Hour
+	defer func() { reloadAllPatience = old }()
+	server, sockPath := setupTestServer(t)
+	server.logger.SetOutput(io.Discard)
+	svcDir := t.TempDir()
+	loader := countingLoader{config.NewDirLoader(server.services, []string{svcDir}), make(chan string, 1)}
+	server.services.SetLoader(loader)
+	for name, body := range map[string]string{"idle": "type = internal\n", "starting": "type = scripted\ncommand = /bin/sleep 600\n"} {
+		if err := os.WriteFile(filepath.Join(svcDir, name), []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loader.LoadService(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := server.services.FindService("starting", false)
+	server.services.StartService(svc)
+	if svc.State() != service.StateStarting || svc.PID() <= 0 {
+		t.Fatalf("%v, pid %d; want it STARTING", svc.State(), svc.PID())
+	}
+	pid := svc.PID()
+
+	conn := connectTest(t, sockPath)
+	defer conn.Close()
+	if err := WritePacket(conn, CmdReloadAll, nil); err != nil {
+		t.Fatal(err)
+	}
+	<-loader.reloads // in its first pass
+	stopped := make(chan struct{})
+	go func() { server.Stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Error("Stop waits for the reload-all")
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL) // ends the wait in any case
+	<-stopped
+	for end := time.Now().Add(10 * time.Second); svc.State() == service.StateStarting && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
+}

@@ -2079,7 +2079,9 @@ func (c *Connection) handleReloadAll() error {
 
 	var ok, failed, busy uint16
 	giveUp := time.Now().Add(reloadAllPatience)
-	for todo := c.server.services.ListServices(); ; time.Sleep(50 * time.Millisecond) {
+	todo := c.server.services.ListServices()
+wait:
+	for {
 		var again []service.Service
 		last := !time.Now().Before(giveUp)
 		for _, svc := range todo {
@@ -2104,6 +2106,15 @@ func (c *Connection) handleReloadAll() error {
 			break
 		}
 		todo = again
+		select {
+		case <-time.After(50 * time.Millisecond):
+		case <-c.server.context().Done(): // Stop waits for this connection
+			busy += uint16(len(todo))
+			break wait
+		case <-c.ended:
+			busy += uint16(len(todo))
+			break wait
+		}
 	}
 
 	payload := make([]byte, 6)
