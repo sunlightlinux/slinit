@@ -419,6 +419,50 @@ func TestConvertServiceAuxFiles(t *testing.T) {
 	}
 }
 
+// runsv executes run, finish and check, so the "#!" line of each picks
+// its interpreter. All were given to /bin/sh: a bash script failed where
+// sh is dash or busybox, and "#!/bin/sh -e" lost its -e everywhere.
+func TestConvertServiceKeepsInterpreter(t *testing.T) {
+	cases := []struct{ shebang, want string }{
+		{"#!/bin/sh", "/bin/sh"},
+		{"#!/bin/sh -e", "/bin/sh -e"},
+		{"#! /bin/bash", "/bin/bash"},
+		{"#!/usr/bin/env bash", "/usr/bin/env bash"},
+		{"#!/usr/bin/env -S bash -e", `/usr/bin/env "-S bash -e"`},
+		{"#!/usr/bin/execlineb\t-P ", "/usr/bin/execlineb -P"},
+		{"#!/bin/bash\r", "/bin/bash"},
+		{"# no interpreter", "/bin/sh"},
+		{"#!bash", "/bin/sh"},
+		{"#!", "/bin/sh"},
+	}
+	for _, c := range cases {
+		t.Run(c.shebang, func(t *testing.T) {
+			dir := t.TempDir()
+			svcDir := filepath.Join(dir, "svc")
+			if err := os.Mkdir(svcDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range []string{"run", "finish", "check"} {
+				if err := os.WriteFile(filepath.Join(svcDir, f),
+					[]byte(c.shebang+"\nset -- a b\nexec daemon\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg, _, err := convertService(svcDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for f, got := range map[string]string{
+				"run": cfg.command, "finish": cfg.finishCommand, "check": cfg.readyCheckCmd,
+			} {
+				if want := c.want + " " + filepath.Join(svcDir, f); got != want {
+					t.Errorf("%s: %q, want %q", f, got, want)
+				}
+			}
+		})
+	}
+}
+
 // TestConvertServiceLogChild covers the log/run companion generation.
 // The primary should stay clean; the log config should carry
 // consumer-of pointing at the primary's name.

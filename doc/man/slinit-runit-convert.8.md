@@ -22,13 +22,18 @@ Each svdir becomes a **process** service with **restart = yes**,
 | runit | slinit |
 |---|---|
 | *run* | **command**: the daemon line of the script, with a bare command name resolved through **PATH** and its quoted arguments kept whole |
-| *finish* | **finish-command = /bin/sh** *svdir*/finish |
-| *check* | **ready-check-command = /bin/sh** *svdir*/check |
+| *finish* | **finish-command =** *interpreter* *svdir*/finish |
+| *check* | **ready-check-command =** *interpreter* *svdir*/check |
 | *down* | **manual = yes** |
 | *conf* | **env-file**, with **env-file-format = systemd** (since 4.21.0) |
 | *log/run* | a companion service *name*-log with **consumer-of** *name*, and **log-type = pipe** on the primary |
 | *control/\** | not mapped; each script produces a warning |
 | `sv check DEP` in *run* | **waits-for: DEP** |
+
+The *interpreter* is the one on the script's `#!` line, with its
+argument (`#!/bin/sh -e`), as **runsv** executes the script; **/bin/sh**
+for a script without one. A *run* script that does more than start the
+daemon is run the same way.
 
 **chpst** options in the *run* script map where slinit has an
 equivalent: **-u** → **run-as**, **-b** → argv[0], **-e** → **env-dir**

@@ -261,18 +261,18 @@ func convertService(dir string) (*slinitConfig, []warning, error) {
 	var warns []warning
 	warns = append(warns, analyzeRunScript(cfg, string(runBytes))...)
 
-	// finish → finish-command. Wrap in /bin/sh so the script can use
+	// finish → finish-command, run by its own interpreter. It can use
 	// runit's $1 (exit code) / $2 (signal or status byte) args. Slinit's
 	// execFinishCommand appends exitCode+signalNum after the configured
-	// argv, so `/bin/sh <path>` receives them as $1/$2 — matching runit.
+	// argv, so `/bin/sh <path>` passes them on as $1/$2 — matching runit.
 	if _, err := os.Stat(filepath.Join(absDir, "finish")); err == nil {
-		cfg.finishCommand = shWrap(filepath.Join(absDir, "finish"))
+		cfg.finishCommand = scriptCommand(filepath.Join(absDir, "finish"))
 	}
 
-	// check → ready-check-command. Same /bin/sh wrap. Slinit polls the
+	// check → ready-check-command, the same way. Slinit polls the
 	// command periodically; exit 0 means ready (runit convention).
 	if _, err := os.Stat(filepath.Join(absDir, "check")); err == nil {
-		cfg.readyCheckCmd = shWrap(filepath.Join(absDir, "check"))
+		cfg.readyCheckCmd = scriptCommand(filepath.Join(absDir, "check"))
 	}
 
 	// down (any file, touched) → manual = yes
@@ -414,17 +414,17 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 
 	if lastExec == "" {
 		// No exec line at all — the run script IS the daemon (it
-		// runs to completion). Wrap as /bin/sh.
-		cfg.command = shWrap(filepath.Join(cfg.runitDir, "run"))
-		warns = append(warns, warning{"NOTE", "no `exec` line in run — wrapped as /bin/sh invocation"})
+		// runs to completion). Wrap it.
+		cfg.command = interpreterCommand(script, filepath.Join(cfg.runitDir, "run"))
+		warns = append(warns, warning{"NOTE", "no `exec` line in run — wrapped as " + wrapName(script) + " invocation"})
 		return warns
 	}
 
 	if sawComplexLogic {
 		// Shell setup before exec means we can't safely extract
 		// just the daemon — the setup matters.
-		cfg.command = shWrap(filepath.Join(cfg.runitDir, "run"))
-		warns = append(warns, warning{"NOTE", "run script has setup logic before exec — wrapped as /bin/sh invocation"})
+		cfg.command = interpreterCommand(script, filepath.Join(cfg.runitDir, "run"))
+		warns = append(warns, warning{"NOTE", "run script has setup logic before exec — wrapped as " + wrapName(script) + " invocation"})
 		return warns
 	}
 
@@ -435,8 +435,8 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 	// `$(subshell)`, backticks all lose their meaning. Fall back to
 	// wrapping so the original run script keeps working as-is.
 	if hasShellMetachars(lastExec) {
-		cfg.command = shWrap(filepath.Join(cfg.runitDir, "run"))
-		warns = append(warns, warning{"NOTE", "exec line uses shell metachars ($VAR, >, |, `…`, etc.) — wrapped as /bin/sh invocation to preserve semantics"})
+		cfg.command = interpreterCommand(script, filepath.Join(cfg.runitDir, "run"))
+		warns = append(warns, warning{"NOTE", "exec line uses shell metachars ($VAR, >, |, `…`, etc.) — wrapped as " + wrapName(script) + " invocation to preserve semantics"})
 		return warns
 	}
 
@@ -493,10 +493,41 @@ func joinCommand(fields []string) string {
 	return strings.Join(out, " ")
 }
 
-// shWrap is the command line that runs the script at path through
-// /bin/sh, with the path as one word whatever it holds.
-func shWrap(path string) string {
-	return joinCommand([]string{"/bin/sh", path})
+// interpreter reads the "#!" line of a script as the kernel does: the
+// program, and all that follows it as one argument. A script without
+// one, or with a program that is no absolute path, is given to /bin/sh.
+func interpreter(script string) []string {
+	first, _, _ := strings.Cut(script, "\n")
+	line, ok := strings.CutPrefix(first, "#!")
+	line = strings.Trim(line, " \t\r")
+	if !ok || !strings.HasPrefix(line, "/") {
+		return []string{"/bin/sh"}
+	}
+	i := strings.IndexAny(line, " \t")
+	if i < 0 {
+		return []string{line}
+	}
+	return []string{line[:i], strings.TrimLeft(line[i:], " \t")}
+}
+
+// interpreterCommand is the command line that runs the script at path as
+// runsv would, with the interpreter its "#!" line names: /bin/sh is not
+// bash everywhere, and "#!/bin/sh -e" loses its -e when sh is given the
+// path alone. The path is one word whatever it holds.
+func interpreterCommand(script, path string) string {
+	return joinCommand(append(interpreter(script), path))
+}
+
+// scriptCommand is interpreterCommand for a script not read yet. One that
+// cannot be read is given to /bin/sh.
+func scriptCommand(path string) string {
+	b, _ := os.ReadFile(path)
+	return interpreterCommand(string(b), path)
+}
+
+// wrapName is the interpreter as a note names it.
+func wrapName(script string) string {
+	return strings.Join(interpreter(script), " ")
 }
 
 // lit writes a path or name into a setting: slinit expands $VAR in
