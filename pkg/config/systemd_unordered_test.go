@@ -223,7 +223,10 @@ func TestSystemdUnorderedPullLifecycle(t *testing.T) {
 						t.Fatal(err)
 					}
 				case "fail":
-					wait("b failed", func() bool { return b.Record().IsFailed() })
+					wait("b failed", func() (failed bool) {
+						ss.WithGraphLock(func() { failed = b.Record().IsFailed() })
+						return failed
+					})
 				}
 				if op != "restart" {
 					wait("b down", state(b, service.StateStopped))
