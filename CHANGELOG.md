@@ -1170,6 +1170,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
   write them, slinit made its slices at the top of the host's hierarchy. They
   are made in the container's own cgroup now.
 
+- In a Docker container that may write its cgroup (`--security-opt
+  writable-cgroups=true`) a service with a `slice` or `cgroup` did not start:
+  `fork/exec: function not implemented`. Docker's seccomp filter refuses the
+  system call that makes a process inside a cgroup; the service is now moved
+  into it before its command runs.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

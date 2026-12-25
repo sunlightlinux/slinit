@@ -211,6 +211,9 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: fmt.Errorf(
 			"cgroup %s is under another user's control: no cgroup namespace can be made in it", params.CgroupPath)}
 	}
+	// Where clone3 is refused the child is born in slinit's cgroup too, if the
+	// service's can be made (cgroupFD below).
+	params.noCloneInto = params.CgroupPath != "" && params.Cloneflags&syscall.CLONE_NEWCGROUP == 0 && clone3Refused()
 	wrapped := (needsRunnerWrap(params) || hasPostForkAttrs(params)) && params.RunnerPath != ""
 	execReported := !wrapped && (runAsNeedsRunner(params) || ipcNeedsRunner(params))
 	// Here and not in the loader: a service that would not start through
@@ -232,11 +235,11 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		params.IgnoreSIGPIPESet, params.IgnoreSIGPIPE = true, false
 		command, wrapped = params.Command, true
 	}
-	if bornOutside(params) && !wrapped && hasCgroupFilter(params) {
+	if (bornOutside(params) || params.noCloneInto) && !wrapped && hasCgroupFilter(params) {
 		// Without the start gate the first instructions would run
 		// outside the cgroup, past the filter.
 		return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: errors.New(
-			"a device, IP or bind filter on a delegated cgroup needs slinit-runner, which was not found")}
+			"a device, IP or bind filter on a delegated cgroup, or without clone3(2), needs slinit-runner, which was not found")}
 	}
 
 	// Without the runner, everything it would have applied is silently
@@ -854,7 +857,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	}
 	// Not into a cgroup somebody else can freeze (cgroupNotOurs): the
 	// child is born in slinit's own and moved at the start gate.
-	outside := bornOutside(params)
+	outside := bornOutside(params) || params.noCloneInto && cgroupFD != nil
 	if outside && cgroupFD != nil {
 		cgroupFD.Close()
 		cgroupFD = nil
@@ -1705,7 +1708,7 @@ const StartGateEnv = "SLINIT_RUNNER_START_GATE_FD"
 func hasPostForkAttrs(p ExecParams) bool {
 	return p.Nice != nil || p.OOMScoreAdj != nil || len(p.Rlimits) > 0 || len(p.raiseRlimits) > 0 ||
 		p.IOPrioClass > 0 || len(p.CPUAffinity) > 0 || p.SchedPolicy != 0 ||
-		moveAfterFork(p) || bornOutside(p)
+		moveAfterFork(p) || bornOutside(p) || p.noCloneInto
 }
 
 // beforeFork, when a test sets it, runs right before the fork.

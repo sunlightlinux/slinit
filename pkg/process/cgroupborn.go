@@ -4,7 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // A child can be born in a cgroup (CLONE_INTO_CGROUP) only where nobody
@@ -16,6 +19,15 @@ import (
 // Where somebody else can, the child is born in slinit's own cgroup and
 // waits at the start gate, in slinit-runner, until slinit has moved it. A
 // freeze then holds the child and no one else, and SIGKILL still ends it.
+
+// clone3Refused reports whether clone3(2), and so CLONE_INTO_CGROUP, is not
+// to be had: Docker's seccomp filter answers ENOSYS in a container without
+// CAP_SYS_ADMIN, as Linux before 5.3 does. The kernel's own answer to a call
+// without arguments is EINVAL.
+var clone3Refused = sync.OnceValue(func() bool {
+	_, _, errno := syscall.RawSyscall(unix.SYS_CLONE3, 0, 0, 0)
+	return errno != syscall.EINVAL
+})
 
 // bornOutside reports whether p's child is born in slinit's own cgroup and
 // moved into the service's after the fork: the service's user owns the

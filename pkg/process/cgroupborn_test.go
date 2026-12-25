@@ -246,3 +246,43 @@ func TestStartInAForeignCgroupRefused(t *testing.T) {
 		}
 	}
 }
+
+// Without clone3, as under Docker's seccomp filter, nothing can be born in a
+// cgroup and the start failed. The child is moved while it waits at the gate;
+// where the cgroup cannot be made it starts without, as with clone3.
+func TestCgroupWithoutClone3(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	old := clone3Refused
+	clone3Refused = func() bool { return true }
+	defer func() { clone3Refused = old }()
+	cg := filepath.Join(root, "apps.slice", "web")
+	if err := os.MkdirAll(cg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	procs := filepath.Join(cg, "cgroup.procs")
+	writeText(t, procs, "")
+	seen := filepath.Join(t.TempDir(), "seen")
+	pid, ch, err := StartProcess(ExecParams{CgroupPath: cg, RunnerPath: buildRunner(t),
+		Command: []string{"/bin/sh", "-c", "cat " + procs + " > " + seen}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ex := <-ch; ex.ExecErr != nil || ex.Status.ExitStatus() != 0 {
+		t.Fatalf("exit %+v", ex)
+	}
+	if b, _ := os.ReadFile(seen); strings.TrimSpace(string(b)) != strconv.Itoa(pid) {
+		t.Errorf("in the cgroup when the command ran: %q, want %d", b, pid)
+	}
+
+	// A file where the cgroup would be made: it cannot be.
+	writeText(t, filepath.Join(root, "file"), "")
+	_, ch, err = StartProcess(ExecParams{CgroupPath: filepath.Join(root, "file", "web"), RunnerPath: buildRunner(t),
+		Warn: func(string) {}, Command: []string{"/bin/true"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ex := <-ch; ex.ExecErr != nil || ex.Status.ExitStatus() != 0 {
+		t.Errorf("no cgroup: exit %+v, want a start without it", ex)
+	}
+}

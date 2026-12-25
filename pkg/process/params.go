@@ -433,6 +433,8 @@ type ExecParams struct {
 
 	// bornOutside is cgroupNotOurs' answer, for StartProcess itself.
 	bornOutside bool
+	// noCloneInto: no process can be born in the cgroup (clone3Refused).
+	noCloneInto bool
 
 	// InetdPath is the absolute path to slinit-inetd, and SocketAccept
 	// says whether to use it. With both set the helper is prepended to
