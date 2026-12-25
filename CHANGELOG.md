@@ -80,12 +80,14 @@ verified with `git tag -v`.
   filters, the lists of paths, `IPAddressDeny=`, `DeviceAllow=`, conditions,
   a socket's `ListenStream=` and the rest. Such a line is now ignored with a
   warning, as there.
-  Compat: `User=""`, `Group=""`, `SupplementaryGroups=""`,
-  `DynamicUser=""`, `RootDirectory=""` and `WorkingDirectory=""` refuse the
-  unit, as systemd refuses it; the service ran as root, or without the
-  directory. A socket unit with `SocketUser=""` or `SocketGroup=""` opens no
-  socket, as there. To empty a list or go back to the default, write nothing
-  after the `=`.
+  Compat: to empty a list or go back to the default, write nothing after the
+  `=`. With no line before it, `SystemCallFilter=""` allows only `@default`
+  and `RestrictAddressFamilies=""` no address family, where there was no
+  filter; `IOUringFilter=""` alone refuses the unit. `User=""`, `Group=""`,
+  `SupplementaryGroups=""`, `DynamicUser=""`, `RootDirectory=""` and
+  `WorkingDirectory=""` refuse it too, as in systemd; the service ran as
+  root, or without the directory. A socket unit with `SocketUser=""` or
+  `SocketGroup=""` opens no socket, as there.
 
 - systemd units: a capability without its `CAP_` (`kill`) is ignored in
   `CapabilityBoundingSet=` and `AmbientCapabilities=`, with a warning, as in
@@ -160,15 +162,10 @@ verified with `git tag -v`.
   before. `slinitctl show` lists `SocketMode`, `SocketUser` and
   `SocketGroup`.
 
-- systemd units: a warning says when the `ExecStartPre=`, `ExecStartPost=`
-  or `ExecStopPost=` of a unit that confines its service runs without that
-  confinement. slinit runs these hooks as the service's user but outside
-  its sandbox, and nothing said so.
-
-- `slinit-systemd-convert -verbose` names the services that a target the
-  unit pulls in would start, as the host key services of
-  `sshd-keygen.target` for `sshd.service`. slinit has no targets and does
-  not start them; that was not said.
+- systemd units: a warning says when the `ExecStartPre=`, `ExecStartPost=` or
+  `ExecStopPost=` of a unit that confines its service runs without that
+  confinement, also those with a `!` before the command. slinit runs these
+  hooks as the service's user but outside its sandbox, and nothing said so.
 
 - systemd units: a warning says when nothing is found that enables the
   socket unit of a service's name. slinit opens it with the service all the
@@ -176,14 +173,18 @@ verified with `git tag -v`.
   port 3306 of every address. The warning names the addresses other hosts
   can reach.
 
+- `slinit-systemd-convert --verbose` names the services that a target the
+  unit pulls in would start, as the host key services of
+  `sshd-keygen.target` for `sshd.service`. slinit has no targets and does
+  not start them; that was not said. The log has the note at level info when
+  slinit loads the unit itself. To have such a service started, add a
+  `waits-for` on it.
+
 ### Fixed
 
 - `slinit-journald` marks a journal file it opens again as in use on the disk
   before it adds anything. After a power cut at the wrong moment the next
   start took the file for a closed one and wrote over its newest entries.
-
-- The number 1 is never taken for a service's process group: a signal to
-  that group is one to every process there is.
 
 - `temporary-filesystem` (`TemporaryFileSystem=`): of `noatime`, `relatime`
   and `strictatime` the last one named wins, as with mount(8). Before, a
@@ -214,18 +215,9 @@ verified with `git tag -v`.
   a newline in it, which would add a line to the output, reads
   *[unprintable]*, as in systemd.
 
-- **slinit-logind: a program that writes into its inhibitor's descriptor no
-  longer keeps the daemon reading.** The bytes stay in the pipe, as with
-  systemd-logind, which takes no more once it is full. The lock still ends
-  when the descriptor is closed.
-
 - `slinit-supports NAME` knows the values of `options` by their own name:
   `slinit-supports runs-on-console` answered No, and only
   `option:runs-on-console` was known.
-
-- `slinit-cat COMMAND` leaves SIGHUP and SIGINT ignored in the command when
-  they were ignored at its start, as under `nohup` or `&` in a script.
-  Before, the command got their default action and died of them.
 
 - `slinit-cat` logs a command whose file name has a blank under that name
   with `_` for the blank. Before, such messages had no identifier.
@@ -241,10 +233,6 @@ verified with `git tag -v`.
   extending a `slinit.d/user` service: a user instance has not read those
   since 4.14.0.
 
-- `slinit-inhibit COMMAND` leaves SIGHUP and SIGINT ignored in the command
-  when they were ignored at its start, as under `nohup` or `&` in a script.
-  Before, the command got their default action and died of them.
-
 - A service that starts without its terminal, cgroup, limits or priority
   says so in the log. With a **tty-path** or console that could not be
   opened it ran on slinit's own input and output and nothing said why; a
@@ -258,9 +246,10 @@ verified with `git tag -v`.
 - A converted or directly loaded systemd unit with `Restart=` and
   `Type=notify`, `notify-reload`, `forking`, `exec` or `dbus` gets a note
   that slinit does not try again a start that fails before the service is
-  ready, where systemd does. Nothing said so before. It is a note, not a
-  warning: `slinit-systemd-convert --verbose` prints it, and the log has it
-  at level info.
+  ready, where systemd does (but for an automatic restart that fails for want
+  of processes, memory or file descriptors, see below). Nothing said so
+  before. It is a note, not a warning: `slinit-systemd-convert --verbose`
+  prints it, and the log has it at level info.
 
 - A service restarted at once no longer loses the end of its output. With a
   `logfile` that is rotated, filtered or copied (or `log-type = journal`,
@@ -270,7 +259,11 @@ verified with `git tag -v`.
   writes for a time, on a disk or a server that hangs, does not hold up the
   start or slinit itself any more either. The output of at most 16 ended
   runs is kept waiting, if a service restarts faster than its log can be
-  written; the log says when more is lost.
+  written; the log says when more is lost. When there is a log file, the
+  last lines of the ended run wait for `slinit-journald` for 2 seconds at
+  most: all of them are in the log file, and those the journal did not take
+  are counted as missed. With the journal alone there is no such limit, as
+  its lines are nowhere else.
 
 - A service with `run-as` whose command is a bare name found only in the
   service's own `PATH` starts. It failed as not found, where the same
@@ -295,11 +288,6 @@ verified with `git tag -v`.
 - A service whose stop was taken back that way, and whose dependency then
   failed to come up again, is brought down with it. It was reported stopped
   while its process ran on.
-
-- A `bgprocess` service stopped during a smooth recovery, and started again
-  before its dependents had stopped, was launched beside the launcher or the
-  daemon of that recovery, which then ran on unsupervised, or it never came
-  up. The stop now ends first, and the start follows.
 
 - A watchdog or health check that wants to stop a service pinned started no
   longer counts against `restart-limit-count` each time: the pin refuses the
@@ -344,8 +332,8 @@ verified with `git tag -v`.
   that cannot be used is logged, and one that is not a regular file no longer
   holds up the boot; nor does such a `/run/systemd/reboot-param` a reboot.
 
-- The snapshot of a soft reboot is read and written without waiting for a
-  FIFO at its name, or following a link at its temporary one.
+- The snapshot of a soft reboot is read from a regular file only, and what
+  else is found at its name or its temporary one no longer holds slinit up.
 
 - The pins of `--persist-intent` are applied where `/var` is a file system
   of its own. They were looked for before the boot had mounted it, and none
@@ -361,10 +349,6 @@ verified with `git tag -v`.
   `slinit-logind` made the same mistake with its Varlink socket, and slinit
   with a `/dev/log` that another daemon serves as a stream socket.
 
-- Over the control socket, an enable or a disable whose "from" service is
-  given but does not exist is refused. It was carried out on the boot
-  service. No `slinitctl` sends one.
-
 - A service enabled or disabled is still so after a power cut soon
   afterwards, with the daemon and with `--offline`. The directory of the
   link was not synced. The same goes for `slinitctl mask` and `unmask`.
@@ -378,7 +362,7 @@ verified with `git tag -v`.
   `/run`. Only rotated files are pruned, and a file was rotated at 128 MiB
   there too, so the first one could fill the file system. In that directory
   a file is now rotated at an eighth of the limit on the total, 512 KiB at
-  least, as in systemd-journald.
+  least and `-max-size` at most, as in systemd-journald.
 
 - `slinit-journald` starts a new file when the one it writes was renamed and
   another put in its place, as logrotate does, and with `--format=jsonl`
@@ -399,22 +383,16 @@ verified with `git tag -v`.
   that worked, so a journal with no room for a new file, or for the next
   event, stored nothing more beside old files it was to prune. When
   something else fills the disk, the old files keep the space they had when
-  the daemon started, but no single file that is larger than that.
+  the daemon started, or 2% of the file system (1 to 16 MiB) if that is
+  more; only a single file larger than that is removed all the same.
 
 - `slinit-journald` says when events were not stored: on its standard error
   when a write is refused, as by a full disk, and with their number in the
   journal once it takes events again. Only the message at its stop did.
 
 - `slinit-journald -max-size 0` and `-max-age 0` were documented to disable
-  the rotation. They mean the default; a negative value disables it. The
-  manual and `-help` now say so.
-
-- **slinit-tmpfiles: a tree nested without end no longer exhausts memory.**
-  The recursive types (`Z`, `A`, `H`, `K`, `T` and `C`) went down as many
-  levels as the owner of the tree had made, holding a descriptor and the
-  whole path of each: 1500 levels took 290 MB. They stop at a path of 2048
-  components, as systemd-tmpfiles does, or 64 KiB, report it, and go on
-  with the rest of the tree.
+  the rotation. They mean the default; a negative value disables it (not by
+  size in the volatile directory). The manual and `-help` now say so.
 
 - `slinit-tmpfiles --clean` and `--remove`, and the recursive types, no longer
   fail when a directory is removed by another process as they come to it.
@@ -440,17 +418,12 @@ verified with `git tag -v`.
   not know the container.
 
 - `slinit-nspawn` covers */proc/kcore*, */proc/keys*, */proc/sysrq-trigger* and
-  the others also in a container whose image has */tmp* or */run* as a link to
-  */dev*.
+  the others in every container, whatever its image has in the place of */tmp*
+  and */run*.
 
 - A stop waits for a dependent that is up although it is starting again, a
   stop of its own having been taken back and its dependencies being on their
   way up. The service was stopped while that dependent still ran.
-
-- A `bgprocess` service stopped during a smooth recovery keeps the daemon its
-  launcher leaves until its dependents have stopped, as any other daemon. It
-  was ended as soon as the launcher was. A start before that takes the stop
-  back and keeps the daemon.
 
 - A reload of every service (`slinitctl reload-all`) no longer takes the
   square of their number when they are ordered after one another, as systemd
@@ -488,21 +461,15 @@ verified with `git tag -v`.
   exec of the new init would have waited for it for good, with the old root
   gone; there is a shell on the console now, as for any switch that fails.
 
-- A hook that is killed at its time limit but stays stuck in the kernel, on a
-  disk that does not answer, no longer holds up the boot, a shutdown or a
-  suspend for good. slinit waited for its exit without a limit; it leaves it
-  behind after 5 more seconds and says so. This goes for the scripts of
-  `hooks.d`, `rc.local`, the `system-shutdown` and `system-sleep`
-  directories, the sleep hook, `ifup`/`ifdown`, and the `mount -a` of rescue
-  mode, whose shell never came up then.
-
 - `slinit-journald` goes on taking commands (`--flush`, `--relinquish-var`)
   after a failed read from its admin socket, as after a moment without
   memory. It took none until it was restarted.
 
 - `slinit-journald` starts a new file, at most once a minute, when the
   current one gives an I/O error, as systemd-journald does. A bad place in
-  the file that every event needs refused them all until the next rotation.
+  the file that every event needs refused them all until the next rotation,
+  up to a day later. A file with no entries in it is removed then. This is
+  for the binary format, the default.
 
 - `slinit-journalctl --verify` checks a file whose daemon was killed in the
   middle of an entry up to that entry, and says that the file was not
@@ -513,7 +480,8 @@ verified with `git tag -v`.
 
 - With services that write more output than `slinit-journald` can take, a
   state change of a service no longer waits behind all their lines to be
-  logged, which held up `slinit` for up to a second at a time.
+  logged, which held up `slinit` for up to a second at a time. An event sent
+  at the moment the daemon goes away is sent again to the new one.
 
 - `slinit-journald` uses less than half the CPU for each event of a
   service's output: it no longer reads the fields that most entries share
@@ -546,6 +514,8 @@ verified with `git tag -v`.
   that must both hold. With more than one quoted word the check was left out
   with a warning, and an assertion refused the unit. `>`, `<=` and `!=` with
   a version of one or two numbers, and `*`, are checked too.
+  Compat: a service that started because its check was left out is now
+  skipped where the check does not hold.
 
 - systemd units: an instance whose `Requires=`, `BindsTo=` or `Wants=` names
   another template's socket for it, as `systemd-journald@.service` does with
@@ -555,6 +525,7 @@ verified with `git tag -v`.
 - systemd units: `%i`, `%p`, `%N`, `%I`, `%P`, `%j`, `%J` and `%f` in a socket
   unit are about the socket unit, as `%n` was: `ListenStream=/run/%N.sock` in
   *foo-extra.socket* is */run/foo-extra.sock*, not */run/foo.sock*.
+  Compat: such a socket is at another path now, the one it has under systemd.
 
 - Kernel option `slinit.confirm-spawn`: no question for a start that only
   takes back a stop still waiting for the dependents. Nothing is spawned
@@ -582,43 +553,33 @@ verified with `git tag -v`.
   hide the unit of that name in */usr/lib*, nor an instance's mask the
   template, and the service was started with the socket open. A service that
   names another service's masked socket in `Requires=`, *ctl.socket* where
-  there is no *ctl.service*, does not load, as it does not start in systemd.
-  With a *ctl.service*, with the service's own socket or with `Wants=`, it
-  loads and the socket stays closed.
+  there is no *ctl.service*, does not load, as it does not start in systemd
+  (Compat: it did before). With a *ctl.service*, with the service's own
+  socket or with `Wants=`, it loads and the socket stays closed.
 
-- The file of a Unix socket or a FIFO that slinit opens is made for
-  slinit's own user alone and then gets its group, its mode and its user.
-  For a moment it had the mode the umask left, or the asked mode with
-  slinit's own group.
+- The file of a Unix socket or a FIFO that slinit opens is not open to more
+  users than was asked for, not even while it is being made.
 
 - When several systemd socket units belong to a service, each one's
   `SocketMode=`, `SocketUser=`, `SocketGroup=` and `DirectoryMode=` are for
   its own listeners. The first unit's were for all of them, so that a
-  listener could have another mode than its unit asks for. A `SocketMode=`
-  past 7777 is ignored, as systemd ignores it, and `SocketMode=0000` lets
-  nobody but root connect (it is written as `01000`: `socket-permissions = 0`
-  leaves the mode to the umask, which is what it was opened with).
+  listener could have another mode than its unit asks for.
+  A `SocketMode=` past 7777 is ignored, as systemd ignores it, and
+  `SocketMode=0000` lets nobody but root connect (it is written as `01000`:
+  `socket-permissions = 0` leaves the mode to the umask, which is what it was
+  opened with).
+  Compat: check who may connect to the sockets of such a service; without a
+  `SocketMode=` of its own a unit has systemd's 0666.
 
 - A systemd unit with a `User=""`, a `Group=""`, a name with a `:` in one of
   them, a `RootDirectory=""` or one that is not absolute is refused
   whatever comes after it, as in systemd. A later empty line of the same
   setting made the unit load without the user or the directory.
 
-- A scripted service whose stop waits for its dependents runs its command
-  again when a timer or a watched path starts it in that time. If that start
-  ended before the command ran, as a dependency failed or the service was
-  stopped, the next plain start still ran the command, with no
-  `stop-command` between. It keeps the run there is now, and its
-  `stop-command` runs when the service stops: a stop during the look-up of
-  a user or group left that out.
-
 - A systemd unit whose `User=` or `Group=` expands to nothing (`User=%i` in a
   unit that is no template) is refused, as in systemd. The service ran as
-  root.
-
-- The stop of a `bgprocess` service during a smooth recovery whose pid file
-  never comes waits for that file for the `stop-timeout` at most. It waited
-  for the `start-timeout`, 60 seconds by default, at a shutdown too.
+  root. Compat: such a unit does not load any more; name the user, or leave
+  the line out.
 
 - `slinitctl add-dep` to a service that nothing wanted any more, and that was
   to stop as soon as it was up, keeps it up. It stopped all the same, or, if
@@ -654,6 +615,11 @@ verified with `git tag -v`.
   90 seconds systemd gives by default. They were killed after 5 seconds,
   slinit's `hook-timeout`, and a database that sets its files up in
   `ExecStartPre=` at its first start (mariadb, postgresql) failed to start.
+  slinit has one `hook-timeout` for all hooks of a service: with both kinds
+  it is the longer of the two, and several lines of one kind share it.
+  Compat: a hook that hangs holds its service up for that long now, not for
+  5 seconds. A file converted before keeps the old limit until it is
+  converted again.
 
 - The same goes for the commands of a service: `pre-start-command`,
   `env-generator`, `exec-condition`, `ready-check-command`, `pre-stop-hook`,
@@ -678,27 +644,21 @@ verified with `git tag -v`.
   and went quickly, a *PropertiesChanged* signal or the answer to *Get* and
   *GetAll* could carry a mix of the old and the new *Sessions*.
 
-- The `stop-command` of such a service runs also when that new run does not
-  come to its command because a condition or an assertion does not hold, a
-  user is not known, or the command cannot be executed. The run before was
-  forgotten, with nothing to undo it, and the service did not wait for its
-  dependents.
-
 - A `READY=1` is not lost when slinit gets no CPU for a tenth of a second
   while it takes the message up. The service was then never ready, whatever
   it sent after, and its start timed out.
 
 - Services without a process that stop and start each other for ever, as one
   with `always-chain` does that conflicts with what it chains to, no longer
-  keep slinit from everything else. The one that is started more than 50
-  times in a row without a pause fails, and the log names it.
+  keep slinit from everything else. After 50 starts in a row without a pause
+  the next start of that service fails, and the log names it.
 
 - A service with `restart = yes` or `on-failure` whose automatic restart fails
   because there is no process, memory or file descriptor to be had at that
   moment is tried again, after `restart-delay` and at least a second, for as
   long as its restart limits allow. Before, it stayed down after the shortage
   had passed. Starts somebody asks for, and every other failure, end as they
-  did. Compatibility: `failure-action` waits until the restart limit is
+  did. Compat: `failure-action` waits until the restart limit is
   reached, and `start-limit-action` runs then, where such a service just
   stayed down before.
 
@@ -709,27 +669,6 @@ verified with `git tag -v`.
   among them it fails as before, and says what is missing. It now also
   fails when the header counts more seals than there are, or when the
   numbers of the sealed entries leave a gap.
-
-- **`slinit-journald` starts another file when an empty one gives an I/O
-  error.** With a bad place in a file that held no entries yet, as right
-  after a rotation, every event was refused until the next one by age, up
-  to a day later. The empty file is removed. At most once a minute.
-
-- **With many services writing more than `slinit-journald` takes, starting
-  or stopping a service waits less for the journal.** The time limit of a
-  send was renewed by each one that came after it, so a state change could
-  wait 0.3 s for its place. Also, an event sent in the moment the daemon
-  went away is sent again to the new one.
-
-- **The output of a restarted service no longer waits minutes for that of the
-  run before.** What the old run had left in its pipe went to the journal
-  first, in turn with the lines of all services; with a daemon slower than
-  they were, the new run's output stayed out of the log, and the new run
-  itself stopped once its pipe was full. Lines of the old run now wait for
-  `slinit-journald` for 2 s at most once a new run is there. All of them are
-  in the log file; those a running daemon did not take are counted as
-  missed. A service
-  that logs to the journal alone waits as before: its lines are nowhere else.
 
 - **slinit-logind: a session no longer stays behind because its leader could
   not be watched.** When no descriptor was free at login, a session whose
@@ -768,6 +707,65 @@ verified with `git tag -v`.
 
 - An os-release file with a NUL byte in it is refused, as by systemd. The
   byte went into the values that slinit-hostnamed puts on the bus.
+
+- slinit never sends a signal meant for a service to process group 1, which
+  would reach every process there is.
+
+- **slinit-logind no longer reads what a program writes into its inhibitor's
+  descriptor.** The bytes stay in the pipe, as with systemd-logind. The lock
+  still ends when the descriptor is closed.
+
+- `slinit-cat COMMAND` and `slinit-inhibit COMMAND` leave SIGHUP and SIGINT
+  ignored in the command when they were ignored at the start, as under
+  `nohup` or `&` in a script. Before, the command got their default action
+  and died of them.
+
+- A `bgprocess` service that is stopped during a smooth recovery:
+  - The daemon that the recovery brings up stays until the dependents have
+    stopped, as any other daemon. It was ended at once.
+  - A start before the dependents have stopped keeps that daemon, if it is
+    there already. While the recovery is still launching or looking for it,
+    the stop ends first and the start follows. The service was launched a
+    second time beside the recovery, or never came up.
+  - The stop waits for a pid file that never comes for the `stop-timeout` at
+    most. It waited for the `start-timeout`, 60 seconds by default, at a
+    shutdown too.
+
+- Control protocol: an enable or a disable that names a "from" service which
+  does not exist is refused. It was carried out on the boot service.
+  `slinitctl` never sends one.
+
+- **slinit-tmpfiles: a very deep directory tree no longer takes much memory.**
+  The recursive types (`Z`, `A`, `H`, `K`, `T` and `C`) went down without a
+  limit. They stop at a path of 2048 components, as systemd-tmpfiles does,
+  or 64 KiB, report it, and go on with the rest of the tree. The line then
+  counts as failed.
+
+- A hook or a service's command that is killed at its time limit but stays
+  stuck in the kernel, on a disk that does not answer, no longer holds things
+  up for good. slinit waited for its exit without a limit; it leaves it behind
+  after 5 more seconds and says so.
+  - At boot, shutdown and suspend: the scripts of `hooks.d`, `rc.local`, the
+    `system-shutdown` and `system-sleep` directories, the sleep hook,
+    `ifup`/`ifdown`, and the `mount -a` of rescue mode, whose shell never
+    came up then.
+  - Of a service: `pre-start-command`, `env-generator`, `exec-condition`,
+    `ready-check-command`, `pre-stop-hook`, the `control-command`s,
+    `finish-command`, `healthcheck-command`, `unhealthy-command` and
+    `cron-command`. The service stayed STARTING or STOPPING. The command
+    counts as failed now; a check and a `cron-command` are not run again
+    while the old run is still there.
+  - Reading the dependencies of an OpenRC script.
+
+- A `scripted` service whose stop waits for its dependents runs its command
+  again when a timer or a watched path starts it in that time. Two things
+  went wrong when that start ended before the command ran:
+  - The next plain start ran the command once more, with no `stop-command`
+    between. It keeps the run there is now.
+  - The run before was forgotten, as when a condition or an assertion did not
+    hold, a user was not known, or the command could not be executed: its
+    `stop-command` never ran, and after a failure the service did not wait
+    for its dependents. Now it does both.
 
 ## [4.23.1] — 2026-12-20
 
