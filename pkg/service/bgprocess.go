@@ -123,10 +123,10 @@ type BGProcessService struct {
 	lastStartTime        time.Time
 
 	// State tracking
-	stopIssued       bool
+	stopIssued bool
 	// endedDaemon is daemonPID once its end is known and only waits for
 	// daemonMinRun to be over (monitorDaemon).
-	endedDaemon int
+	endedDaemon      int
 	doingSmoothRecov bool
 
 	// interruptedStopBy is when the stop-timeout armed by an interrupted

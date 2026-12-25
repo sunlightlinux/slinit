@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sunlightlinux/slinit/pkg/bpfdev"
 	"github.com/sunlightlinux/slinit/pkg/bpfbind"
+	"github.com/sunlightlinux/slinit/pkg/bpfdev"
 	"github.com/sunlightlinux/slinit/pkg/bpfiface"
 	"github.com/sunlightlinux/slinit/pkg/bpfip"
 	"github.com/sunlightlinux/slinit/pkg/features"
@@ -100,7 +100,7 @@ type ServiceDescription struct {
 	Argv0                string // override argv[0] presented to the target binary (runit chpst -b)
 	ScriptBlock          bool   // command came from a script...end script block
 	StopCommand          []string
-	ReloadCommand        []string // run by slinitctl reload-signal (ExecReload=)
+	ReloadCommand        []string            // run by slinitctl reload-signal (ExecReload=)
 	FinishCommand        []string            // runs after process exits (before restart)
 	PreStartCommand      []string            // runs before command; non-zero exit fails the start (systemd ExecStartPre=)
 	PostStartCommand     []string            // runs after Started(); non-zero exit only logs (systemd ExecStartPost=)
@@ -266,9 +266,9 @@ type ServiceDescription struct {
 	StderrMaxSize    int64
 	StderrMaxFiles   int
 	StderrRotateTime time.Duration
-	LogFilePerms  int
-	LogFileUID    int
-	LogFileGID    int
+	LogFilePerms     int
+	LogFileUID       int
+	LogFileGID       int
 
 	// logTypeExplicit records that `log-type` was written out, so a
 	// deliberate choice is never second-guessed by resolveLogDestinations.
@@ -394,18 +394,18 @@ type ServiceDescription struct {
 	// the two cases apart because Go zero-init also gives 0.
 	RestartLimitCountSet bool
 	TermSignal           syscall.Signal
-	SendSIGHUP           bool // follow the stop signal with SIGHUP
+	SendSIGHUP           bool           // follow the stop signal with SIGHUP
 	ReloadSignal         syscall.Signal // upstart-inspired; 0 = unset
 	PIDFile              string
 	FollowPID            string // adopt an already-running process named by this pid file
 	ReadyNotification    string
-	ReadyNotifyFD        int           // parsed from pipefd:N (-1 if unset)
-	ReadyNotifyVar       string        // parsed from pipevar:VARNAME
-	ReadyNotifySD        bool          // sd-notify: READY=1 on $NOTIFY_SOCKET (Type=notify)
+	ReadyNotifyFD        int    // parsed from pipefd:N (-1 if unset)
+	ReadyNotifyVar       string // parsed from pipevar:VARNAME
+	ReadyNotifySD        bool   // sd-notify: READY=1 on $NOTIFY_SOCKET (Type=notify)
 	// ReloadNotify is reload-notify (Type=notify-reload): a reload-signal
 	// is answered with RELOADING=1, then READY=1, and slinitctl waits.
 	ReloadNotify    bool
-	WatchdogTimeout      time.Duration // 0 = disabled; piggybacks on ready-notification pipe
+	WatchdogTimeout time.Duration // 0 = disabled; piggybacks on ready-notification pipe
 
 	// Credentials
 	RunAs          string
@@ -453,7 +453,7 @@ type ServiceDescription struct {
 	StartOnMount string
 	// WantsMountsFor: paths whose /etc/fstab mounts the start wants,
 	// warning when one is not mounted (systemd WantsMountsFor=).
-	WantsMountsFor []string
+	WantsMountsFor  []string
 	StartOnCalendar string // start-on-calendar: a systemd OnCalendar= expression
 	// StartOnCalendarMore: the expressions `start-on-calendar +=` added
 	// to it; the earliest next time of all of them counts.
@@ -571,9 +571,9 @@ type ServiceDescription struct {
 	// StartOnPathRerun: start-on-path-rerun, the paths run a scripted
 	// service's finished job again.
 	StartOnPathRerun bool
-	NoNewPrivs         bool
-	IOPrio             string // "class:level" e.g. "be:4", "idle"
-	CgroupPath         string // run-in-cgroup path
+	NoNewPrivs       bool
+	IOPrio           string // "class:level" e.g. "be:4", "idle"
+	CgroupPath       string // run-in-cgroup path
 	// Slice: systemd-style hierarchical parent (e.g. "system.slice").
 	// When set with no explicit CgroupPath, the effective cgroup is
 	// /sys/fs/cgroup/<Slice>/<name>. Cheap way to get cumulative limits
@@ -828,17 +828,17 @@ type ServiceDescription struct {
 	// TemporaryFileSystem: entries "path" or "path:options" — tmpfs
 	//   mounted at path; the optional comma-separated options string
 	//   is forwarded to mount(2) verbatim.
-	ProtectHome         string
-	InaccessiblePaths   []string
-	NoExecPaths         []string // files there may not be executed (systemd NoExecPaths=)
-	ExecPaths           []string // files there may be, below a no-exec path (systemd ExecPaths=)
-	NetworkNamespacePath string // join this network namespace (systemd NetworkNamespacePath=)
-	IPCNamespacePath string // join this IPC namespace (systemd IPCNamespacePath=)
-	ProtectProc         string
-	ProcSubset          string
-	BindPaths           []string
-	BindReadOnlyPaths   []string
-	TemporaryFileSystem []string
+	ProtectHome          string
+	InaccessiblePaths    []string
+	NoExecPaths          []string // files there may not be executed (systemd NoExecPaths=)
+	ExecPaths            []string // files there may be, below a no-exec path (systemd ExecPaths=)
+	NetworkNamespacePath string   // join this network namespace (systemd NetworkNamespacePath=)
+	IPCNamespacePath     string   // join this IPC namespace (systemd IPCNamespacePath=)
+	ProtectProc          string
+	ProcSubset           string
+	BindPaths            []string
+	BindReadOnlyPaths    []string
+	TemporaryFileSystem  []string
 
 	// systemd-style seccomp-bpf filter (#4). The parser validates and
 	// expands @group tokens at load time; the runner compiles the

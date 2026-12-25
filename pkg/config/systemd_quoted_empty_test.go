@@ -190,7 +190,7 @@ func TestSystemdQuotedWords(t *testing.T) {
 	for _, key := range []string{"RestrictAddressFamilies", "CapabilityBoundingSet", "AmbientCapabilities", "SystemCallFilter", "IOUringFilter", "RestrictNetworkInterfaces"} {
 		w := map[string][2]string{
 			"RestrictAddressFamilies": {"AF_UNIX", "AF_INET"}, "SystemCallFilter": {"mount", "swapon"},
-			"IOUringFilter": {"read", "write"},
+			"IOUringFilter":             {"read", "write"},
 			"RestrictNetworkInterfaces": {"eth0", "eth1"},
 		}[key]
 		if w[0] == "" {

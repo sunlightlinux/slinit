@@ -260,15 +260,15 @@ type ServiceRecord struct {
 	startLoops    bool
 	startsInDrain int
 	drainOfStarts uint64
-	propStart   bool
-	propStop    bool
+	propStart     bool
+	propStop      bool
 	// startAnew: a start asked for while the service was on its way down is
 	// not a restart of its run, and needs its milestones again (requireAnew).
 	startAnew bool
 	// conflictStop: propStop is the stop of stopConflicting alone, which a
 	// start that comes first calls off (startBeforeStop).
 	conflictStop bool
-	propPinDpt  bool
+	propPinDpt   bool
 
 	// releasedStop: desired is STOPPED because its last holder let it go
 	// (Release turned it from STARTED), not because a stop was asked of
@@ -715,9 +715,9 @@ type ServiceRecord struct {
 	surviveFinalKillSignal   bool
 	// runAsUser is who the look-up of run-as found (SetRunAsUser). Under
 	// queueMu.
-	runAsUser *user.User
-	restartKillSignal        syscall.Signal
-	killMode                 KillMode
+	runAsUser         *user.User
+	restartKillSignal syscall.Signal
+	killMode          KillMode
 
 	// Bucket D — env + credential pipeline. Flat fields, none share
 	// cluster semantics with each other.
