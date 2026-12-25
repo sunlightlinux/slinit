@@ -380,6 +380,9 @@ func parseArgs(args []string) (Options, []string, error) {
 			if err != nil {
 				return opts, nil, err
 			}
+			if _, err := parseSchedPolicy(v); err != nil {
+				return opts, nil, fmt.Errorf("--scheduler: %w", err)
+			}
 			opts.Scheduler = v
 		case "--scheduler-priority":
 			v, err := need(name, attached)

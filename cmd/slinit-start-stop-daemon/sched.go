@@ -36,6 +36,16 @@ func parseSchedPolicy(s string) (uint32, error) {
 	return 0, fmt.Errorf("unknown scheduler %q (want other|fifo|rr|batch|idle)", s)
 }
 
+// schedPriority is the priority to run with: fifo and rr have none below
+// 1, and start there without a --scheduler-priority, as in OpenRC. The
+// kernel refuses the 0 they were given.
+func schedPriority(policy uint32, given int) uint32 {
+	if given == 0 && (policy == schedFIFO || policy == schedRR) {
+		return 1
+	}
+	return uint32(given)
+}
+
 // applySched programs a policy + priority on pid via sched_setattr(2).
 // FIFO/RR require CAP_SYS_NICE or a sufficient RLIMIT_RTPRIO; kernel
 // errors are surfaced to the caller.

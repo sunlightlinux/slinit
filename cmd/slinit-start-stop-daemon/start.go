@@ -293,7 +293,7 @@ func spawn(binary string, argv []string, opts Options) (int, *notifyState, error
 		if err != nil {
 			return 0, state, err
 		}
-		if err := applySched(pid, policy, uint32(opts.SchedulerPriority)); err != nil && opts.Verbose {
+		if err := applySched(pid, policy, schedPriority(policy, opts.SchedulerPriority)); err != nil && opts.Verbose {
 			fmt.Fprintf(os.Stderr, "warning: sched_setattr(%s,%d): %v\n",
 				opts.Scheduler, opts.SchedulerPriority, err)
 		}

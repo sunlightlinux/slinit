@@ -215,8 +215,9 @@ child before **exec**(2) — a peer task cannot set them from outside.
     **other**/**normal**, **fifo**, **rr**, **batch**, **idle**.
 
 **--scheduler-priority** *N*
-:   Priority for **fifo** and **rr** policies (1-99 for RT). Ignored by
-    other policies.
+:   Priority for **fifo** and **rr** policies (1-99, default 1; before
+    4.24.0 the policy was not applied without one). Ignored by other
+    policies.
 
 # LOGGING & READINESS
 

@@ -1124,6 +1124,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
   daemon it started from `PATH`. The name was compared with the full path in
   `/proc`, so `--start` ran one more each time and `--stop` found none.
 
+- `slinit-start-stop-daemon --scheduler` refuses a policy it does not know
+  before it starts anything, with exit 2: the start failed with the daemon
+  running. `fifo` and `rr` without a `--scheduler-priority` get priority 1, as
+  in OpenRC; they were not applied.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -31,3 +31,26 @@ func TestParseSchedPolicy(t *testing.T) {
 		}
 	}
 }
+
+// TestUnknownSchedulerStartsNothing: the name was looked at once the
+// daemon ran: --start failed and left it running.
+func TestUnknownSchedulerStartsNothing(t *testing.T) {
+	if _, _, err := parseArgs([]string{"-S", "-x", "/bin/true", "--scheduler", "bogus"}); err == nil {
+		t.Error("--scheduler bogus was accepted")
+	}
+	if opts, _, err := parseArgs([]string{"-S", "-x", "/bin/true", "--scheduler", "batch"}); err != nil || opts.Scheduler != "batch" {
+		t.Errorf("--scheduler batch: %q, %v", opts.Scheduler, err)
+	}
+}
+
+func TestSchedPriority(t *testing.T) {
+	for _, tc := range []struct {
+		policy uint32
+		given  int
+		want   uint32
+	}{{schedFIFO, 0, 1}, {schedRR, 0, 1}, {schedRR, 30, 30}, {schedBatch, 0, 0}} {
+		if got := schedPriority(tc.policy, tc.given); got != tc.want {
+			t.Errorf("policy %d, priority %d: %d, want %d", tc.policy, tc.given, got, tc.want)
+		}
+	}
+}
