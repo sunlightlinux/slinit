@@ -2167,12 +2167,13 @@ the orderly one for them, with a note.
     kernel's kill hit the main process itself.
 
     slinit waits for the kernel to change **<cgroup>/memory.events**
-    while the service is STARTED (before 4.24.0 it read the file every
-    second); *continue* is a no-op and waits for nothing. A cgroup
-    without the memory controller has no such file, and the policy
-    cannot fire: slinit then looks for the file every ten seconds. A
-    memory limit, such as **cgroup-memory-max**, turns the controller
-    on. Requires a cgroup — **cgroup** (alias **run-in-cgroup**),
+    while the service is STARTED (before 4.24.0 it read the file
+    every second), and looks at it ten times a second at the most;
+    *continue* is a no-op and waits for nothing. A cgroup without
+    the memory controller has no such file, and the policy cannot
+    fire: slinit then looks for the file every ten seconds. A memory
+    limit, such as **cgroup-memory-max**, turns the controller on.
+    Requires a cgroup — **cgroup** (alias **run-in-cgroup**),
     **slice**, or the daemon's **\--cgroup-path** default; otherwise
     the policy is parsed and stored but cannot fire.
 

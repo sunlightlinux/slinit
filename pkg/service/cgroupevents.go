@@ -2,6 +2,7 @@ package service
 
 import (
 	"os"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -13,13 +14,17 @@ import (
 // files (cgroup.events, memory.events), in the netpoller: with a timer
 // each, a few hundred services kept slinit awake for nothing.
 type cgroupFileWatch struct {
-	f  *os.File
-	ch chan struct{}
+	f      *os.File
+	ch     chan struct{}
+	closed chan struct{}
+	once   sync.Once
 }
 
 // watchCgroupFile watches path. nil if it is not there or cannot be watched,
-// as a file that is not in a cgroup file system cannot.
-func watchCgroupFile(path string) *cgroupFileWatch {
+// as a file that is not in a cgroup file system cannot. After a change the
+// next is told no sooner than gap later: memory.events changes all the time
+// while a cgroup is held at its memory.high.
+func watchCgroupFile(path string, gap time.Duration) *cgroupFileWatch {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil
@@ -29,7 +34,7 @@ func watchCgroupFile(path string) *cgroupFileWatch {
 		f.Close()
 		return nil
 	}
-	w := &cgroupFileWatch{f: f, ch: make(chan struct{}, 1)}
+	w := &cgroupFileWatch{f: f, ch: make(chan struct{}, 1), closed: make(chan struct{})}
 	w.ch <- struct{}{} // what changed before: to be looked at once
 	crashguard.Go("service.watchCgroupFile", func() {
 		defer close(w.ch)
@@ -54,6 +59,13 @@ func watchCgroupFile(path string) *cgroupFileWatch {
 			case w.ch <- struct{}{}:
 			default: // not looked at yet
 			}
+			if gap > 0 {
+				select {
+				case <-time.After(gap):
+				case <-w.closed:
+					return
+				}
+			}
 		}
 	})
 	return w
@@ -71,6 +83,7 @@ func (w *cgroupFileWatch) changes() <-chan struct{} {
 
 func (w *cgroupFileWatch) close() {
 	if w != nil {
+		w.once.Do(func() { close(w.closed) })
 		w.f.Close()
 	}
 }

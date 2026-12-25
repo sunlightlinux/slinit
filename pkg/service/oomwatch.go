@@ -22,6 +22,11 @@ import (
 // Tests override via setOOMPollIntervalForTesting.
 var oomPollInterval = time.Second
 
+// oomEventGap is the least time between two looks at memory.events while it
+// keeps changing. An OOM kill comes right after a change ("max"), so this is
+// also how late one is acted on.
+const oomEventGap = 100 * time.Millisecond
+
 // oomWatcher follows the service's cgroup v2 memory.events file and
 // applies the configured oom-policy when an OOM kill is reported.
 // One per service while STARTED; cancelled in Stopped().
@@ -118,7 +123,7 @@ func (sr *ServiceRecord) armOOMWatcher() {
 	}
 
 	crashguard.Go("service.armOOMWatcher", func() {
-		w := watchCgroupFile(eventsPath)
+		w := watchCgroupFile(eventsPath, oomEventGap)
 		defer func() { w.close() }()
 		for {
 			changed := w.changes()
@@ -130,10 +135,10 @@ func (sr *ServiceRecord) armOOMWatcher() {
 			case <-stop:
 				return
 			case <-tick:
-				w = watchCgroupFile(eventsPath)
+				w = watchCgroupFile(eventsPath, oomEventGap)
 			case <-watch.launched:
 				if w == nil {
-					w = watchCgroupFile(eventsPath)
+					w = watchCgroupFile(eventsPath, oomEventGap)
 				}
 			case _, ok := <-changed:
 				if !ok { // no longer readable: look for it again

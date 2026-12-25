@@ -950,7 +950,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - **`oom-policy = stop` and `kill` act as soon as the kernel has killed,**
   not up to a second later: slinit waits for the change of the cgroup's
   `memory.events`, where each such service had a timer that read it every
-  second.
+  second. While the file keeps changing, as for a service that is held at
+  its `memory.high`, it is read ten times a second at the most.
 
 - `--sentinel-dir` no longer wakes slinit five times a second.
 
