@@ -1155,6 +1155,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   then stayed loaded. An unload that is refused because another client is
   using the service says so; it was put down to a dependent.
 
+- A warning, once for each service, when `oom-policy = stop` or `kill`
+  cannot act, as the service's cgroup has no memory controller.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

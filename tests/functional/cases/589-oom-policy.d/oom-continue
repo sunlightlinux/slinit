@@ -1,0 +1,8 @@
+type = process
+restart = no
+slice             = slinit589.slice
+cgroup-memory-max = 24M
+cgroup-swap-max   = 0
+oom-policy        = continue
+command = /bin/sh /etc/oom589.sh continue
+finish-command = /bin/sh -c "echo $$SERVICE_RESULT > /run/589-continue.result"

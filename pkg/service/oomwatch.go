@@ -122,6 +122,8 @@ func (sr *ServiceRecord) armOOMWatcher() {
 		watch.baseline, watch.known = base, true
 	}
 
+	sr.tellNoMemoryController(cgPath)
+
 	crashguard.Go("service.armOOMWatcher", func() {
 		w := watchCgroupFile(eventsPath, oomEventGap)
 		defer func() { w.close() }()
@@ -208,6 +210,7 @@ func (sr *ServiceRecord) oomWatchLaunched() {
 		sr.armOOMWatcher()
 		return
 	}
+	sr.tellNoMemoryController(w.cgPath)
 	select {
 	case w.launched <- struct{}{}:
 	default:
@@ -222,6 +225,27 @@ func oomPollWait(path string, interval time.Duration) time.Duration {
 		return 10 * interval
 	}
 	return interval
+}
+
+// tellNoMemoryController warns, once for the service, of a cgroup in which
+// the policy cannot act. Caller holds queueMu.
+func (sr *ServiceRecord) tellNoMemoryController(cgPath string) {
+	if sr.oomNoControllerTold || hasMemoryEvents(cgPath) {
+		return
+	}
+	sr.oomNoControllerTold = true
+	logWarn(sr.services.logger, "Service '%s': oom-policy = %s cannot act: the cgroup %s has no memory controller (in a slice, a limit such as cgroup-memory-max turns it on)",
+		sr.serviceName, sr.oomPolicy, cgPath)
+}
+
+// hasMemoryEvents reports false for a cgroup that is there, but not its
+// memory.events. The cgroup is looked at last: it may go at any time.
+func hasMemoryEvents(cgPath string) bool {
+	if _, err := os.Stat(cgPath + "/memory.events"); !errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	_, err := os.Stat(cgPath)
+	return err != nil
 }
 
 // cancelOOMWatcher stops the watcher goroutine if armed.

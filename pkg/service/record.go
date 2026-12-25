@@ -906,6 +906,8 @@ type ServiceRecord struct {
 	// in the cgroup tree. The watcher is set up lazily in Started().
 	oomPolicy OOMPolicy
 	oomWatch  *oomWatcher
+	// oomNoControllerTold: that the policy cannot act was logged.
+	oomNoControllerTold bool
 
 	// managedOOM is managed-oom-* (managedoom.go), acted on by the
 	// set's monitor (oomd.go). The kill count and the last kill are

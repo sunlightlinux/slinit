@@ -1,0 +1,6 @@
+type = process
+restart = no
+# No setting that needs the memory controller, so the cgroup has none.
+slice      = slinit589n.slice
+oom-policy = stop
+command = /bin/sh /etc/oom589.sh nomem

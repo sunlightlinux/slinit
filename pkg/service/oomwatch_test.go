@@ -295,3 +295,69 @@ func TestOOMWatcherLooksAgainAtTheLaunch(t *testing.T) {
 	defer conn.Close()
 	mustReachState(t, svc, StateStopped)
 }
+
+// A policy that cannot act, for want of the memory controller, was silent
+// about it. It is told once, not at each start.
+func TestOOMPolicyWithoutMemoryControllerIsToldOnce(t *testing.T) {
+	defer setOOMPollIntervalForTesting(time.Millisecond)()
+	const told = "has no memory controller"
+	log := &recordingLogger{}
+	set := NewServiceSet(log)
+	run := func(name, cgDir string, p OOMPolicy) *InternalService {
+		svc := NewInternalService(set, name)
+		set.AddService(svc)
+		svc.Record().SetCgroupPath(cgDir)
+		svc.Record().SetOOMPolicy(p)
+		return svc
+	}
+	ranOut := func(svc *InternalService, cgDir string) {
+		t.Helper()
+		set.StartService(svc)
+		writeMemoryEvents(t, filepath.Join(cgDir, "memory.events"), 1, 0)
+		mustReachState(t, svc, StateStopped)
+	}
+
+	bare := t.TempDir()
+	svc := run("bare", bare, OOMStop)
+	set.StartService(svc)
+	if n := log.count(told); n != 1 {
+		t.Fatalf("told %d times at the first start, want once", n)
+	}
+	set.StopService(svc)
+	mustReachState(t, svc, StateStopped)
+	ranOut(svc, bare)
+	if n := log.count(told); n != 1 {
+		t.Errorf("told %d times, want once", n)
+	}
+
+	// An on-demand service's cgroup is there from the first launch only.
+	late := filepath.Join(t.TempDir(), "cg")
+	od := run("late", late, OOMStop)
+	set.StartService(od)
+	launched := func() {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		od.Record().oomWatchLaunched()
+	}
+	if err := os.Mkdir(late, 0755); err != nil {
+		t.Fatal(err)
+	}
+	launched()
+	launched()
+	if n := log.count("'late': oom-policy"); n != 1 {
+		t.Errorf("told %d times of one whose cgroup came with the launch, want once", n)
+	}
+
+	// Not for one with the controller, one whose policy is to do nothing,
+	// and a cgroup that is not there.
+	full := t.TempDir()
+	writeMemoryEvents(t, filepath.Join(full, "memory.events"), 0, 0)
+	ranOut(run("full", full, OOMStop), full)
+	set.StartService(run("continue", t.TempDir(), OOMContinue))
+	if !hasMemoryEvents(filepath.Join(t.TempDir(), "gone")) {
+		t.Error("a cgroup that is not there is one without the controller")
+	}
+	if n := log.count(told); n != 2 {
+		t.Errorf("told %d times, want twice: also of another service", n)
+	}
+}
