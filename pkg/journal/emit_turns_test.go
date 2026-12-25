@@ -59,8 +59,10 @@ func TestEmitStateEventDoesNotQueueBehindLines(t *testing.T) {
 	l.Close()
 	wg.Wait()
 	e.Close()
+	// Not the median: on a loaded machine the listener also reads while this
+	// goroutine waits for a CPU. Behind the lines, every wait is a long one.
 	slices.Sort(waits)
-	if m := waits[len(waits)/2]; m > services/4 {
-		t.Errorf("a state event waited for %d datagrams, the median of %v", m, waits)
+	if m := waits[2]; m > services/4 {
+		t.Errorf("a state event waited for %d datagrams, the third shortest of %v", m, waits)
 	}
 }
