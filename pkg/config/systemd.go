@@ -72,6 +72,10 @@ type SystemdConfig struct {
 	// specifiers that depend on this host and boot have a value.
 	live bool
 
+	// isUnit, when set, says whether the loader reads a service from its
+	// unit file, not from a slinit description or an init.d script.
+	isUnit func(name string) bool
+
 	// sources, when set, notes the unit files and drop-ins read.
 	sources *sourceList
 
@@ -177,6 +181,7 @@ type SystemdConfig struct {
 	description string            // [Unit] Description=
 	mapped      []kvPair          // directives translated 1:1, emitted in order
 	depends     []string          // depends-on: X
+	bindsTo     []string          // those of them BindsTo= names
 	waitsFor    []string          // waits-for: X
 	wants       []string          // wants: X, see finishPulledInBefore
 	after       []string          // after: X (ordering only)
@@ -1195,6 +1200,7 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	warns = append(warns, applyStopSignal(cfg)...)
 	warns = append(warns, noteTargetsStart(cfg)...)
 	warns = append(warns, dropAliasRefs(cfg)...)
+	warns = append(warns, finishUnorderedPull(cfg)...)
 	warns = append(warns, finishPulledInBefore(cfg)...)
 	defaultToJournal(cfg)
 	return append(warns, warnHooksUnconfined(cfg)...)
@@ -1425,6 +1431,9 @@ func applyUnitKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		// RequiresOverridable= is obsolete; systemd reads it as Requires=.
 		deps, targets, self := splitUnitRefs(val, cfg.svcName)
 		cfg.depends = append(cfg.depends, deps...)
+		if key == "BindsTo" || key == "BindTo" {
+			cfg.bindsTo = append(cfg.bindsTo, deps...)
+		}
 		cfg.pullsTargets = appendTargets(cfg.pullsTargets, targets)
 		noteSocketOwners(cfg, val)
 		warns = append(warns, noteDroppedTargets(key, targets, self)...)
@@ -4060,20 +4069,20 @@ func unitFileMasks(fi os.FileInfo) bool {
 // InitDToServiceDescription routes through NewServiceDescription.
 // unitDirs are searched for the unit's drop-ins (see systemdDropins).
 func SystemdUnitToServiceDescription(unitPath, name string, unitDirs ...string) (*ServiceDescription, error) {
-	return systemdUnitDescription(nil, unitPath, name, unitDirs, nil)
+	return systemdUnitDescription(nil, unitPath, name, unitDirs, nil, nil)
 }
 
 // SystemdUnitToServiceDescriptionFor is SystemdUnitToServiceDescription
 // for a manager scope (nil: the system instance), as the loader of that
 // instance reads the unit.
 func SystemdUnitToServiceDescriptionFor(scope *ManagerScope, unitPath, name string, unitDirs ...string) (*ServiceDescription, error) {
-	return systemdUnitDescription(scope, unitPath, name, unitDirs, nil)
+	return systemdUnitDescription(scope, unitPath, name, unitDirs, nil, nil)
 }
 
 // systemdUnitDescription is SystemdUnitToServiceDescription for the
 // loader's scope.
-func systemdUnitDescription(scope *ManagerScope, unitPath, name string, unitDirs []string, src *sourceList) (*ServiceDescription, error) {
-	cfg, warns, err := convertServiceUnit(&SystemdConfig{scope: scope, live: true, instanceOf: name, sources: src}, unitPath, unitDirs)
+func systemdUnitDescription(scope *ManagerScope, unitPath, name string, unitDirs []string, src *sourceList, isUnit func(string) bool) (*ServiceDescription, error) {
+	cfg, warns, err := convertServiceUnit(&SystemdConfig{scope: scope, live: true, instanceOf: name, sources: src, isUnit: isUnit}, unitPath, unitDirs)
 	return systemdToDescription(cfg, warns, err, unitPath, name)
 }
 
@@ -4081,13 +4090,13 @@ func systemdUnitDescription(scope *ManagerScope, unitPath, name string, unitDirs
 // for a template read for its socket's Accept=yes
 // (ConvertSystemdAcceptUnitIn).
 func SystemdAcceptToServiceDescription(tmplPath, name string, unitDirs ...string) (*ServiceDescription, error) {
-	return systemdAcceptDescription(nil, tmplPath, name, unitDirs, nil)
+	return systemdAcceptDescription(nil, tmplPath, name, unitDirs, nil, nil)
 }
 
 // systemdAcceptDescription is SystemdAcceptToServiceDescription for the
 // loader's scope.
-func systemdAcceptDescription(scope *ManagerScope, tmplPath, name string, unitDirs []string, src *sourceList) (*ServiceDescription, error) {
-	cfg, warns, err := convertAcceptUnit(&SystemdConfig{scope: scope, live: true, sources: src}, tmplPath, name, unitDirs)
+func systemdAcceptDescription(scope *ManagerScope, tmplPath, name string, unitDirs []string, src *sourceList, isUnit func(string) bool) (*ServiceDescription, error) {
+	cfg, warns, err := convertAcceptUnit(&SystemdConfig{scope: scope, live: true, sources: src, isUnit: isUnit}, tmplPath, name, unitDirs)
 	return systemdToDescription(cfg, warns, err, tmplPath, name)
 }
 

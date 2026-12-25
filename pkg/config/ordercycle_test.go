@@ -84,13 +84,15 @@ func TestUnorderedWantsIsNoCycle(t *testing.T) {
 	}
 }
 
-// With Requires= on one side there is no such way out: the after: is
-// dropped at load with a warning, and both start.
+// With Requires= and a third unit on the loop there is no such way out (of
+// two, finishUnorderedPull has one): an after: is dropped at load with a
+// warning, and all start.
 func TestOrderingCycleOfSystemdUnitsIsBroken(t *testing.T) {
 	root := t.TempDir()
 	units := filepath.Join(root, "units")
 	writeUnit(t, units, "wickedd.service", "[Unit]\nRequires=nanny.service\n[Service]\nExecStart=/bin/sleep 60\n")
-	writeUnit(t, units, "nanny.service", "[Unit]\nAfter=wickedd.service\n[Service]\nExecStart=/bin/sleep 60\n")
+	writeUnit(t, units, "nanny.service", "[Unit]\nAfter=mid.service\n[Service]\nExecStart=/bin/sleep 60\n")
+	writeUnit(t, units, "mid.service", "[Unit]\nAfter=wickedd.service\n[Service]\nExecStart=/bin/sleep 60\n")
 	ss, dl, warned := cycleLoader(t, root)
 	w, err := dl.LoadService("wickedd")
 	if err != nil {
@@ -100,8 +102,8 @@ func TestOrderingCycleOfSystemdUnitsIsBroken(t *testing.T) {
 	if findStartCycle(w) != nil {
 		t.Fatalf("a start-order cycle is still in the graph")
 	}
-	if len(*warned) != 1 || !strings.Contains((*warned)[0], "nanny's `after: wickedd`") {
-		t.Fatalf("warnings %q, want one naming nanny's after: wickedd", *warned)
+	if len(*warned) != 1 || !strings.Contains((*warned)[0], "mid's `after: wickedd`") {
+		t.Fatalf("warnings %q, want one naming mid's after: wickedd", *warned)
 	}
 	ss.StartService(w)
 	defer func() { ss.StopService(w); ss.StopService(n) }()
@@ -336,7 +338,8 @@ func TestSystemdCycleLoadedFromEitherEnd(t *testing.T) {
 		root := t.TempDir()
 		units := filepath.Join(root, "units")
 		writeUnit(t, units, "multipathd.service", "[Unit]\nRequires=queueing.service\n[Service]\nExecStart=/bin/sleep 60\n")
-		writeUnit(t, units, "queueing.service", "[Unit]\nAfter=multipathd.service\n[Service]\nExecStart=/bin/sleep 60\n")
+		writeUnit(t, units, "queueing.service", "[Unit]\nAfter=mid.service\n[Service]\nExecStart=/bin/sleep 60\n")
+		writeUnit(t, units, "mid.service", "[Unit]\nAfter=multipathd.service\n[Service]\nExecStart=/bin/sleep 60\n")
 		ss, dl, warned := cycleLoader(t, root)
 		if _, err := dl.LoadService(first); err != nil {
 			t.Fatalf("loaded from %s: refused: %v", first, err)

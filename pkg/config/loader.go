@@ -2410,7 +2410,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 				if target := systemdAliasTarget(path, name, dl.systemdDirs); target != "" {
 					return nil, "", &systemdAliasError{name: name, target: target}
 				}
-				desc, err := systemdUnitDescription(dl.scope, path, name, dl.systemdDirs, src)
+				desc, err := systemdUnitDescription(dl.scope, path, name, dl.systemdDirs, src, dl.readsUnit)
 				if err == nil {
 					desc.fromSystemd = true
 				}
@@ -2436,7 +2436,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 			if ok && !systemdUnitMasked(tmpl) {
 				// The service name, as in base: "lpd.service" is lpd,
 				// whose socket is lpd.socket.
-				desc, err := systemdAcceptDescription(dl.scope, tmpl, base, dl.systemdDirs, src)
+				desc, err := systemdAcceptDescription(dl.scope, tmpl, base, dl.systemdDirs, src, dl.readsUnit)
 				if err != nil {
 					return nil, "", &ServiceLoadError{ServiceName: name, Message: err.Error()}
 				}
@@ -4364,4 +4364,31 @@ func (dl *DirLoader) maskedOnDisk(name string) bool {
 	}
 	_, masked := systemdUnitState(name, dl.systemdDirs)
 	return masked
+}
+
+// readsUnit reports whether name is a service this loader reads from its
+// systemd unit file, by the order of findAndParse: no slinit description,
+// init.d script or mask comes before it, and none is loaded by that name.
+func (dl *DirLoader) readsUnit(name string) bool {
+	if s := dl.set.FindService(name, false); s != nil {
+		return dl.systemdLoaded[s.Name()]
+	}
+	names := []string{name}
+	if i := strings.IndexByte(name, '@'); i >= 0 {
+		names = append(names, name[:i])
+	}
+	for _, dir := range dl.dirs {
+		for _, n := range names {
+			if _, err := os.Stat(filepath.Join(dir, n)); err == nil || dl.suffixMask(dir, n) != "" {
+				return false
+			}
+		}
+	}
+	for _, dir := range dl.initDirs {
+		if IsInitDScript(filepath.Join(dir, name)) {
+			return false
+		}
+	}
+	found, masked := systemdUnitState(name, dl.systemdDirs)
+	return found && !masked
 }

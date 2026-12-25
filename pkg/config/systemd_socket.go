@@ -188,7 +188,7 @@ func dropSocketOnlyRefs(cfg *SystemdConfig, dirs []string, exists func(string) b
 			key, from string
 			refs      *[]string
 		}{{"after:", "After=", &cfg.after}, {"before:", "Before=", &cfg.before}, {"waits-for:", "Wants=", &cfg.waitsFor}, {"wants:", "Wants=", &cfg.wants}} {
-			if !slices.Contains(*l.refs, base) || slices.Contains(cfg.serviceRefs, l.from+base) || l.key == "wants:" && slices.Contains(cfg.stopFrom, base) { // a Requires=
+			if !slices.Contains(*l.refs, base) || slices.Contains(cfg.serviceRefs, l.from+base) || l.key == "wants:" && (slices.Contains(cfg.stopFrom, base) || slices.Contains(cfg.partOf, base)) { // a Requires=
 				continue
 			}
 			if path, masked := findOwnSocket(n, dirs); path == "" && !masked || exists(base) {

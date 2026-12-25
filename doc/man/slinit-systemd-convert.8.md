@@ -369,7 +369,13 @@ and become **start-on-calendar** and **start-on-path-\***, as
 **Service=** names this service (*nightly.timer* with
 **Unit=foo.service**), is not read: a warning says that the service is
 not started by it (since 4.21.0) and what to do if it should be; see
-**slinit**(8). Only **.service** and **.socket** references become
+**slinit**(8). A **Requires**, **BindsTo** or **Wants**
+without **After** waits for nothing in systemd. On a unit that is itself
+**After** this one it becomes **wants** (since 4.24.0), with **part-of** for a
+**Requires** and **stop-propagated-from** for a **BindsTo**; if that unit needs
+this one as well, only the latter, with a warning. Unlike in systemd, a
+restart of a unit in **BindsTo** then leaves this one stopped, unless that unit
+**Requires** this one, and it stays up when that unit fails to start. Only **.service** and **.socket** references become
 dependencies, a socket as the service it activates
 (**Requires=dm-event.socket** is **depends-on: dm-event**); a unit's
 reference to itself, such as its own socket, is dropped with a note. A

@@ -216,6 +216,19 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `slinitctl`, so that `rc-update stop foo` stopped foo. Compat: call
   `slinitctl` for its commands (`rc-update list` is `slinitctl list`).
 
+- systemd units: a `Requires=` without `After=`, on a unit that is `After=` this
+  one, no longer waits for it, as in systemd: it is `wants:` and `part-of:`.
+  *iscsid* (`Requires=iscsi-shutdown.service`, which is `After=iscsid.service`)
+  starts before `iscsi-shutdown.service` now. It was the other way round, with
+  a warning about a start-order cycle. Compatibility: when the second service
+  fails to start, or ends by itself, the first stays up. A stop or restart of
+  it still reaches the first. A `BindsTo=` is as before, with the warning.
+  A longer loop through such a pair, which loaded with that warning or was
+  refused depending on the unit loaded first, can be refused always now.
+  `slinit-systemd-convert` writes the same for a `Requires=`, `wants:` for a
+  `Wants=`, and `wants:` and `stop-propagated-from:` for a `BindsTo=`, where
+  slinit refused the two files.
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,
@@ -1477,6 +1490,19 @@ does not finish a `u!` account that is not locked yet, whose comment in
   The menu now lets go of the console when the first service with
   `start-when-idle` starts, before its `pre-start-command`. Compat: Ctrl-B is
   no longer read from then on, while other services may still be starting.
+
+- systemd units: two units that need each other load where one of them has
+  no order. `nfs-mountd.service` has `BindsTo=nfs-server.service` and no
+  `After=`, so systemd starts it first and `nfs-server.service`, which has
+  `Requires=` and `After=nfs-mountd.service`, second; slinit had each wait
+  for the other and refused both, and *cockpit* with its web socket in the
+  same way. The one that is first stops with the other and does not wait
+  for it. It does not start it either when it is started by itself, which a
+  warning says. With `Requires=` it is `part-of:` the other one, and restarted
+  with it; with `BindsTo=` it has `stop-propagated-from:`, and is started again
+  after a restart of the other one only if that one needs it by `Requires=`
+  (as `nfs-server.service` does), where systemd starts it always. It also
+  stays up when the other one fails to start, where systemd stops it.
 
 ## [4.23.1] — 2026-12-20
 
