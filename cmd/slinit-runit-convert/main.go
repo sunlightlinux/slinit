@@ -210,6 +210,9 @@ type slinitConfig struct {
 
 	finishCommand string
 	readyCheckCmd string
+	controls      []control
+	hasCheck      bool // the service directory has a check script
+	hasHooks      bool // or a finish or control script
 	manual        bool // `down` file present
 	restart       string
 	restartDelay  string
@@ -259,16 +262,29 @@ func convertService(dir string) (*slinitConfig, []warning, error) {
 		restartDelay: "1",   // runit default respawn cooldown
 		restartLimit: "0",   // and runsv never gives up
 	}
+	exists := func(name string) bool {
+		_, err := os.Stat(filepath.Join(absDir, name))
+		return err == nil
+	}
+	controls, controlWarns := controlScripts(absDir)
+	cfg.controls = controls
+	cfg.hasCheck = exists("check")
+	cfg.hasHooks = exists("finish") || len(controls) > 0
 
 	var warns []warning
 	warns = append(warns, analyzeRunScript(cfg, string(runBytes))...)
+	// runsv runs these itself, as root; chpst -u is for the daemon.
+	asRoot := ""
+	if cfg.runAs != "" {
+		asRoot = "+"
+	}
 
 	// finish → finish-command, run by its own interpreter. It can use
 	// runit's $1 (exit code) / $2 (signal or status byte) args. Slinit's
 	// execFinishCommand appends exitCode+signalNum after the configured
 	// argv, so `/bin/sh <path>` passes them on as $1/$2 — matching runit.
 	if _, err := os.Stat(filepath.Join(absDir, "finish")); err == nil {
-		cfg.finishCommand = scriptCommand(filepath.Join(absDir, "finish"))
+		cfg.finishCommand = asRoot + scriptCommand(filepath.Join(absDir, "finish"))
 	}
 
 	// check → ready-check-command, the same way. Slinit polls the
@@ -330,14 +346,10 @@ func convertService(dir string) (*slinitConfig, []warning, error) {
 	// otherwise leave alone and let slinit-check warn.
 	cfg.command = resolveBareCommand(cfg.command)
 
-	// control/X — custom scripts. Warn per file found.
-	if entries, err := os.ReadDir(filepath.Join(absDir, "control")); err == nil {
-		for _, e := range entries {
-			warns = append(warns, warning{"WARN", fmt.Sprintf(
-				"custom control script control/%s — slinit uses signal directives; review manually",
-				e.Name())})
-		}
+	for i := range cfg.controls {
+		cfg.controls[i].command = asRoot + cfg.controls[i].command
 	}
+	warns = append(warns, controlWarns...)
 
 	// Prepend a provenance comment.
 	cfg.comments = append([]string{
@@ -466,7 +478,18 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 	// `chpst FLAGS DAEMON args`. Try to peel chpst.
 	fields := shellFields(lastExec)
 	if len(fields) > 0 && filepath.Base(fields[0]) == "chpst" {
-		warns = append(warns, parseChpst(cfg, fields[1:])...)
+		direct := *cfg
+		chpstWarns := parseChpst(&direct, fields[1:])
+		// chpst is for the daemon alone; run-as is the check's user too,
+		// and working-dir the directory of every script.
+		if cfg.hasCheck && direct.runAs != "" ||
+			(cfg.hasCheck || cfg.hasHooks) && direct.workingDir != cfg.workingDir {
+			cfg.command = wrapped()
+			return append(warns, warning{"NOTE", "chpst -u or -C would apply to the check, finish or control " +
+				"script as well — wrapped as " + wrapName(script) + " invocation, which keeps chpst"})
+		}
+		*cfg = direct
+		warns = append(warns, chpstWarns...)
 	} else {
 		// Written back from the words, not copied: slinit's command
 		// parser does not read shell quoting, so 'a\b' kept as written
@@ -986,6 +1009,9 @@ func emitSlinitFile(w io.Writer, c *slinitConfig) {
 	}
 	if c.restartLimit != "" {
 		fmt.Fprintf(w, "restart-limit-count = %s\n", c.restartLimit)
+	}
+	for _, k := range c.controls {
+		fmt.Fprintf(w, "control-command-%s = %s\n", k.signal, k.command)
 	}
 	if c.consumerOf != "" {
 		fmt.Fprintf(w, "consumer-of = %s\n", c.consumerOf)

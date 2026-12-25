@@ -1351,6 +1351,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
   service again as long as it takes, and slinit gave up after three starts
   in ten seconds, as when the service waits for another in its `run`.
 
+- `slinit-runit-convert` maps `control/t` and its kind to
+  `control-command-TERM` and so on, and keeps the signal for a script that
+  fails, as `runsv` does. `finish` and the control scripts run as root also
+  where `chpst -u` gives the daemon another user; with a `check` script, or
+  `chpst -C` and any of these, `run` keeps its `chpst`.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

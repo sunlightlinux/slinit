@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -92,5 +93,62 @@ func TestRestartsAreNotLimited(t *testing.T) {
 	emitSlinitFile(&buf, cfg)
 	if !strings.Contains(buf.String(), "\nrestart-limit-count = 0\n") {
 		t.Errorf("no restart-limit-count = 0 in:\n%s", buf.String())
+	}
+}
+
+// runsv runs finish and control scripts itself, as root and in the service
+// directory: chpst is for the daemon alone.
+func TestChpstIsForTheDaemonAlone(t *testing.T) {
+	const chpst = "#!/bin/sh\nexec chpst -u nobody sleep 1\n"
+	_, desc, _, _ := convertDir(t, map[string]string{
+		"run": chpst, "finish": "#!/bin/sh\n", "control/h": "#!/bin/sh\n",
+	})
+	if desc.RunAs != "nobody" || !desc.Privileged.Finish {
+		t.Errorf("run-as %q, finish-command as root %v", desc.RunAs, desc.Privileged.Finish)
+	}
+	for _, files := range []map[string]string{
+		{"run": chpst, "check": "#!/bin/sh\n"},
+		{"run": "#!/bin/sh\nexec chpst -C /tmp sleep 1\n", "finish": "#!/bin/sh\n"},
+	} {
+		dir, desc, _, _ := convertDir(t, files)
+		if desc.RunAs != "" || desc.WorkingDir != dir || desc.Command[0] != "/bin/sh" {
+			t.Errorf("%v: run-as %q, working-dir %q, command %q", files, desc.RunAs, desc.WorkingDir, desc.Command)
+		}
+	}
+}
+
+// A control script comes before the signal, which runsv then sends unless
+// the script exits 0.
+func TestControlScripts(t *testing.T) {
+	_, desc, _, warns := convertDir(t, map[string]string{
+		"run":       "#!/bin/sh\nexec sleep 1\n",
+		"control/t": "#!/bin/sh\necho ran\nexit ${FAIL:-0}\n",
+		"control/u": "#!/bin/sh\n",
+	})
+	argv := desc.ControlCommands["TERM"]
+	if len(desc.ControlCommands) != 1 || len(argv) == 0 {
+		t.Fatalf("%q", desc.ControlCommands)
+	}
+	if !slices.ContainsFunc(warns, func(w warning) bool { return w.level == "WARN" && strings.Contains(w.msg, "control/u") }) {
+		t.Errorf("control/u: %v", warns)
+	}
+	for _, fail := range []string{"0", "1"} {
+		victim := exec.Command("sleep", "300")
+		if err := victim.Start(); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(argv[0], append(slices.Clone(argv[1:]), strconv.Itoa(victim.Process.Pid))...)
+		cmd.Env = append(os.Environ(), "FAIL="+fail)
+		out, err := cmd.CombinedOutput()
+		if err != nil || string(out) != "ran\n" {
+			t.Errorf("FAIL=%s: %v %q", fail, err, out)
+		}
+		if fail == "0" || err != nil {
+			_ = victim.Process.Kill()
+		}
+		_ = victim.Wait()
+		if got := victim.ProcessState.String(); (got == "signal: terminated") != (fail == "1") {
+			t.Errorf("FAIL=%s: the process ended by %q", fail, got)
+		}
 	}
 }
