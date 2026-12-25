@@ -878,6 +878,11 @@ verified with `git tag -v`.
   unnoticed until the next read. The table is still read once a minute, for
   systems that send no notices.
 
+- **`oom-policy = stop` and `kill` act as soon as the kernel has killed,**
+  not up to a second later: slinit waits for the change of the cgroup's
+  `memory.events`, where each such service had a timer that read it every
+  second.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

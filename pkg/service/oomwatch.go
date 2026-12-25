@@ -15,14 +15,14 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
-// defaultOOMPollInterval is how often the watcher samples
+// oomPollInterval is how often the watcher samples
 // <cgroup>/memory.events for oom_kill / oom_group_kill counter
-// increments. Cheap (one short read) and 1 s gives a sensible
-// trade-off between latency and wakeups. Tests override via
-// setOOMPollIntervalForTesting.
+// increments while the kernel does not tell it of changes
+// (watchCgroupFile): the file is not there, or no descriptor is free.
+// Tests override via setOOMPollIntervalForTesting.
 var oomPollInterval = time.Second
 
-// oomWatcher polls the service's cgroup v2 memory.events file and
+// oomWatcher follows the service's cgroup v2 memory.events file and
 // applies the configured oom-policy when an OOM kill is reported.
 // One per service while STARTED; cancelled in Stopped().
 type oomWatcher struct {
@@ -115,13 +115,24 @@ func (sr *ServiceRecord) armOOMWatcher() {
 	}
 
 	crashguard.Go("service.armOOMWatcher", func() {
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
+		w := watchCgroupFile(eventsPath)
+		defer func() { w.close() }()
 		for {
+			changed := w.changes()
+			var tick <-chan time.Time
+			if changed == nil {
+				tick = time.After(oomPollWait(eventsPath, interval))
+			}
 			select {
 			case <-stop:
 				return
-			case <-ticker.C:
+			case <-tick:
+				w = watchCgroupFile(eventsPath)
+			case _, ok := <-changed:
+				if !ok { // no longer readable: look for it again
+					w.close()
+					w = nil
+				}
 			}
 			cur, err := readOOMCounters(eventsPath)
 			if err != nil {
@@ -171,6 +182,16 @@ func (sr *ServiceRecord) armOOMWatcher() {
 			return
 		}
 	})
+}
+
+// oomPollWait is how long to the next look at a file that is not watched. One
+// that is not there has no kill to count: the cgroup is without the memory
+// controller. That may change, but there is no hurry to see it.
+func oomPollWait(path string, interval time.Duration) time.Duration {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return 10 * interval
+	}
+	return interval
 }
 
 // cancelOOMWatcher stops the watcher goroutine if armed.

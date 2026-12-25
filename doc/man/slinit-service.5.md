@@ -2166,9 +2166,13 @@ the orderly one for them, with a note.
     *oom-kill* (since 4.22.0; before, *signal*), also when the
     kernel's kill hit the main process itself.
 
-    The watcher samples **<cgroup>/memory.events** once per second
-    while the service is STARTED; *continue* is a no-op and arms no
-    watcher. Requires a cgroup — **cgroup** (alias **run-in-cgroup**),
+    slinit waits for the kernel to change **<cgroup>/memory.events**
+    while the service is STARTED (before 4.24.0 it read the file every
+    second); *continue* is a no-op and waits for nothing. A cgroup
+    without the memory controller has no such file, and the policy
+    cannot fire: slinit then looks for the file every ten seconds. A
+    memory limit, such as **cgroup-memory-max**, turns the controller
+    on. Requires a cgroup — **cgroup** (alias **run-in-cgroup**),
     **slice**, or the daemon's **\--cgroup-path** default; otherwise
     the policy is parsed and stored but cannot fire.
 
