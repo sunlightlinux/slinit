@@ -661,7 +661,9 @@ verified with `git tag -v`.
   `unhealthy-command` and `cron-command`. One that was stuck in the kernel
   kept its service in STARTING or STOPPING for good. It counts as failed now;
   a check and a `cron-command` are not run again while the old run is still
-  there. Reading the dependencies of an OpenRC script is bounded so too.
+  there. A `healthcheck-command` left out so does not count: it says nothing
+  about the service, which may have been restarted since. Reading the
+  dependencies of an OpenRC script is bounded so too.
 
 - **The D-Bus daemons guard their table of objects.** slinit-logind makes and
   removes objects while it answers, and the D-Bus library's table of them is

@@ -225,8 +225,9 @@ func (hc *HealthChecker) checkOnce(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false // stopped: the check was cut short, not failed
 	}
-	if noUser || commandNotRun(err) {
-		// Not run, for want of its user, a descriptor, memory or a pid:
+	if noUser || commandNotRun(err) || errors.Is(err, errLeftBehind) {
+		// Not run, for want of its user, a descriptor, memory or a pid, or
+		// for an earlier one, which may be of the last run and has counted:
 		// that says nothing about the service. Counted as failures, a few
 		// such ticks stopped a healthy service, whose new start then
 		// failed for the same reason and left it down.

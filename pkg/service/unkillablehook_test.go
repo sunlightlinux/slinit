@@ -150,28 +150,36 @@ func TestLeftBehindRunsAgainOnceEnded(t *testing.T) {
 	}
 }
 
-// The health check counts it as failed, again at each interval, with one of
-// them stuck.
+// The health check counts it as failed, once: while it is stuck there is no
+// other, which says nothing about the service, or about its next run.
 func TestAHealthCheckNoKillEnds(t *testing.T) {
 	stuckCommands(t)
 	n := make(chan struct{}, 1000)
 	hold := make(chan struct{})
-	defer close(hold)
-	swapVar(t, &runHealthCheck, func(*exec.Cmd) error { n <- struct{}{}; <-hold; return nil })
+	var over atomic.Bool
+	swapVar(t, &runHealthCheck, func(*exec.Cmd) error {
+		n <- struct{}{}
+		if !over.Load() {
+			<-hold
+		}
+		return nil
+	})
 	set, _ := newTestSet()
-	web := sleeper(set, "web")
-	failed := make(chan struct{})
-	hc := NewHealthChecker(web, []string{"/bin/sh"}, 10*time.Millisecond, 0, 3, nil, set.logger, func() { close(failed) })
-	hc.Start()
-	defer hc.Stop()
-	select {
-	case <-failed:
-	case <-time.After(20 * time.Second):
-		t.Fatal("the service was never found unhealthy")
+	hc := NewHealthChecker(sleeper(set, "web"), []string{"/bin/sh"}, 10*time.Millisecond, 0, 2, nil, set.logger,
+		func() { t.Error("found unhealthy") })
+	for range 4 {
+		if !hc.checkOnce(context.Background()) {
+			t.Fatal("the checks end")
+		}
+		if f := hc.ConsecutiveFailures(); f != 1 || len(n) != 1 {
+			t.Fatalf("%d failures with %d checks run, want one of each", f, len(n))
+		}
 	}
-	if len(n) != 1 {
-		t.Errorf("%d checks were started beside each other, want 1", len(n))
-	}
+	over.Store(true)
+	close(hold)
+	waitUntil(t, "a check that passes", func() bool {
+		return hc.checkOnce(context.Background()) && hc.ConsecutiveFailures() == 0
+	})
 }
 
 // A cron-command stuck so holds a stop no longer than its two graces.
