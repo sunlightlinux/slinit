@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -145,5 +146,31 @@ func TestStopReachesTheWorkersOfAnEndedDaemon(t *testing.T) {
 			}
 			waitUntil(t, "the end of the worker", func() bool { return syscall.Kill(worker, 0) != nil || procIsZombie(worker) })
 		})
+	}
+}
+
+// Of a daemon that has ended only the group it led is signalled, and never
+// slinit's own, whose leader a pid file may name when slinit is not PID 1.
+func TestSignalOfAnEndedDaemonSparesOwnGroup(t *testing.T) {
+	spy := withKillSpy(t, stopCommandGrace)
+	other := syscall.Getpgrp() + 1
+	for _, c := range []struct {
+		pid   int
+		alone bool
+		want  []int
+	}{
+		{syscall.Getpgrp(), false, nil},
+		{1, false, nil},
+		{0, false, nil},
+		{other, true, nil},
+		{other, false, []int{-other}},
+	} {
+		spy.pids = nil
+		if err := signalDaemon(c.pid, syscall.SIGTERM, c.alone, true); err != nil {
+			t.Error(err)
+		}
+		if got := spy.seen(); !slices.Equal(got, c.want) {
+			t.Errorf("pid %d, alone %v: signalled %v, want %v", c.pid, c.alone, got, c.want)
+		}
 	}
 }

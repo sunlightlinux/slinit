@@ -762,10 +762,12 @@ func signalDaemon(pid int, sig syscall.Signal, processOnly, ended bool) error {
 	if !ended {
 		return process.SignalDaemonGroup(pid, sig, processOnly)
 	}
-	if processOnly || pid <= 1 {
+	// Nor slinit's own group, as in SignalDaemonGroup: a pid file is the
+	// operator's to write, and slinit need not be PID 1.
+	if processOnly || pid <= 1 || pid == syscall.Getpgrp() {
 		return nil
 	}
-	if err := syscall.Kill(-pid, sig); err != syscall.ESRCH {
+	if err := killFunc(-pid, sig); err != syscall.ESRCH {
 		return err
 	}
 	return nil
