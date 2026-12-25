@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -44,5 +45,52 @@ func TestStartLoggerRejectsEmpty(t *testing.T) {
 	}
 	if _, err := startLogger("   "); err == nil {
 		t.Error("whitespace-only spec should fail")
+	}
+}
+
+// TestStartLoggerLeavesOurOutput: the logger held the caller's stdout, so
+// a caller that read it, $(start-stop-daemon ...), waited for the daemon.
+func TestStartLoggerLeavesOurOutput(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	oldOut, oldErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = w, w
+	in, err := startLogger("cat")
+	os.Stdout, os.Stderr = oldOut, oldErr
+	w.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close() // the daemon: still there
+	if _, err := in.WriteString("x"); err != nil {
+		t.Fatal(err)
+	}
+	r.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if n, err := r.Read(make([]byte, 1)); err != io.EOF {
+		t.Errorf("read %d, %v from our output; want an end with the logger running", n, err)
+	}
+}
+
+// TestStartLoggerQuotes: a command with quotes is the shell's to split.
+func TestStartLoggerQuotes(t *testing.T) {
+	sink := filepath.Join(t.TempDir(), "a b")
+	w, err := startLogger("cat > '" + sink + "'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString("x"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		if b, _ := os.ReadFile(sink); string(b) == "x" {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("the logger did not write to the quoted name")
+		}
 	}
 }

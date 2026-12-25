@@ -216,7 +216,9 @@ child before **exec**(2) — a peer task cannot set them from outside.
 
 **-3**, **--stdout-logger** *CMD*
 :   Pipe the child's stdout to *CMD*'s stdin. *CMD* is
-    whitespace-split; no shell interpolation.
+    run as in OpenRC: by **/bin/sh -c** when it has quotes or anything
+    else that is special to a shell (since 4.24.0; before, it was always
+    split at blanks), and its own output is discarded.
 
 **-4**, **--stderr-logger** *CMD*
 :   Same for the child's stderr.

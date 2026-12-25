@@ -137,8 +137,9 @@ daemon.
 :   Redirect stderr to *FILE* (append).
 
 **--stdout-logger** *CMD*
-:   Pipe stdout to *CMD*'s stdin. Whitespace-split, no shell
-    interpolation.
+:   Pipe stdout to *CMD*'s stdin. A *CMD* with quotes or anything else
+    that is special to a shell is run by **/bin/sh -c** (since 4.24.0;
+    before, it was always split at blanks).
 
 **--stderr-logger** *CMD*
 :   Same for stderr.

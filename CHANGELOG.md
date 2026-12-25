@@ -175,6 +175,14 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `CAP_SETPCAP`, as in some containers, and so cannot change the bounding
   set. A service that runs as root kept them there.
 
+- `--stdout-logger` and `--stderr-logger` of `slinit-start-stop-daemon` and
+  `slinit-supervise-daemon` run a command that has quotes, a `|` or anything
+  else special to a shell with `/bin/sh -c`, as OpenRC does. Compat: it was
+  split at blanks, so such a character reached the program as it was. And
+  what the logger of `slinit-start-stop-daemon` prints itself is discarded;
+  it kept the caller's output open, so that `$(...)` around a start waited
+  for the daemon to end.
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,

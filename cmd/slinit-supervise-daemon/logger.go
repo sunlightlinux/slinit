@@ -1,20 +1,19 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
-	"strings"
+
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 // startLogger runs cmd as a subprocess with its stdin bound to the
-// returned write end. Same behaviour as slinit-start-stop-daemon's
-// stdio_logger.go: whitespace-split, no shell interpolation, background
-// reap.
+// returned write end, as slinit-start-stop-daemon's stdio_logger.go does,
+// and reaps it in the background.
 func startLogger(command string) (*os.File, error) {
-	fields := strings.Fields(command)
-	if len(fields) == 0 {
-		return nil, fmt.Errorf("empty logger command")
+	fields, err := util.LoggerArgv(command)
+	if err != nil {
+		return nil, err
 	}
 	r, w, err := os.Pipe()
 	if err != nil {
