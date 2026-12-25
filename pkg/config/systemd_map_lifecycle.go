@@ -458,13 +458,18 @@ func lcFinishStartRetry(cfg *SystemdConfig) []SystemdWarning {
 	default:
 		return nil
 	}
+	does := "applies Restart= to it too"
 	switch cfg.restartRaw {
-	case "always", "on-failure", "on-abnormal", "on-abort":
+	case "always", "on-failure":
+	case "on-abnormal":
+		does = "does after an unclean signal or a timeout"
+	case "on-abort":
+		does = "does after an unclean signal"
 	default:
 		return nil
 	}
 	return []SystemdWarning{{"NOTE", "Restart=" + cfg.restartRaw + " on Type=" + cfg.unitType + ": slinit does not try again a start " +
-		"that fails before the service is ready, at an automatic restart either; systemd applies Restart= to it too"}}
+		"that fails before the service is ready, at an automatic restart either; systemd " + does}}
 }
 
 // lcFinishRestartSteps maps RestartSteps= and RestartMaxDelaySec= onto

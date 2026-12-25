@@ -987,6 +987,18 @@ func TestLifecycleStartRetryNote(t *testing.T) {
 			if lcWarned(warns, "WARN", part) {
 				t.Errorf("Type=%s Restart=%s: a warning, want a note", typ, restart)
 			}
+			// What systemd does is said as the unit's other note about
+			// on-abnormal and on-abort says it: no retry after an exit code.
+			does := map[string]string{"on-abnormal": "; systemd does after an unclean signal or a timeout",
+				"on-abort": "; systemd does after an unclean signal"}[restart]
+			if does == "" {
+				does = "; systemd applies Restart= to it too"
+			}
+			if want && !slices.ContainsFunc(warns, func(w SystemdWarning) bool {
+				return strings.Contains(w.Msg, part) && strings.HasSuffix(w.Msg, does)
+			}) {
+				t.Errorf("Type=%s Restart=%s: want a note that ends %q: %v", typ, restart, does, warns)
+			}
 			slices.Reverse(lines)
 			if _, warns, _ = lcConvert(t, strings.Join(lines, "\n")); lcWarned(warns, "NOTE", part) != want {
 				t.Errorf("Type=%s Restart=%s, lines reversed: noted %v, want %v", typ, restart, !want, want)
