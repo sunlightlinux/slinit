@@ -1343,6 +1343,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `run` script. Read as an `env-file`, what void's `conf` sets in an `if`
   for one tty was set for all of them.
 
+- `slinit-runit-convert`: the `NAME-log` service made from `log/run` is
+  started with the service. Nothing started it, so the log went nowhere and
+  a daemon that writes much stood still once the pipe was full.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

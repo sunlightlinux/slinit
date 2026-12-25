@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
@@ -62,5 +63,19 @@ func TestConfIsReadByTheShell(t *testing.T) {
 	})
 	if desc.Command[0] != "/bin/sh" {
 		t.Errorf("command %q does not read the conf", desc.Command)
+	}
+}
+
+// The log service was made and nothing started it: the daemon's output
+// went into a pipe nobody read.
+func TestLogServiceIsStarted(t *testing.T) {
+	_, desc, log, _ := convertDir(t, map[string]string{
+		"run": "#!/bin/sh\nexec sleep 1\n", "log/run": "#!/bin/sh\nexec cat\n",
+	})
+	if !slices.Contains(desc.WaitsFor, "svc-log") {
+		t.Errorf("waits-for %v, want svc-log", desc.WaitsFor)
+	}
+	if log == nil || log.ConsumerOf != "svc" {
+		t.Errorf("log service %+v", log)
 	}
 }

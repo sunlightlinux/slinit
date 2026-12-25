@@ -299,6 +299,10 @@ func convertService(dir string) (*slinitConfig, []warning, error) {
 				err)})
 		} else {
 			logCfg.svcName = name + "-log"
+			// runsv starts the log service before the service, and ends it
+			// after. Nothing else starts it, and with nobody reading the
+			// pipe the daemon blocks when it is full.
+			cfg.waitsFor = append(cfg.waitsFor, logCfg.svcName)
 			logCfg.consumerOf = name
 			// The log service's own comments already reference the log
 			// subdir path; prepend one making the parent link explicit.
