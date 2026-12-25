@@ -736,3 +736,41 @@ func TestNewRunEndedUnderWayIsUndoneAfterDependents(t *testing.T) {
 		})
 	}
 }
+
+// A start that takes back the stop which killed the command of a new run, the
+// dependents still stopping: neither run is whole, so the command runs again.
+func TestStartAfterKilledNewRunRunsItAgain(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	ups, downs := filepath.Join(dir, "up"), filepath.Join(dir, "down")
+	s := NewScriptedService(set, "job")
+	// The second run waits to be killed.
+	s.SetStartCommand([]string{"/bin/sh", "-c", "echo x >> " + ups + "; [ $(wc -l < " + ups + ") = 2 ] && exec sleep 60; exit 0"})
+	s.SetStopCommand([]string{"/bin/sh", "-c", "echo x >> " + downs})
+	s.Flags.StartInterruptible = true
+	set.AddService(s)
+	release := stopHeldByDependent(t, set, s)
+	set.StartOnPath(s, "/y", func() {})
+	waitUntil(t, "the new run", func() bool {
+		b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/comm", max(s.PID(), 0)))
+		return linesIn(ups) == 2 && string(b) == "sleep\n"
+	})
+	set.StopService(s)
+	waitUntil(t, "the end of the command", func() (over bool) {
+		set.WithGraphLock(func() { over = s.startPID == 0 })
+		return over
+	})
+	wantState(t, s, StateStopping)
+	set.StartService(s)
+	reached(t, s, StateStarted)
+	if u, d := linesIn(ups), linesIn(downs); u != 3 || d != 0 {
+		t.Errorf("start command ran %d times, stop command %d times, want 3 and 0", u, d)
+	}
+	release()
+	wantState(t, s, StateStarted)
+	set.StopService(s)
+	reached(t, s, StateStopped)
+	if d := linesIn(downs); d != 1 {
+		t.Errorf("stop command ran %d times, want 1", d)
+	}
+}

@@ -232,3 +232,37 @@ func TestDependencyFailureEndsBGProcess(t *testing.T) {
 		})
 	}
 }
+
+// A daemon whose pid file never comes is not waited for longer than the
+// stop-timeout, or without one the start-timeout.
+func TestDependencyFailureGivesUpOnPIDFile(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		start, stop time.Duration
+	}{{"stop-timeout", time.Hour, 300 * time.Millisecond}, {"start-timeout", 300 * time.Millisecond, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			set, _ := newTestSet()
+			dir := t.TempDir()
+			mark := filepath.Join(dir, "mark")
+			s := NewBGProcessService(set, "s")
+			s.SetCommand([]string{"/bin/sh", "-c", "sleep 60 > /dev/null 2>&1 & echo $! > " + mark})
+			s.SetPIDFile(filepath.Join(dir, "pid"))
+			s.SetStartTimeout(time.Hour)
+			s.SetStopTimeout(tc.stop)
+			set.AddService(s)
+			failWhileStarting(t, set, s, DepMilestone, func() (forked bool) {
+				set.WithGraphLock(func() {
+					forked = linesIn(mark) == 1 && s.launcherPID == 0
+					if forked {
+						s.SetStartTimeout(tc.start)
+					}
+				})
+				return forked
+			})
+			pid := waitForDaemonPID(t, mark, 0, 10*time.Second)
+			t.Cleanup(func() { killIfAlive(pid) })
+			wantState(t, s, StateStopping)
+			wantFailedStart(t, set, s)
+		})
+	}
+}
