@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -425,6 +426,91 @@ func TestReloadAllBusyService(t *testing.T) {
 		}
 		if got := strings.Contains(logged.String(), "'starting': not reloaded: "); got != (c.busy > 0) {
 			t.Errorf("patience %v: the log says %q", c.patience, logged.String())
+		}
+	}
+}
+
+// A STARTED service with a hook running, here the env-generator of a smooth
+// recovery, is busy too. It was a failure.
+func TestReloadAllRunningHook(t *testing.T) {
+	old := reloadAllPatience
+	defer func() { reloadAllPatience = old }()
+	server, sockPath := setupTestServer(t)
+	defer server.Stop()
+	server.logger.SetOutput(io.Discard)
+	dir := t.TempDir()
+	path := func(name string) string { return filepath.Join(dir, name) }
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(path(name), []byte(text), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("gen", "#!/bin/sh\necho >> "+path("runs")+"\nwhile [ -e "+path("hold")+" ]; do sleep 0.05; done\n")
+	svcDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(svcDir, "hooked"), []byte("type = process\ncommand = /bin/sleep 600\n"+
+		"smooth-recovery = yes\nhook-timeout = 60\nenv-generator = "+path("gen")+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	loader := config.NewDirLoader(server.services, []string{svcDir})
+	server.services.SetLoader(loader)
+	svc, err := loader.LoadService("hooked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor := func(what string, done func() bool) {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("no %s", what)
+			}
+		}
+	}
+	server.services.StartService(svc)
+	defer func() {
+		os.Remove(path("hold"))
+		server.services.StopService(svc)
+		waitFor("stop", func() bool { return svc.State() == service.StateStopped })
+	}()
+	waitFor("start", func() bool { return svc.State() == service.StateStarted && svc.PID() > 0 })
+	write("hold", "")
+	if err := syscall.Kill(svc.PID(), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("env-generator", func() bool { b, _ := os.ReadFile(path("runs")); return len(b) == 2 })
+	if svc.State() != service.StateStarted {
+		t.Fatalf("%v during the smooth recovery, want STARTED", svc.State())
+	}
+
+	conn := connectTest(t, sockPath)
+	defer conn.Close()
+	for _, c := range []struct {
+		patience time.Duration
+		want     []byte // ok, failed, busy
+	}{
+		{0, []byte{0, 0, 0, 0, 1, 0}},
+		{time.Hour, []byte{1, 0, 0, 0, 0, 0}},
+	} {
+		reloadAllPatience = c.patience
+		if err := WritePacket(conn, CmdReloadAll, nil); err != nil {
+			t.Fatal(err)
+		}
+		if c.patience > 0 {
+			// Others are served, and may change services, meanwhile.
+			other := connectTest(t, sockPath)
+			defer other.Close()
+			_ = other.SetDeadline(time.Now().Add(10 * time.Second))
+			if err := WritePacket(other, CmdListServices, nil); err != nil {
+				t.Fatal(err)
+			}
+			if rply, _ := readReply(t, other); rply != RplySvcInfo {
+				t.Fatalf("list during the wait: reply %d", rply)
+			}
+			server.services.WithGraphLock(func() {})
+			os.Remove(path("hold"))
+		}
+		if rply, p := readReply(t, conn); rply != RplyReloadAllResult || !bytes.Equal(p, c.want) {
+			t.Errorf("patience %v: reply %d %v, want %v", c.patience, rply, p, c.want)
 		}
 	}
 }
