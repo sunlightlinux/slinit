@@ -775,11 +775,15 @@ func KillAllProcesses(logger *logging.Logger) {
 	// The hangup that ends an interactive shell ends the programs started
 	// from it as well, so those that save on SIGTERM go first; but half of
 	// the grace is the shell's, to write its history.
-	hungUp := false
+	hungUp, again := false, time.Duration(0)
 	waitForExit(grace, func(left time.Duration) {
-		if !hungUp && (left <= grace/2 || !sweep().Saving(started)) {
-			hungUp = true
+		switch {
+		case !hungUp && (left <= grace/2 || !sweep().Saving(started)):
+			hungUp, again = true, left-hangUpAgainAfter
 			sweep().HangUp(started, logger)
+		case hungUp && again > 0 && left <= again:
+			again = 0
+			sweep().HangUpAgain(logger)
 		}
 	})
 
@@ -795,6 +799,10 @@ func KillAllProcesses(logger *logging.Logger) {
 	// runs; systemd's shutdown waits for and reaps the killed processes.
 	waitForExit(grace, nil)
 }
+
+// hangUpAgainAfter is how long after the hangup a shell that has missed it
+// gets another.
+var hangUpAgainAfter = time.Second
 
 // killPollInterval is how often waitForExit looks for survivors.
 var killPollInterval = 50 * time.Millisecond

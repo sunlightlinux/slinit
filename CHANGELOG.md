@@ -201,6 +201,11 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- Shutdown: a shell on a terminal now and then stayed until the end of the
+  grace period and did not write its history. One that is hung up just as its
+  foreground job has ended takes note of it and reads on; a second later it
+  gets another hangup if it waits for input.
+
 - `slinit-journald` marks a journal file it opens again as in use on the disk
   before it adds anything. After a power cut at the wrong moment the next
   start took the file for a closed one and wrote over its newest entries.

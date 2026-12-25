@@ -172,6 +172,40 @@ func (s Sweep) HangUp(started func(pid int) bool, logger *logging.Logger) {
 	}
 }
 
+// HangUpAgain is for who has missed the SIGHUP of HangUp some time ago, and
+// only for them: a second one ends a shell that is still writing its history
+// or runs its EXIT trap. A shell can miss it that got it as its foreground
+// job had ended and before it read the next line (bash 5.2): it reads on. So
+// that is what is looked for: a process on a terminal that ignores SIGTERM,
+// as an interactive shell does, has a handler for SIGHUP, and waits for
+// input.
+func (s Sweep) HangUpAgain(logger *logging.Logger) {
+	pids, _, _ := s.Processes()
+	for _, pid := range pids {
+		m := s.signals(pid)
+		if inMask(m.ignored, syscall.SIGTERM) && inMask(m.caught, syscall.SIGHUP) && s.hasTerminal(pid) && s.waitsForInput(pid) {
+			s.send(pid, syscall.SIGHUP, logger)
+		}
+	}
+}
+
+// waitsForInput reports whether the process sleeps in poll, select or a read
+// from a terminal, and not in a wait for a child or for a disk or server. A
+// kernel that does not say where answers no.
+func (s Sweep) waitsForInput(pid int) bool {
+	wchan, err := os.ReadFile(filepath.Join(s.Proc, strconv.Itoa(pid), "wchan"))
+	if err != nil {
+		return false
+	}
+	// The compiler may add a suffix: poll_schedule_timeout.constprop.0.
+	name, _, _ := strings.Cut(strings.TrimSpace(string(wchan)), ".")
+	switch name {
+	case "poll_schedule_timeout", "do_poll", "do_sys_poll", "do_select", "core_sys_select", "wait_woken", "n_tty_read":
+		return true
+	}
+	return false
+}
+
 // send is Kill with a failure logged; a process that is gone is none.
 func (s Sweep) send(pid int, sig syscall.Signal, logger *logging.Logger) {
 	if err := s.Kill(pid, sig); err != nil && err != syscall.ESRCH {

@@ -164,6 +164,53 @@ while :; do sleep 0.05; done
 	}
 }
 
+// A shell can miss the hangup: it had it between the end of its foreground
+// job and the next line it read, and stayed for the whole grace.
+func TestAShellThatMissedTheHangupGetsAnother(t *testing.T) {
+	s := startShellSession(t)
+	if b, err := os.ReadFile("/proc/self/wchan"); err != nil || len(b) == 0 {
+		t.Skip("the kernel does not say where a process waits")
+	}
+	s.run("echo ready > shell.ready", "shell.ready")
+	missed := false
+	killFunc = func(pid int, sig syscall.Signal) error {
+		if sig == syscall.SIGHUP && pid == s.pid && !missed {
+			missed = true
+			return nil
+		}
+		return s.kill(pid, sig)
+	}
+	hangUpSoon(t)
+	killGracePeriod = 60 * time.Second
+	start := time.Now()
+	KillAllProcesses(testLogger())
+	if took := time.Since(start); took > 30*time.Second {
+		t.Errorf("the shell stayed for %v", took)
+	}
+	if !missed || !strings.Contains(s.read("history"), "shell.ready") {
+		t.Error("the shell did not write its history")
+	}
+}
+
+// One that has it and is not ready yet gets no other, which would end it.
+func TestAShellThatLeavesIsNotHungUpAgain(t *testing.T) {
+	s := startShellSession(t)
+	s.run("trap 'sleep 1; echo saved > shell.saved' EXIT; echo ready > shell.ready", "shell.ready")
+	hangUpSoon(t)
+	killGracePeriod = 30 * time.Second
+	KillAllProcesses(testLogger())
+	if s.read("shell.saved") != "saved" {
+		t.Error("the shell was ended while it saved")
+	}
+}
+
+// hangUpSoon has the second hangup come while a shell of these tests is at it.
+func hangUpSoon(t *testing.T) {
+	orig := hangUpAgainAfter
+	hangUpAgainAfter = 300 * time.Millisecond
+	t.Cleanup(func() { hangUpAgainAfter = orig })
+}
+
 // One that hands the saving to a program it starts, and leaves. In the
 // foreground that is saved by not being hung up itself, in the background by
 // the shell having to wait for it.
