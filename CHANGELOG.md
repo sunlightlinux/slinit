@@ -792,6 +792,11 @@ verified with `git tag -v`.
   with `CPUSchedulingPolicy=fifo` or `rr` and no such line still gets that
   default, and a note says that systemd's is the other one.
 
+- `sched-policy = deadline` with `sched-reset-on-fork = no` started or not by
+  chance: the kernel lets such a process start no thread, and `slinit-runner`
+  died of it (`failed to create new OS thread`, exit code 2) when the policy
+  came before its own threads.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

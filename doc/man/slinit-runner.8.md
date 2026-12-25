@@ -479,6 +479,12 @@ executed; see **slinit-service**(5).
     the service's user; where that is refused, the nearest limit the
     kernel allows is set, with a warning (since 4.21.0). Repeatable.
 
+**\--sched-keep-on-fork** (since 4.24.0)
+:   Take **SCHED_FLAG_RESET_ON_FORK** off the scheduling policy slinit has
+    set on the runner. slinit passes it for **sched-policy** = *deadline*
+    with **sched-reset-on-fork** = *no*: the kernel lets a process without
+    the flag start no thread, and the runner needs some of its own first.
+
 **\--rlimit-nofile**=*SOFT*:*HARD* (since 4.21.0)
 :   The limit of open files the service gets. slinit sets it on the
     runner from outside as well, but the Go runtime changes the soft

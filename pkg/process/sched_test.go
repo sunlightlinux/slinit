@@ -3,6 +3,7 @@ package process
 import (
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,4 +128,40 @@ func canSetRTPolicy(t *testing.T) bool {
 	}
 	// Anything else (e.g. ENOSYS on a stripped kernel) — treat as "no".
 	return false
+}
+
+// SCHED_DEADLINE without reset-on-fork keeps a process from starting a
+// thread, and slinit-runner's Go runtime may not have its own yet when slinit
+// sets the policy: the runner takes the flag off itself.
+func TestDeadlineKeptOnForkIsLeftToTheRunner(t *testing.T) {
+	var flags uint64
+	old := schedSetAttr
+	schedSetAttr = func(_ int, a *unix.SchedAttr, _ uint) error { flags = a.Flags; return nil }
+	defer func() { schedSetAttr = old }()
+	dl := ExecParams{Command: []string{"/bin/true"}, SchedPolicy: unix.SCHED_DEADLINE,
+		SchedRuntime: 1e6, SchedDeadline: 5e6, SchedPeriod: 1e7}
+	fifo := ExecParams{Command: []string{"/bin/true"}, SchedPolicy: unix.SCHED_FIFO, SchedPriority: 1}
+	for _, c := range []struct {
+		what         string
+		p            ExecParams
+		runner       string
+		reset        bool
+		flag, passed bool
+	}{
+		{"deadline", dl, "/r", false, true, true},
+		{"deadline, reset", dl, "/r", true, true, false},
+		{"deadline, no runner", dl, "", false, false, false},
+		{"fifo", fifo, "/r", false, false, false},
+	} {
+		c.p.RunnerPath, c.p.SchedResetOnFork = c.runner, c.reset
+		if err := applySched(os.Getpid(), c.p); err != nil {
+			t.Errorf("%s: %v", c.what, err)
+		}
+		if got := flags&unix.SCHED_FLAG_RESET_ON_FORK != 0; got != c.flag {
+			t.Errorf("%s: set with reset-on-fork: %v, want %v", c.what, got, c.flag)
+		}
+		if got := slices.Contains(wrapWithRunner(c.p), "--sched-keep-on-fork"); got != c.passed {
+			t.Errorf("%s: left to the runner: %v, want %v", c.what, got, c.passed)
+		}
+	}
 }

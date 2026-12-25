@@ -2192,6 +2192,9 @@ func wrapWithRunner(p ExecParams) []string {
 			args = append(args, fmt.Sprintf("--rlimit-nofile=%d:%d", rl.Soft, rl.Hard))
 		}
 	}
+	if schedKeptByRunner(p) {
+		args = append(args, "--sched-keep-on-fork")
+	}
 	for _, rl := range p.runnerRlimits {
 		args = append(args, fmt.Sprintf("--rlimit-late=%d:%d:%d", rl.Resource, rl.Soft, rl.Hard))
 	}

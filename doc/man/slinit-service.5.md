@@ -4070,7 +4070,10 @@ will not inherit FIFO priority.
     you have a specific reason — e.g. a service that uses worker
     threads via a privileged thread pool you want to keep at RT
     priority. Note: Linux applies the reset *only across fork*, not
-    across **execve**(2).
+    across **execve**(2). With **namespace-user** or
+    **private-users** a deadline service keeps the flag also with *no*: the
+    kernel lets only the initial user namespace take it off, and the
+    service's output says so.
 
 Example — a low-jitter mediation service pinned to CPU 3 with
 **SCHED_FIFO/80**:

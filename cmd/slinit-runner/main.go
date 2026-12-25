@@ -145,6 +145,8 @@ func run() error {
 		"join the network namespace this path names and mount nothing (no private mount namespace)")
 	var bindPaths, bindROPaths, tmpfsPaths stringList
 	var lateRlimits stringList
+	schedKeep := fs.Bool("sched-keep-on-fork", false,
+		"take the reset-on-fork flag off the scheduling policy slinit has set")
 	nofile := fs.String("rlimit-nofile", "",
 		"SOFT:HARD (numbers), the limit of open files the service gets")
 	fs.Var(&lateRlimits, "rlimit-late",
@@ -283,6 +285,11 @@ func run() error {
 	// this setup nor the service runs a moment without them.
 	if err := waitStartGate(); err != nil {
 		return err
+	}
+	if *schedKeep {
+		if err := schedKeepOnFork(); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit-runner: warn: sched-reset-on-fork = no: %v; what the service forks runs under the ordinary scheduler\n", err)
+		}
 	}
 	if err := setNofile(*nofile); err != nil {
 		return err
@@ -807,6 +814,20 @@ func waitStartGate() error {
 		}
 	}
 	return syscall.Close(fd)
+}
+
+// schedKeepOnFork takes SCHED_FLAG_RESET_ON_FORK off this thread. slinit
+// leaves that to the runner under SCHED_DEADLINE, where the kernel refuses a
+// thread without the flag every new one: the Go runtime starts one before
+// main. Threads it needs later it starts from another one, which has the
+// ordinary policy, as this one is locked (init) and has been from the start.
+func schedKeepOnFork() error {
+	attr, err := unix.SchedGetAttr(0, 0)
+	if err != nil {
+		return err
+	}
+	attr.Flags &^= unix.SCHED_FLAG_RESET_ON_FORK
+	return unix.SchedSetAttr(0, attr, 0)
 }
 
 // setNofile makes spec, the service's rlimit-nofile, the limit it gets.

@@ -805,7 +805,7 @@ func applySched(pid int, params ExecParams) error {
 		Size:   uint32(unsafe.Sizeof(unix.SchedAttr{})),
 		Policy: params.SchedPolicy,
 	}
-	if params.SchedResetOnFork {
+	if params.SchedResetOnFork || schedKeptByRunner(params) {
 		attr.Flags |= unix.SCHED_FLAG_RESET_ON_FORK
 	}
 
@@ -845,5 +845,17 @@ func applySched(pid int, params ExecParams) error {
 		return fmt.Errorf("unsupported sched-policy %d", params.SchedPolicy)
 	}
 
-	return unix.SchedSetAttr(pid, &attr, 0)
+	return schedSetAttr(pid, &attr, 0)
+}
+
+// schedSetAttr is a variable so that a test can see what is set.
+var schedSetAttr = unix.SchedSetAttr
+
+// schedKeptByRunner: under SCHED_DEADLINE without reset-on-fork the kernel
+// refuses a process every fork and thread. slinit-runner may still be
+// starting when slinit sets the policy from outside, and its Go runtime then
+// died of the thread it could not start ("newosproc", exit 2). So it is set
+// with the flag, which the runner takes off once its threads are there.
+func schedKeptByRunner(p ExecParams) bool {
+	return p.SchedPolicy == unix.SCHED_DEADLINE && !p.SchedResetOnFork && p.RunnerPath != ""
 }
