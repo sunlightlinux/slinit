@@ -925,6 +925,11 @@ verified with `git tag -v`.
   `/var`, is mixed into the kernel's pool without crediting. It was not
   used at all. The exit status is still 1.
 
+- `slinit-mountinfo --netdev` and `--nonetdev` find the entry of
+  `/etc/fstab` also when it spells the mount point in another way, as
+  `/mnt/nfs/` or `/mnt//nfs`. Such a mount was taken for one that fstab
+  does not list.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

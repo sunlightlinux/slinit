@@ -97,3 +97,17 @@ func TestReadFields(t *testing.T) {
 		}
 	}
 }
+
+// The kernel's spelling of a mount point need not be that of fstab.
+func TestLookupNetdevOtherSpellings(t *testing.T) {
+	for _, file := range []string{"/mnt/nfs", "/mnt/nfs/", "/mnt//nfs", "/mnt/./nfs/"} {
+		entries := []fstab.Entry{{File: "none", MntOps: "sw"}, {File: "/", MntOps: "defaults"}, {File: file, MntOps: "_netdev"}}
+		for path, want := range map[string]NetdevStatus{
+			"/mnt/nfs": NetdevYes, "/mnt/nfs/": NetdevYes, "/": NetdevNo, "/mnt": NetdevUnknown, "/mnt/nfs2": NetdevUnknown,
+		} {
+			if got := LookupNetdev(entries, path); got != want {
+				t.Errorf("fstab %s, %s: %v, want %v", file, path, got, want)
+			}
+		}
+	}
+}
