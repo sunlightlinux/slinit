@@ -307,8 +307,8 @@ accepted. List-valued settings accept `+=` to append.
 | `start-when-idle` | bool | Wait for the other services to finish starting, at most 5 s (systemd `Type=idle`) |
 | `restart-limit-count` | integer | Maximum restarts within `restart-limit-interval` (default 3; 0 = unlimited) |
 | `restart-limit-interval` | seconds | Window over which restarts are counted (default 10) |
-| `restart-max-consecutive` | integer or `infinity` | Maximum automatic restarts in a row without a stable run between them (default `infinity`) |
-| `stability-sec` | duration or `infinity` | How long a run must be up to be stable |
+| `restart-max-consecutive` | integer or `infinity` | Maximum automatic restarts in a row without a stable run between them (default `infinity`; since 4.24.0) |
+| `stability-sec` | duration or `infinity` | How long a run must be up to be stable (since 4.24.0) |
 | `start-timeout` | seconds | Time allowed to reach *started* (default 60; 0 waits forever) |
 | `stop-timeout` | seconds | Time between `term-signal` and SIGKILL (default 10; 0 waits forever) |
 | `term-signal` | signal | Signal used for a graceful stop |
@@ -375,6 +375,7 @@ accepted. List-valued settings accept `+=` to append.
 | `log-rate-limit-interval` | Go duration | Token-bucket window; excess lines are dropped |
 | `log-rate-limit-burst` | integer | Lines allowed per window |
 | `log-level-max` | `emerg` … `debug` | Drop lines above this syslog severity |
+| `syslog-facility` | facility | Facility of the service's journal lines, a name such as `daemon` or `local0`, or its number; `slinit-journalctl --facility` selects by it (since 4.24.0) |
 | `shared-logger` | service | Send output to a shared logger, prefixed with this service's name |
 
 ### Resources and scheduling
@@ -435,6 +436,15 @@ installed for any service that uses these directives.
 | `namespace-net` | bool | Own network namespace, with its loopback interface up (since 4.15.0) and a `/sys` of its own (since 4.24.0) |
 | `namespace-ipc` | bool | Own IPC namespace, with a `/dev/mqueue` of its own (since 4.24.0) |
 | `namespace-mount` | bool | Own mount namespace; its mounts no longer propagate to the host (since 4.15.0) |
+
+Two more settings act on the service's sockets, by eBPF programs on its
+cgroup and without `slinit-runner`. Where they cannot be applied, the service
+does not start.
+
+| Directive | Value | Description |
+|---|---|---|
+| `restrict-network-interfaces` | [`~`]interface… | Drop the IP traffic of the service's sockets over any interface that is not listed; with a leading `~`, over the listed ones. A service that needs `127.0.0.1` lists `lo` (since 4.24.0) |
+| `bind-network-interface` | interface | Bind every IPv4 and IPv6 socket the service makes to the interface, such as a VRF; the interface must exist when the service starts (since 4.24.0) |
 
 A service that may run only programs under `/usr` (nothing it could
 write to — `/var`, `/tmp`, `/home` — is executable), kept to a VPN's
