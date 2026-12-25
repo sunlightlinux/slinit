@@ -33,8 +33,9 @@ var activeVTPath = "/sys/class/tty/tty0/active"
 const vtActivateIoctl = 0x5606
 
 // currentVT is the foreground VT number, or 0 when it is unknown (no
-// VTs, e.g. a container). Zero keeps the old behaviour of reporting
-// every session active, which is the only safe answer without data.
+// VTs, or their state cannot be read). With 0 every session that has a VT
+// is reported active, the only safe answer without data; which of those on
+// a seat without VTs is, novt.go says.
 var currentVT atomic.Uint32
 
 // parseActiveVT turns the attribute's "tty7\n" into 7.
@@ -247,7 +248,7 @@ func setPropIfChanged(props *busProps, iface, name string, value any) {
 func (m *manager) watchActiveVT() {
 	f, err := os.Open(activeVTPath)
 	if err != nil {
-		m.dbgf("no VT tracking (%v): every session stays active", err)
+		m.dbgf("no VT tracking (%v): every session on a VT stays active", err)
 		return
 	}
 	defer f.Close()

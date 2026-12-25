@@ -89,8 +89,12 @@ container — the daemon keeps count itself, as systemd and elogind do
 (since 4.24.0): a session that opens on the seat becomes its active
 one, *ActivateSession*, *SwitchToNext* and *SwitchToPrevious* bring
 another to the front, and when the active one ends none is, until then.
-A restarted daemon goes on with the session that was in front. Before,
-every session of such a seat was active at once.
+A login on */dev/console* is on *seat0* too: it takes the front from a
+desktop that runs there, and after its logout no session is active until
+the desktop's is activated or another opens. A restarted daemon goes on
+with the session that was in front; if none was, the newest session of
+the seat becomes the active one. Before, every session of such a seat
+was active at once.
 
 ## Idleness
 

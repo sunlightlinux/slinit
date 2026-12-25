@@ -687,11 +687,12 @@ func resolveSeat(b login1, name string) (dbus.ObjectPath, string, error) {
 }
 
 // lookupError words a failed GetSession/GetUser/GetSeat as loginctl
-// does. A NoSuch* error's text is only the name asked for on
-// slinit-logind and a sentence elsewhere, so the message is rebuilt from
-// the error name: org.freedesktop.login1.NoSuchSession as systemd names
-// it, or org.freedesktop.login1.Error.NoSuchSession as slinit-logind
-// did before 4.4.0. Anything else keeps the daemon's text.
+// does. A NoSuch* error's text differs between daemons and versions
+// (slinit-logind's NoSuchSession had only the id before 4.24.0), so the
+// message is rebuilt from the error name:
+// org.freedesktop.login1.NoSuchSession as systemd names it, or
+// org.freedesktop.login1.Error.NoSuchSession as slinit-logind did before
+// 4.4.0. Anything else keeps the daemon's text.
 func lookupError(kind, name string, err error) error {
 	var e dbus.Error
 	if errors.As(err, &e) && strings.HasPrefix(e.Name, "org.freedesktop.login1.") && strings.Contains(e.Name, ".NoSuch") {
