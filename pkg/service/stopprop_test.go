@@ -404,3 +404,21 @@ func TestStopTargetsCostNotByServices(t *testing.T) {
 		t.Errorf("100 times the services cost %.0f times the look, want the same", float64(many)/float64(few))
 	}
 }
+
+// A reload sets the lists while another service's stop reads them; for -race.
+func TestSetStopPropagationWhileStopping(t *testing.T) {
+	ss := NewServiceSet(&testLogger{})
+	x := NewInternalService(ss, "x")
+	ss.AddService(x)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			x.Record().SetStopPropagation([]string{"y"}, []string{"z"})
+		}
+	}()
+	for range 200 {
+		ss.stopTargets(x)
+	}
+	<-done
+}

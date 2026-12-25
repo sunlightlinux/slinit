@@ -27,7 +27,9 @@ import "slices"
 
 // SetStopPropagation sets propagates-stop-to and stop-propagated-from.
 func (sr *ServiceRecord) SetStopPropagation(to, from []string) {
+	sr.services.mu.Lock() // stopTargets reads it under mu
 	sr.stopTo = to
+	sr.services.mu.Unlock()
 	sr.setRelation(relStopFrom, from)
 }
 
