@@ -124,6 +124,9 @@ type BGProcessService struct {
 
 	// State tracking
 	stopIssued       bool
+	// endedDaemon is daemonPID once its end is known and only waits for
+	// daemonMinRun to be over (monitorDaemon).
+	endedDaemon int
 	doingSmoothRecov bool
 
 	// interruptedStopBy is when the stop-timeout armed by an interrupted
@@ -705,14 +708,20 @@ func (s *BGProcessService) BringDown() {
 		sig = syscall.SIGTERM
 	}
 
-	s.services.logger.Info("Service '%s': sending %s to process %d",
-		s.serviceName, signalName(sig), pid)
+	ended := s.daemonEndHeld(pid)
+	if ended {
+		s.services.logger.Info("Service '%s': sending %s to what process %d, which has ended, left in its group",
+			s.serviceName, signalName(sig), pid)
+	} else {
+		s.services.logger.Info("Service '%s': sending %s to process %d",
+			s.serviceName, signalName(sig), pid)
+	}
 
 	// Signal the daemon's whole process group, not just the daemon: a
 	// forking daemon's workers are its children and share its group, and
 	// signalling the master alone orphans them. SignalProcessOnly opts
 	// out, matching dinit, where kill_pg gates on the same flag.
-	err := process.SignalDaemonGroup(pid, sig, s.signalProcessOnly(pid))
+	err := signalDaemon(pid, sig, s.signalProcessOnly(pid), ended)
 	if err != nil {
 		s.logStopSignalFailure(err)
 	}
@@ -725,7 +734,7 @@ func (s *BGProcessService) BringDown() {
 	}
 	// send-sighup: see ProcessService.sendHangupLocked.
 	if s.Record().sendSIGHUP && sig != syscall.SIGHUP {
-		_ = process.SignalDaemonGroup(pid, syscall.SIGHUP, s.signalProcessOnly(pid))
+		_ = signalDaemon(pid, syscall.SIGHUP, s.signalProcessOnly(pid), ended)
 		if s.Flags.KillAllOnStop {
 			s.killCgroupTree(syscall.SIGHUP)
 		}
@@ -734,6 +743,32 @@ func (s *BGProcessService) BringDown() {
 	if s.stopTimeout > 0 {
 		s.armTimer(s.stopTimeout, bgTimerStopTimeout)
 	}
+	if ended {
+		s.wakeMonitor() // which need not wait for the second to be over
+	}
+}
+
+// daemonEndHeld reports whether pid is the daemon's and its end is known, but
+// not acted on yet. Caller holds queueMu.
+func (s *BGProcessService) daemonEndHeld(pid int) bool {
+	return pid > 0 && pid == s.endedDaemon && pid == s.daemonPID
+}
+
+// signalDaemon is process.SignalDaemonGroup, but of a daemon that has ended
+// only the group it led is signalled, where its workers may be left: the pid
+// itself may be another process's by now, unlike the id of a group that has
+// members.
+func signalDaemon(pid int, sig syscall.Signal, processOnly, ended bool) error {
+	if !ended {
+		return process.SignalDaemonGroup(pid, sig, processOnly)
+	}
+	if processOnly || pid <= 1 {
+		return nil
+	}
+	if err := syscall.Kill(-pid, sig); err != syscall.ESRCH {
+		return err
+	}
+	return nil
 }
 
 // execStopCommand starts the stop-command process for BGProcessService.
@@ -845,6 +880,18 @@ func (s *BGProcessService) execStopCommand() bool {
 		signal := !daemonGone && target > 0 && current == target &&
 			s.state.Load() == StateStopping
 		only := signal && s.signalProcessOnly(target)
+		ended := signal && s.daemonEndHeld(target)
+		if ended {
+			// Once this is done; and as the last thing, since the
+			// service is STOPPED then.
+			defer func() {
+				s.services.queueMu.Lock()
+				defer s.services.queueMu.Unlock()
+				if s.daemonEndHeld(target) {
+					s.wakeMonitor()
+				}
+			}()
+		}
 		s.services.queueMu.Unlock()
 
 		// success-exit-status covers the stop-command (ExecStop=); one
@@ -882,7 +929,7 @@ func (s *BGProcessService) execStopCommand() bool {
 				// place for force, not this line.
 				s.services.logger.Info("Service '%s': sending %s to the daemon group (pid %d)",
 					s.serviceName, signalName(sig), target)
-				process.SignalDaemonGroup(target, sig, only)
+				signalDaemon(target, sig, only, ended)
 			}
 		} else {
 			s.services.logger.Error("Service '%s': stop-command failed (%s)",
@@ -890,7 +937,7 @@ func (s *BGProcessService) execStopCommand() bool {
 			if signal {
 				s.services.logger.Info("Service '%s': sending %s to the daemon group (pid %d)",
 					s.serviceName, signalName(sig), target)
-				process.SignalDaemonGroup(target, sig, only)
+				signalDaemon(target, sig, only, ended)
 			}
 		}
 	})
@@ -1796,7 +1843,7 @@ func (s *BGProcessService) monitorDaemon() {
 		timer := s.getTimer()
 		select {
 		case <-gone:
-			if left := daemonMinRun.Load() - time.Since(begun); left > 0 && s.state.Load() == StateStarted {
+			if left := daemonMinRun.Load() - time.Since(begun); left > 0 && s.holdDaemonEnd() {
 				gone, held = nil, time.After(left)
 				continue
 			}
@@ -1841,7 +1888,7 @@ func (s *BGProcessService) monitorDaemon() {
 			s.handleTimerExpired(timer)
 
 		case <-s.timerUpdateCh:
-			if held != nil && s.state.Load() != StateStarted {
+			if held != nil && s.stopCarriedOut() {
 				s.handleDaemonTermination() // a stop: no more reason to wait
 				return
 			}
@@ -1850,6 +1897,26 @@ func (s *BGProcessService) monitorDaemon() {
 			return
 		}
 	}
+}
+
+// holdDaemonEnd notes that the daemon has ended, for a stop to know while
+// monitorDaemon waits to act on it. False if a stop is under way.
+func (s *BGProcessService) holdDaemonEnd() bool {
+	s.services.queueMu.Lock()
+	defer s.services.queueMu.Unlock()
+	if s.state.Load() != StateStarted {
+		return false
+	}
+	s.endedDaemon = s.daemonPID
+	return true
+}
+
+// stopCarriedOut reports whether a stop has done what it does while the
+// daemon is there: its stop-command has run, and the signals are sent.
+func (s *BGProcessService) stopCarriedOut() bool {
+	s.services.queueMu.Lock()
+	defer s.services.queueMu.Unlock()
+	return s.state.Load() == StateStopping && s.stopIssued && s.stopPID == 0
 }
 
 // handleDaemonTermination handles when the daemon process disappears.
@@ -1886,7 +1953,7 @@ func (s *BGProcessService) handleDaemonTermination() {
 	s.exitStatus = ExitStatus{Vanished: true}
 
 	s.lastDaemonPID = s.daemonPID
-	s.daemonPID = 0
+	s.daemonPID, s.endedDaemon = 0, 0
 	s.publishPID()
 	s.cancelTimer()
 
@@ -2169,7 +2236,11 @@ func (s *BGProcessService) armTimer(d time.Duration, purpose bgTimerPurpose) {
 	s.cancelTimer()
 	s.processTimer = time.NewTimer(d)
 	s.timerPurpose = purpose
+	s.wakeMonitor()
+}
 
+// wakeMonitor has the monitor look at the timer and the state again.
+func (s *BGProcessService) wakeMonitor() {
 	if s.timerUpdateCh != nil {
 		select {
 		case s.timerUpdateCh <- struct{}{}:

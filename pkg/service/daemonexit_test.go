@@ -1,7 +1,12 @@
 package service
 
 import (
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -53,7 +58,92 @@ func TestDaemonThatEndsAtOnceIsHeldBack(t *testing.T) {
 	if st := svc.State(); st != StateStarted {
 		t.Fatalf("state %v at once", st)
 	}
+
+	// A stop ends the wait, also without a stop-timeout to wake it.
+	set.queueMu.Lock()
+	svc.SetStopTimeout(0)
+	set.queueMu.Unlock()
 	set.StopService(svc)
 	mustReachState(t, svc, StateStopped)
+}
 
+// A daemon that has just ended may have left workers. A stop before its end
+// is acted on takes them down as it does with the daemon there: by the signal
+// to its process group, by the stop-command, and by the one to the cgroup.
+func TestStopReachesTheWorkersOfAnEndedDaemon(t *testing.T) {
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip(err)
+	}
+	old := daemonMinRun.Load()
+	daemonMinRun.Store(time.Hour)
+	t.Cleanup(func() { daemonMinRun.Store(old) })
+	for _, c := range []struct {
+		name          string
+		own           string // the worker is in a session of its own
+		stopCommand   string // with the worker's pid for %s
+		cgroup, alone bool
+		timeout       time.Duration
+		left          bool
+	}{
+		{name: "group"},
+		{name: "group, stop-timeout", timeout: time.Hour},
+		{name: "group after the stop-command", stopCommand: "true # %s"},
+		{name: "group after the stop-command, stop-timeout", stopCommand: "true # %s", timeout: time.Hour},
+		{name: "group after a stop-command that fails", stopCommand: "false # %s"},
+		{name: "stop-command", own: "setsid ", stopCommand: "kill %s"},
+		{name: "cgroup", own: "setsid ", cgroup: true},
+		{name: "signal-process-only", alone: true, left: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			set, _ := newTestSet()
+			dir := t.TempDir()
+			pf, wf := filepath.Join(dir, "pid"), filepath.Join(dir, "worker")
+			script := filepath.Join(dir, "daemon")
+			if err := os.WriteFile(script, []byte(c.own+"sleep 1000 &\necho $! > "+wf+"\nsleep 0.2\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			svc := NewBGProcessService(set, "svc")
+			svc.SetCommand([]string{"/bin/sh", "-c", "setsid /bin/sh " + script + " >/dev/null 2>&1 & echo $! > " + pf})
+			svc.SetPIDFile(pf)
+			svc.SetStopTimeout(c.timeout)
+			svc.Flags.SignalProcessOnly = c.alone
+			set.AddService(svc)
+			set.StartService(svc)
+			mustReachState(t, svc, StateStarted)
+			waitUntil(t, "the end of the daemon, seen by its monitor", func() bool {
+				set.queueMu.Lock()
+				defer set.queueMu.Unlock()
+				return svc.endedDaemon > 0
+			})
+			b, _ := os.ReadFile(wf)
+			worker, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+			if worker <= 1 || syscall.Kill(worker, 0) != nil {
+				t.Fatalf("no worker (%q)", b)
+			}
+			t.Cleanup(func() { killIfAlive(worker) })
+
+			set.queueMu.Lock()
+			if c.stopCommand != "" {
+				svc.SetStopCommand([]string{"/bin/sh", "-c", fmt.Sprintf(c.stopCommand, strconv.Itoa(worker))})
+			}
+			if c.cgroup {
+				if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"), b, 0o644); err != nil {
+					t.Error(err)
+				}
+				svc.Flags.KillAllOnStop = true
+				svc.Record().SetCgroupPath(dir)
+				svc.Record().runCgroup.Store(nil)
+			}
+			set.queueMu.Unlock()
+			set.StopService(svc)
+			mustReachState(t, svc, StateStopped)
+			if c.left {
+				if syscall.Kill(worker, 0) != nil || procIsZombie(worker) {
+					t.Error("the worker was signalled")
+				}
+				return
+			}
+			waitUntil(t, "the end of the worker", func() bool { return syscall.Kill(worker, 0) != nil || procIsZombie(worker) })
+		})
+	}
 }
