@@ -240,7 +240,7 @@ func startDaemon(opts Options) (procIdentity, <-chan string, error) {
 	if opts.OOMScoreAdj != nil {
 		_ = setOOMScoreAdj(pid, *opts.OOMScoreAdj)
 	}
-	if opts.IOClass != 0 {
+	if opts.IOPrioSet {
 		_ = setIOPrio(pid, opts.IOClass, opts.IOLevel)
 	}
 

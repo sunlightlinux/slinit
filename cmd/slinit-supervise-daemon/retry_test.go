@@ -180,3 +180,14 @@ func TestTrailingSignalScheduleIsBounded(t *testing.T) {
 		t.Fatal("--retry TERM still waiting after 5s on a daemon that ignores TERM")
 	}
 }
+
+// --retry 0 is OpenRC's "signal and do not wait"; it was refused.
+func TestParseRetryZero(t *testing.T) {
+	steps, err := ParseRetry("0", syscall.SIGTERM)
+	if err != nil || len(steps) != 1 || steps[0].Signal != syscall.SIGTERM || steps[0].Timeout != finalSignalGrace {
+		t.Errorf("ParseRetry(0) = %v, %v", steps, err)
+	}
+	if _, unbounded := scheduleBudget(steps); unbounded {
+		t.Error("--retry 0 waits for ever")
+	}
+}

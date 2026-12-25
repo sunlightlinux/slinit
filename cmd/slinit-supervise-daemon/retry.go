@@ -45,8 +45,13 @@ func ParseRetry(spec string, defaultSig syscall.Signal) ([]Step, error) {
 		return nil, fmt.Errorf("empty retry spec")
 	}
 	if n, err := strconv.Atoi(spec); err == nil {
-		if n <= 0 {
-			return nil, fmt.Errorf("retry timeout must be positive")
+		if n < 0 {
+			return nil, fmt.Errorf("retry timeout must not be negative")
+		}
+		if n == 0 {
+			// OpenRC's "signal and do not wait"; long enough to see
+			// whether it had an effect.
+			return []Step{{Signal: defaultSig, Timeout: finalSignalGrace}}, nil
 		}
 		return []Step{
 			{Signal: defaultSig, Timeout: time.Duration(n) * time.Second},

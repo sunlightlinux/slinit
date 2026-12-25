@@ -283,7 +283,7 @@ func spawn(binary string, argv []string, opts Options) (int, *notifyState, error
 			fmt.Fprintf(os.Stderr, "warning: oom_score_adj(%d): %v\n", *opts.OOMScoreAdj, err)
 		}
 	}
-	if opts.IOClass != 0 {
+	if opts.IOPrioSet {
 		if err := setIOPrio(pid, opts.IOClass, opts.IOLevel); err != nil && opts.Verbose {
 			fmt.Fprintf(os.Stderr, "warning: ioprio_set: %v\n", err)
 		}

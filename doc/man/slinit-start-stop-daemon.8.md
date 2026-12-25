@@ -178,7 +178,8 @@ does not stop the start.
 
 **-I**, **--ionice** *CLASS*[:*LEVEL*]
 :   Set **ioprio_set**(2). *CLASS* is one of **rt**/**realtime** (1),
-    **be**/**best-effort** (2), or **idle** (3). *LEVEL* is 0-7.
+    **be**/**best-effort** (2), **idle** (3) or **none** (0, since
+    4.24.0). *LEVEL* is 0-7.
 
 **-w**, **--wait** *MS*
 :   Sleep *MS* milliseconds after starting the child (readiness fudge).
@@ -271,7 +272,8 @@ child before **exec**(2) — a peer task cannot set them from outside.
 :   Escalation schedule. Two forms:
 
     - Integer seconds: **--retry 5** is shorthand for
-      **--retry TERM/5/KILL/5**.
+      **--retry TERM/5/KILL/5**. **0** sends the signal and returns
+      (since 4.24.0).
     - Slash-separated: **--retry TERM/30/KILL/5** sends SIGTERM, waits
       up to 30s, then sends SIGKILL and waits up to 5s.
 

@@ -35,6 +35,8 @@ func setIOPrio(pid, class, level int) error {
 // parseIOSchedClass maps names to ioprio_set class numbers.
 func parseIOSchedClass(name string) (int, bool) {
 	switch name {
+	case "none", "0":
+		return 0, true
 	case "realtime", "rt", "1":
 		return 1, true
 	case "best-effort", "be", "2":

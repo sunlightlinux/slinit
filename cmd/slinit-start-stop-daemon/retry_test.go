@@ -268,3 +268,14 @@ func TestRunScheduleForeverRepeats(t *testing.T) {
 		t.Fatal("forever schedule did not notice the process exit")
 	}
 }
+
+// --retry 0 is OpenRC's "signal and do not wait"; it was refused.
+func TestParseRetryZero(t *testing.T) {
+	steps, err := ParseRetry("0", syscall.SIGHUP)
+	if err != nil || len(steps) != 1 || steps[0] != (Step{Signal: syscall.SIGHUP, Timeout: noWait}) {
+		t.Errorf("ParseRetry(0) = %v, %v", steps, err)
+	}
+	if _, err := ParseRetry("-1", syscall.SIGHUP); err == nil {
+		t.Error("ParseRetry(-1) was accepted")
+	}
+}

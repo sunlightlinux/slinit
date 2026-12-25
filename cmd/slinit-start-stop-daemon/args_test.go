@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"syscall"
 	"testing"
 )
@@ -177,5 +178,18 @@ func TestParseArgsShortFused(t *testing.T) {
 	}
 	if opts.Mode != "start" {
 		t.Errorf("mode=%q", opts.Mode)
+	}
+}
+
+// Class 0 (none) is the default of a process, and OpenRC takes it.
+func TestIOPrioNone(t *testing.T) {
+	for _, v := range []string{"0", "0:4", "none"} {
+		opts, _, err := parseArgs([]string{"-S", "-x", "/bin/true", "--ionice", v})
+		if err != nil || !opts.IOPrioSet || opts.IOClass != 0 || opts.IOLevel != 0 {
+			t.Errorf("--ionice %s: set %v, %d:%d, %v", v, opts.IOPrioSet, opts.IOClass, opts.IOLevel, err)
+		}
+	}
+	if err := setIOPrio(os.Getpid(), 0, 0); err != nil {
+		t.Errorf("ioprio_set: %v", err)
 	}
 }

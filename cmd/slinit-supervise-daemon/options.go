@@ -69,6 +69,7 @@ type Options struct {
 	Umask        *uint32
 	IOClass      int
 	IOLevel      int
+	IOPrioSet    bool // --ionice was given; class 0 is one too
 	Env          []string
 	Stdin        string
 	Stdout       string

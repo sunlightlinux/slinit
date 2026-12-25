@@ -57,6 +57,7 @@ type Options struct {
 	Env          []string
 	IOClass      int
 	IOLevel      int
+	IOPrioSet    bool // --ionice was given; class 0 is one too
 	Signal       syscall.Signal
 	SignalOnly   bool // --signal without a mode: send it and return
 	Retry        string
@@ -304,6 +305,7 @@ func parseArgs(args []string) (Options, []string, error) {
 			}
 			opts.IOClass = cls
 			opts.IOLevel = lvl
+			opts.IOPrioSet = true
 		case "-s", "--signal":
 			v, err := need(name, attached)
 			if err != nil {
@@ -435,6 +437,9 @@ func parseIONice(s string) (int, int, error) {
 			return 0, 0, fmt.Errorf("--ionice: level out of range (0-7)")
 		}
 		lvl = n
+	}
+	if cls == 0 {
+		lvl = 0 // the class has none
 	}
 	return cls, lvl, nil
 }

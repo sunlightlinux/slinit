@@ -123,7 +123,8 @@ daemon.
 
 **-I**, **--ionice** *CLASS*[**:***LEVEL*]
 :   **ioprio_set**(2). *CLASS* is **rt**/**realtime** (1),
-    **be**/**best-effort** (2), or **idle** (3). *LEVEL* 0-7.
+    **be**/**best-effort** (2), **idle** (3) or **none** (0, since
+    4.24.0). *LEVEL* 0-7.
 
 **-e**, **--env** *KEY*=*VAL*
 :   Append an environment entry. Repeatable.

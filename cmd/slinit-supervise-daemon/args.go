@@ -178,6 +178,7 @@ func parseArgs(args []string) (Options, error) {
 			}
 			opts.IOClass = cls
 			opts.IOLevel = lvl
+			opts.IOPrioSet = true
 		case "-e", "--env":
 			v, err := need(name, attached)
 			if err != nil {
@@ -362,6 +363,9 @@ func parseIONice(s string) (int, int, error) {
 			return 0, 0, fmt.Errorf("--ionice: level out of range (0-7)")
 		}
 		lvl = n
+	}
+	if cls == 0 {
+		lvl = 0 // the class has none
 	}
 	return cls, lvl, nil
 }
