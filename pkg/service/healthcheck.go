@@ -33,7 +33,10 @@ type HealthChecker struct {
 	mu       sync.Mutex
 	failures int // consecutive failure count
 	// left and unhealthyLeft are a check and an unhealthy-command that did
-	// not end when they were killed. Only the loop uses them.
+	// not end when they were killed. Only the loop uses them. As many
+	// checks may be left so as runs of a hook: with one, a service whose
+	// check hangs for good was never found unhealthy where that takes two
+	// failures.
 	left, unhealthyLeft leftBehind
 	// noUserSaid: the log has it that the check is not run for want of
 	// the service's user. Only the loop uses it.
@@ -65,6 +68,7 @@ func NewHealthChecker(svc Service, cmd []string, interval, delay time.Duration,
 		svc:          svc,
 		logger:       logger,
 		onFail:       onFail,
+		left:         leftBehind{limit: maxHooksLeft},
 	}
 }
 

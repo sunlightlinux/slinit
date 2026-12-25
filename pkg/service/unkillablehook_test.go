@@ -150,8 +150,8 @@ func TestLeftBehindRunsAgainOnceEnded(t *testing.T) {
 	}
 }
 
-// The health check counts it as failed, once: while it is stuck there is no
-// other, which says nothing about the service, or about its next run.
+// The health check counts each one as failed. With too many of them stuck no
+// other is run, which says nothing about the service, or about its next run.
 func TestAHealthCheckNoKillEnds(t *testing.T) {
 	stuckCommands(t)
 	n := make(chan struct{}, 1000)
@@ -165,15 +165,22 @@ func TestAHealthCheckNoKillEnds(t *testing.T) {
 		return nil
 	})
 	set, _ := newTestSet()
-	hc := NewHealthChecker(sleeper(set, "web"), []string{"/bin/sh"}, 10*time.Millisecond, 0, 2, nil, set.logger,
-		func() { t.Error("found unhealthy") })
-	for range 4 {
+	limit, unhealthy := maxHooksLeft+1, 0
+	hc := NewHealthChecker(sleeper(set, "web"), []string{"/bin/sh"}, 10*time.Millisecond, 0, limit, nil, set.logger,
+		func() { unhealthy++ })
+	for i := range maxHooksLeft + 3 {
 		if !hc.checkOnce(context.Background()) {
 			t.Fatal("the checks end")
 		}
-		if f := hc.ConsecutiveFailures(); f != 1 || len(n) != 1 {
-			t.Fatalf("%d failures with %d checks run, want one of each", f, len(n))
+		want := min(i+1, maxHooksLeft)
+		if f := hc.ConsecutiveFailures(); f != want || len(n) != want {
+			t.Fatalf("%d failures with %d checks run, want %d of each", f, len(n), want)
 		}
+	}
+	two := NewHealthChecker(sleeper(set, "db"), []string{"/bin/sh"}, 10*time.Millisecond, 0, 2, nil, set.logger,
+		func() { unhealthy++ })
+	if !two.checkOnce(context.Background()) || two.checkOnce(context.Background()) || unhealthy != 1 {
+		t.Errorf("found unhealthy %d times, want once, at the second check", unhealthy)
 	}
 	over.Store(true)
 	close(hold)
