@@ -465,6 +465,7 @@ jobs:
         # entry has none left.
         package:
           - tests/fuzz
+          - pkg/bpfiface
           - pkg/config
           - pkg/control
           - pkg/hostname
