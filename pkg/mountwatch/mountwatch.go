@@ -34,9 +34,14 @@ import (
 // test can have it unreadable for a while.
 var mountInfoPath = "/proc/self/mountinfo"
 
-// pollInterval bounds how long a mount can go unnoticed when the kernel
-// does not deliver POLLPRI, and is also what makes Close responsive.
-const pollInterval = time.Second
+// rereadInterval is how often the table is read though the kernel reported
+// no change to it: in case it does not report them (a sandbox with a /proc
+// of its own). retryInterval is the same after a read that failed, for
+// want of a descriptor most likely. Variables for the tests.
+var (
+	rereadInterval = time.Minute
+	retryInterval  = time.Second
+)
 
 // At most mountRateBurst re-reads of the mount table per
 // mountRateInterval: systemd's DefaultMountRateLimitBurst= and
@@ -67,12 +72,17 @@ type Logger interface {
 // registrations.
 type Watcher struct {
 	logger Logger
-	f      *os.File
 
-	// stop is closed by Close to unblock Run. The poll wakes on its own
-	// timeout rather than on this, which is why the timeout exists at
-	// all; shutdown would otherwise wait for the next mount on the
-	// system, which may never come.
+	// fd is the table the loop polls. A bare descriptor, not an os.File:
+	// that would be in Go's netpoller as well, and the kernel reports a
+	// change once, to whichever poll of the open file asks first
+	// (mounts_poll). The runtime took up to 40 of 100 changes from the
+	// loop, which read the whole table every second to make up for it.
+	fd int
+	// kickFd is an eventfd that wakes the poll: for Close, and for a
+	// registration that the loop is to look at.
+	kickFd int
+
 	stop     chan struct{}
 	stopOnce sync.Once
 
@@ -82,7 +92,7 @@ type Watcher struct {
 	wakeOnce sync.Once
 
 	// done is closed by the poll loop when it exits, so Close can wait
-	// for it to stop touching w.f before closing the file. Closing an fd
+	// for it to stop touching w.fd before closing it. Closing an fd
 	// another thread is polling is not merely untidy: the number can be
 	// reused by the next open and the poll then watches something else.
 	done chan struct{}
@@ -101,6 +111,7 @@ type Watcher struct {
 	regs      map[string]map[string]func()
 	unchecked map[string]map[string]bool
 	known     mountTable // what the last read found
+	closed    bool       // the descriptors are
 }
 
 // mountTable maps each mount point to the mounts on it, one unless they
@@ -133,13 +144,19 @@ func (t mountTable) changes(before mountTable) (appeared []string, anyNew bool) 
 
 // New opens the mount table. The caller must Run it and Close it.
 func New(logger Logger) (*Watcher, error) {
-	f, err := os.Open(mountInfoPath)
+	fd, err := unix.Open(mountInfoPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("opening the mount table: %w", err)
 	}
+	kickFd, err := unix.Eventfd(0, unix.EFD_CLOEXEC|unix.EFD_NONBLOCK)
+	if err != nil {
+		unix.Close(fd)
+		return nil, fmt.Errorf("eventfd: %w", err)
+	}
 	w := &Watcher{
 		logger: logger,
-		f:      f,
+		fd:     fd,
+		kickFd: kickFd,
 		stop:   make(chan struct{}),
 		wake:   make(chan struct{}),
 		done:   make(chan struct{}),
@@ -151,7 +168,8 @@ func New(logger Logger) (*Watcher, error) {
 	// than treating every filesystem already mounted at boot as news.
 	known, err := w.readMountpoints()
 	if err != nil {
-		f.Close()
+		unix.Close(fd)
+		unix.Close(kickFd)
 		return nil, err
 	}
 	w.known = known
@@ -216,6 +234,9 @@ func (w *Watcher) Add(path, id string, fn func()) error {
 	}
 
 	w.wakeOnce.Do(func() { close(w.wake) })
+	if !already {
+		w.kick()
+	}
 
 	if already {
 		w.logger.Debug("mountwatch: %s is already mounted, firing on arm", path)
@@ -263,6 +284,7 @@ func (w *Watcher) run() {
 
 	var windowStart time.Time
 	inWindow := 0
+	timeout := rereadInterval
 	for {
 		select {
 		case <-w.stop:
@@ -277,31 +299,30 @@ func (w *Watcher) run() {
 		// at 23,289 iterations in one second inside the test VM, which
 		// is a core burnt in PID 1 for nothing.
 		fds := []unix.PollFd{{
-			Fd:     int32(w.f.Fd()),
+			Fd:     int32(w.fd),
 			Events: unix.POLLPRI | unix.POLLERR,
+		}, {
+			Fd:     int32(w.kickFd),
+			Events: unix.POLLIN,
 		}}
-		n, err := unix.Poll(fds, int(pollInterval.Milliseconds()))
+		_, err := unix.Poll(fds, int(timeout.Milliseconds()))
 		if err != nil && err != unix.EINTR {
 			w.logger.Warn("mountwatch: poll failed, falling back to the "+
 				"interval re-read only: %v", err)
+			select {
+			case <-w.stop:
+				return
+			case <-time.After(retryInterval):
+			}
 		}
-		_ = n
+		if fds[1].Revents != 0 {
+			var b [8]byte
+			_, _ = unix.Read(w.kickFd, b[:])
+		}
 
-		// The table is diffed on EVERY wake, including a bare timeout,
-		// and that is the load-bearing part of this loop — poll is only
-		// here to make the common case fast.
-		//
-		// The reason is measured, not defensive. In the test VM, POLLPRI
-		// arrives for the first couple of mount-table changes after the
-		// fd is opened and then stops arriving entirely: the loop stayed
-		// healthy (timeouts kept ticking, the fd stayed valid) while a
-		// tmpfs mount that /proc/1/mountinfo plainly showed produced no
-		// notification at all. A watcher that trusted the notification
-		// would simply stop noticing mounts, with nothing in any log to
-		// say so — the exact failure this trigger exists to avoid.
-		//
-		// Re-reading costs an open and a few KB of parsing per second,
-		// which is not worth optimising away for a correctness guarantee.
+		// The table is diffed on every wake, whatever it was for. A
+		// change that comes while it is read is reported by the next
+		// poll: the kernel keeps count for the open file.
 		now := time.Now()
 		if now.Sub(windowStart) >= mountRateInterval {
 			windowStart, inWindow = now, 0
@@ -315,17 +336,29 @@ func (w *Watcher) run() {
 			windowStart, inWindow = time.Now(), 0
 		}
 		inWindow++
-		w.dispatch()
+		timeout = rereadInterval
+		if !w.dispatch() {
+			timeout = retryInterval
+		}
+	}
+}
+
+// kick wakes the loop.
+func (w *Watcher) kick() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.closed {
+		_, _ = unix.Write(w.kickFd, []byte{1, 0, 0, 0, 0, 0, 0, 0})
 	}
 }
 
 // dispatch re-reads the table and fires the registrations whose
-// mountpoint has just appeared.
-func (w *Watcher) dispatch() {
+// mountpoint has just appeared. False: the table could not be read.
+func (w *Watcher) dispatch() bool {
 	current, err := w.readMountpoints()
 	if err != nil {
 		w.logger.Warn("mountwatch: re-reading the mount table: %v", err)
-		return
+		return false
 	}
 
 	w.mu.Lock()
@@ -360,6 +393,7 @@ func (w *Watcher) dispatch() {
 	for _, fn := range fire {
 		fn()
 	}
+	return true
 }
 
 // readMountpoints returns the mount points in the table, with what is
@@ -440,9 +474,16 @@ func unescapeMountPath(s string) string {
 
 // Close stops Run and releases the mount table.
 func (w *Watcher) Close() {
-	w.stopOnce.Do(func() { close(w.stop) })
-	<-w.done
-	w.f.Close()
+	w.stopOnce.Do(func() {
+		close(w.stop)
+		w.kick()
+		<-w.done
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.closed = true
+		unix.Close(w.fd)
+		unix.Close(w.kickFd)
+	})
 }
 
 // Watching reports whether any service has registered, i.e. whether the

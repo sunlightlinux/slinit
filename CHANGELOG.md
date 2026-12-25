@@ -872,6 +872,12 @@ verified with `git tag -v`.
   ran for less than a second is still acted on when the second is over.
   Before Linux 5.3 it is looked for every second as it was.
 
+- **`start-on-mount`: every mount is noticed at once,** and the mount table
+  is no longer read every second while a service waits for a mount. slinit's
+  runtime took some of the kernel's notices, so that a mount could go
+  unnoticed until the next read. The table is still read once a minute, for
+  systems that send no notices.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

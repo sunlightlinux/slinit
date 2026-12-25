@@ -19,14 +19,9 @@ func TestAddWhileTheTableIsUnreadable(t *testing.T) {
 	mountInfoPath = table
 	defer func() { mountInfoPath = old }()
 
-	f, err := os.Open(table)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
 	// Without New's goroutine: the test is the one that dispatches.
 	w := &Watcher{
-		logger: testLogger{}, f: f, wake: make(chan struct{}),
+		logger: testLogger{}, closed: true, wake: make(chan struct{}),
 		regs: map[string]map[string]func(){}, unchecked: map[string]map[string]bool{},
 		known: mountTable{"/data": {"36 0:31 /"}},
 	}

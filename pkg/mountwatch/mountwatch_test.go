@@ -254,9 +254,9 @@ func TestRunCostsNothingUntilSomethingRegisters(t *testing.T) {
 	var reads int32
 	w.onRead = func() { atomic.AddInt32(&reads, 1) }
 
-	// Comfortably longer than pollInterval: if Run polled, this would
+	// Comfortably longer than retryInterval: if Run polled, this would
 	// have produced several reads by now.
-	time.Sleep(3 * pollInterval)
+	time.Sleep(3 * retryInterval)
 
 	if n := atomic.LoadInt32(&reads); n != 0 {
 		t.Errorf("Run performed %d mount-table reads with no registrations; "+
@@ -273,8 +273,10 @@ func TestRunCostsNothingUntilSomethingRegisters(t *testing.T) {
 	if !w.Watching() {
 		t.Error("Watching() is false after a registration")
 	}
-	time.Sleep(2 * pollInterval)
-	if n := atomic.LoadInt32(&reads); n == 0 {
+	for end := time.Now().Add(20 * time.Second); atomic.LoadInt32(&reads) < 2 && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	if n := atomic.LoadInt32(&reads); n < 2 { // Add makes one
 		t.Error("Run performed no reads after a registration; the loop never started")
 	}
 }
@@ -304,7 +306,7 @@ func TestSamePathRegistrationsAreIndependent(t *testing.T) {
 	// The first Add wakes the loop, which re-reads the table into
 	// w.known; doing that after newMount's delete below would hide the
 	// "new" mount. Let it happen first. The loop's own next pass is a
-	// pollInterval away, past the end of the test.
+	// rereadInterval away, past the end of the test.
 	time.Sleep(100 * time.Millisecond)
 	newMount := func() {
 		w.mu.Lock()
