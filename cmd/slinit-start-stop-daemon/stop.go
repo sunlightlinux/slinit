@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -48,21 +49,12 @@ func cmdStop(opts Options) int {
 
 	final := exitOK
 	gone := map[int]bool{}
-	for _, pid := range pids {
-		t, ok := openTarget(pid)
-		// Looked at again now that the pid cannot change hands: it may
-		// have since the search.
-		if !ok || !processMatches(pid, crit) {
-			t.close()
-			gone[pid] = true
-			continue
-		}
-		if err := runSchedule(t, schedule, opts); err != nil {
-			fmt.Fprintf(os.Stderr, "stop pid=%d: %v\n", pid, err)
+	for _, r := range stopAll(pids, crit, schedule, opts) {
+		if r.err != nil {
+			fmt.Fprintf(os.Stderr, "stop pid=%d: %v\n", r.pid, r.err)
 			final = exitInsufficientPri
 		}
-		gone[pid] = !t.alive()
-		t.close()
+		gone[r.pid] = r.gone
 	}
 
 	// Best-effort pidfile cleanup once the last matching pid is gone.
@@ -72,6 +64,40 @@ func cmdStop(opts Options) int {
 		}
 	}
 	return final
+}
+
+// stopResult is how the schedule ended for one process.
+type stopResult struct {
+	pid  int
+	gone bool
+	err  error
+}
+
+// stopAll runs the schedule on all of pids side by side, as OpenRC sends
+// a signal to all of them and then waits. One after the other, each could
+// take the whole of the schedule, and the last ones were left to run on
+// without the first.
+func stopAll(pids []int, crit MatchCriteria, schedule []Step, opts Options) []stopResult {
+	results := make([]stopResult, len(pids))
+	var wg sync.WaitGroup
+	for i, pid := range pids {
+		o := opts
+		o.Progress = opts.Progress && i == 0 // one row of dots
+		wg.Go(func() {
+			t, ok := openTarget(pid)
+			defer t.close()
+			// Looked at again now that the pid cannot change hands: it
+			// may have since the search.
+			if !ok || !processMatches(pid, crit) {
+				results[i] = stopResult{pid: pid, gone: true}
+				return
+			}
+			err := runSchedule(t, schedule, o)
+			results[i] = stopResult{pid: pid, gone: !t.alive(), err: err}
+		})
+	}
+	wg.Wait()
+	return results
 }
 
 func buildSchedule(opts Options) ([]Step, error) {

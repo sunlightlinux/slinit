@@ -1132,6 +1132,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `slinit-start-stop-daemon` and `slinit-supervise-daemon` accept `--retry 0`
   (send the signal and do not wait) and `--ionice 0`, as OpenRC does.
 
+- `slinit-start-stop-daemon --stop` stops several matching processes at the same
+  time. Each waited for the ones before it: four with `--retry TERM/2/KILL/2`
+  took 8 seconds, and a boot or shutdown waits that long.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -33,7 +33,8 @@ restart, and hardening.
 
 **-K**, **--stop**
 :   Send a signal to every matching process, optionally following an
-    escalation schedule.
+    escalation schedule, which runs for all of them at the same time
+    (since 4.24.0; before, for one after the other).
 
 **--status**
 :   Query whether a matching process is running. Prints matched PIDs
