@@ -62,6 +62,12 @@ most likely to be met first:
   with a backslash that begins no valid escape.
 - **`slinit-sysusers` gives a new user a group of its own**, and not the number
   of another's group. Accounts that exist are not changed.
+- **In a container whose cgroup slinit may write**, slinit and the services
+  without a cgroup of their own run in `init.scope`, and slices are made below
+  the container's cgroup.
+- **Exit statuses: `slinitctl` and other tools fail where they took a mistake
+  for success**: output that is lost, a value or a word they do not know, a
+  second service that does not exist.
 
 **Going back to 4.23.1.** Install all programs of 4.23.1 together, and reboot.
 Before that, take out of the service files what it does not know, or it does
@@ -80,7 +86,10 @@ not load them:
   with a system call filter does not start there at all.
 
 A file converted by 4.24.0 may have any of them: convert it again with the old
-converter. A systemd unit loaded directly is loaded, but without what 4.23.1
+converter. So do that with a service that `slinit-openrc-convert` wrapped: it
+runs that program with `--openrc-run`, which 4.23.1's does not have. A `.mount`
+file with `UUID=` and the like in `what =` keeps `slinit-mount` 4.23.1 from
+mounting it. A systemd unit loaded directly is loaded, but without what 4.23.1
 does not know, the limits on its network interfaces included; the log says
 what is left out.
 
@@ -683,6 +692,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
   before them count, as there. A name of an address family that is not known
   is left out, as in systemd up to 260 and from 263; 261 and 262 stop at it
   and leave the rest of the line out.
+  Compat: a unit with such a `~` or such quotes, which loaded without the
+  words that were not understood, does not load any more.
 
 - systemd units: a masked socket unit stays closed. A mask in */etc* did not
   hide the unit of that name in */usr/lib*, nor an instance's mask the
@@ -709,7 +720,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - A systemd unit with a `:` in the name of `User=` or `Group=`, or with a
   `RootDirectory=` that is not absolute, is refused whatever comes after it, as
   in systemd. A later empty line of the same setting made the unit load without
-  the user or the directory.
+  the user or the directory. Compat: such a unit does not load any more; take
+  the wrong line out.
 
 - A systemd unit whose `User=` or `Group=` expands to nothing (`User=%i` in a
   unit that is no template) is refused, as in systemd. The service ran as
@@ -760,8 +772,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   removes objects while it answers, and in rare cases their table was read at
   the moment it changed: the daemon ended, was started again and kept its
   sessions, but a login in progress was lost. Exports now take turns, and
-  introspection is answered from a table of slinit's own, with the same text. *slinit-hostnamed*, *slinit-localed*,
-  *slinit-timedated* and *slinit-systemd1-env* do the same.
+  introspection is answered from a table of slinit's own, with the same text.
+  *slinit-hostnamed*, *slinit-localed*, *slinit-timedated* and
+  *slinit-systemd1-env* do the same.
 
 - **slinit-logind: the list of sessions in a user's or a seat's properties
   is no longer overwritten while it is being sent.** When sessions came
@@ -1008,7 +1021,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `slinit-runit-convert` runs a wrapped `run`, `finish` or `check` script
   with the interpreter of its `#!` line and that line's argument, as `runsv`
   does. All were given to `/bin/sh`: a bash script failed where `sh` is dash
-  or busybox, and `#!/bin/sh -e` lost its `-e`.
+  or busybox, and `#!/bin/sh -e` lost its `-e`. Compat: with that `-e` such a
+  script now ends at its first command that fails, as under runit.
 
 - `slinitctl run --on-active` waits for a delay such as `200ms` or `1h30m`,
   which the manual gives as valid. It was handed to `sleep(1)` as written,
@@ -1031,7 +1045,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `slinit-mount`: one bad `.mount` file no longer keeps the others from
   being set up. It is named in a warning and skipped; on a reload the unit
   it gave before stays as it was. The exit status is 1 only when no file
-  can be used.
+  can be used. Compat: that a file is bad is told by the warning alone, not
+  by the exit status or by mounts that are missing altogether.
 
 - `slinit-mount`: `what =` takes `UUID=`, `LABEL=`, `PARTUUID=` and
   `PARTLABEL=`, as `/etc/fstab` does, and an NFS mount gets the `addr=` the
@@ -1043,7 +1058,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
   they lie in the ranges of the `r` lines, or without those between
   `SYS_UID_MIN` and `SYS_UID_MAX` (`SYS_GID_`...) of `/etc/login.defs`, 101
   and 999 by default, as in systemd. The `r` lines and the lower end were
-  not looked at.
+  not looked at. Compat: a new account whose file has an ID outside of them
+  gets another number; give the number itself, or an `r` line that has it.
 
 - `slinit-journald`, in the binary format (the default): an I/O error on
   opening today's journal file no longer keeps events from being stored
@@ -1104,6 +1120,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   before `depend`. `netns` and `vrf` put the daemon into that network, and
   the start fails without the `ip` command. The interpreter line decides,
   also for a script with LSB headers. See FOREIGN SERVICE FORMATS in `slinit(8)`.
+  Compat: a script with a `start` of its own, which ran before, has its
+  `start_pre`, `required_files` and `required_dirs` too now, and does not
+  start where one of them fails.
 
 - An init.d script loads without the services it only `use`s, `want`s or
   has in `Should-Start`: nginx was refused as `afc-client` was not
@@ -1117,11 +1136,15 @@ does not finish a `u!` account that is not locked yet, whose comment in
   (`slinit-openrc-convert --openrc-run SCRIPT start`), which runs it as
   slinit's reader of init.d scripts does. The wrapper was
   `/usr/sbin/openrc-run`: `/sbin` on Alpine, and it refuses to run on a
-  system OpenRC did not boot. `--wrapper` still sets another.
+  system OpenRC did not boot. `--wrapper` still sets another. Compat: a file
+  converted now needs `slinit-openrc-convert` where it runs, not only where it
+  was converted; `--wrapper /usr/sbin/openrc-run` writes it as before.
 
 - `slinit-sysvinit-convert` keeps the order `wait` and `bootwait` entries
   give: the entries init starts only after one has ended get an `after:`
-  line naming it. All of them started at once.
+  line naming it. All of them started at once. Compat: in a file converted
+  now, a `wait` entry that does not end holds back those after it, as under
+  init.
 
 - `slinit-runit-convert` leaves `sv check DEP || exit 1` out of what it
   converts, having made it `waits-for: DEP`. Nothing answers `sv` under
@@ -1146,7 +1169,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - The daemon of `slinit-supervise-daemon` has a session and a process group of
   its own, as under OpenRC. One that signals its own group (`kill 0`) hit the
   supervisor too, and nothing started it again. Compat: a signal to the
-  supervisor's process group no longer reaches the daemon; `--signal` does.
+  supervisor's process group no longer reaches the daemon; use `--stop` or
+  `--signal`.
 
 - `slinit-supervise-daemon` writes to the system log why its daemon does not
   run: it ended too often, and how the last time, or could not be started or
@@ -1162,7 +1186,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
   before it starts anything, with exit 2: the start failed with the daemon
   running. It takes the policy's number too, and `fifo` and `rr` without a
   `--scheduler-priority` get priority 1, as in OpenRC; they were not applied.
-  Compat: with a policy it does not know no daemon runs any more.
+  Compat: with a policy it does not know no daemon runs any more, and one with
+  `fifo` or `rr` runs in real time now; take the option away if it should not.
 
 - `slinit-start-stop-daemon` and `slinit-supervise-daemon` accept `--retry 0`
   (send the signal and do not wait) and `--ionice 0`, as OpenRC does. The
@@ -1175,8 +1200,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `eend` and `ewend` (`slinit-einfo`) print their message only for a status that
   is not 0, and on stderr, as OpenRC does. `eend $? "Failed to load"` said
   "Failed to load" next to `[ ok ]`, and a real failure was lost with stdout.
-  Compat: a script that discards or reads the message of a failure finds it
-  on stderr, no longer on stdout.
+  Compat: a script that has its message printed for success too uses `einfo`
+  for it, and one that reads that of a failure reads stderr, not stdout.
 
 - Stopping a service, or a service that ends, no longer looks at every
   loaded service for one with `stop-propagated-from`. With 4000 services each
@@ -1198,11 +1223,14 @@ does not finish a `u!` account that is not locked yet, whose comment in
   slinit, and every service without a cgroup of its own, sat in the
   container's top cgroup, and the kernel gives the cgroups below one that
   holds processes no limits. slinit now moves into `init.scope` there, as
-  systemd does.
+  systemd does. Compat: what reads the cgroup of slinit, of a service without
+  a cgroup of its own or of a `docker exec` there finds it in `init.scope`.
 
 - In a container that sees the host's cgroups (`--cgroupns=host`) and may
   write them, slinit made its slices at the top of the host's hierarchy. They
-  are made in the container's own cgroup now.
+  are made in the container's own cgroup now. Compat: a monitor on the host
+  finds the services' cgroups below that of the container, and the
+  container's limits hold for them.
 
 - In a Docker container that may write its cgroup (`--security-opt
   writable-cgroups=true`) a service with a `slice` or `cgroup` did not start:
@@ -1213,7 +1241,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `condition-control-group-controller` and `assert-…` in a container that
   sees the host's cgroups (`--cgroupns=host`) ask for a controller in the
   container's own cgroup, as in systemd. They asked the host's root, which
-  has them all.
+  has them all. Compat: a service whose check held only for that reason is
+  skipped now, or fails with `assert-…`.
 
 - A cgroup file system that a service of a container mounts is used by the
   services after it. slinit looked for it only once, at its own start.
@@ -1224,7 +1253,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
   that is not valid fails the command before anything is set; it was left
   out, with exit status 0 when another was good. An empty property with a
   device (`IOReadBandwidthMax=`) takes back what was given before it, under
-  either name.
+  either name. Compat: a script that gives a value slinit does not take beside
+  good ones gets exit status 1 now, and none of them is set.
 
 - `slinitctl run --unit NAME` started another command than its own, with
   exit status 0, when a service of that name was loaded, an earlier
@@ -1248,6 +1278,7 @@ does not finish a `u!` account that is not locked yet, whose comment in
   cannot be written, as on a full disk; it was lost with
   exit status 0. The `is-*` queries of `slinitctl` keep the exit status that
   is their answer, and a command that did what it was asked keeps its 0.
+  Compat: a script that stops at an error (`set -e`) stops there now.
   `slinitctl status` reports every service it does not find.
 
 - `slinitctl reload-all` sends its user to the daemon's log for the services
