@@ -182,3 +182,49 @@ func TestCloseBoundsASlowReader(t *testing.T) {
 		t.Errorf("the client took %d bytes of %d before the close ended; want a part", n, chunks*writeChunk)
 	}
 }
+
+// Clients that never read are dropped once too much waits for all of them,
+// long before each has let maxQueuedEvents pile up; one that reads stays.
+func TestStuckSubscribersShareABound(t *testing.T) {
+	savedMax, savedShare, savedDeadline := maxQueuedTotal, queuedShare, writeDeadline
+	maxQueuedTotal, queuedShare, writeDeadline = 20<<10, 2<<10, 2*time.Minute
+	server, sockPath := setupTestServer(t)
+	defer func() {
+		server.Stop()
+		maxQueuedTotal, queuedShare, writeDeadline = savedMax, savedShare, savedDeadline
+	}()
+	ss := server.services
+	svc := service.NewInternalService(ss, "busy")
+	ss.AddService(svc)
+	reader := connectTest(t, sockPath)
+	defer reader.Close()
+	subscribeTest(t, reader, "busy")
+	const stuck = 5
+	for range stuck {
+		conn := connectTest(t, sockPath)
+		defer conn.Close()
+		subscribeTest(t, conn, "busy")
+	}
+
+	most := int64(0)
+	deadline := time.Now().Add(30 * time.Second)
+	for len(server.connList()) > 1 && time.Now().Before(deadline) {
+		ss.StartService(svc)
+		ss.StopService(svc)
+		most = max(most, server.evQueued.Load())
+		for range 4 { // two packets for each of the two
+			if _, _, err := ReadPacket(reader); err != nil {
+				t.Fatalf("the client that reads was dropped: %v", err)
+			}
+		}
+	}
+	if n := len(server.connList()); n != 1 {
+		t.Fatalf("%d connections left, want the one that reads", n)
+	}
+	if limit := maxQueuedTotal + (stuck+1)*int64(queuedShare); most > limit {
+		t.Errorf("%d bytes waited at one time, want at most %d", most, limit)
+	}
+	if n := server.evQueued.Load(); n != 0 {
+		t.Errorf("%d bytes still counted with nothing waiting", n)
+	}
+}

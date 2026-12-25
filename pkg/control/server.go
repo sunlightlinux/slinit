@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -45,6 +46,7 @@ type Server struct {
 	logger   *logging.Logger
 	conns    map[*Connection]struct{}
 	mu       sync.Mutex
+	evQueued atomic.Int64 // bytes of events waiting for all clients (maxQueuedTotal)
 	ctx      context.Context
 	cancel   context.CancelFunc
 	wg       sync.WaitGroup

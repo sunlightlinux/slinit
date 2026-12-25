@@ -19,7 +19,8 @@ import "github.com/sunlightlinux/slinit/internal/crashguard"
 //     writeMu. `slinitctl start` depends on that for a service that
 //     starts at once.
 //   - A client that takes nothing for writeDeadline is dropped, as is
-//     one that lets maxQueuedEvents pile up. When the connection closes
+//     one that lets maxQueuedEvents pile up, or more than its share when
+//     maxQueuedTotal waits for all of them. When the connection closes
 //     it has one writeDeadline for all that is left (limitWrites).
 //
 // Lock order: queueMu, then evMu; writeMu, then evMu. evMu is never held
@@ -29,6 +30,16 @@ import "github.com/sunlightlinux/slinit/internal/crashguard"
 // maxQueuedEvents bounds evBuf, in bytes: some 70000 transitions. A
 // variable for the tests.
 var maxQueuedEvents = 4 << 20
+
+// maxQueuedTotal bounds what waits for all clients together: 50 that had
+// stopped reading took slinit from 30 to over 400 MB before they were
+// dropped. Past it, a client with more than queuedShare waiting is dropped
+// at its next event; one that reads has next to nothing waiting. Variables
+// for the tests.
+var (
+	maxQueuedTotal int64 = 16 << 20
+	queuedShare          = 256 << 10
+)
 
 // maxSpareEvents is the largest buffer kept for reuse.
 const maxSpareEvents = 64 << 10
@@ -41,12 +52,13 @@ func (c *Connection) queueEvent(pkts []byte) {
 		c.evMu.Unlock()
 		return
 	}
-	if len(c.evBuf)+len(pkts) > maxQueuedEvents {
+	if n := len(c.evBuf) + len(pkts); n > maxQueuedEvents ||
+		n > queuedShare && c.server != nil && c.server.evQueued.Load() > maxQueuedTotal {
 		c.evMu.Unlock()
 		c.abandon()
 		return
 	}
-	c.evBuf = append(c.evBuf, pkts...)
+	c.setQueuedLocked(append(c.evBuf, pkts...))
 	start := !c.evFlushing
 	c.evFlushing = true
 	c.evMu.Unlock()
@@ -55,12 +67,22 @@ func (c *Connection) queueEvent(pkts []byte) {
 	}
 }
 
+// setQueuedLocked replaces evBuf and keeps the server's count of what
+// waits. Caller holds evMu.
+func (c *Connection) setQueuedLocked(buf []byte) {
+	if c.server != nil { // some tests have none
+		c.server.evQueued.Add(int64(len(buf) - len(c.evBuf)))
+	}
+	c.evBuf = buf
+}
+
 // abandon gives up on the client: nothing more is queued for it, and the
 // socket is closed, which ends a write in progress and serve()'s read,
 // and so the connection.
 func (c *Connection) abandon() {
 	c.evMu.Lock()
-	c.evDead, c.evBuf = true, nil
+	c.evDead = true
+	c.setQueuedLocked(nil)
 	c.evMu.Unlock()
 	_ = c.conn.Close()
 }
@@ -88,7 +110,8 @@ func (c *Connection) flushEvents() {
 func (c *Connection) drainEventsLocked() error {
 	c.evMu.Lock()
 	if c.closed {
-		c.evDead, c.evBuf = true, nil
+		c.evDead = true
+		c.setQueuedLocked(nil)
 		c.evMu.Unlock()
 		return errConnClosed
 	}
@@ -97,14 +120,15 @@ func (c *Connection) drainEventsLocked() error {
 		return nil
 	}
 	buf := c.evBuf
-	c.evBuf = c.evSpare[:0]
+	c.setQueuedLocked(c.evSpare[:0])
 	c.evMu.Unlock()
 
 	err := c.writeFramedLocked(buf)
 	c.evSpare = nil
 	if err != nil {
 		c.evMu.Lock()
-		c.evDead, c.evBuf = true, nil
+		c.evDead = true
+		c.setQueuedLocked(nil)
 		c.evMu.Unlock()
 	} else if cap(buf) <= maxSpareEvents {
 		c.evSpare = buf

@@ -1454,6 +1454,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   slinitctl ignores. A refused `slinitctl reload` has its reason in the
   daemon's log too.
 
+- Many clients that subscribe to service events and stop reading no longer
+  make slinit grow by hundreds of megabytes: past 16 MiB of waiting events in
+  all, a client with more than 256 KiB of them is disconnected.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
