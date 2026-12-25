@@ -959,9 +959,10 @@ verified with `git tag -v`.
   and 999 by default, as in systemd. The `r` lines and the lower end were
   not looked at.
 
-- `slinit-journald`: an I/O error on opening today's journal file no longer
-  keeps events from being stored until the next day. The file is rotated as
-  it is and a new one started, unless that fails too.
+- `slinit-journald`, in the binary format (the default): an I/O error on
+  opening today's journal file no longer keeps events from being stored
+  until the next day. The file is rotated as it is and a new one started,
+  unless that fails too.
 
 - Journal events carry the host name in use. `slinit-journald` follows a
   change of it, as systemd-journald does, and slinit reads it again once
