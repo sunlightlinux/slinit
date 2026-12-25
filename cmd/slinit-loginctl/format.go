@@ -112,7 +112,7 @@ func hasEnded(kind, name string, err error) {
 	if errors.As(err, &e) {
 		switch e.Name {
 		case "org.freedesktop.DBus.Error.UnknownObject", // systemd-logind
-			"org.freedesktop.DBus.Error.UnknownInterface", // slinit-logind
+			"org.freedesktop.DBus.Error.UnknownInterface", // slinit-logind before 4.24.0
 			"org.freedesktop.DBus.Error.NoSuchObject":
 			return
 		}

@@ -1,13 +1,16 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
 )
 
 // Session.SetBrightness: the user in front of the screen sets its
@@ -32,8 +35,8 @@ var sysClassRoot = "/sys/class"
 
 func (s *sessionObject) SetBrightness(sender dbus.Sender, subsystem, name string, brightness uint32) *dbus.Error {
 	if subsystem != "backlight" && subsystem != "leds" {
-		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
-			[]any{fmt.Sprintf("Subsystem type %q not supported", subsystem)})
+		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
+			[]any{fmt.Sprintf("Subsystem type %s not supported, must be one of 'backlight' or 'leds'.", subsystem)})
 	}
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
 		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
@@ -44,12 +47,16 @@ func (s *sessionObject) SetBrightness(sender dbus.Sender, subsystem, name string
 	}
 	var rec SessionRecord
 	if !readJSON(sessionFile(s.id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{s.id})
+		return errNoSuchSession(s.id)
 	}
 	if rec.SeatID == "" || rec.Remote || !sessionIsActive(rec) {
 		return errAccessDenied("Session is not in the foreground of a local seat, refusing")
 	}
-	if err := writeBrightness(subsystem, name, brightness); err != nil {
+	err := writeBrightness(subsystem, name, brightness)
+	if errors.Is(err, fs.ErrNotExist) {
+		return errnoError(unix.ENODEV, fmt.Sprintf("Failed to open device %s:%s", subsystem, name))
+	}
+	if err != nil {
 		return dbus.NewError("org.freedesktop.DBus.Error.Failed",
 			[]any{fmt.Sprintf("Failed to set brightness of %s:%s: %v", subsystem, name, err)})
 	}

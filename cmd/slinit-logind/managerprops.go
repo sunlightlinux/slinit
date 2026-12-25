@@ -33,6 +33,8 @@ import (
 	"github.com/godbus/dbus/v5/introspect"
 	"github.com/godbus/dbus/v5/prop"
 
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
+
 	"github.com/sunlightlinux/slinit/pkg/power"
 )
 
@@ -82,7 +84,7 @@ var managerPropSpec = []managerProp{
 		Set: func(m *manager, v dbus.Variant) *dbus.Error {
 			b, ok := v.Value().(bool)
 			if !ok {
-				return prop.ErrInvalidArg
+				return dbusservice.PropError(prop.ErrInvalidArg, iface, "EnableWallMessages")
 			}
 			m.mu.Lock()
 			m.enableWallMessages = b
@@ -100,7 +102,7 @@ var managerPropSpec = []managerProp{
 		Set: func(m *manager, v dbus.Variant) *dbus.Error {
 			s, ok := v.Value().(string)
 			if !ok {
-				return prop.ErrInvalidArg
+				return dbusservice.PropError(prop.ErrInvalidArg, iface, "WallMessage")
 			}
 			if err := validWallMessage(s); err != nil {
 				return err
@@ -347,18 +349,18 @@ type managerProperties struct{ m *manager }
 
 func (p *managerProperties) Get(ifaceName, name string) (dbus.Variant, *dbus.Error) {
 	if ifaceName != "" && ifaceName != iface {
-		return dbus.Variant{}, prop.ErrIfaceNotFound
+		return dbus.Variant{}, dbusservice.PropError(prop.ErrIfaceNotFound, ifaceName, name)
 	}
 	mp, ok := managerPropByName[name]
 	if !ok {
-		return dbus.Variant{}, prop.ErrPropNotFound
+		return dbus.Variant{}, dbusservice.PropError(prop.ErrPropNotFound, ifaceName, name)
 	}
 	return dbus.MakeVariant(mp.Get(p.m)), nil
 }
 
 func (p *managerProperties) GetAll(ifaceName string) (map[string]dbus.Variant, *dbus.Error) {
 	if ifaceName != "" && ifaceName != iface {
-		return nil, prop.ErrIfaceNotFound
+		return nil, dbusservice.PropError(prop.ErrIfaceNotFound, ifaceName, "")
 	}
 	out := make(map[string]dbus.Variant, len(managerPropSpec))
 	for i := range managerPropSpec {
@@ -372,17 +374,17 @@ func (p *managerProperties) GetAll(ifaceName string) (map[string]dbus.Variant, *
 // good user, and the wall properties are the only writable ones.
 func (p *managerProperties) Set(sender dbus.Sender, ifaceName, name string, v dbus.Variant) *dbus.Error {
 	if ifaceName != "" && ifaceName != iface {
-		return prop.ErrIfaceNotFound
+		return dbusservice.PropError(prop.ErrIfaceNotFound, ifaceName, name)
 	}
 	if err := p.m.authorize(sender, noGoodUser, "Set "+name); err != nil {
 		return err
 	}
 	mp, ok := managerPropByName[name]
 	if !ok {
-		return prop.ErrPropNotFound
+		return dbusservice.PropError(prop.ErrPropNotFound, ifaceName, name)
 	}
 	if !mp.Writable || mp.Set == nil {
-		return prop.ErrReadOnly
+		return dbusservice.PropError(prop.ErrReadOnly, ifaceName, name)
 	}
 	return mp.Set(p.m, v)
 }

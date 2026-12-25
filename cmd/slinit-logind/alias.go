@@ -283,7 +283,7 @@ func (p *aliasProps) values(sender dbus.Sender) (map[string]dbus.Variant, *dbus.
 
 func (p *aliasProps) Get(sender dbus.Sender, ifaceName, name string) (dbus.Variant, *dbus.Error) {
 	if ifaceName != "" && ifaceName != sessionIface {
-		return dbus.Variant{}, prop.ErrIfaceNotFound
+		return dbus.Variant{}, dbusservice.PropError(prop.ErrIfaceNotFound, ifaceName, name)
 	}
 	vals, err := p.values(sender)
 	if err != nil {
@@ -291,24 +291,24 @@ func (p *aliasProps) Get(sender dbus.Sender, ifaceName, name string) (dbus.Varia
 	}
 	v, ok := vals[name]
 	if !ok {
-		return dbus.Variant{}, prop.ErrPropNotFound
+		return dbus.Variant{}, dbusservice.PropError(prop.ErrPropNotFound, ifaceName, name)
 	}
 	return v, nil
 }
 
 func (p *aliasProps) GetAll(sender dbus.Sender, ifaceName string) (map[string]dbus.Variant, *dbus.Error) {
 	if ifaceName != "" && ifaceName != sessionIface {
-		return nil, prop.ErrIfaceNotFound
+		return nil, dbusservice.PropError(prop.ErrIfaceNotFound, ifaceName, "")
 	}
 	return p.values(sender)
 }
 
 func (p *aliasProps) Set(sender dbus.Sender, ifaceName, name string, v dbus.Variant) *dbus.Error {
 	if ifaceName != "" && ifaceName != sessionIface {
-		return prop.ErrIfaceNotFound
+		return dbusservice.PropError(prop.ErrIfaceNotFound, ifaceName, name)
 	}
 	if !sessionWritableProps[name] {
-		return prop.ErrReadOnly
+		return dbusservice.PropError(prop.ErrReadOnly, ifaceName, name)
 	}
 	so, err := p.a.resolve(sender)
 	if err != nil {
@@ -316,7 +316,7 @@ func (p *aliasProps) Set(sender dbus.Sender, ifaceName, name string, v dbus.Vari
 	}
 	b, ok := v.Value().(bool)
 	if !ok {
-		return prop.ErrInvalidArg
+		return dbusservice.PropError(prop.ErrInvalidArg, ifaceName, name)
 	}
 	if name == "IdleHint" {
 		return so.SetIdleHint(sender, b)

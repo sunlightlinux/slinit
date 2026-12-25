@@ -1379,6 +1379,16 @@ does not finish a `u!` account that is not locked yet, whose comment in
   and pam_elogind always send both. A user's first login is announced as
   *UserNew*, then *SessionNew*; it was the other way round.
 
+- **The D-Bus daemons use the error names of the D-Bus specification.** A call
+  to an object that does not exist is answered *UnknownObject*, not
+  *UnknownInterface*. In slinit-logind an unknown property is *UnknownProperty*
+  and one that cannot be written *PropertyReadOnly*, not names under
+  *org.freedesktop.DBus.Properties.Error*; a second controller's *TakeControl* is
+  refused *System.Error.EBUSY*, not *DeviceIsTaken*; *SetBrightness* answers
+  *System.Error.ENODEV* for a missing device and *NotSupported* for another
+  subsystem; and *NoSuchSession* says which session is not known, where
+  loginctl printed the bare id. All as from systemd and elogind.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

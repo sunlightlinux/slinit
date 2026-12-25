@@ -60,7 +60,7 @@ func (m *manager) updateSession(id string, edit func(*SessionRecord) *dbus.Error
 func (m *manager) updateSessionLocked(id string, edit func(*SessionRecord) *dbus.Error) *dbus.Error {
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{id})
+		return errNoSuchSession(id)
 	}
 	if err := edit(&rec); err != nil {
 		return err

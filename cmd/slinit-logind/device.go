@@ -74,8 +74,8 @@ var (
 
 // takeControl marks the session as having an active controller. systemd
 // allows exactly one; `force` lets a caller displace the incumbent.
-// Returning DeviceIsTaken for a second, non-forcing caller is what
-// keeps two compositors from fighting over the same seat.
+// Refusing a second, non-forcing caller (System.Error.EBUSY, as in
+// systemd) is what keeps two compositors from fighting over the same seat.
 //
 // controller is the caller's bus name. The device calls are refused to
 // anyone else, as in systemd: a session's owner may run many processes, and
@@ -101,8 +101,7 @@ func takeControl(id, controller string, vtnr uint32, force bool) *dbus.Error {
 		return nil
 	}
 	if sd := devices[id]; sd != nil && sd.controlled && !force {
-		return dbus.NewError("org.freedesktop.login1.DeviceIsTaken",
-			[]any{"session " + id + " already has a controller"})
+		return errnoError(unix.EBUSY, "session "+id+" has a controller")
 	}
 	var notes []devNote
 	if sd := devices[id]; sd != nil {

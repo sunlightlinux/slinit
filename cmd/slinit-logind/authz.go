@@ -119,7 +119,7 @@ func (m *manager) authorizeSessionVerb(sender dbus.Sender, id, action, verb, wha
 	}
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{id})
+		return errNoSuchSession(id)
 	}
 	if err := m.authorizeManage(sender, int64(rec.UserID), action, map[string]string{
 		"session": id, "uid": strconv.FormatUint(uint64(rec.UserID), 10),
@@ -137,7 +137,7 @@ func (m *manager) authorizeSessionVerb(sender dbus.Sender, id, action, verb, wha
 func sessionStill(rec SessionRecord) (SessionRecord, *dbus.Error) {
 	var now SessionRecord
 	if !readJSON(sessionFile(rec.ID), &now) || now.UserID != rec.UserID || now.CreatedAt != rec.CreatedAt {
-		return SessionRecord{}, dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{rec.ID})
+		return SessionRecord{}, errNoSuchSession(rec.ID)
 	}
 	return now, nil
 }
@@ -759,7 +759,7 @@ func (m *manager) authorizeSessionOwner(sender dbus.Sender, id, what string) *db
 	}
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{id})
+		return errNoSuchSession(id)
 	}
 	return m.authorize(sender, int64(rec.UserID), what)
 }

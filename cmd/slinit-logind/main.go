@@ -406,8 +406,7 @@ func (m *manager) GetSession(sender dbus.Sender, id string) (dbus.ObjectPath, *d
 		return "/", err
 	}
 	if !sessionExistsLocked(id) {
-		return "/", dbus.NewError("org.freedesktop.login1.NoSuchSession",
-			[]interface{}{fmt.Sprintf("No session '%s' known", id)})
+		return "/", errNoSuchSession(id)
 	}
 	return sessionPath(id), nil
 }

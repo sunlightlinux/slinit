@@ -100,6 +100,14 @@ func TestSetBrightness(t *testing.T) {
 			t.Errorf("%s: allowed", c.name)
 		}
 	}
+	for _, c := range []struct{ sub, dev, want string }{
+		{"power_supply", "panel", "org.freedesktop.DBus.Error.NotSupported"},
+		{"backlight", "absent", "System.Error.ENODEV"},
+	} {
+		if err := front.SetBrightness(":1.alice", c.sub, c.dev, 7); err == nil || err.Name != c.want {
+			t.Errorf("%s %s: %v, want %s", c.sub, c.dev, err, c.want)
+		}
+	}
 	if got := brightnessNow(t, dev); got != "100" {
 		t.Errorf("a refused call changed the brightness to %s", got)
 	}

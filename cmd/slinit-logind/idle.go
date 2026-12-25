@@ -79,7 +79,7 @@ func (s *sessionObject) SetIdleHint(sender dbus.Sender, idle bool) *dbus.Error {
 	}
 	var rec SessionRecord
 	if !readJSON(sessionFile(s.id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{s.id})
+		return errNoSuchSession(s.id)
 	}
 	if !graphicalSession(rec) || !classCanIdle(rec.Class) {
 		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",

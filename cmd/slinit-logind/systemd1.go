@@ -678,8 +678,7 @@ func (p *systemd1Props) Get(iface, prop string) (dbus.Variant, *dbus.Error) {
 	case "Virtualization", "ConfidentialVirtualization":
 		return dbus.MakeVariant(""), nil
 	}
-	return dbus.Variant{}, dbus.NewError(
-		"org.freedesktop.DBus.Properties.Error.PropertyNotFound", nil)
+	return dbus.Variant{}, dbus.NewError("org.freedesktop.DBus.Error.UnknownProperty", []any{"Unknown property " + prop + "."})
 }
 
 func (p *systemd1Props) GetAll(iface string) (map[string]dbus.Variant, *dbus.Error) {
@@ -780,8 +779,7 @@ func (u *systemd1UnitStub) Get(iface, prop string) (dbus.Variant, *dbus.Error) {
 			Path dbus.ObjectPath
 		}{0, dbus.ObjectPath("/")}), nil
 	}
-	return dbus.Variant{}, dbus.NewError(
-		"org.freedesktop.DBus.Properties.Error.PropertyNotFound", nil)
+	return dbus.Variant{}, dbus.NewError("org.freedesktop.DBus.Error.UnknownProperty", []any{"Unknown property " + prop + "."})
 }
 
 func (u *systemd1UnitStub) GetAll(iface string) (map[string]dbus.Variant, *dbus.Error) {

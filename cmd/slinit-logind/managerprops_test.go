@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/godbus/dbus/v5"
-	"github.com/godbus/dbus/v5/prop"
 )
 
 // elogindManagerProps is the property list from elogind's
@@ -194,7 +193,7 @@ func TestManagerPropertiesSet(t *testing.T) {
 		t.Errorf("failed Set clobbered wallMessage to %q", m.wallMessage)
 	}
 
-	if err := p.Set(asRoot(t), "", "SessionsMax", dbus.MakeVariant(uint64(1))); err != prop.ErrReadOnly {
+	if err := p.Set(asRoot(t), "", "SessionsMax", dbus.MakeVariant(uint64(1))); err == nil || err.Name != "org.freedesktop.DBus.Error.PropertyReadOnly" {
 		t.Errorf("Set on a read-only property returned %v, want ErrReadOnly", err)
 	}
 }

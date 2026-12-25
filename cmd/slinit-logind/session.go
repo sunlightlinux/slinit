@@ -715,8 +715,7 @@ func (m *manager) endSession(id string, stopped bool) *dbus.Error {
 
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
-			[]interface{}{id})
+		return errNoSuchSession(id)
 	}
 	// KillUserProcesses=: what is still in the scope goes with the
 	// session, as on TerminateSession (cleanup.go).
@@ -1348,8 +1347,7 @@ func (m *manager) ActivateSession(sender dbus.Sender, msg dbus.Message, id strin
 	}
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
-			[]interface{}{id})
+		return errNoSuchSession(id)
 	}
 	return m.activateIfAllowed(sender, msg, rec, "ActivateSession")
 }
@@ -1377,8 +1375,7 @@ func (m *manager) activateOnSeat(sender dbus.Sender, msg dbus.Message, id, seat,
 	}
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
-			[]interface{}{id})
+		return errNoSuchSession(id)
 	}
 	if rec.SeatID != seat {
 		return errNotOnSeat(id, seat)
@@ -1451,7 +1448,7 @@ func (m *manager) UnlockSession(sender dbus.Sender, msg dbus.Message, id string)
 func (m *manager) lockOneSession(id string, lock bool) *dbus.Error {
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{id})
+		return errNoSuchSession(id)
 	}
 	if !classCanLock(rec.Class) {
 		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
@@ -1542,8 +1539,7 @@ func (m *manager) terminateSession(id string) *dbus.Error {
 	}
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
-			[]interface{}{id})
+		return errNoSuchSession(id)
 	}
 	m.stopScope(rec)
 	return m.endSession(id, true)
@@ -1680,8 +1676,7 @@ func (m *manager) killSession(id, who string, sig int32) *dbus.Error {
 	}
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
-			[]interface{}{id})
+		return errNoSuchSession(id)
 	}
 	// As systemd: "leader" signals the leader alone, with the signal
 	// asked for; "all", or nothing, the whole session; anything else is
@@ -1851,9 +1846,13 @@ func validSessionID(id string) bool {
 // cannot name a session. NoSuchSession rather than InvalidArgs so a
 // caller probing for traversal learns nothing it could not learn by
 // asking for a session that does not exist.
-func errBadSessionID(id string) *dbus.Error {
+func errBadSessionID(id string) *dbus.Error { return errNoSuchSession(id) }
+
+// errNoSuchSession is systemd's error, text included: loginctl prints the
+// text alone.
+func errNoSuchSession(id string) *dbus.Error {
 	return dbus.NewError("org.freedesktop.login1.NoSuchSession",
-		[]interface{}{id})
+		[]any{fmt.Sprintf("No session '%s' known", id)})
 }
 
 // sessionCgroupPrefix is where under the cgroupfs root sessions are

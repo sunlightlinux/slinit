@@ -123,7 +123,7 @@ func (p *propsWrapper) Set(sender dbus.Sender, iface, property string, newVal db
 		if property == "IdleHint" || property == "LockedHint" {
 			b, ok := newVal.Value().(bool)
 			if !ok {
-				return prop.ErrInvalidArg
+				return dbusservice.PropError(prop.ErrInvalidArg, iface, property)
 			}
 			so := &sessionObject{m: p.m, id: p.session}
 			if property == "IdleHint" {
@@ -798,7 +798,7 @@ func (s *sessionObject) SetLockedHint(sender dbus.Sender, locked bool) *dbus.Err
 	defer sessionMu.Unlock()
 	var rec SessionRecord
 	if !readJSON(sessionFile(s.id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{s.id})
+		return errNoSuchSession(s.id)
 	}
 	// SESSION_CLASS_CAN_LOCK, as systemd's session_set_locked_hint: a
 	// greeter, a lock screen or a background session has no lock of
@@ -827,7 +827,7 @@ func (s *sessionObject) SetLockedHint(sender dbus.Sender, locked bool) *dbus.Err
 func (s *sessionObject) TakeControl(sender dbus.Sender, force bool) *dbus.Error {
 	var rec SessionRecord
 	if !readJSON(sessionFile(s.id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{s.id})
+		return errNoSuchSession(s.id)
 	}
 	uid, err := senderUID(s.m, sender)
 	if err != nil || (uid != 0 && (force || uid != rec.UserID)) {
@@ -841,7 +841,7 @@ func (s *sessionObject) TakeControl(sender dbus.Sender, force bool) *dbus.Error 
 	sessionMu.Lock()
 	if !readJSON(sessionFile(s.id), &rec) {
 		sessionMu.Unlock()
-		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{s.id})
+		return errNoSuchSession(s.id)
 	}
 	derr := takeControl(s.id, string(sender), rec.VTNr, force)
 	if derr == nil && rec.SeatID != "" {

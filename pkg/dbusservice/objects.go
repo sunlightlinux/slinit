@@ -17,6 +17,11 @@ const introspectIface = "org.freedesktop.DBus.Introspectable"
 // nothing to a peer that names it, and no introspection lists it.
 const introspectPath = dbus.ObjectPath("/org/slinit/introspect")
 
+// noObject is the member at introspectPath that a call to a path without an
+// object is sent to. godbus itself answers UnknownInterface, or
+// NoSuchObject, which nobody else does.
+const noObject = "NoObject"
+
 // objects is what a connection has exported, kept beside godbus's own
 // table for the sake of its lock.
 //
@@ -30,8 +35,9 @@ const introspectPath = dbus.ObjectPath("/org/slinit/introspect")
 //
 // So Export and ExportProps, here, take turns, and an incoming call
 // never reaches those two walks: route has every Introspect answered from
-// this table, and sends a call to a path that is not in it to "/", which
-// has nothing above it. For that to hold
+// this table, and a call to a path that is not in it refused by it, with
+// org.freedesktop.DBus.Error.UnknownObject as from sd-bus and GDBus. For
+// that to hold
 //
 //   - every export of a connection goes through this package
 //     (TestExportsAreLocked), and none is on "/" or for a subtree;
@@ -154,20 +160,47 @@ func (o *objects) route(msg *dbus.Message) {
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if !o.ready {
+		o.ready = o.conn.ExportMethodTable(map[string]any{"Introspect": o.introspect, noObject: unknownObject},
+			introspectPath, introspectIface) == nil
+	}
 	if member == "Introspect" && (iface == "" || iface == introspectIface) {
-		if !o.ready {
-			o.ready = o.conn.ExportMethodTable(map[string]any{"Introspect": o.introspect},
-				introspectPath, introspectIface) == nil
-		}
 		// The path goes along as an argument. A call that has arguments
 		// already is refused for them, there as anywhere.
 		msg.Headers[dbus.FieldPath] = dbus.MakeVariant(introspectPath)
 		msg.Body = append(msg.Body[:len(msg.Body):len(msg.Body)], path)
 		return
 	}
-	if _, ok := o.byPath[path]; !ok {
-		msg.Headers[dbus.FieldPath] = dbus.MakeVariant(dbus.ObjectPath("/"))
+	if iface == "org.freedesktop.DBus.Peer" {
+		return // godbus answers for every path, before it looks for an object
 	}
+	if _, ok := o.byPath[path]; !ok {
+		msg.Headers[dbus.FieldPath] = dbus.MakeVariant(introspectPath)
+		msg.Headers[dbus.FieldInterface] = dbus.MakeVariant(introspectIface)
+		msg.Headers[dbus.FieldMember] = dbus.MakeVariant(noObject)
+		msg.Body = []any{path}
+	}
+}
+
+func unknownObject(path dbus.ObjectPath) *dbus.Error {
+	return dbus.NewError("org.freedesktop.DBus.Error.UnknownObject", []any{fmt.Sprintf("Unknown object '%s'.", path)})
+}
+
+// PropError gives an error of godbus's prop package the name the D-Bus
+// specification has for it. godbus makes up its own, which clients that
+// look for UnknownProperty, and GDBus's error domain, do not know.
+func PropError(err *dbus.Error, iface, name string) *dbus.Error {
+	switch err {
+	case prop.ErrIfaceNotFound:
+		return dbus.NewError("org.freedesktop.DBus.Error.UnknownInterface", []any{fmt.Sprintf("Unknown interface '%s'.", iface)})
+	case prop.ErrPropNotFound:
+		return dbus.NewError("org.freedesktop.DBus.Error.UnknownProperty", []any{fmt.Sprintf("Unknown interface %s or property %s.", iface, name)})
+	case prop.ErrReadOnly:
+		return dbus.NewError("org.freedesktop.DBus.Error.PropertyReadOnly", []any{fmt.Sprintf("Property '%s' is not writable.", name)})
+	case prop.ErrInvalidArg:
+		return InvalidArgs("Invalid value for property '%s'.", name)
+	}
+	return err
 }
 
 // introspect answers for path: with the object's own description, or,

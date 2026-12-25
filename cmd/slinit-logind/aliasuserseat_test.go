@@ -252,3 +252,26 @@ func TestUserSelfFallsBackToTheCallersUID(t *testing.T) {
 		t.Errorf("user/self for root in alice's session: %d, %v; want 1000", uid, err)
 	}
 }
+
+// loginctl prints the text alone; it was the bare id.
+func TestNoSuchSessionSaysSo(t *testing.T) {
+	err := errNoSuchSession("c9")
+	if err.Name != "org.freedesktop.login1.NoSuchSession" || err.Error() != "No session 'c9' known" {
+		t.Errorf("%s: %v", err.Name, err)
+	}
+}
+
+// TestUnknownPropertyError: godbus's own name for it is no one else's.
+func TestUnknownPropertyError(t *testing.T) {
+	m, _ := exportBus(t)
+	props, err := m.exportProps("/x", m.userPropsSpec(UserRecord{UID: 1000}), func(b *busProps) any { return b })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := props.Get(userIface, "Nope"); err == nil || err.Name != "org.freedesktop.DBus.Error.UnknownProperty" {
+		t.Errorf("Get of an unknown property: %v", err)
+	}
+	if _, err := props.GetAll("no.Such"); err == nil || err.Name != "org.freedesktop.DBus.Error.UnknownInterface" {
+		t.Errorf("GetAll of an unknown interface: %v", err)
+	}
+}

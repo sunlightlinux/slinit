@@ -43,8 +43,8 @@ func TestTakeControlIsExclusive(t *testing.T) {
 	if err := takeControl("c1", ":1.ctl", 0, false); err != nil {
 		t.Fatalf("first TakeControl: %v", err)
 	}
-	if err := takeControl("c1", ":1.other", 0, false); err == nil || err.Name != "org.freedesktop.login1.DeviceIsTaken" {
-		t.Errorf("a second controller without force: %v, want DeviceIsTaken", err)
+	if err := takeControl("c1", ":1.other", 0, false); err == nil || err.Name != "System.Error.EBUSY" {
+		t.Errorf("a second controller without force: %v, want EBUSY", err)
 	}
 	if err := takeControl("c1", ":1.other", 0, true); err != nil {
 		t.Errorf("TakeControl with force should displace the incumbent: %v", err)

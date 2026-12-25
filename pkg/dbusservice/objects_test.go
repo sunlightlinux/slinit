@@ -90,6 +90,7 @@ func TestRoutedAnswersAreGodbuss(t *testing.T) {
 		!strings.Contains(got, `"undescribed"`) || strings.Contains(got, "slinit") {
 		t.Errorf("Introspect / = %q", got)
 	}
+	exported := map[dbus.ObjectPath]bool{"/a": true, "/a/b/c": true, "/a/b/d": true, "/a/bb": true, "/z/y/x": true, "/undescribed": true}
 	for _, path := range []dbus.ObjectPath{"/", "/a", "/a/b", "/a/b/c", "/a/b/c/below", "/a/bb", "/gone",
 		"/z", "/z/y/x", "/nothing/here", "/undescribed", "/undescribed/below", introspectPath, "/org"} {
 		for _, call := range []struct {
@@ -115,6 +116,14 @@ func TestRoutedAnswersAreGodbuss(t *testing.T) {
 				strings.HasSuffix(call.method, ".Introspect") && call.args != nil) {
 				continue // refused by both, in different words
 			}
+			if !exported[path] && call.method != "Introspect" && call.method != introspectIface+".Introspect" && !strings.Contains(call.method, ".Peer.") {
+				err := toRouted.Object("t.T", path).Call(call.method, 0, call.args...).Err
+				if e, ok := err.(dbus.Error); !ok || e.Name != "org.freedesktop.DBus.Error.UnknownObject" ||
+					e.Error() != "Unknown object '"+string(path)+"'." {
+					t.Errorf("%s on %s %v: %v, want UnknownObject", call.method, path, call.args, err)
+				}
+				continue
+			}
 			want, got := answer(toPlain, path, call.method, call.args...), answer(toRouted, path, call.method, call.args...)
 			if got != want {
 				t.Errorf("%s on %s %v:\n got %q\nwant %q", call.method, path, call.args, got, want)
@@ -125,12 +134,12 @@ func TestRoutedAnswersAreGodbuss(t *testing.T) {
 
 // A call to a path with no object of its own must not reach godbus under
 // that path, where it would walk the interfaces of the object above.
-func TestUnknownPathsAreCalledAtTheRoot(t *testing.T) {
+func TestUnknownPathsAreNotLookedUp(t *testing.T) {
 	server, _ := dbustest.Pair(t, CloseReceivedFDs()...)
 	if err := exportHello(server, "/a", true); err != nil {
 		t.Fatal(err)
 	}
-	for path, want := range map[dbus.ObjectPath]dbus.ObjectPath{"/a": "/a", "/a/below": "/", "/b": "/", introspectPath: "/"} {
+	for path, want := range map[dbus.ObjectPath]dbus.ObjectPath{"/a": "/a", "/a/below": introspectPath, "/b": introspectPath, introspectPath: introspectPath} {
 		msg := &dbus.Message{Type: dbus.TypeMethodCall, Headers: map[dbus.HeaderField]dbus.Variant{
 			dbus.FieldPath:   dbus.MakeVariant(path),
 			dbus.FieldMember: dbus.MakeVariant("Hello"),
@@ -138,6 +147,9 @@ func TestUnknownPathsAreCalledAtTheRoot(t *testing.T) {
 		objectsOf(server).route(msg)
 		if got := msg.Headers[dbus.FieldPath].Value(); got != want {
 			t.Errorf("a call to %s goes to %v, want %s", path, got, want)
+		}
+		if got := msg.Headers[dbus.FieldMember].Value(); (got == noObject) != (want == introspectPath) {
+			t.Errorf("a call to %s is one of %v", path, got)
 		}
 	}
 }
@@ -383,5 +395,24 @@ func f(x struct{ c *dbus.Conn }, get func() *dbus.Conn, s *ds.Service) {
 	}
 	if found != 3 {
 		t.Errorf("%d exports found in objects.go, want its 3", found)
+	}
+}
+
+// The names the D-Bus specification has, not godbus's own.
+func TestPropError(t *testing.T) {
+	other := dbus.NewError("t.T.Other", nil)
+	for err, want := range map[*dbus.Error]string{
+		prop.ErrIfaceNotFound: "org.freedesktop.DBus.Error.UnknownInterface",
+		prop.ErrPropNotFound:  "org.freedesktop.DBus.Error.UnknownProperty",
+		prop.ErrReadOnly:      "org.freedesktop.DBus.Error.PropertyReadOnly",
+		prop.ErrInvalidArg:    "org.freedesktop.DBus.Error.InvalidArgs",
+		other:                 "t.T.Other",
+	} {
+		if got := PropError(err, "t.T", "P"); got.Name != want {
+			t.Errorf("%s: %s, want %s", err.Name, got.Name, want)
+		}
+	}
+	if got := PropError(nil, "t.T", "P"); got != nil {
+		t.Errorf("no error: %v", got)
 	}
 }

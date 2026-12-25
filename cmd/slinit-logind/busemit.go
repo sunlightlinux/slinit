@@ -455,20 +455,22 @@ func (b *busProps) GetMust(iface, name string) any {
 func (b *busProps) Get(iface, name string) (dbus.Variant, *dbus.Error) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	return b.props.Get(iface, name)
+	v, err := b.props.Get(iface, name)
+	return v, dbusservice.PropError(err, iface, name)
 }
 
 func (b *busProps) GetAll(iface string) (map[string]dbus.Variant, *dbus.Error) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	return b.props.GetAll(iface)
+	all, err := b.props.GetAll(iface)
+	return all, dbusservice.PropError(err, iface, "")
 }
 
 func (b *busProps) Set(iface, name string, v dbus.Variant) *dbus.Error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.props.Set(iface, name, v); err != nil {
-		return err
+		return dbusservice.PropError(err, iface, name)
 	}
 	b.changed(iface, name)
 	return nil
