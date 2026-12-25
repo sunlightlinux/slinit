@@ -2,12 +2,17 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/platform"
 )
 
@@ -19,10 +24,11 @@ type initdRefs struct {
 	facilities []string
 }
 
-// openrcBootServices are names scripts "need" for a state of the system
-// that OpenRC's own boot scripts bring about. Under slinit other services
-// do, or slinit itself, so the script is rarely there: that must not keep
-// every daemon from loading.
+// openrcBootServices are names scripts "need" that OpenRC's own boot
+// scripts have, or provide: mostly a state of the system (localmount,
+// hostname), some a daemon (udev, logger). Under slinit other services
+// bring these about, or slinit itself, so the script is rarely there: that
+// must not keep every daemon from loading.
 var openrcBootServices = []string{
 	"binfmt", "bootmisc", "cgroups", "clock", "dev", "dev-mount", "dev-settle",
 	"devfs", "dns", "entropy", "fsck", "hostname", "hwclock", "hwdrivers",
@@ -38,7 +44,9 @@ var openrcBootServices = []string{
 // system. Any other stays, and fails the load, as under OpenRC. A script
 // OpenRC would not run on this platform (keyword) meets no need: it is
 // left out, as its dependencies are there.
-func (dl *DirLoader) settleInitDRefs(desc *ServiceDescription, name string) {
+//
+// say is unset for a look ahead (PrepareLoad), after which the load says it.
+func (dl *DirLoader) settleInitDRefs(desc *ServiceDescription, name string, b *scanBudget, say bool) {
 	settle := func(n string, hard bool) string {
 		if n == name || n == desc.Name || n == desc.Provides {
 			return "" // OpenRC ignores a service that names itself
@@ -47,11 +55,13 @@ func (dl *DirLoader) settleInitDRefs(desc *ServiceDescription, name string) {
 			if !hard {
 				return n // left out when it is not found
 			}
-			p := dl.initDProvider(n, name)
+			p := dl.initDProvider(n, name, b)
 			if p == "" {
 				if slices.Contains(desc.initd.facilities, n) || slices.Contains(openrcBootServices, n) {
-					fmt.Fprintf(os.Stderr, "slinit: service '%s': '%s', which the script needs, left out: "+
-						"no service of that name\n", name, n)
+					if say {
+						fmt.Fprintf(os.Stderr, "slinit: service '%s': '%s', which the script needs, left out: "+
+							"no service of that name\n", name, n)
+					}
 					return ""
 				}
 				return n
@@ -110,11 +120,24 @@ func (dl *DirLoader) initDKeywordSkips(name string) bool {
 	return err == nil && platform.ShouldSkip(dep.Keyword, dl.platformSys)
 }
 
+// scanBudget is the time all searches of one load for a script that
+// provides a name may take, together: a load can hold the lock the state
+// machine works under, and a script can hang.
+type scanBudget struct{ left time.Duration }
+
+const dependScanTime = 2 * time.Second
+
+func newScanBudget() *scanBudget { return &scanBudget{left: dependScanTime} }
+
 // initDProvider finds the init.d script that provides the name virt, for
 // a script that needs it: one in an OpenRC runlevel first, as that is the
 // one the administrator chose, then the first by name.
-func (dl *DirLoader) initDProvider(virt, self string) string {
-	var found string
+func (dl *DirLoader) initDProvider(virt, self string, b *scanBudget) string {
+	type candidate struct {
+		name, path string
+		provides   bool
+	}
+	var cands []*candidate
 	for _, dir := range dl.initDirs {
 		entries, err := os.ReadDir(dir) // sorted
 		if err != nil {
@@ -123,19 +146,111 @@ func (dl *DirLoader) initDProvider(virt, self string) string {
 		for _, e := range entries {
 			n := e.Name()
 			p := filepath.Join(dir, n)
-			if n == self || dl.initDScript(n) != p || !mayProvide(p, virt) || !scriptProvides(p, virt) {
-				continue
+			if n != self && dl.initDScript(n) == p && mayProvide(p, virt) {
+				cands = append(cands, &candidate{name: n, path: p})
 			}
-			if on, _ := filepath.Glob(filepath.Join(openrcRunlevelDir, "*", n)); len(on) > 0 {
-				return n
-			}
-			if found == "" {
-				found = n
-			}
+		}
+	}
+	// Together, so that one that hangs does not use up the others' time.
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), max(b.left, 0))
+	defer cancel()
+	slots := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for _, c := range cands {
+		wg.Add(1)
+		slots <- struct{}{}
+		crashguard.Go("config.initDProvider", func() {
+			defer func() { <-slots; wg.Done() }()
+			c.provides = scriptProvides(ctx, c.path, virt)
+		})
+	}
+	wg.Wait()
+	b.left -= time.Since(start)
+
+	var found string
+	for _, c := range cands {
+		if !c.provides {
+			continue
+		}
+		if on, _ := filepath.Glob(filepath.Join(openrcRunlevelDir, "*", c.name)); len(on) > 0 {
+			return c.name
+		}
+		if found == "" {
+			found = c.name
 		}
 	}
 	return found
 }
+
+// PrepareLoad reads the init.d scripts a load of name will want, which
+// means running them, so that the load, which holds the state machine's
+// lock, finds them read. It takes no lock and changes nothing; what it
+// misses the load reads itself. reload is for a service that is loaded.
+func (dl *DirLoader) PrepareLoad(name string, reload bool) {
+	some := false
+	for _, dir := range dl.initDirs {
+		entries, _ := os.ReadDir(dir)
+		some = some || len(entries) > 0
+	}
+	if !some {
+		return
+	}
+	if reload {
+		if p := dl.initDScript(name); p != "" {
+			forgetDepend(p) // what depend looks at may have changed
+		}
+	}
+	dl.prepareLoad(name, newScanBudget(), map[string]bool{}, reload)
+}
+
+func (dl *DirLoader) prepareLoad(name string, b *scanBudget, seen map[string]bool, root bool) {
+	if seen[name] || (!root && dl.set.FindService(name, false) != nil) {
+		return
+	}
+	seen[name] = true
+	var refs []string
+	if p := dl.initDScript(name); p != "" {
+		desc, err := InitDToServiceDescription(p)
+		if err != nil {
+			return
+		}
+		dl.settleInitDRefs(desc, name, b, false)
+		refs = slices.Concat(desc.DependsOn, desc.WaitsFor, desc.AfterOptional, desc.BeforeOptional)
+	} else if strings.Contains(name, "/") {
+		return
+	} else {
+		for _, dir := range dl.dirs {
+			if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Mode().IsRegular() {
+				data, _ := os.ReadFile(filepath.Join(dir, name))
+				for _, m := range nativeRefRe().FindAllSubmatch(data, -1) {
+					ref := string(m[2])
+					if len(m[1]) == 0 {
+						refs = append(refs, ref)
+						continue
+					}
+					if !filepath.IsAbs(ref) {
+						ref = filepath.Join(dir, ref)
+					}
+					entries, _ := os.ReadDir(ref)
+					for _, e := range entries {
+						refs = append(refs, e.Name())
+					}
+				}
+				break
+			}
+		}
+	}
+	for _, r := range refs {
+		dl.prepareLoad(r, b, seen, false)
+	}
+}
+
+// nativeRefRe finds the services a slinit description names, or the
+// directories (.d) of links named after them, roughly.
+var nativeRefRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^[ \t]*(?:depends-on|depends-ms|waits-for|before|after)(\.d)?[ \t]*[:=][ \t]*([^\s#$]+)`)
+})
 
 // openrcRunlevelDir is where rc-update links the scripts of a runlevel.
 var openrcRunlevelDir = "/etc/runlevels"
@@ -162,7 +277,7 @@ func scriptMentions(path, word string) bool {
 	return err == nil && bytes.Contains(b, []byte(word))
 }
 
-func scriptProvides(path, virt string) bool {
+func scriptProvides(ctx context.Context, path, virt string) bool {
 	header, err := readShebang(path)
 	if err != nil {
 		return false
@@ -173,6 +288,6 @@ func scriptProvides(path, virt string) bool {
 	if !LooksLikeOpenRCScript(header) {
 		return false
 	}
-	dep, err := ParseOpenRCDepend(path)
+	dep, err := cachedDepend(ctx, path)
 	return err == nil && slices.Contains(dep.Provide, virt)
 }

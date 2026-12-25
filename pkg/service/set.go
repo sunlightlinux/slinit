@@ -393,6 +393,19 @@ func (ss *ServiceSet) LoadService(name string) (Service, error) {
 	return nil, &ServiceNotFound{Name: name}
 }
 
+// PrepareLoad has the loader do beforehand what a load of name, or with
+// reload a reload, would otherwise do under the graph lock and can take
+// long: run init.d scripts for their dependencies. Call it without the
+// lock, before the load.
+func (ss *ServiceSet) PrepareLoad(name string, reload bool) {
+	if !reload && ss.FindService(name, false) != nil {
+		return
+	}
+	if p, ok := ss.loader.(interface{ PrepareLoad(string, bool) }); ok {
+		p.PrepareLoad(name, reload)
+	}
+}
+
 // GetLoader returns the service loader.
 func (ss *ServiceSet) GetLoader() ServiceLoader { return ss.loader }
 

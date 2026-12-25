@@ -662,7 +662,8 @@ add to (`!name` takes a dependency back). The script has the default
 **start**, **stop** and **status**, with **supervisor**=*supervise-daemon*
 as well as *start-stop-daemon*; its *_pre* and *_post* functions run
 around them; **required_files**, **required_dirs** and **rc_ulimit** are
-applied; and it can call **yesno**, **ebegin** and its kind,
+applied; **netns** and **vrf** name the network the daemon runs in,
+which needs the **ip** command; and it can call **yesno**, **ebegin** and its kind,
 **checkpath**, the **service_started** family and
 **service_set_value**. **slinit-start-stop-daemon**(8) and
 **slinit-supervise-daemon**(8) do the work. The service is up when
@@ -675,11 +676,13 @@ Of an init.d script's dependencies, **use**, **want** and
 or **Required-Start** that no service has the name of is met by the
 script that provides it, one in an OpenRC runlevel (*/etc/runlevels*)
 first. If there is none, it is left out, with a line on the console,
-where it names a state of the system and not a daemon: an LSB
-*$facility*, or one of the services OpenRC itself comes with, such as
-*net*, *localmount*, *dev* or *logger*. Any other fails the load. A
-script whose **keyword** says it is not for this platform counts as not
-there.
+where it is an LSB *$facility*, or a name that OpenRC's own boot scripts
+have or provide, such as *net*, *localmount*, *dev*, *udev* or
+*logger*: other services bring these about here, under other names. Any
+other fails the load. A script whose **keyword** says it is not for this
+platform counts as not there. The scripts that are run to find which
+provides a name have two seconds together; one that does not end is
+stopped, with a line on the console, and does not count.
 
 An instance of a template unit, *foo@bar*, is *foo@bar.service* when a
 directory has that file, and else *foo@.service* read with *bar* as its

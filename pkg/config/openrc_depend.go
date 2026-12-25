@@ -20,10 +20,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/internal/openrcrun"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -55,11 +59,33 @@ func (d *OpenRCDepend) HasAny() bool {
 // an accidental infinite loop and would stall the loader otherwise.
 const dependParseTimeout = 2 * time.Second
 
+// dependCacheTime is how long what a script printed is believed while it
+// and its configuration are unchanged: depend can look at other things
+// (/etc/fstab), so not for ever.
+const dependCacheTime = time.Minute
+
 // dependParseGrace and runDependParse are variables for the tests.
 var (
-	dependParseGrace = process.KilledChildGrace
+	dependParseGrace = 500 * time.Millisecond // of a shell stuck in the kernel
 	runDependParse   = process.RunAdhoc
 )
+
+// dependCache remembers what depend printed, or how it failed, per script.
+// One load asks for the same script several times: as itself, as what
+// provides a name another needs, for its keywords.
+var dependCache = struct {
+	sync.Mutex
+	entries map[string]*dependEntry
+}{entries: map[string]*dependEntry{}}
+
+type dependEntry struct {
+	files string // the state of the files it was read from
+	when  time.Time
+	done  chan struct{} // closed when dep and err are there
+	dep   *OpenRCDepend
+	err   error
+	had   time.Duration // the time it was given
+}
 
 // ParseOpenRCDepend executes the sandbox with scriptPath as the
 // script under analysis. Errors from the shell itself are non-fatal
@@ -68,7 +94,65 @@ var (
 func ParseOpenRCDepend(scriptPath string) (*OpenRCDepend, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), dependParseTimeout)
 	defer cancel()
+	return cachedDepend(ctx, scriptPath)
+}
 
+// cachedDepend is parseDepend, once for a script. One that failed is tried
+// again for a caller that has more time for it.
+func cachedDepend(ctx context.Context, path string) (*OpenRCDepend, error) {
+	deadline, _ := ctx.Deadline()
+	have := time.Until(deadline)
+	files := dependFiles(path)
+	dependCache.Lock()
+	e := dependCache.entries[path]
+	if e != nil && e.files == files && time.Since(e.when) < dependCacheTime {
+		dependCache.Unlock()
+		<-e.done // bounded as our own run is
+		if e.err == nil || have <= e.had+200*time.Millisecond {
+			return e.dep, e.err
+		}
+		dependCache.Lock()
+	}
+	if have <= 0 {
+		dependCache.Unlock()
+		return nil, fmt.Errorf("openrc depend() of %s not read: out of time", path)
+	}
+	e = &dependEntry{files: files, when: time.Now(), done: make(chan struct{}), had: have}
+	dependCache.entries[path] = e
+	dependCache.Unlock()
+	e.dep, e.err = parseDepend(ctx, path)
+	close(e.done)
+	if ctx.Err() != nil {
+		fmt.Fprintf(os.Stderr, "slinit: %s: reading its dependencies did not end in %v and was stopped\n", path, have.Round(100*time.Millisecond))
+	}
+	return e.dep, e.err
+}
+
+func forgetDepend(path string) {
+	dependCache.Lock()
+	defer dependCache.Unlock()
+	delete(dependCache.entries, path)
+}
+
+// dependFiles is the state of the script and of what openrcrun reads
+// before it.
+func dependFiles(path string) string {
+	name := filepath.Base(path)
+	prefix, _, _ := strings.Cut(name, ".")
+	var b strings.Builder
+	for _, f := range []string{path, openrcRCConf, openrcRCConf + ".d",
+		filepath.Join(openrcConfDDir, prefix), filepath.Join(openrcConfDDir, prefix+".default"),
+		filepath.Join(openrcConfDDir, name), filepath.Join(openrcConfDDir, name+".default")} {
+		if fi, err := os.Stat(f); err == nil {
+			fmt.Fprintf(&b, "%d %d;", fi.ModTime().UnixNano(), fi.Size())
+		} else {
+			b.WriteString("-;")
+		}
+	}
+	return b.String()
+}
+
+func parseDepend(ctx context.Context, scriptPath string) (*OpenRCDepend, error) {
 	// Use an absolute path so this works when slinit runs as PID 1
 	// with an empty or minimal PATH — exec.LookPath("sh") returns
 	// nothing there and the whole parse silently degrades to
@@ -81,12 +165,31 @@ func ParseOpenRCDepend(scriptPath string) (*OpenRCDepend, error) {
 	// Detach from any env vars the parent has bound: the script sees
 	// only what openrcrun and its configuration files set.
 	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
+	// What the script starts goes with it, and is not waited for.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	killGroup := func() error {
+		if syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) == syscall.ESRCH {
+			return os.ErrProcessDone
+		}
+		return nil
+	}
+	cmd.Cancel = func() error {
+		defer crashguard.Guard("config.depend cancel")
+		return killGroup()
+	}
+	cmd.WaitDelay = 100 * time.Millisecond
 
 	run := runDependParse // read here: the run may outlive the wait
 	err := process.UntilKilled(ctx, dependParseGrace, func() error { return run(cmd) })
 	if errors.Is(err, process.ErrUnkillable) {
 		// Not with its output, which it may still write to.
-		return nil, fmt.Errorf("openrc depend() parse, after %s: %w", dependParseTimeout, err)
+		return nil, fmt.Errorf("openrc depend() parse: %w", err)
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// It ended, and left something behind that holds its output: a
+		// member of the group, whose number is therefore still its own.
+		_ = killGroup()
+		err = nil
 	}
 	// A non-zero exit is fine if the script errored after emitting
 	// some lines; report the error only when there's nothing to
@@ -94,8 +197,7 @@ func ParseOpenRCDepend(scriptPath string) (*OpenRCDepend, error) {
 	dep := parseDependOutput(stdout.String())
 	if err != nil && !dep.HasAny() {
 		if ctx.Err() == context.DeadlineExceeded {
-			return nil, fmt.Errorf("openrc depend() parse timed out after %s: %s",
-				dependParseTimeout, strings.TrimSpace(stderr.String()))
+			return nil, fmt.Errorf("openrc depend() parse timed out: %s", strings.TrimSpace(stderr.String()))
 		}
 		return nil, fmt.Errorf("openrc depend() parse: %w: %s", err,
 			strings.TrimSpace(stderr.String()))

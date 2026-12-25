@@ -1,0 +1,159 @@
+package config
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/service"
+)
+
+// runsOf gives how often each script was run, from the log they write to.
+func runsOf(log string) map[string]int {
+	data, _ := os.ReadFile(log)
+	n := map[string]int{}
+	for _, name := range strings.Fields(string(data)) {
+		n[name]++
+	}
+	return n
+}
+
+// Reading depend() runs the script. A load that wanted several names ran
+// the scripts that may provide them anew for each.
+func TestInitDScriptsAreRunOnce(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "log")
+	note := "echo $RC_SVCNAME >> " + log + "; "
+	l, _ := initdLoader(t, map[string]string{
+		"web":  orc + "depend() { " + note + "need red green blue; use dns; }\n",
+		"dns":  orc + "depend() { " + note + "need red; provide nameserver; }\n",
+		"rgb":  orc + "depend() { " + note + "provide red green; }\n",
+		"late": orc + "depend() { " + note + "after red green blue; }\n",
+		"sky":  orc + "depend() { " + note + "provide blue; keyword -lxc; }\n",
+	})
+	// As the boot does: from a slinit service, by a directory of links.
+	native := l.dirs[0]
+	if err := os.WriteFile(filepath.Join(native, "boot"), []byte("type = internal\nwaits-for.d = boot.d\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(native, "boot.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../web", filepath.Join(native, "boot.d", "web")); err != nil {
+		t.Fatal(err)
+	}
+	l.PrepareLoad("boot", false)
+	before := runsOf(log)
+	if len(before) != 4 {
+		t.Errorf("read beforehand: %v, want all but late, which provides nothing", before)
+	}
+	deps := depsOf(t, l, "web")
+	if len(deps) != 3 || deps["rgb"] != service.DepRegular || deps["sky"] != service.DepRegular {
+		t.Errorf("dependencies %v", deps)
+	}
+	for name, n := range runsOf(log) {
+		if n != 1 {
+			t.Errorf("%s was run %d times", name, n)
+		}
+	}
+}
+
+// A script is read again once it, or its configuration, is another.
+func TestInitDScriptIsReadAgainWhenChanged(t *testing.T) {
+	l, dir := initdLoader(t, map[string]string{"web": orc + "depend() { use $DEPS; }\n"})
+	openrcConfDDir = filepath.Join(dir, "conf")
+	if err := os.Mkdir(openrcConfDDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"a", "a bb"} {
+		if err := os.WriteFile(filepath.Join(openrcConfDDir, "web"), []byte("DEPS='"+want+"'\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dep, err := ParseOpenRCDepend(l.initDScript("web"))
+		if err != nil || strings.Join(dep.Use, " ") != want {
+			t.Errorf("%v %v, want %s", dep, err, want)
+		}
+	}
+}
+
+// Scripts that hang share one time limit, whatever is started from them
+// ends with them, and one that works is found among them.
+func TestInitDHangingProviders(t *testing.T) {
+	pids := t.TempDir()
+	scripts := map[string]string{
+		"web":  orc + "depend() { need red blue; }\n",
+		"zrgb": orc + "depend() { provide red blue; }\n",
+	}
+	for i := range 6 {
+		scripts[fmt.Sprint("hang", i)] = orc + "depend() { sleep 300 & echo $! > " + pids + "/$RC_SVCNAME; wait; provide red green blue; }\n"
+	}
+	l, _ := initdLoader(t, scripts)
+	start := time.Now()
+	deps := depsOf(t, l, "web")
+	// One after another they took two seconds each, for each name.
+	if d := time.Since(start); d > 5*dependScanTime {
+		t.Errorf("the load took %v", d)
+	}
+	if _, ok := deps["zrgb"]; !ok {
+		t.Errorf("dependencies %v, want zrgb", deps)
+	}
+	files, _ := filepath.Glob(pids + "/*")
+	if len(files) == 0 {
+		t.Fatal("no script was run")
+	}
+	for _, f := range files {
+		data, _ := os.ReadFile(f)
+		pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		if err != nil {
+			continue // killed before it wrote it
+		}
+		for end := time.Now().Add(20 * time.Second); running(pid); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+				t.Errorf("what %s started still runs", filepath.Base(f))
+				break
+			}
+		}
+	}
+}
+
+// running is whether pid is a process that has not ended; a zombie has.
+func running(pid int) bool {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	_, rest, _ := strings.Cut(string(data), ") ")
+	return !strings.HasPrefix(rest, "Z") && !strings.HasPrefix(rest, "X")
+}
+
+// Something a script only uses, and which is there but needs what is not,
+// is left out; that was not said anywhere.
+func TestInitDOptionalWithMissingNeedIsSaid(t *testing.T) {
+	l, _ := initdLoader(t, map[string]string{
+		"web": orc + "depend() { use dns nothere; }\n",
+		"dns": orc + "depend() { need resolver; }\n",
+	})
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	_, loadErr := l.LoadService("web")
+	os.Stderr = old
+	w.Close()
+	out, _ := io.ReadAll(r)
+	r.Close()
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	if n := strings.Count(string(out), "\n"); n != 1 || !strings.Contains(string(out), "'dns' left out") || !strings.Contains(string(out), "resolver") {
+		t.Errorf("console: %q, want one line on dns and resolver", out)
+	}
+}

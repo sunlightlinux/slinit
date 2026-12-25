@@ -936,6 +936,7 @@ func (c *Connection) handleLoadService(payload []byte) error {
 	// calls LoadService for chain-to while already holding it.
 	var svc service.Service
 	var loadErr error
+	c.server.services.PrepareLoad(name, false)
 	c.server.services.WithGraphLock(func() {
 		svc, loadErr = c.server.services.LoadService(name)
 	})
@@ -1953,6 +1954,7 @@ func (c *Connection) handleReloadService(payload []byte) error {
 	var newSvc service.Service
 	var reloadErr error
 	gone := false
+	c.server.services.PrepareLoad(svc.Name(), true)
 	c.server.services.WithGraphLock(func() {
 		if c.server.services.FindService(svc.Name(), true) != svc {
 			gone = true
@@ -2086,6 +2088,7 @@ func (c *Connection) handleReloadAll() error {
 		var newSvc service.Service
 		var reloadErr error
 		gone := false
+		c.server.services.PrepareLoad(svc.Name(), true)
 		c.server.services.WithGraphLock(func() {
 			if c.server.services.FindService(svc.Name(), true) != svc {
 				gone = true
@@ -2433,6 +2436,7 @@ func (c *Connection) handleEnableService(payload []byte, v7 bool) error {
 			return c.writePacket(RplyNAK, nil)
 		}
 		var loadErr error
+		c.server.services.PrepareLoad(fromName, false)
 		c.server.services.WithGraphLock(func() {
 			fromSvc, loadErr = c.server.services.LoadService(fromName)
 		})

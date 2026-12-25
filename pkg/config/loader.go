@@ -178,6 +178,7 @@ type DirLoader struct {
 	loopFreeGen                 uint64
 
 	curDepth    int           // current recursion depth during loading
+	scan        *scanBudget   // of the load under way
 	platformSys platform.Type // detected (or overridden) platform for keyword filtering
 	vttyDir     string        // vtty attach socket dir; see SetVTTYDir
 	mu          sync.Mutex    // serialises loading + curDepth mutation
@@ -290,6 +291,7 @@ func (dl *DirLoader) LoadService(name string) (service.Service, error) {
 	defer dl.mu.Unlock()
 	dl.touched = nil
 	defer func() { dl.touched = nil }()
+	dl.scan = newScanBudget()
 	svc, err := dl.loadServiceLocked(name)
 	return svc, dl.settleLoad(svc, err)
 }
@@ -349,6 +351,7 @@ func (dl *DirLoader) loadServiceLocked(name string) (service.Service, error) {
 func (dl *DirLoader) Description(name string) (*ServiceDescription, string, error) {
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
+	dl.scan = newScanBudget()
 	desc, path, err := dl.findAndParse(name)
 	// Another name of the service (foo.service, or a systemd alias
 	// link): the description is the target's, as a load would find it.
@@ -508,6 +511,7 @@ func (dl *DirLoader) ReloadService(svc service.Service) (reloaded service.Servic
 	// The edges a reload installs (and the services it loads for them)
 	// can close a start-order cycle too.
 	dl.touched = nil
+	dl.scan = newScanBudget()
 	name := svc.Name()
 	wasSystemd := dl.systemdLoaded[name]
 	defer func() {
@@ -2365,7 +2369,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 					}
 				}
 				desc.sources = src
-				dl.settleInitDRefs(desc, name)
+				dl.settleInitDRefs(desc, name, dl.scan, true)
 				return desc, path, nil
 			}
 		}
@@ -2732,6 +2736,9 @@ func (dl *DirLoader) resolveDependencies(svc service.Service, desc *ServiceDescr
 			}
 			if err != nil {
 				if spec.optional && errors.Is(err, ErrServiceNotFound) {
+					if dl.descriptionExists(depName) { // what it needs is missing
+						fmt.Fprintf(os.Stderr, "slinit: service '%s': %s '%s' left out: %v\n", svc.Name(), spec.depType, depName, err)
+					}
 					continue
 				}
 				// A masked target of a soft or ordering edge is dropped,

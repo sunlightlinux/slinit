@@ -1058,15 +1058,17 @@ does not finish a `u!` account that is not locked yet, whose comment in
   sshd, dbus, redis, most of Alpine's) did not start. `openrc-run`'s part is
   there now: the default functions, `*_pre` and `*_post`, `required_files`,
   `supervise-daemon`, `yesno`, `RC_SVCNAME`, and `rc.conf` and `conf.d` read
-  before `depend`. The interpreter line decides, also for a script with LSB
-  headers. See FOREIGN SERVICE FORMATS in `slinit(8)`.
+  before `depend`. `netns` and `vrf` put the daemon into that network, and
+  the start fails without the `ip` command. The interpreter line decides,
+  also for a script with LSB headers. See FOREIGN SERVICE FORMATS in `slinit(8)`.
 
 - An init.d script loads without the services it only `use`s, `want`s or
   has in `Should-Start`: nginx was refused as `afc-client` was not
   installed. What it `need`s is also met by a script that provides it
   (`need logger`), and an LSB `$facility` or a name of OpenRC's own
-  (`net`, `localmount`, `dev`) that nothing has is left out, with a line on
-  the console. Any other missing one is refused as before.
+  (`net`, `localmount`, `dev`, `udev`, `logger`) that nothing has is left
+  out, with a line on the console; so is an optional one that is there but
+  needs something missing. Any other missing one is refused as before.
 
 - `slinit-openrc-convert` wraps a script it cannot translate in itself
   (`slinit-openrc-convert --openrc-run SCRIPT start`), which runs it as
@@ -1082,11 +1084,17 @@ does not finish a `u!` account that is not locked yet, whose comment in
   converts, having made it `waits-for: DEP`. Nothing answers `sv` under
   slinit, so the 46 Void services with such a line exited 1 at every start.
   Only a line that is no more than that, and always runs, is left out; any
-  other call of `sv` gets a warning. `sv check "$DEP"` no longer writes a
-  file that does not load.
+  other call of `sv` gets a warning, and so does a script for an
+  interpreter that is no shell. `sv check "$DEP"` no longer writes a file
+  that does not load.
 
 - `slinit-runit-convert` runs an `exec` line with a file name pattern
   (`/etc/foo.d/*.conf`) through the shell; the daemon was given the pattern.
+
+- Reading the dependencies of init.d scripts runs each script once, and no
+  longer holds up the state machine when a client or the boot loads the
+  service. The scripts that may provide a name another one needs have two
+  seconds together, and one that hangs is stopped with all it started.
 
 ## [4.23.1] — 2026-12-20
 

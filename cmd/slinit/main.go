@@ -1811,6 +1811,7 @@ func main() {
 				// the state machine may be walking. Disappeared needs no
 				// wrapper — UnloadService takes the lock itself.
 				var err error
+				serviceSet.PrepareLoad(name, false)
 				serviceSet.WithGraphLock(func() {
 					_, err = serviceSet.LoadService(name)
 				})
@@ -2182,6 +2183,7 @@ func main() {
 			// same lock to report exits.
 			var svc service.Service
 			var err error
+			serviceSet.PrepareLoad(svcName, false)
 			serviceSet.WithGraphLock(func() {
 				svc, err = serviceSet.LoadService(svcName)
 			})
@@ -3534,6 +3536,7 @@ func applySnapshot(path string, serviceSet *service.ServiceSet, logger *logging.
 			continue
 		}
 		var err error
+		serviceSet.PrepareLoad(e.Name, false)
 		serviceSet.WithGraphLock(func() {
 			_, err = serviceSet.LoadService(e.Name)
 		})
@@ -3564,6 +3567,7 @@ func tryStartService(name string, serviceSet *service.ServiceSet, loader *config
 	// Locked for the load only; StartService below takes the lock itself.
 	var svc service.Service
 	var err error
+	serviceSet.PrepareLoad(name, false)
 	serviceSet.WithGraphLock(func() {
 		svc, err = serviceSet.LoadService(name)
 	})
