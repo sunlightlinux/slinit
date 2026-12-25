@@ -258,7 +258,7 @@ func resolveBootID() (string, error) {
 // systems (or container images that skipped machine-id-setup) the
 // file is missing; we generate a random ID but do NOT persist to
 // /etc/machine-id — that's the job of a first-boot service or
-// slinit-init-maker. Leaving persistence to a dedicated setup path
+// the operator (the warning says how). Leaving persistence to a dedicated setup path
 // keeps InitIDs read-only w.r.t. /etc and avoids surprises for
 // operators who rely on the file being written by their own tooling.
 func resolveMachineID() (string, error) {
@@ -271,7 +271,7 @@ func resolveMachineID() (string, error) {
 	// Fall back to a transient one. Warn but don't fail.
 	if transientIDWarning {
 		fmt.Fprintf(warnOut,
-			"journal: warning: %s missing; using transient machine ID (see slinit-init-maker to fix)\n",
+			"journal: warning: %[1]s missing; using transient machine ID (to make a lasting one: tr -d - < /proc/sys/kernel/random/uuid > %[1]s)\n",
 			MachineIDPath)
 	}
 	return newRandomID()

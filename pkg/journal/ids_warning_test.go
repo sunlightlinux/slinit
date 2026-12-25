@@ -3,6 +3,7 @@ package journal
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,7 +11,7 @@ import (
 
 // The missing-machine-id warning is worth printing on a normal boot: it
 // means the journal's host identity changes on every reboot, and
-// slinit-init-maker fixes it. It is not worth printing in a container,
+// the operator can make the file. It is not worth printing in a container,
 // where images routinely ship without the file and the operator has
 // nothing to act on — it was the first line of every `docker logs`.
 func TestTransientIDWarningCanBeSilenced(t *testing.T) {
@@ -29,6 +30,17 @@ func TestTransientIDWarningCanBeSilenced(t *testing.T) {
 	if !strings.Contains(buf.String(), "transient machine ID") {
 		t.Errorf("warning missing when warnings are on; got %q", buf.String())
 	}
+	// It says how to make one, with a command that does. It named
+	// slinit-init-maker, which does not.
+	_, fix, _ := strings.Cut(strings.TrimSpace(buf.String()), "a lasting one: ")
+	if out, err := exec.Command("/bin/sh", "-c", strings.TrimSuffix(fix, ")")).CombinedOutput(); fix == "" || err != nil {
+		t.Fatalf("the command %q: %v: %s", fix, err, out)
+	}
+	buf.Reset()
+	if id, err := resolveMachineID(); err != nil || len(id) != idHexLen || buf.Len() != 0 {
+		t.Errorf("after the command: ID %q, %v, %q", id, err, buf.String())
+	}
+	os.Remove(MachineIDPath)
 
 	buf.Reset()
 	SetTransientIDWarning(false)

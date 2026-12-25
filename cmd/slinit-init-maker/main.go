@@ -4,7 +4,7 @@
 // to `slinit --services-dir` on a real Linux system.
 //
 // The generator is intentionally opinionated: it emits a handful of
-// services (system-init, optional system-mounts/network, N gettys) wired
+// services (system-init, the filesystems of /etc/fstab, optional network, N gettys) wired
 // to a single top-level "boot" target. Users are expected to grow this
 // directory by dropping in their own service files alongside the ones
 // produced here.
@@ -59,7 +59,7 @@ func run(args []string, stdout, stderr *os.File) int {
 	fs.StringVar(&cfg.Hostname, "hostname", "", "initial hostname (written to env file; empty skips)")
 	fs.StringVar(&cfg.Timezone, "tz", "", "default timezone (written to env file as TZ; empty skips)")
 
-	fs.BoolVar(&cfg.WithMounts, "with-mounts", cfg.WithMounts, "include a system-mounts service that runs 'mount -a'")
+	fs.BoolVar(&cfg.WithMounts, "with-mounts", cfg.WithMounts, "include the services that check, remount and mount what /etc/fstab lists")
 	fs.BoolVar(&cfg.WithNetwork, "with-network", cfg.WithNetwork, "include a stub network service")
 	fs.BoolVar(&cfg.WithShutdownHook, "with-shutdown-hook", cfg.WithShutdownHook, "emit a sample shutdown-hook script")
 

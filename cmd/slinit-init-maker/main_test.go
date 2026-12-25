@@ -50,10 +50,13 @@ func TestPlanContainsExpectedFiles(t *testing.T) {
 		"README.md",
 		"boot",
 		"env",
+		"fsck",
 		"getty-tty1",
 		"getty-tty2",
 		"network",
+		"root-rw",
 		"shutdown-hook.sample",
+		"swap",
 		"system-init",
 		"system-mounts",
 	}

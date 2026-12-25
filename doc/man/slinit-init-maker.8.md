@@ -17,7 +17,7 @@ from the skarnet **s6** suite and produces a layout suitable for use
 as the argument to **slinit --services-dir** on a real Linux system.
 
 The generator is intentionally opinionated: it emits a handful of
-services — **system-init**, optional **system-mounts**,
+services — **system-init**, those that bring up the filesystems,
 optional **network**, *N* gettys — wired to a single top-level
 **boot** target. Users are expected to grow this directory by dropping
 their own service files in alongside the ones produced here.
@@ -81,8 +81,11 @@ owner and group; a new file is created with its mode less the umask.
     skips the entry.
 
 **--with-mounts**
-:   Emit a **system-mounts** service that runs **mount -a**. Enabled
-    by default; **--with-mounts=false** disables it.
+:   Emit the services that bring up what */etc/fstab* lists: **fsck**,
+    **root-rw**, **system-mounts** and **swap** (only **system-mounts**
+    before 4.24.0, and the root stayed as the kernel had mounted it,
+    usually read-only). Enabled by default; **--with-mounts=false**
+    disables them, for a system whose initramfs does this.
 
 **--with-network**
 :   Emit a stub **network** service the user can replace with
@@ -109,11 +112,14 @@ A typical run with the defaults emits, into *DIR*:
 |---|---|
 | boot | Top-level **internal** target (named by **--name**); **waits-for** every other generated service. |
 | system-init | **internal** synchronisation marker that the other services depend on; runs nothing. |
-| system-mounts | **scripted** service running */bin/mount -a* (unless **--with-mounts=false**). |
+| fsck | **scripted** service checking the local filesystems of */etc/fstab*, the root only while it is read-only (since 4.24.0; this and the next three unless **--with-mounts=false**). When it fails, nothing is mounted or made writable, but the gettys start. |
+| root-rw | **scripted** service running */bin/mount -o remount,rw /* (since 4.24.0). |
+| system-mounts | **scripted** service running */bin/mount -a*. The gettys wait for it (since 4.24.0), and start also when it fails. |
+| swap | **scripted** service running */sbin/swapon -a* (since 4.24.0). |
 | network | Stub bring-up (only with **--with-network**). |
 | getty-ttyN | One **process** service per VT running *GETTY* **--keep-baud** *BAUD* *ttyN* **linux**, with **restart = true** and an **inittab-id** / **inittab-line**. |
 | env | **KEY=VALUE** file with **PATH**, and **HOSTNAME** / **TZ** when given. It is not loaded automatically: pass it to **slinit --env-file**. |
-| README.md | Hints for wiring the kernel command line. |
+| README.md | The kernel command line to boot with, naming *DIR* (since 4.24.0; before, it left that out and slinit looked in */etc/slinit.d*), the **slinit-check** command for the layout, and what the first boot needs. |
 | shutdown-hook.sample | Commented template, not executable (only with **--with-shutdown-hook**). |
 
 # EXIT STATUS

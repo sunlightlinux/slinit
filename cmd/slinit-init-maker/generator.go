@@ -56,7 +56,8 @@ type Config struct {
 	// Timezone is written into the env-file as TZ=. Empty skips it.
 	Timezone string
 
-	// WithMounts emits a system-mounts service that runs `mount -a`.
+	// WithMounts emits the services that check, remount and mount the
+	// filesystems of /etc/fstab and turn on its swap.
 	WithMounts bool
 
 	// WithNetwork emits a stub network service that the user can
@@ -134,7 +135,7 @@ func (c *Config) reservedName(name string) bool {
 	switch name {
 	case "system-init", "env", "README.md":
 		return true
-	case "system-mounts":
+	case "fsck", "root-rw", "system-mounts", "swap":
 		return c.WithMounts
 	case "network":
 		return c.WithNetwork
@@ -176,6 +177,12 @@ func Plan(c Config) ([]generatedFile, error) {
 		return nil, err
 	}
 
+	// The generated command lines name the directory, for a PID 1 that
+	// starts in another one.
+	if abs, err := filepath.Abs(c.OutputDir); err == nil {
+		c.OutputDir = abs
+	}
+
 	var files []generatedFile
 
 	// Collect the names of every service the top-level boot service
@@ -191,14 +198,17 @@ func Plan(c Config) ([]generatedFile, error) {
 	})
 	waits = append(waits, "system-init")
 
-	// system-mounts: scripted `mount -a` to bring up everything in fstab
-	// that did not come up from the initramfs.
+	// The local filesystems, in the order they depend on each other: fsck,
+	// the root read-write, everything else in fstab that did not come up
+	// from the initramfs, swap.
 	if c.WithMounts {
-		files = append(files, generatedFile{
-			path: "system-mounts",
-			body: renderTemplate(tmplSystemMounts, c),
-		})
-		waits = append(waits, "system-mounts")
+		for _, f := range []struct{ name, tmpl string }{
+			{"fsck", tmplFsck}, {"root-rw", tmplRootRW},
+			{"system-mounts", tmplSystemMounts}, {"swap", tmplSwap},
+		} {
+			files = append(files, generatedFile{path: f.name, body: renderTemplate(f.tmpl, c)})
+			waits = append(waits, f.name)
+		}
 	}
 
 	if c.WithNetwork {
