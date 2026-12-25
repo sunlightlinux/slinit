@@ -133,7 +133,8 @@ func processMatches(pid int, m MatchCriteria) bool {
 		return false
 	}
 	exeLink := "/proc/" + strconv.Itoa(pid) + "/exe"
-	exePath, _ := os.Readlink(exeLink)
+	exePath, err := readExe(pid)
+	hidden := errors.Is(err, os.ErrPermission)
 	// The kernel runs a script's interpreter: the script is an argument.
 	script := ""
 	if m.Interpreted || m.PidFile != "" {
@@ -144,6 +145,10 @@ func processMatches(pid int, m MatchCriteria) bool {
 		case script != "" && sameExecutable(m, script, ""):
 		case script != "" && m.Interpreted:
 			return false
+		case hidden:
+			if !hiddenExecutable(pid, m) {
+				return false
+			}
 		case !sameExecutable(m, exePath, exeLink):
 			return false
 		}
@@ -283,6 +288,30 @@ func commOf(pid int) string {
 	return strings.TrimRight(string(data), "\n")
 }
 
+// readExe reads /proc/PID/exe. Swapped out in tests.
+var readExe = func(pid int) (string, error) {
+	return os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+}
+
+// hiddenExecutable is sameExecutable for a process whose /proc/PID/exe
+// may not be read. That takes CAP_SYS_PTRACE once the daemon has another
+// user, and root in a container does not have it by default. What anyone
+// can read decides then: the name the kernel took from the file, as in
+// OpenRC, and the path the daemon was started by, if it still shows one.
+// Only for a process that we may signal: to anyone else, a daemon of
+// another user is as unknown as before.
+func hiddenExecutable(pid int, m MatchCriteria) bool {
+	if syscall.Kill(pid, 0) != nil || commOf(pid) != commName(filepath.Base(m.Exec)) {
+		return false
+	}
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if err != nil || len(data) == 0 {
+		return false // exited, not reaped yet
+	}
+	argv0, _, _ := strings.Cut(string(data), "\x00")
+	return !filepath.IsAbs(argv0) || sameExecutable(m, argv0, "")
+}
+
 // scriptOf returns the script pid runs, exe being its interpreter: the
 // first argument that is not an option, as execve(2) puts it there for a
 // "#!" line and as `sh /path/to/script` does. Empty when exe is no
@@ -296,6 +325,9 @@ func scriptOf(pid int, exe string, m MatchCriteria) string {
 		return ""
 	}
 	argv := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
+	if exe == "" { // not ours to read: what it was called as
+		exe = argv[0]
+	}
 	lang := interpreterName(exe, argv[0])
 	if lang == "" && !interpretsExec(exe, m) {
 		return ""

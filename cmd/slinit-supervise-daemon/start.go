@@ -253,14 +253,22 @@ var errInsecurePIDFile = errors.New("is insecure")
 // supervise-daemon, rather than whatever a reused or forged pid names.
 // A binary replaced by a package upgrade reads "<path> (deleted)" in
 // /proc/PID/exe, so the suffix is stripped on both sides. A pid that
-// is gone reads as false; one we may not inspect is an error, since
-// we could not signal it either.
+// is gone reads as false.
+//
+// The link of a supervisor whose daemon has another user cannot be read
+// without CAP_SYS_PTRACE, which root in a container does not have by
+// default: the fork that changed the user shared its memory and left it
+// marked as not to be inspected. Its arguments can be read still, and
+// start with the marker that only a supervisor is given.
 func isSupervisor(pid int) (bool, error) {
 	self, err := os.Readlink("/proc/self/exe")
 	if err != nil {
 		return false, err
 	}
-	exe, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+	exe, err := readExe(pid)
+	if errors.Is(err, os.ErrPermission) {
+		return hasSupervisorMarker(pid)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -268,6 +276,25 @@ func isSupervisor(pid int) (bool, error) {
 		return false, err
 	}
 	return strings.TrimSuffix(exe, " (deleted)") == strings.TrimSuffix(self, " (deleted)"), nil
+}
+
+// readExe reads /proc/PID/exe. Swapped out in tests.
+var readExe = func(pid int) (string, error) {
+	return os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+}
+
+// hasSupervisorMarker reports whether pid was started as cmdStart starts
+// a supervisor.
+func hasSupervisorMarker(pid int) (bool, error) {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	argv := strings.Split(string(data), "\x00")
+	return len(argv) > 1 && argv[1] == supervisorMarker, nil
 }
 
 func trimSpace(s string) string {

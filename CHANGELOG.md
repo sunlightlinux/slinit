@@ -1030,6 +1030,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `python3.12` and the like as interpreters, and skips options before the
   script (`#!/bin/sh -e`).
 
+- `slinit-start-stop-daemon` and `slinit-supervise-daemon` find a daemon that
+  runs as another user also without `CAP_SYS_PTRACE`, which root does not have
+  in a container by default. `--stop` left the daemon running ("cannot verify
+  supervisor", or exit 5) and `slinit-start-stop-daemon --start` started
+  another one.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

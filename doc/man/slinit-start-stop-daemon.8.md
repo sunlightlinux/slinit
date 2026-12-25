@@ -71,6 +71,10 @@ daemon).
     **--pidfile**, the process it names also matches if it is an
     interpreter whose script argument is *PATH* (since 4.24.0); without
     one, give **--interpreted**.
+    Where **/proc/PID/exe** of a process we may signal cannot be read
+    (a daemon run as another user, without **CAP_SYS_PTRACE**, as root
+    in a container), the kernel task name and the path in
+    **/proc/PID/cmdline** decide, as in OpenRC (since 4.24.0).
     Also names the binary to spawn on **--start**.
 
 **-p**, **--pidfile** *PATH*
