@@ -1,11 +1,63 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
+
+// svShell is read before a script that calls sv, and gives it one that
+// asks slinitctl.
+//
+//go:embed sv.sh
+var svShell string
+
+// self is this program, for the scripts it runs with --with-sv.
+func self() string {
+	if exe, err := os.Executable(); err == nil {
+		return exe
+	}
+	return "/usr/bin/slinit-runit-convert"
+}
+
+// runWithSV is --with-sv SCRIPT [ARG...]: the script run by the shell its
+// "#!" line names, with an sv that works under slinit. It does not return.
+func runWithSV(args []string) {
+	if len(args) == 0 || !filepath.IsAbs(args[0]) {
+		fmt.Fprintln(os.Stderr, "usage: slinit-runit-convert --with-sv /path/to/script [argument...]")
+		os.Exit(1)
+	}
+	b, err := os.ReadFile(args[0])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-runit-convert: %v\n", err)
+		os.Exit(1)
+	}
+	argv := shellOf(string(b))
+	if argv == nil {
+		argv = []string{"/bin/sh"}
+	}
+	argv = append(append(argv, "-c", svShell), args...)
+	err = syscall.Exec(argv[0], argv, os.Environ())
+	fmt.Fprintf(os.Stderr, "slinit-runit-convert: %s: %v\n", argv[0], err)
+	os.Exit(1)
+}
+
+// isShell reports whether the script is one sv.sh can be read before.
+func isShell(script string) bool { return shellOf(script) != nil }
+
+// callsSV reports whether a line of the script calls sv.
+func callsSV(script string) bool {
+	for _, line := range strings.Split(script, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "#") && svWordRe.MatchString(line) {
+			return true
+		}
+	}
+	return false
+}
 
 // control is a control-command-SIGNAL setting.
 type control struct{ signal, command string }
@@ -41,8 +93,12 @@ func controlScripts(dir string) (out []control, warns []warning) {
 			warns = append(warns, warning{"WARN", fmt.Sprintf(
 				"control/%s reads supervise/, which runsv keeps and slinit does not — edit the script", name)})
 		}
+		run := `"$0"`
+		if callsSV(string(b)) && isShell(string(b)) {
+			run = `'` + strings.ReplaceAll(self(), `'`, `'\''`) + `' --with-sv "$0"`
+		}
 		out = append(out, control{sig, joinCommand([]string{"/bin/sh", "-c",
-			`"$0" || kill -` + sig + ` "$1"`, path})})
+			run + ` || kill -` + sig + ` "$1"`, path})})
 		warns = append(warns, warning{"NOTE", fmt.Sprintf("control/%s → control-command-%s", name, sig)})
 	}
 	return out, warns

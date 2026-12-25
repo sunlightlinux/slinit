@@ -64,7 +64,8 @@ exec echo "$OPTS" "$(basename "$0")" $-
 	}
 }
 
-// Anything but a plain, unconditional check is not touched, and said.
+// Anything but a plain, unconditional check is not touched, and is
+// answered by the sv of --with-sv.
 func TestOtherUsesOfSvAreKept(t *testing.T) {
 	for _, body := range []string{
 		"if [ -e /x ]; then\n  sv check dbus || exit 1\nfi\n",
@@ -78,10 +79,10 @@ func TestOtherUsesOfSvAreKept(t *testing.T) {
 		"cat <<X >/dev/null\nsv check dbus || exit 1\nX\n",
 	} {
 		desc, warns := convertScriptOf(t, "#!/bin/sh\n"+body+"exec /bin/true\n")
-		if !warned(warns) {
-			t.Errorf("no warning for:\n%s", body)
+		if warned(warns) {
+			t.Errorf("%v for:\n%s", warns, body)
 		}
-		if len(desc.Command) != 2 || filepath.Base(desc.Command[1]) != "run" {
+		if len(desc.Command) != 3 || desc.Command[1] != "--with-sv" || filepath.Base(desc.Command[2]) != "run" {
 			t.Errorf("command %q, want the script as it is, for:\n%s", desc.Command, body)
 		}
 	}

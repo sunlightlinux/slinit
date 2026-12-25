@@ -8,16 +8,21 @@ slinit-runit-convert - port a runit service directory to a slinit service file
 
 **slinit-runit-convert** [*flags*] *runit-sv-dir* [*runit-sv-dir* ...]
 
+**slinit-runit-convert** **\--with-sv** */path/to/script* [*argument* ...]
+
 # DESCRIPTION
 
 **slinit-runit-convert** reads one or more runit service directories
 (*/etc/sv/*\ *name*) and emits equivalent slinit service files. The
 intended workflow is a one-time port during migration: run once per
-svdir, review the generated file, remove the runit svdir.
+svdir, review the generated file, remove the runit svdir. A file that
+names a script in the svdir still needs it, and one whose script calls
+**chpst**, **vlogger** or the like needs that program.
 
 Each svdir becomes a **process** service with **restart = yes**,
 **restart-delay = 1** and **working-dir** set to the svdir (runsv runs
-*./run* from there). The files in the svdir map as follows:
+*./run* from there). **runsv** never gives up, so the service has
+**restart-limit-count = 0** (since 4.24.0). The files in the svdir map as follows:
 
 | runit | slinit |
 |---|---|
@@ -25,9 +30,10 @@ Each svdir becomes a **process** service with **restart = yes**,
 | *finish* | **finish-command =** *interpreter* *svdir*/finish |
 | *check* | **ready-check-command =** *interpreter* *svdir*/check |
 | *down* | **manual = yes** |
-| *conf* | **env-file**, with **env-file-format = systemd** (since 4.21.0) |
-| *log/run* | a companion service *name*-log with **consumer-of** *name*, and **log-type = pipe** on the primary |
-| *control/\** | not mapped; each script produces a warning |
+| *conf* | read by the *run* script itself, which is then run by its shell (since 4.24.0; before, an **env-file**) |
+| *log/run* | a companion service *name*-log with **consumer-of** *name*; **log-type = pipe** and **waits-for** *name*-log on the primary |
+| *control/* **t h a i q k 1 2 p c** | **control-command-TERM** and so on (since 4.24.0); the signal is sent if the script fails, as **runsv** does |
+| *control/* **d u o x** | not mapped, with a warning |
 | `sv check DEP` in *run* | **waits-for: DEP**, and the check left out |
 
 The *interpreter* is the one on the script's `#!` line, with its
@@ -39,7 +45,17 @@ Nothing answers **sv** under slinit, so `sv check DEP || exit 1` would
 end every start (and did, before 4.24.0). A line that is this and
 nothing more, outside any **if**, loop or function, is left out: a
 script that must still run in a shell does so with **sv** doing nothing.
-Any other use of **sv** stays as it is, with a warning.
+A script with any other use of **sv**, and a *finish*, *check* or control
+script that has one, is run as **slinit-runit-convert \--with-sv**
+*script* (since 4.24.0), by the path the program had when it converted.
+That gives the script an **sv** which asks **slinitctl**(8) about the
+service named by the last part of the path. A script for an interpreter
+that is no shell is not changed, with a warning.
+
+**runsv** runs *finish*, *check* and the control scripts itself, as root
+in the svdir. They stay so where **chpst -u** makes a **run-as**
+(**+** before the command); with a *check* script, or with **chpst -C**
+and any of them, *run* is run by its shell and keeps **chpst**.
 
 **chpst** options in the *run* script map where slinit has an
 equivalent: **-u** → **run-as**, **-b** → argv[0], **-e** → **env-dir**
@@ -92,6 +108,11 @@ printed only with **-verbose**.
     dependencies were inferred and which run scripts were wrapped.
     Warnings, such as the **chpst** options that could not be mapped,
     are printed without it.
+
+**\--with-sv** *script* [*argument* ...] (since 4.24.0)
+:   Convert nothing: run *script*, a shell script given by its absolute
+    path, with an **sv** that works under slinit. Recognised only as the
+    first argument; written into the files that need it.
 
 **\--version** (since 3.7.0)
 :   Print the version and exit. Recognised only as the sole argument.

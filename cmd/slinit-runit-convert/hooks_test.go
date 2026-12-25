@@ -152,3 +152,45 @@ func TestControlScripts(t *testing.T) {
 		}
 	}
 }
+
+// sv.sh is read by whatever shell the script names.
+func TestSvUnderSlinit(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "log")
+	fake := "#!/bin/sh\necho \"$*\" >> " + log + "\n[ \"$2 $3\" != 'is-started down' ]\n"
+	if err := os.WriteFile(filepath.Join(bin, "slinitctl"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(bin, "my-svc", "finish")
+	if err := os.Mkdir(filepath.Dir(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, sh := range []string{"sh", "dash", "bash"} {
+		if _, err := exec.LookPath(sh); err != nil {
+			continue
+		}
+		for _, c := range []struct{ call, want string }{
+			{"sv check up", "--system is-started up"},
+			{"sv -w 0 check /var/service/down", "--system is-started down\n1"},
+			{"sv d $(dirname $0)", "--system --no-wait stop my-svc"},
+			{"sv restart a/ .", "--system --no-wait restart a\n--system --no-wait restart my-svc"},
+			{"sv 1 up", "--system signal USR1 up"},
+			{"sv nonsense up", "100"},
+			{"echo $1 $2 >> " + log, "11 0"},
+		} {
+			_ = os.Truncate(log, 0)
+			text := "#!/usr/bin/env " + sh + "\n" + c.call + " || echo $? >> " + log + "\n"
+			if err := os.WriteFile(script, []byte(text), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(sh, "-c", svShell, script, "11", "0")
+			cmd.Dir = filepath.Dir(script)
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+			out, _ := cmd.CombinedOutput()
+			got, _ := os.ReadFile(log)
+			if strings.TrimSpace(string(got)) != c.want || len(out) != 0 {
+				t.Errorf("%s: %s: asked %q, want %q; output %q", sh, c.call, got, c.want, out)
+			}
+		}
+	}
+}

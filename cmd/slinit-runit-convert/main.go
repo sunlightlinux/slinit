@@ -41,6 +41,9 @@ func main() {
 		fmt.Printf("slinit-runit-convert version %s\n", version)
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--with-sv" {
+		runWithSV(os.Args[2:])
+	}
 	var (
 		outputDir string
 		dryRun    bool
@@ -374,8 +377,13 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 
 	checks, otherSV := svChecks(script)
 	if otherSV != "" {
-		warns = append(warns, warning{"WARN", fmt.Sprintf(
-			"the script calls sv in %q, which nothing answers under slinit — edit the script", otherSV)})
+		if isShell(script) {
+			warns = append(warns, warning{"NOTE", fmt.Sprintf(
+				"the script calls sv in %q — run with an sv that asks slinitctl", otherSV)})
+		} else {
+			warns = append(warns, warning{"WARN", fmt.Sprintf(
+				"the script calls sv in %q, which nothing answers under slinit — edit the script", otherSV)})
+		}
 	}
 	wrapped := func() string {
 		if len(checks) > 0 && otherSV == "" {
@@ -559,7 +567,12 @@ func interpreter(script string) []string {
 // runsv would, with the interpreter its "#!" line names: /bin/sh is not
 // bash everywhere, and "#!/bin/sh -e" loses its -e when sh is given the
 // path alone. The path is one word whatever it holds.
+//
+// A shell script that calls sv is run by this program, which gives it one.
 func interpreterCommand(script, path string) string {
+	if callsSV(script) && isShell(script) {
+		return joinCommand([]string{self(), "--with-sv", path})
+	}
 	return joinCommand(append(interpreter(script), path))
 }
 

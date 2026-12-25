@@ -1357,6 +1357,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
   where `chpst -u` gives the daemon another user; with a `check` script, or
   `chpst -C` and any of these, `run` keeps its `chpst`.
 
+- `sv` works in the scripts of a converted runit service:
+  `slinit-runit-convert --with-sv SCRIPT` runs one with an `sv` that asks
+  `slinitctl`. smartd's `finish`, which takes the service down with `sv d`,
+  and a check in an `if` had no answer. A script that is no shell's gets
+  the warning as before.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
