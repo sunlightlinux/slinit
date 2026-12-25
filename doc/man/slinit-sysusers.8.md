@@ -89,7 +89,12 @@ Directives:
 :   As **u**, for a fully locked account: the account also expires at
     once (**usermod --expiredate 1**, as **systemd-sysusers** sets day
     1), so logins without a password, by SSH key for one, are refused
-    too. Before 4.21.0 the expiry was given to **useradd**, which
+    too. Until that is done the account has no login shell and the
+    comment *account not yet locked (slinit-sysusers)*; a run that finds
+    it so, after a failure or a power cut, finishes it (since 4.24.0;
+    before, it stayed unlocked). An account that exists without that
+    comment is not touched, so one unlocked on purpose stays so. Before
+    4.21.0 the expiry was given to **useradd**, which
     writes none for a system account; before 4.6.0 the line was an
     unknown type and the user was not created as declared.
 
@@ -141,6 +146,11 @@ single or double quotes, and a backslash takes the next character
 literally, as with **systemd-sysusers** (single quotes since 4.18.0).
 Missing fields at end-of-line are treated as **-**
 (default).
+
+*/etc/shadow* and */etc/gshadow* are made when they are missing and an
+account or a group is to be created: empty and with mode 0000, as
+**systemd-sysusers** makes them (since 4.24.0; before, on a first boot
+with an empty */etc*, no **u!** account could be locked).
 
 # OPTIONS
 

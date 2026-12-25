@@ -2,12 +2,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -159,8 +160,10 @@ func TestCollectPrecedence(t *testing.T) {
 // passwd/group pair, refusing what the real tools refuse: a --gid or
 // gpasswd group that does not exist, a gpasswd user that does not.
 type fakeShadow struct {
-	t    *testing.T
-	argv []string
+	t        *testing.T
+	argv     []string
+	locked   []string // the accounts given an expiry date
+	noExpiry bool     // usermod --expiredate fails
 }
 
 func (f *fakeShadow) has(file, name string) bool {
@@ -222,7 +225,25 @@ func (f *fakeShadow) run(bin string, args ...string) error {
 		if uid == "" {
 			uid = "998"
 		}
-		f.appendLine(passwdFile, name+":x:"+uid+":998::/:/sbin/nologin")
+		f.appendLine(passwdFile, name+":x:"+uid+":998:"+opt("--comment")+":/:"+opt("--shell"))
+	case "usermod":
+		if slices.Contains(args, "--expiredate") {
+			if f.noExpiry {
+				return errors.New("usermod: failed")
+			}
+			f.locked = append(f.locked, name)
+		}
+		if slices.Contains(args, "--comment") {
+			b, _ := os.ReadFile(passwdFile)
+			lines := strings.Split(string(b), "\n")
+			for i, l := range lines {
+				if p := strings.Split(l, ":"); p[0] == name {
+					p[4], p[6] = opt("--comment"), opt("--shell")
+					lines[i] = strings.Join(p, ":")
+				}
+			}
+			os.WriteFile(passwdFile, []byte(strings.Join(lines, "\n")), 0o644)
+		}
 	case "gpasswd":
 		if !f.has(passwdFile, args[1]) {
 			return fmt.Errorf("gpasswd: user '%s' does not exist", args[1])
@@ -687,8 +708,83 @@ func TestLockedUserExpires(t *testing.T) {
 	const tail = " --home-dir / --no-create-home --shell /sbin/nologin "
 	rc, cmds, stderr := runConfs(t, map[string]string{"a.conf": "u! svc -\n"})
 	checkCmds(t, rc, cmds, stderr,
-		"useradd --system --user-group"+tail+"svc",
-		"usermod --expiredate 1 svc")
+		"useradd --system --user-group --comment "+unfinishedGECOS+tail+"svc",
+		"usermod --expiredate 1 svc",
+		"usermod --comment  --shell /sbin/nologin svc")
+}
+
+// A u! account whose lock failed, or was cut short, was taken for one that
+// exists already by every later run, which left it open and said all was
+// well. Until it is locked it has no login shell either.
+func TestUnlockedAccountIsFinishedLater(t *testing.T) {
+	runConfs(t, nil) // the scratch tree
+	dir := filepath.Join(filepath.Dir(passwdFile), "sysusers.d")
+	os.WriteFile(filepath.Join(dir, "a.conf"), []byte("u! svc 0 'A daemon' /srv /bin/sh\nu! other 0\nu! admins -\n"), 0o644)
+	fs := &fakeShadow{t: t, noExpiry: true}
+	fs.appendLine(passwdFile, "admins:x:500:500:Unlocked on purpose:/:/bin/sh")
+	runCmd = fs.run
+	again := func(want int) {
+		t.Helper()
+		fs.argv = nil
+		var out, errb bytes.Buffer
+		if rc := run([]string{dir}, false, &out, &errb); rc != want {
+			t.Errorf("exit %d, want %d; commands %q, stderr %s", rc, want, fs.argv, errb.String())
+		}
+	}
+	again(1)
+	if b, _ := os.ReadFile(passwdFile); strings.Count(string(b), "/sbin/nologin\n") != 2 {
+		t.Errorf("a login shell on an account not locked yet:\n%s", b)
+	}
+	again(1)
+	fs.noExpiry = false
+	again(0)
+	if !slices.Equal(fs.locked, []string{"svc", "other"}) {
+		t.Errorf("locked %q, want svc and other", fs.locked)
+	}
+	b, _ := os.ReadFile(passwdFile)
+	for _, want := range []string{":A daemon:/:/bin/sh\n", "other:x:998:998::/:/sbin/nologin\n"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("passwd lacks %q:\n%s", want, b)
+		}
+	}
+	again(0)
+	if len(fs.argv) != 0 {
+		t.Errorf("a finished account was touched again: %q", fs.argv)
+	}
+}
+
+// With an empty /etc there is no shadow file: useradd kept the password
+// field in passwd, and usermod refused to set an expiry date.
+func TestShadowFilesAreMade(t *testing.T) {
+	mode := func(name string) string {
+		st, err := os.Stat(filepath.Join(filepath.Dir(passwdFile), name))
+		if err != nil {
+			return "missing"
+		}
+		return st.Mode().Perm().String()
+	}
+	const none = "----------"
+	for _, c := range []struct{ conf, shadow, gshadow string }{
+		{"u root -\n", "missing", "missing"}, // nothing to make
+		{"g grp -\n", "missing", none},
+		{"u svc -\n", none, none},
+		{"u svc 70\n", none, none},
+	} {
+		runConfs(t, map[string]string{"a.conf": c.conf})
+		if s, g := mode("shadow"), mode("gshadow"); s != c.shadow || g != c.gshadow {
+			t.Errorf("%q: shadow %s, gshadow %s, want %s %s", c.conf, s, g, c.shadow, c.gshadow)
+		}
+	}
+	// One that is there stays as it is.
+	runConfs(t, nil)
+	p := filepath.Join(filepath.Dir(passwdFile), "shadow")
+	os.WriteFile(p, []byte("root:*:1::::::\n"), 0o640)
+	if err := ensureShadow("shadow"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); len(b) == 0 || mode("shadow") != "-rw-r-----" {
+		t.Errorf("the shadow file was changed: %q %s", b, mode("shadow"))
+	}
 }
 
 // A user without an ID gets the number of the group of its name only when

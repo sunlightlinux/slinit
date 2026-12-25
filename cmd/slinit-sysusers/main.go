@@ -725,6 +725,10 @@ func apply(e entry, warn io.Writer) error {
 
 func applyUser(e entry, warn io.Writer) error {
 	if userExists(e.name) {
+		if uid, gecos := fileUser(e.name); gecos == unfinishedGECOS {
+			e.idOrGid = uid // the one it got: it decides the default shell
+			return finishUser(e)
+		}
 		return nil
 	}
 	// The ID is a suggestion, as systemd-sysusers' uid_is_ok has it: one
@@ -761,6 +765,9 @@ func applyUser(e entry, warn io.Writer) error {
 	} else if _, err := strconv.ParseUint(e.idOrGid, 10, 32); err == nil && !idTaken(groupFile, "group", e.idOrGid) {
 		gid = e.idOrGid
 	}
+	if err := ensureShadow("shadow", "gshadow"); err != nil {
+		return err
+	}
 	if ownGroup && gid != "" {
 		if _, err := lookPath("groupadd"); err != nil {
 			return fmt.Errorf("groupadd(8) not in PATH — shadow-utils required")
@@ -769,16 +776,66 @@ func applyUser(e entry, warn io.Writer) error {
 			return err
 		}
 	}
-	if err := runCmd("useradd", userAddArgs(e, groupExists)...); err != nil {
+	if !e.locked {
+		return runCmd("useradd", userAddArgs(e, groupExists)...)
+	}
+	// A u! account is made in two steps, and marked until the second is
+	// done: one that is there without the mark is left as it is, so a
+	// failure or a power cut in between would leave it open for good.
+	made := e
+	made.gecos, made.shell = unfinishedGECOS, "/sbin/nologin"
+	if err := runCmd("useradd", userAddArgs(made, groupExists)...); err != nil {
 		return err
 	}
-	if !e.locked {
-		return nil
+	return finishUser(e)
+}
+
+// unfinishedGECOS is the comment of a u! account that is not locked yet.
+const unfinishedGECOS = "account not yet locked (slinit-sysusers)"
+
+// finishUser locks an account made with unfinishedGECOS and then, in a
+// step of its own so that the mark goes last, gives it its real comment
+// and shell.
+func finishUser(e entry) error {
+	if e.locked {
+		// systemd-sysusers locks a u! account with an expiry date of day
+		// 1, which ends logins by any means, not only by password. useradd
+		// takes --expiredate but with --system writes none, so usermod.
+		if err := runCmd("usermod", "--expiredate", "1", e.name); err != nil {
+			return err
+		}
 	}
-	// systemd-sysusers locks a u! account with an expiry date of day 1,
-	// which ends logins by any means, not only by password. useradd
-	// takes --expiredate but with --system writes none, so usermod.
-	return runCmd("usermod", "--expiredate", "1", e.name)
+	return runCmd("usermod", "--comment", e.gecos, "--shell", loginShell(e), e.name)
+}
+
+// ensureShadow makes the given files next to passwd when they are
+// missing, empty and with mode 0000 as systemd-sysusers makes them.
+// Without them the shadow-utils keep passwords in passwd and group, which
+// all can read, and usermod cannot set an expiry date.
+func ensureShadow(names ...string) error {
+	dir := filepath.Dir(passwdFile)
+	var dfd int
+	var err error
+	if rootDir != "" {
+		dfd, err = safepath.OpenInRoot(rootDir, "etc", unix.O_RDONLY|unix.O_DIRECTORY)
+	} else {
+		dfd, err = unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	}
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
+	}
+	defer unix.Close(dfd)
+	for _, n := range names {
+		fd, err := unix.Openat(dfd, n, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err == unix.EEXIST {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("create %s: %w", filepath.Join(dir, n), err)
+		}
+		unix.Close(fd)
+	}
+	return nil
 }
 
 // userAddArgs builds useradd's argv for e. groupExists is asked
@@ -809,17 +866,19 @@ func userAddArgs(e entry, groupExists func(string) bool) []string {
 		home = simplifyPath(e.home)
 	}
 	args = append(args, "--home-dir", home, "--no-create-home")
+	return append(args, "--shell", loginShell(e), e.name)
+}
+
+// loginShell is the shell of e's account.
+func loginShell(e entry) string {
 	switch {
 	case e.shell != "":
-		args = append(args, "--shell", e.shell)
+		return e.shell
 	case e.idOrGid == "0":
 		// pick_shell: the account of UID 0 gets a shell that logs in.
-		args = append(args, "--shell", defaultRootShell())
-	default:
-		args = append(args, "--shell", "/sbin/nologin")
+		return defaultRootShell()
 	}
-	args = append(args, e.name)
-	return args
+	return "/sbin/nologin"
 }
 
 // defaultRootShell is systemd's default_root_shell: bash when the
@@ -869,6 +928,9 @@ func applyGroup(e entry, warn io.Writer) error {
 			return err
 		}
 		e.idOrGid = id
+	}
+	if err := ensureShadow("gshadow"); err != nil {
+		return err
 	}
 	args := []string{"--system"}
 	if e.idOrGid != "" {
@@ -1007,6 +1069,18 @@ func validHome(p string) bool {
 		}
 	}
 	return true
+}
+
+// fileUser is the UID and the comment of the account called name in the
+// passwd file.
+func fileUser(name string) (uid, gecos string) {
+	b, _ := readFile(passwdFile)
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Split(l, ":"); len(f) > 4 && f[0] == name {
+			return f[2], f[4]
+		}
+	}
+	return "", ""
 }
 
 // groupGID is the GID of the group called name in the group file, or "".

@@ -834,6 +834,15 @@ verified with `git tag -v`.
   warning: `slinit-systemd-convert --verbose` prints it, and the log has it
   at level info.
 
+- **`slinit-sysusers`: a `u!` account does not stay unlocked.** When the
+  step that locks it failed or was interrupted, later runs found the account
+  there and reported success. It is now marked, with a comment and no login
+  shell, until it is locked, and every run tries again or fails. Missing
+  `/etc/shadow` and `/etc/gshadow` are made, without which the lock could
+  not be set on a first boot with an empty `/etc`. Accounts older versions
+  left unlocked cannot be told from those unlocked on purpose: `chage -l
+  NAME` shows the expiry date, `usermod --expiredate 1 NAME` sets it.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
