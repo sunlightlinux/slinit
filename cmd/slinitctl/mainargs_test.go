@@ -135,3 +135,21 @@ func TestRefusalsInWords(t *testing.T) {
 		}
 	}
 }
+
+// A value with a newline is one line, and cannot pass for a variable.
+func TestEnvironmentOneLineEach(t *testing.T) {
+	set, conn := editTestDaemon(t)
+	addEditTestService(set, "a", t.TempDir())
+	sock := conn.RemoteAddr().String()
+	const want = "A=x y 'z'\nB=$'1\\nC=2'\n"
+	set.GlobalSetEnv("A", "x y 'z'")
+	set.GlobalSetEnv("B", "1\nC=2")
+	if rc, _, errs := runMain(t, nil, sock, "setenv", "a", "A=x y 'z'", "B=1\nC=2"); rc != 0 {
+		t.Fatal(errs)
+	}
+	for _, args := range [][]string{{"show-environment"}, {"getallenv-global"}, {"getallenv", "a"}} {
+		if _, out, _ := runMain(t, nil, sock, args...); out != want {
+			t.Errorf("%q: %q, want %q", args, out, want)
+		}
+	}
+}

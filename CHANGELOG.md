@@ -1210,6 +1210,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
   and slinit-logind too, says what a refusal means and not its number alone.
   `list-dependencies` with a bad `--depth` exits 2, as other usage errors.
 
+- `slinitctl getallenv`, `getallenv-global` and `show-environment` print a
+  value with a newline on one line, as `$'...'` with C escapes, as
+  systemctl does: its second line read as another variable. So is a value
+  with another control character than tab, one that is not UTF-8 and one
+  that begins with `$'`. Every other value is printed as before.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

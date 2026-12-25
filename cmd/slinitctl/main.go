@@ -23,6 +23,7 @@ import (
 	"unsafe"
 
 	"github.com/sunlightlinux/slinit/internal/statefile"
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/dinitwire"
@@ -7150,7 +7151,7 @@ func cmdGetAllEnv(conn net.Conn, svcName string) error {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		fmt.Fprintf(&stdout, "%s=%s\n", k, env[k])
+		fmt.Fprintf(&stdout, "%s=%s\n", util.QuoteEnvName(k), util.QuoteEnvValue(env[k]))
 	}
 	return nil
 }
@@ -7234,7 +7235,7 @@ func cmdGetAllEnvGlobal(conn net.Conn) error {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		fmt.Fprintf(&stdout, "%s=%s\n", k, env[k])
+		fmt.Fprintf(&stdout, "%s=%s\n", util.QuoteEnvName(k), util.QuoteEnvValue(env[k]))
 	}
 	return nil
 }

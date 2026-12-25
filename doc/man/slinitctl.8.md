@@ -1345,7 +1345,12 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
 
 **getallenv** *service*
 :   Print the variables set on *service* at runtime (one *KEY*=*VALUE*
-    per line).
+    per line). Since 4.24.0 a value with a newline or another control
+    character (tab apart), or one that is not UTF-8 or begins with **$'**,
+    is written as **$'**...**'** with C escapes, as **systemctl
+    show-environment** writes one, so each line is one variable. Other
+    values are written as they are; systemctl also quotes spaces and what
+    a shell reads. **getallenv-global** prints the same way.
 
 **reset-env** *service*...
 :   Clear all runtime **setenv** mutations on *service*. After reset,
