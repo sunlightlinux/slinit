@@ -313,8 +313,8 @@ Auto-detects `finish` (→ `finish-command`), `check` (→
 `ready-check-command`), `down` (→ `manual = yes`), `conf` (→
 `env-file`), and `log/run` (→ companion `<name>-log` service with
 `consumer-of` + `log-type = pipe` on the primary). Recognises
-`sv check DEP` inside run scripts and emits `waits-for: DEP`
-automatically. `chpst` flags map to slinit equivalents where
+`sv check DEP || exit 1` inside run scripts, emits `waits-for: DEP`
+and leaves the check out. `chpst` flags map to slinit equivalents where
 possible (`-u` → `run-as`, `-e` → `env-dir`, `-C` → `working-dir`, `-o` →
 `rlimit-nofile`, `-A N` → WARN since slinit has no runtime alarm).
 

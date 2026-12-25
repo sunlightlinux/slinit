@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -370,7 +371,21 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 	var lastExec string
 	var sawComplexLogic bool
 
-	for _, raw := range strings.Split(script, "\n") {
+	checks, otherSV := svChecks(script)
+	if otherSV != "" {
+		warns = append(warns, warning{"WARN", fmt.Sprintf(
+			"the script calls sv in %q, which nothing answers under slinit — edit the script", otherSV)})
+	}
+	wrapped := func() string {
+		if len(checks) > 0 && otherSV == "" {
+			if c := withoutChecks(script, filepath.Join(cfg.runitDir, "run")); c != "" {
+				return c
+			}
+		}
+		return interpreterCommand(script, filepath.Join(cfg.runitDir, "run"))
+	}
+
+	for n, raw := range strings.Split(script, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -383,11 +398,19 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 		// Detect `sv check DEP` — this is runit's ordering primitive.
 		// Emit as slinit `waits-for: DEP` (semantically stronger:
 		// waits for the dep to reach STARTED rather than just have a
-		// running run script). We still fall back to /bin/sh wrap for
-		// the exec because the check-then-exit-1 pattern is a real
-		// runtime guard and dropping it would change behavior on the
-		// unhappy path.
-		if fields := strings.Fields(line); len(fields) >= 3 && fields[0] == "sv" && fields[1] == "check" {
+		// running run script). The check itself has to go: nothing
+		// answers sv under slinit, so `|| exit 1` ended every start.
+		// One that is not plainly unconditional stays, with a warning.
+		if deps := checks[n]; len(deps) > 0 {
+			for _, dep := range deps {
+				cfg.waitsFor = append(cfg.waitsFor, dep)
+				warns = append(warns, warning{"NOTE", fmt.Sprintf(
+					"`sv check %s` → `waits-for: %s`, and the check left out", dep, dep)})
+			}
+			continue
+		}
+		if fields := strings.Fields(line); len(fields) >= 3 && fields[0] == "sv" && fields[1] == "check" &&
+			svNameRe.MatchString(fields[2]) {
 			dep := fields[2]
 			cfg.waitsFor = append(cfg.waitsFor, dep)
 			warns = append(warns, warning{"NOTE", fmt.Sprintf(
@@ -415,7 +438,7 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 	if lastExec == "" {
 		// No exec line at all — the run script IS the daemon (it
 		// runs to completion). Wrap it.
-		cfg.command = interpreterCommand(script, filepath.Join(cfg.runitDir, "run"))
+		cfg.command = wrapped()
 		warns = append(warns, warning{"NOTE", "no `exec` line in run — wrapped as " + wrapName(script) + " invocation"})
 		return warns
 	}
@@ -423,7 +446,7 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 	if sawComplexLogic {
 		// Shell setup before exec means we can't safely extract
 		// just the daemon — the setup matters.
-		cfg.command = interpreterCommand(script, filepath.Join(cfg.runitDir, "run"))
+		cfg.command = wrapped()
 		warns = append(warns, warning{"NOTE", "run script has setup logic before exec — wrapped as " + wrapName(script) + " invocation"})
 		return warns
 	}
@@ -435,7 +458,7 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 	// `$(subshell)`, backticks all lose their meaning. Fall back to
 	// wrapping so the original run script keeps working as-is.
 	if hasShellMetachars(lastExec) {
-		cfg.command = interpreterCommand(script, filepath.Join(cfg.runitDir, "run"))
+		cfg.command = wrapped()
 		warns = append(warns, warning{"NOTE", "exec line uses shell metachars ($VAR, >, |, `…`, etc.) — wrapped as " + wrapName(script) + " invocation to preserve semantics"})
 		return warns
 	}
@@ -568,6 +591,75 @@ func stripShellComment(s string) string {
 // passed straight to execve.
 func hasShellMetachars(s string) bool {
 	return strings.ContainsAny(s, "$>|<&`;")
+}
+
+var (
+	// svCheckRe is the whole of a check that gates the script and does
+	// nothing else: `sv check dbus >/dev/null 2>&1 || exit 1`.
+	svCheckRe = regexp.MustCompile(`^sv\s+(?:-w\s*\d+\s+)?check((?:\s+[A-Za-z0-9_][A-Za-z0-9_.@+-]*)+)` +
+		`(?:\s*(?:[12]?>|&>)\s*/dev/null|\s*[12]>&[12])*` +
+		`\s*(?:\|\|\s*exit(?:\s+\d+)?)?\s*;?\s*(?:#.*)?$`)
+	// svNameRe is a name, and not "$DEP" or a path.
+	svNameRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@+-]*$`)
+	svWordRe = regexp.MustCompile(`(?:^|[\s;&|(!{` + "`" + `/])sv\s`)
+)
+
+// svChecks finds the lines of a run script that are such a check and
+// always run, by number, with the services they name. other is the first
+// line that calls sv in any other way.
+func svChecks(script string) (checks map[int][]string, other string) {
+	checks = map[int][]string{}
+	lines := strings.Split(script, "\n")
+	depth, balanced := 0, !strings.Contains(script, "<<")
+	continued := false
+	for n, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		m := svCheckRe.FindStringSubmatch(line)
+		switch {
+		case m != nil && depth == 0 && !continued:
+			checks[n] = strings.Fields(m[1])
+		case other == "" && svWordRe.MatchString(line):
+			other = line
+		}
+		for _, w := range strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune(" \t;&|", r) }) {
+			switch w {
+			case "if", "case", "for", "while", "until", "select", "{", "(":
+				depth++
+			case "fi", "esac", "done", "}", ")":
+				depth--
+			}
+		}
+		if depth < 0 {
+			balanced = false
+		}
+		continued = strings.HasSuffix(line, "\\") || strings.HasSuffix(line, "|") ||
+			strings.HasSuffix(line, "&&") || strings.Count(line, "'")%2 != 0 || strings.Count(line, `"`)%2 != 0
+	}
+	if (!balanced || depth != 0) && len(checks) > 0 {
+		// Not read well enough to say what is unconditional.
+		for n := range lines {
+			if checks[n] != nil {
+				return nil, strings.TrimSpace(lines[n])
+			}
+		}
+	}
+	return checks, other
+}
+
+// withoutChecks is the command that runs the script at path without its
+// sv checks, all of them ones svChecks found: sv does nothing in the shell
+// that reads it. The script stays the one in the service directory. ""
+// where it is not a shell's.
+func withoutChecks(script, path string) string {
+	argv := interpreter(script)
+	switch filepath.Base(argv[0]) {
+	case "sh", "dash", "ash", "bash", "ksh", "mksh":
+		return joinCommand(append(argv, "-c", `sv() { :; }; . "$0"`, path))
+	}
+	return ""
 }
 
 // shellFields splits a shell-ish command line on whitespace,

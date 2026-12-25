@@ -258,14 +258,11 @@ func TestAnalyzeRunScriptCases(t *testing.T) {
 			wantEnvFile: "/tmp/dir/conf",
 		},
 		{
-			// sv check gates the exec (`sv check X || exit 1`), so
-			// dropping the check would silently start the daemon
-			// without its dep ready. Fall back to /bin/sh wrap so
-			// the check keeps firing, and emit a NOTE hinting at
-			// the cleaner waits-for equivalent.
+			// Nothing answers sv under slinit: the check becomes the
+			// dependency, and nothing else needs the shell.
 			name:         "sv check dep",
 			script:       "#!/bin/sh\nsv check dbus\nexec daemon",
-			wantFallback: true,
+			wantCommand:  "daemon",
 			wantNoteHint: "waits-for: dbus",
 		},
 		{
@@ -606,9 +603,9 @@ func TestConvertServiceSvCheckAutoWaitsFor(t *testing.T) {
 	if len(cfg.waitsFor) != 1 || cfg.waitsFor[0] != "dbus" {
 		t.Errorf("waitsFor = %v, want [dbus]", cfg.waitsFor)
 	}
-	// Still falls back to wrap so the runtime sv check keeps firing.
-	if !strings.HasPrefix(cfg.command, "/bin/sh ") {
-		t.Errorf("command = %q, want /bin/sh wrap (sv check is gating logic)", cfg.command)
+	// The check, which nothing answers under slinit, is gone.
+	if cfg.command != "/usr/libexec/elogind" {
+		t.Errorf("command = %q, want the daemon itself", cfg.command)
 	}
 }
 

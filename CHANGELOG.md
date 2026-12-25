@@ -1078,6 +1078,13 @@ does not finish a `u!` account that is not locked yet, whose comment in
   give: the entries init starts only after one has ended get an `after:`
   line naming it. All of them started at once.
 
+- `slinit-runit-convert` leaves `sv check DEP || exit 1` out of what it
+  converts, having made it `waits-for: DEP`. Nothing answers `sv` under
+  slinit, so the 46 Void services with such a line exited 1 at every start.
+  Only a line that is no more than that, and always runs, is left out; any
+  other call of `sv` gets a warning. `sv check "$DEP"` no longer writes a
+  file that does not load.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

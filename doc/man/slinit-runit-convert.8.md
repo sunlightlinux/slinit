@@ -28,12 +28,18 @@ Each svdir becomes a **process** service with **restart = yes**,
 | *conf* | **env-file**, with **env-file-format = systemd** (since 4.21.0) |
 | *log/run* | a companion service *name*-log with **consumer-of** *name*, and **log-type = pipe** on the primary |
 | *control/\** | not mapped; each script produces a warning |
-| `sv check DEP` in *run* | **waits-for: DEP** |
+| `sv check DEP` in *run* | **waits-for: DEP**, and the check left out |
 
 The *interpreter* is the one on the script's `#!` line, with its
 argument (`#!/bin/sh -e`), as **runsv** executes the script; **/bin/sh**
 for a script without one. A *run* script that does more than start the
 daemon is run the same way.
+
+Nothing answers **sv** under slinit, so `sv check DEP || exit 1` would
+end every start (and did, before 4.24.0). A line that is this and
+nothing more, outside any **if**, loop or function, is left out: a
+script that must still run in a shell does so with **sv** doing nothing.
+Any other use of **sv** stays as it is, with a warning.
 
 **chpst** options in the *run* script map where slinit has an
 equivalent: **-u** → **run-as**, **-b** → argv[0], **-e** → **env-dir**
