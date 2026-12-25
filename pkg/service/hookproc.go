@@ -94,14 +94,15 @@ type leftBehind struct {
 	runs []chan struct{} // those left behind; each is closed when its run ends
 }
 
-// maxHooksLeft is how many runs of one hook may be left behind. Not one, as
-// of a check: the start or stop that a hook is for fails without it, and what
-// held the last run may be over while that still does not end.
+// maxHooksLeft is how many runs of one hook, or of a health check, may be left
+// behind. Not one, as of a cron-command: the start or stop that a hook is for
+// fails without it, and what held the last run may be over while that still
+// does not end.
 const maxHooksLeft = 8
 
 // leftHook is the account of one of the service's hooks, with the command
 // that is set for it: another one, after a reload, is not held by its runs. A
-// service that is started again and again runs its hooks as often as a check.
+// service that is started again and again runs its hooks as often as that.
 func (sr *ServiceRecord) leftHook(name string, command ...string) *leftBehind {
 	key := name + "\x00" + strings.Join(command, "\x00")
 	l, _ := sr.hooksLeft.LoadOrStore(key, &leftBehind{limit: maxHooksLeft})

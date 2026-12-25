@@ -39,7 +39,9 @@ type HealthChecker struct {
 	notRun       int
 	notRunLogged time.Time
 	// left and unhealthyLeft are a check and an unhealthy-command that did
-	// not end when they were killed. Likewise.
+	// not end when they were killed. Likewise. As many checks may be left so
+	// as runs of a hook: with one, a service whose check hangs for good was
+	// never found unhealthy where that takes two failures.
 	left, unhealthyLeft leftBehind
 	// cancel ends the loop and kills a check under way; doneCh is
 	// closed once the loop has exited. Both are nil while none runs.
@@ -79,6 +81,7 @@ func NewHealthChecker(svc Service, cmd []string, interval, delay time.Duration,
 		svc:          svc,
 		logger:       logger,
 		onFail:       onFail,
+		left:         leftBehind{limit: maxHooksLeft},
 	}
 }
 
