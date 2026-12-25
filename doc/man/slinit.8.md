@@ -1084,6 +1084,9 @@ systemd's **hostname_cleanup** does (a trailing dot is dropped, so
 `host.example.com.` becomes `host.example.com`); a name still invalid
 after that is not set (since 4.0.4). If the kernel already has the
 file's line verbatim (a container runtime sets it), it is left alone.
+slinit's own events carry the hostname as it was then, and from the start
+of the boot service on as it is at that moment (since 4.24.0);
+**slinit-journald** follows every change (since 4.24.0).
 
 ## LOGGING
 

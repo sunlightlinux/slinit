@@ -1358,6 +1358,9 @@ func main() {
 		prev := serviceSet.OnBootReady
 		serviceSet.OnBootReady = func() {
 			wd.BootReady()
+			// A first boot without /etc/hostname gets its name from a
+			// service: events said (none) until the next boot.
+			journal.RefreshHostname()
 
 			// Mute the catch-all's console tee once boot completes.
 			// During boot, mirroring every service's stdout to the

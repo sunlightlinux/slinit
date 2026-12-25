@@ -500,6 +500,9 @@ Flags:
 		fmt.Fprintf(os.Stderr, "slinit-journald: init IDs: %v (continuing with transient)\n", err)
 	}
 
+	// The name may be set or changed while the daemon runs.
+	go func() { _ = journal.WatchHostname() }()
+
 	// Sink selection:
 	//   --dry-run  → stdout (JSONL, human-pipeable to jq).
 	//   --format=jsonl → Phase C FileSink with gzip rotate + vacuum.

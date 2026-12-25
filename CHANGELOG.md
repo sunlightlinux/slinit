@@ -963,6 +963,11 @@ verified with `git tag -v`.
   keeps events from being stored until the next day. The file is rotated as
   it is and a new one started, unless that fails too.
 
+- Journal events carry the host name in use. `slinit-journald` follows a
+  change of it, as systemd-journald does, and slinit reads it again once
+  the boot service has started. Both kept the name they found at their own
+  start, on a first boot without `/etc/hostname` the kernel's `(none)`.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

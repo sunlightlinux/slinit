@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"sync"
+
+	"golang.org/x/sys/unix"
 )
 
 // idHexLen is the 128-bit ID encoding used across systemd + slinit:
@@ -163,6 +165,47 @@ func Hostname() string {
 		panic("journal: Hostname() called before InitIDs")
 	}
 	return idCache.hostname
+}
+
+// RefreshHostname takes the kernel's hostname, which may have changed since
+// InitIDs, for the events from here on. Not for each event: call it where a
+// new name is to be expected.
+func RefreshHostname() {
+	h, err := os.Hostname()
+	if err != nil {
+		return
+	}
+	idCache.mu.Lock()
+	defer idCache.mu.Unlock()
+	idCache.hostname = h
+}
+
+// hostnameFile can be polled: the kernel reports a new name with POLLERR.
+const hostnameFile = "/proc/sys/kernel/hostname"
+
+// WatchHostname calls RefreshHostname at every change of the kernel's
+// hostname, as systemd-journald does. It returns only when it cannot, and
+// holds a thread while it waits.
+func WatchHostname() error {
+	f, err := os.Open(hostnameFile)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	// Again now that a change will be noticed: there may have been one.
+	RefreshHostname()
+	for {
+		fds := []unix.PollFd{{Fd: int32(f.Fd())}} // POLLERR needs no asking
+		if _, err := unix.Poll(fds, -1); err != nil && err != unix.EINTR {
+			return err
+		}
+		if fds[0].Revents&unix.POLLNVAL != 0 {
+			return unix.EBADF
+		}
+		if fds[0].Revents != 0 {
+			RefreshHostname()
+		}
+	}
 }
 
 // CachedIDs returns the boot ID, machine ID and hostname InitIDs
