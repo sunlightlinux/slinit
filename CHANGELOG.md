@@ -1522,8 +1522,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   slinit refuse it, where slinit loads the units themselves.
   `dracut-pre-mount.service` is `Before=systemd-fsck-root.service`, for which it
   already waits through the units it names: that `before:` is left out, with a
-  warning. `rpc-statd.service` gets `wants: rpc-statd-notify`. A file that
-  loaded is converted as before.
+  warning. `rpc-statd.service` gets `wants: rpc-statd-notify`. Of two units
+  `After=` each other, the last by name keeps its order. A service that has a
+  slinit description of its own is taken by its unit all the same, and a file
+  that loaded beside such a description can lose an order, with that warning.
 
 - A converted or directly loaded systemd unit with `Restart=` and
   `Type=notify`, `notify-reload`, `forking`, `exec` or `dbus` gets a note

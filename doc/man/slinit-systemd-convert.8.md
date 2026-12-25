@@ -379,7 +379,8 @@ restart of a unit in **BindsTo** then leaves this one stopped, unless that unit
 services this one names lead back to it, **slinit** would refuse the files,
 though it loads the units: since 4.24.0 such a **Wants** becomes **wants**,
 and a **Before**, or else an **After**, that would close the loop is left out
-with a warning. The units are read from the unit directories for that. Only
+with a warning; of two units after each other, the last by name keeps its
+order. The units are read from the unit directories for that. Only
 **.service** and **.socket** references become
 dependencies, a socket as the service it activates
 (**Requires=dm-event.socket** is **depends-on: dm-event**); a unit's

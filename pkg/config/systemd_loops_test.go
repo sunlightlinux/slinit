@@ -50,6 +50,21 @@ func TestConvertedLoopsLoad(t *testing.T) {
 		}, map[string]string{
 			"a": "", "b": "depends-on: c", "c": "depends-on: a",
 		}, []string{"a"}},
+		// The last by name keeps its order.
+		"after each other": {map[string]string{
+			"a": "After=b.service\n",
+			"b": "After=a.service\n",
+		}, map[string]string{"a": "", "b": "after: a"}, []string{"a"}},
+		"before each other": {map[string]string{
+			"a": "Before=b.service\n",
+			"b": "Before=a.service\n",
+		}, map[string]string{"a": "", "b": "before: a"}, []string{"a"}},
+		"after each other, and others": {map[string]string{
+			"a": "After=b.service\n",
+			"b": "After=a.service\n",
+			"c": "Requires=b.service\nAfter=b.service\n",
+			"d": "After=a.service\n",
+		}, map[string]string{"a": "", "b": "after: a", "c": "depends-on: b", "d": "after: a"}, []string{"a"}},
 		"no loop": {map[string]string{
 			"a": "Wants=b.service\nBefore=c.service\n",
 			"b": "After=d.service\n",

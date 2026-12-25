@@ -22,7 +22,10 @@ import (
 //     It is udev-trigger's unordered Wants= that systemd does not wait for;
 //     but its file is the same on a system that never loads
 //     dracut-pre-mount, where the wait is right. So the unit whose loading
-//     closes the loop gives in, and no file that loads changes.
+//     closes the loop gives in, and a file that loads beside the others'
+//     files does not change. A service of the loop that has a slinit
+//     description of its own is not known here: its unit is read all the
+//     same. Of two units After= each other, the last by name keeps its order.
 func openLoops(cfg *SystemdConfig) []SystemdWarning {
 	if cfg.noLoops || cfg.properties || len(cfg.unitDirs) == 0 {
 		return nil
@@ -49,8 +52,7 @@ func openLoops(cfg *SystemdConfig) []SystemdWarning {
 		edges map[string][]string
 		kind  int
 	}{{"Before", &cfg.before, g.before, edgeBefore}, {"After", &cfg.after, g.after, edgeAfter}} {
-		drop := g.orderOnLoop(o.edges, o.kind)
-		for _, n := range drop[me] {
+		for _, n := range g.dropOrders(o.edges, o.kind)[me] {
 			*o.list = slices.DeleteFunc(*o.list, func(s string) bool { return s == n })
 			how := "this service already waits for " + n
 			if o.kind == edgeAfter {
@@ -58,15 +60,6 @@ func openLoops(cfg *SystemdConfig) []SystemdWarning {
 			}
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s left out: %s, through the units they name, and slinit "+
 				"refuses files that wait for each other; if the order matters, take out another edge of the loop", o.key, n, how)})
-		}
-		for from, names := range drop {
-			for _, n := range names {
-				if o.kind == edgeBefore {
-					g.drop(n, from, o.kind)
-				} else {
-					g.drop(from, n, o.kind)
-				}
-			}
 		}
 	}
 	return warns
@@ -194,10 +187,28 @@ func (g *unitGraph) softOnLoop() map[string][]string {
 	return out
 }
 
-// orderOnLoop is, of each unit, the services its before: or after: names
-// that wait the other way round, found as softOnLoop's.
-func (g *unitGraph) orderOnLoop(edges map[string][]string, kind int) map[string][]string {
+// dropOrders takes out the before: or after: edges that name a service
+// which waits the other way round, and returns them by unit, found as
+// softOnLoop's. Of two units that name each other the first by name gives
+// in, and the other one's edge goes only if it is on another loop.
+func (g *unitGraph) dropOrders(edges map[string][]string, kind int) map[string][]string {
 	out := map[string][]string{}
+	take := func(n, to string) {
+		if kind == edgeBefore {
+			g.drop(to, n, kind)
+		} else {
+			g.drop(n, to, kind)
+		}
+	}
+	for n, names := range edges {
+		for _, to := range names {
+			if n < to && slices.Contains(edges[to], n) {
+				out[n] = append(out[n], to)
+				take(n, to)
+			}
+		}
+	}
+	onLoop := map[string][]string{}
 	for n, names := range edges {
 		if len(names) == 0 {
 			continue
@@ -208,9 +219,15 @@ func (g *unitGraph) orderOnLoop(edges map[string][]string, kind int) map[string]
 			if kind == edgeBefore {
 				from, back = n, to
 			}
-			if to != n && g.waitsFor(from, back, in, false) {
-				out[n] = append(out[n], to)
+			if to != n && !slices.Contains(out[n], to) && g.waitsFor(from, back, in, false) {
+				onLoop[n] = append(onLoop[n], to)
 			}
+		}
+	}
+	for n, names := range onLoop {
+		for _, to := range names {
+			out[n] = append(out[n], to)
+			take(n, to)
 		}
 	}
 	return out
