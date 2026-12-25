@@ -3971,6 +3971,7 @@ func (s *ProcessService) startProcess() error {
 		return err
 	}
 	s.startedHostUID = hostUIDOf(params.RunAsUID, params.Cloneflags, params.UidMappings)
+	s.Record().oomWatchLaunched()
 
 	// Close parent's copy of output fd after fork.
 	// For LogToPipe, the parent keeps both pipe ends open across restarts.

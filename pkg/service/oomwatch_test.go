@@ -1,6 +1,7 @@
 package service
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -263,4 +264,34 @@ func TestOOMKillIsLookedForInTheCgroupOfTheRun(t *testing.T) {
 			t.Errorf("OOM kill %v: result %q, want %q", oom, got, want)
 		}
 	}
+}
+
+// An on-demand service is STARTED before it has a process, and before the
+// launch of the first makes its cgroup. Its watcher had found no file then,
+// and looked again up to ten seconds later.
+func TestOOMWatcherLooksAgainAtTheLaunch(t *testing.T) {
+	defer setOOMPollIntervalForTesting(time.Hour)()
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	cg, sock := filepath.Join(dir, "cg"), filepath.Join(dir, "sock")
+	svc := newOnDemand(t, set, "od", sock, []string{"/bin/sleep", "60"})
+	svc.Record().SetCgroupPath(cg)
+	svc.Record().SetOOMPolicy(OOMStop)
+	set.StartService(svc)
+	mustReachState(t, svc, StateStarted)
+
+	if err := os.Mkdir(cg, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeMemoryEvents(t, filepath.Join(cg, "memory.events"), 1, 0)
+	time.Sleep(50 * time.Millisecond) // time for a wrong reaction
+	if st := svc.State(); st != StateStarted {
+		t.Fatalf("state %v before the launch", st)
+	}
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	mustReachState(t, svc, StateStopped)
 }

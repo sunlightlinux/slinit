@@ -28,6 +28,9 @@ var oomPollInterval = time.Second
 type oomWatcher struct {
 	stop   chan struct{}
 	cgPath string // the run's: a reload may set another for the next
+	// launched is sent to when a process was launched in the cgroup, which
+	// may have made it.
+	launched chan struct{}
 
 	// baseline is the count already dealt with; not known while the file
 	// could not be read. The exit of the main process looks at it as well
@@ -95,7 +98,7 @@ func (sr *ServiceRecord) armOOMWatcher() {
 		return
 	}
 	stop := make(chan struct{})
-	watch := &oomWatcher{stop: stop, cgPath: cgPath}
+	watch := &oomWatcher{stop: stop, cgPath: cgPath, launched: make(chan struct{}, 1)}
 	sr.oomWatch = watch
 
 	policy := sr.oomPolicy
@@ -128,6 +131,10 @@ func (sr *ServiceRecord) armOOMWatcher() {
 				return
 			case <-tick:
 				w = watchCgroupFile(eventsPath)
+			case <-watch.launched:
+				if w == nil {
+					w = watchCgroupFile(eventsPath)
+				}
 			case _, ok := <-changed:
 				if !ok { // no longer readable: look for it again
 					w.close()
@@ -182,6 +189,24 @@ func (sr *ServiceRecord) armOOMWatcher() {
 			return
 		}
 	})
+}
+
+// oomWatchLaunched is for a process launched in a service that is up: the
+// first of an on-demand service makes the cgroup, which the watcher would
+// look for in seconds only. Caller holds queueMu.
+func (sr *ServiceRecord) oomWatchLaunched() {
+	w := sr.oomWatch
+	if w == nil {
+		return
+	}
+	if w.cgPath != sr.OwnCgroupPath() { // reloaded before the launch
+		sr.armOOMWatcher()
+		return
+	}
+	select {
+	case w.launched <- struct{}{}:
+	default:
+	}
 }
 
 // oomPollWait is how long to the next look at a file that is not watched. One
