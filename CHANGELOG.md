@@ -1048,6 +1048,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `CAP_SYS_PTRACE` when the daemon runs as another user. They ended with
   "cannot verify supervisor", and the daemon kept running.
 
+- `slinit-runit-convert` runs a wrapped `run`, `finish` or `check` script
+  with the interpreter of its `#!` line and that line's argument, as `runsv`
+  does. All were given to `/bin/sh`: a bash script failed where `sh` is dash
+  or busybox, and `#!/bin/sh -e` lost its `-e`.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
