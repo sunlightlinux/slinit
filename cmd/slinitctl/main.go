@@ -6798,6 +6798,11 @@ func cmdReloadAll(conn net.Conn) error {
 		}
 		ok := binary.LittleEndian.Uint16(payload[0:2])
 		failed := binary.LittleEndian.Uint16(payload[2:4])
+		if len(payload) >= 6 { // a daemon of 4.24.0
+			if busy := binary.LittleEndian.Uint16(payload[4:6]); busy > 0 {
+				info("%d service(s) not reloaded, as they are starting, stopping or have a hook running (see daemon log).\n", busy)
+			}
+		}
 		if failed > 0 {
 			info("Reloaded %d service(s); %d failed (see daemon log).\n", ok, failed)
 			return fmt.Errorf("reload-all: %d service(s) failed", failed)

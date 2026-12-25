@@ -1175,9 +1175,11 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
 
 **reload-all**
 :   Re-read every loaded service description from disk in one round
-    trip. Services in transitional states (**STARTING** / **STOPPING**)
-    are skipped silently — operators retry once the service settles.
-    Prints a summary like "Reloaded 12 service(s)." on success or
+    trip. One that is **STARTING** or **STOPPING**, or has a hook
+    running, is tried again for a second; if it is not done by then it
+    is not reloaded, which is printed and logged but is no failure
+    (since 4.24.0; before, a service in transition was skipped without
+    a word, and a running hook was a failure). Prints a summary like "Reloaded 12 service(s)." on success or
     "Reloaded 11 service(s); 1 failed (see daemon log)." with a
     non-zero exit when one or more reloads were rejected. The
     per-service rules of **reload** apply. Typical use:

@@ -37,6 +37,10 @@ var ErrServiceNotFound = errors.New("service description not found")
 // ignores Wants=, After= and Before= of a masked unit; a hard one fails.
 var ErrServiceMasked = fmt.Errorf("%w: the service is masked", ErrServiceNotFound)
 
+// ErrServiceBusy is a reload refused only for what the service is doing, a
+// transition or a hook: the same one may do a moment later.
+var ErrServiceBusy = errors.New("service is busy")
+
 // Default init.d directories to search as fallback.
 var DefaultInitDDirs = []string{"/etc/init.d", "/etc/rc.d"}
 
@@ -562,6 +566,7 @@ func (dl *DirLoader) ReloadService(svc service.Service) (reloaded service.Servic
 			return nil, &ServiceLoadError{
 				ServiceName: name,
 				Message:     fmt.Sprintf("cannot reload service while its %s runs", hook),
+				Err:         ErrServiceBusy,
 			}
 		}
 	}
@@ -581,7 +586,8 @@ func (dl *DirLoader) ReloadService(svc service.Service) (reloaded service.Servic
 	default:
 		return nil, &ServiceLoadError{
 			ServiceName: name,
-			Message:     fmt.Sprintf("cannot reload service in state %d", state),
+			Message:     fmt.Sprintf("cannot reload service in state %s", state),
+			Err:         ErrServiceBusy,
 		}
 	}
 }

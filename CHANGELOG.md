@@ -1442,6 +1442,14 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - slinit(8) says what is moved into `init.scope` when slinit runs as root in
   a container without being its PID 1: all of the container's top cgroup.
 
+- `slinitctl reload-all` tries a service that is starting or stopping, or
+  has a hook running, again for up to a second, and then prints and logs
+  that it was not reloaded. A service in transition was skipped without a
+  word, and a running hook counted as a failure. Compat: the command can
+  take a second longer, and the reply has a third count, which an older
+  slinitctl ignores. A refused `slinitctl reload` has its reason in the
+  daemon's log too.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

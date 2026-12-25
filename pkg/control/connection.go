@@ -1972,6 +1972,9 @@ func (c *Connection) handleReloadService(payload []byte) error {
 		return c.writePacket(RplyACK, nil)
 	}
 	if gone || reloadErr != nil {
+		if reloadErr != nil { // the reply cannot say it
+			c.server.logger.Error("Service '%s': not reloaded: %v", svc.Name(), reloadErr)
+		}
 		return c.writePacket(RplyNAK, nil)
 	}
 
@@ -2056,11 +2059,11 @@ func (c *Connection) handleStartAll() error {
 
 // handleReloadAll rescans every currently-loaded service description
 // from disk. Mirrors the per-service handleReloadService but in bulk:
-// services in transitional states (Starting / Stopping / Started-but-
-// going-down) are skipped silently (operator can retry); only services
-// in Stopped or Started can have their config swapped safely. Returns
-// a summary (uint16 succeeded + uint16 failed) so the operator sees
-// scope without scrolling the daemon log.
+// only services in Stopped or Started, with no hook running, can have
+// their config swapped safely, so the others are asked again for a moment
+// (reloadAllPatience). Returns a summary (uint16 succeeded + uint16 failed
+// + uint16 still busy) so the operator sees scope without scrolling the
+// daemon log.
 //
 // Per-connection handle remapping: if a service was replaced (a type
 // change between reads), update this connection's handle map so the
@@ -2074,65 +2077,80 @@ func (c *Connection) handleReloadAll() error {
 		return c.writePacket(RplyNAK, nil)
 	}
 
-	var ok, failed uint16
-
-	for _, svc := range c.server.services.ListServices() {
-		state := svc.State()
-		if state != service.StateStopped && state != service.StateStarted {
-			// Skipped (transitional). Don't count as failed —
-			// the config on disk may be fine, just bad timing.
-			continue
-		}
-
-		// Per service rather than around the whole loop: each service's
-		// dep diff has to be atomic, but holding the lock across a
-		// rescan of every description would stall the state machine for
-		// the length of the scan.
-		//
-		// The list is a snapshot: a service unloaded or replaced since
-		// is skipped, not reloaded back into the set.
-		var newSvc service.Service
-		var reloadErr error
-		gone := false
-		c.server.services.PrepareLoad(svc.Name(), true)
-		c.server.services.WithGraphLock(func() {
-			if c.server.services.FindService(svc.Name(), true) != svc {
-				gone = true
-				return
+	var ok, failed, busy uint16
+	giveUp := time.Now().Add(reloadAllPatience)
+	for todo := c.server.services.ListServices(); ; time.Sleep(50 * time.Millisecond) {
+		var again []service.Service
+		last := !time.Now().Before(giveUp)
+		for _, svc := range todo {
+			switch err := c.reloadOne(loader, svc); {
+			case err == nil:
+				ok++
+			case errors.Is(err, errServiceGone):
+			case errors.Is(err, config.ErrServiceBusy) && !last:
+				again = append(again, svc)
+			case errors.Is(err, config.ErrServiceBusy):
+				// The config on disk may be fine, just bad timing.
+				c.server.logger.Warn("Service '%s': not reloaded: %v; reload it once that is over", svc.Name(), err)
+				busy++
+			default:
+				// The reply has only the count, and sends its reader here.
+				c.server.logger.Error("Service '%s': not reloaded: %v", svc.Name(), err)
+				failed++
 			}
-			newSvc, reloadErr = loader.ReloadService(svc)
-		})
-		if gone {
-			continue
 		}
-		if errors.Is(reloadErr, config.ErrServiceMasked) {
-			// Masked since it was loaded: the mask takes effect now, as
-			// systemd's does at daemon-reload. Not a failed reload.
-			c.retireMasked(svc)
-			ok++
-			continue
+		c.server.services.ProcessQueues()
+		if len(again) == 0 {
+			break
 		}
-		if reloadErr != nil {
-			// The reply has only the count, and sends its reader here.
-			c.server.logger.Error("Service '%s': not reloaded: %v", svc.Name(), reloadErr)
-			failed++
-			continue
-		}
-		ok++
-
-		if newSvc != svc {
-			// Type change: move every connection's handles pointing
-			// at the old object.
-			c.server.replaceService(svc, newSvc)
-		}
+		todo = again
 	}
 
-	c.server.services.ProcessQueues()
-
-	payload := make([]byte, 4)
+	payload := make([]byte, 6)
 	binary.LittleEndian.PutUint16(payload[0:2], ok)
 	binary.LittleEndian.PutUint16(payload[2:4], failed)
+	binary.LittleEndian.PutUint16(payload[4:6], busy) // since 4.24.0
 	return c.writePacket(RplyReloadAllResult, payload)
+}
+
+// reloadAllPatience is how long reload-all asks again for the services that
+// are in a transition, or have a hook running.
+var reloadAllPatience = time.Second
+
+// errServiceGone is a service that was unloaded or replaced since it was listed.
+var errServiceGone = errors.New("service is gone")
+
+// reloadOne reloads one service of reload-all's list.
+//
+// Per service rather than around the whole list: each service's dep diff has
+// to be atomic, but holding the lock across a rescan of every description
+// would stall the state machine for the length of the scan.
+func (c *Connection) reloadOne(loader service.ServiceLoader, svc service.Service) error {
+	if state := svc.State(); state != service.StateStopped && state != service.StateStarted {
+		return fmt.Errorf("%w: %s", config.ErrServiceBusy, state)
+	}
+	// The list is a snapshot: a service unloaded or replaced since
+	// is skipped, not reloaded back into the set.
+	var newSvc service.Service
+	err := errServiceGone
+	c.server.services.PrepareLoad(svc.Name(), true)
+	c.server.services.WithGraphLock(func() {
+		if c.server.services.FindService(svc.Name(), true) == svc {
+			newSvc, err = loader.ReloadService(svc)
+		}
+	})
+	if errors.Is(err, config.ErrServiceMasked) {
+		// Masked since it was loaded: the mask takes effect now, as
+		// systemd's does at daemon-reload. Not a failed reload.
+		c.retireMasked(svc)
+		return nil
+	}
+	if err == nil && newSvc != svc {
+		// Type change: move every connection's handles pointing
+		// at the old object.
+		c.server.replaceService(svc, newSvc)
+	}
+	return err
 }
 
 // maskedOnDisk reports svc's description masked on disk now.

@@ -304,7 +304,7 @@ const (
 	RplyActionOutput    uint8 = 95 // output from extra-command action
 	RplyActionList      uint8 = 96 // list of available actions
 	RplyShutdownStatus  uint8 = 97 // scheduled shutdown status (type + remaining_secs)
-	RplyReloadAllResult uint8 = 98 // reload-all summary (uint16 succeeded + uint16 failed, LE)
+	RplyReloadAllResult uint8 = 98 // reload-all summary (uint16 succeeded + uint16 failed + uint16 busy since 4.24.0, LE)
 	RplyMetadata        uint8 = 99 // author/version/usage triplet (3× uint16 length-prefixed UTF-8)
 	// Profile reply codes: originally 100/101/102 but that collided
 	// with the InfoServiceEvent / InfoServiceEvent5 / InfoEnvEvent

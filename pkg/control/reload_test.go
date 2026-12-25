@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
+	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
@@ -367,5 +369,62 @@ func TestReloadDoesNotResurrectUnloaded(t *testing.T) {
 	}
 	if got := server.services.FindService("gone-svc", true); got != nil {
 		t.Errorf("reload brought the unloaded service back as %T", got)
+	}
+}
+
+// A service in transition is asked again; one that stays in it is counted
+// apart from the failures, and named in the log. It was skipped without a word.
+func TestReloadAllBusyService(t *testing.T) {
+	for _, c := range []struct {
+		patience         time.Duration
+		ok, failed, busy uint16
+	}{
+		{time.Hour, 2, 0, 0},
+		{0, 1, 0, 1},
+	} {
+		old := reloadAllPatience
+		reloadAllPatience = c.patience
+		t.Cleanup(func() { reloadAllPatience = old })
+		server, sockPath := setupTestServer(t)
+		defer server.Stop()
+		var logged bytes.Buffer
+		server.logger.SetLevel(logging.LevelWarn)
+		server.logger.SetOutput(&logged)
+		svcDir := t.TempDir()
+		loader := config.NewDirLoader(server.services, []string{svcDir})
+		server.services.SetLoader(loader)
+		for name, body := range map[string]string{"dep": "", "starting": "depends-on: dep\n"} {
+			if err := os.WriteFile(filepath.Join(svcDir, name), []byte("type = internal\n"+body), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		svc, err := loader.LoadService("starting")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// STARTING until the queues are processed, as reload-all does
+		// between two passes.
+		server.services.WithGraphLock(svc.Start)
+		if svc.State() != service.StateStarting {
+			t.Fatalf("expected STARTING, got %v", svc.State())
+		}
+
+		conn := connectTest(t, sockPath)
+		defer conn.Close()
+		if err := WritePacket(conn, CmdReloadAll, nil); err != nil {
+			t.Fatal(err)
+		}
+		rply, p := readReply(t, conn)
+		if rply != RplyReloadAllResult || len(p) != 6 {
+			t.Fatalf("reply %d %v", rply, p)
+		}
+		server.logger.SetOutput(io.Discard)
+		n := func(i int) uint16 { return binary.LittleEndian.Uint16(p[i:]) }
+		if n(0) != c.ok || n(2) != c.failed || n(4) != c.busy {
+			t.Errorf("patience %v: ok %d, failed %d, busy %d; want %d, %d, %d", c.patience, n(0), n(2), n(4), c.ok, c.failed, c.busy)
+		}
+		if got := strings.Contains(logged.String(), "'starting': not reloaded: "); got != (c.busy > 0) {
+			t.Errorf("patience %v: the log says %q", c.patience, logged.String())
+		}
 	}
 }
