@@ -1105,6 +1105,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   stopped. The supervisor ended without a word, unless `--verbose` was given,
   and `--start` pointed at an output that nobody could read.
 
+- `slinit-start-stop-daemon --exec NAME`, without a directory, finds the
+  daemon it started from `PATH`. The name was compared with the full path in
+  `/proc`, so `--start` ran one more each time and `--stop` found none.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

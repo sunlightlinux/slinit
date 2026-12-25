@@ -506,7 +506,7 @@ Exit codes: 0=ok  1=already-{running,stopped}  2=usage  3=unsupported
 
 func matchCriteriaFrom(opts Options) (MatchCriteria, error) {
 	m := MatchCriteria{
-		Exec:        opts.Exec,
+		Exec:        findExec(opts.Exec),
 		Name:        opts.Name,
 		PidFile:     opts.PidFile,
 		UID:         -1,
@@ -526,6 +526,20 @@ func matchCriteriaFrom(opts Options) (MatchCriteria, error) {
 		m.UID = uid
 	}
 	return m, nil
+}
+
+// findExec is the path of the program name, as --start finds it: a name
+// without a directory is looked for in PATH. /proc has only full paths.
+func findExec(name string) string {
+	if name == "" || filepath.IsAbs(name) {
+		return name
+	}
+	if path, err := exec.LookPath(name); err == nil {
+		if abs, err := filepath.Abs(path); err == nil {
+			return abs
+		}
+	}
+	return name
 }
 
 func lookupUID(s string) (int, error) {

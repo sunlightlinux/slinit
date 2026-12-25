@@ -449,3 +449,23 @@ func TestStopPidFileTurnedFIFO(t *testing.T) {
 		t.Errorf("the daemon left no FIFO, the test proves nothing: %v, %v", fi, err)
 	}
 }
+
+// TestExecNameIsLookedUpInPath: --exec foo starts the foo that PATH has,
+// and was then compared as "foo" with a full path: --start ran one more
+// each time, --stop found none.
+func TestExecNameIsLookedUpInPath(t *testing.T) {
+	dir := t.TempDir()
+	bin := copySelf(t, filepath.Join(dir, "pathdaemon"))
+	pid := startSleeper(t, bin, nil)
+	t.Setenv("PATH", dir)
+	crit, err := matchCriteriaFrom(Options{Exec: "pathdaemon"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := FindMatchingPIDs(crit); err != nil || len(got) != 1 || got[0] != pid {
+		t.Errorf("--exec pathdaemon matched %v, %v; want %d", got, err, pid)
+	}
+	if got := findExec("no-such-program-here"); got != "no-such-program-here" {
+		t.Errorf("a name that is not in PATH became %q", got)
+	}
+}

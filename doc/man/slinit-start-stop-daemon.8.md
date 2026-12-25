@@ -78,7 +78,9 @@ daemon).
     counts, as any user's process can choose its arguments; for a script
     give **--interpreted**.
 
-    Also names the binary to spawn on **--start**.
+    Also names the binary to spawn on **--start**. A name without a
+    directory is looked for in **PATH**, for matching too (since
+    4.24.0).
 
 **-p**, **--pidfile** *PATH*
 :   Read PID from *PATH*. When set on **--start**, combine with
