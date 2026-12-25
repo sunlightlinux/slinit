@@ -247,7 +247,9 @@ func TestLoadSharedCgroupCheckCostLinear(t *testing.T) {
 	for _, setting := range []string{"device-policy = closed", "managed-oom-memory-pressure = kill"} {
 		const n = 500
 		small, big := time.Duration(1<<62), time.Duration(1<<62)
-		for range 5 {
+		// More rounds while it looks bad: on a loaded machine five may all
+		// have been disturbed. A quadratic check stays bad.
+		for round := 0; round < 5 || round < 30 && big > 9*small; round++ {
 			small = min(small, run(setting, n))
 			big = min(big, run(setting, 4*n))
 		}
