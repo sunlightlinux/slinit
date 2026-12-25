@@ -176,6 +176,12 @@ type DirLoader struct {
 	// touched collects the services a LoadService call loaded, for the
 	// start-order cycle check once the whole tree is installed.
 	touched []service.Service
+	// openWants names the services further up the load that are loading a
+	// service they want without waiting for it (resolveDependencies);
+	// wantsLoop is set when a dependency led back to one of them: a loop
+	// that is opened, or refused, once the tree is in (refuseLoops).
+	openWants map[string]bool
+	wantsLoop bool
 	// loopFreeSays is loopFree's answer for the graph loopFreeGen
 	// (loopfree.go).
 	loopFreeKnown, loopFreeSays bool
@@ -246,6 +252,7 @@ func NewDirLoader(set *service.ServiceSet, dirs []string) *DirLoader {
 		overlayDirs: []string{defaultOverlayDir},
 
 		systemdLoaded: make(map[string]bool),
+		openWants:     make(map[string]bool),
 		scripts:       scripts,
 		stopScripts:   stop,
 	}
@@ -301,7 +308,7 @@ func (dl *DirLoader) ServiceDirs() []string {
 func (dl *DirLoader) LoadService(name string) (service.Service, error) {
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
-	dl.touched = nil
+	dl.touched, dl.wantsLoop = nil, false
 	defer func() { dl.touched = nil }()
 	dl.scan = newScanBudget()
 	svc, err := dl.loadServiceLocked(name)
@@ -522,7 +529,7 @@ func (dl *DirLoader) ReloadService(svc service.Service) (reloaded service.Servic
 	defer dl.mu.Unlock()
 	// The edges a reload installs (and the services it loads for them)
 	// can close a start-order cycle too.
-	dl.touched = nil
+	dl.touched, dl.wantsLoop = nil, false
 	dl.scan = newScanBudget()
 	name := svc.Name()
 	wasSystemd := dl.systemdLoaded[name]
@@ -530,6 +537,9 @@ func (dl *DirLoader) ReloadService(svc service.Service) (reloaded service.Servic
 		if err != nil {
 			// The installed record is still the old description's.
 			dl.noteSystemd(name, wasSystemd)
+			if dl.wantsLoop {
+				_ = dl.refuseLoops() // err says why the reload failed
+			}
 		}
 		dl.dropDangling()
 		roots := dl.touchedInSet()
@@ -1349,6 +1359,11 @@ func (dl *DirLoader) checkCycle(svc service.Service, desc *ServiceDescription) e
 // so is the service behind another name of it, and the dependencies of
 // one the reload has just loaded.
 func (dl *DirLoader) checkResolvedCycle(svc service.Service, deps []resolvedDep) error {
+	if dl.wantsLoop { // among the services this reload loaded
+		if err := dl.refuseLoops(); err != nil {
+			return err
+		}
+	}
 	var waits, holds []string
 	for _, d := range deps {
 		// A before: is held by its target; checkBeforeCycles has it.
@@ -2705,6 +2720,12 @@ func (dl *DirLoader) resolveDependencies(svc service.Service, desc *ServiceDescr
 			// breaks it, rather than refused depending on which of the two
 			// units happened to load first (multipathd: Wants=
 			// multipathd-queueing; multipathd-queueing: After=multipathd).
+			// And for its Wants= with no After= on the same service, which
+			// orders nothing in systemd: rpc-statd has Wants=rpc-statd-notify,
+			// which is After=nfs-server, which has Wants= and After=rpc-statd.
+			// unorderedWants opens that loop, once the tree is in; one of
+			// dependencies alone is refused there (refuseLoops). A wants:
+			// of any description waits for nothing to begin with.
 			soft := spec.depType == service.DepWaitsFor || spec.depType == service.DepSoft ||
 				spec.depType == service.DepBefore || spec.depType == service.DepAfter
 			// Masked on disk is masked even when the target is still
@@ -2729,11 +2750,15 @@ func (dl *DirLoader) resolveDependencies(svc service.Service, desc *ServiceDescr
 			}
 			var depSvc service.Service
 			var err error
-			unmark := spec.depType == service.DepBefore ||
-				spec.depType == service.DepAfter && dl.systemdLoaded[svc.Name()]
+			systemd := dl.systemdLoaded[svc.Name()]
+			unordered := spec.depType == service.DepSoft || systemd &&
+				spec.depType == service.DepWaitsFor && !slices.Contains(desc.After, depName)
+			unmark := unordered || spec.depType == service.DepBefore || spec.depType == service.DepAfter && systemd
 			if unmark && dl.loading[svc.Name()] {
 				delete(dl.loading, svc.Name())
+				dl.openWants[svc.Name()] = unordered
 				depSvc, err = dl.loadServiceLocked(depName)
+				delete(dl.openWants, svc.Name())
 				dl.loading[svc.Name()] = true
 			} else {
 				depSvc, err = dl.loadServiceLocked(depName)
@@ -2757,7 +2782,10 @@ func (dl *DirLoader) resolveDependencies(svc service.Service, desc *ServiceDescr
 					depName, svc.Name(), err)
 			}
 			if err := dl.checkLoadingCycle(svc, depSvc, spec.depType); err != nil {
-				return nil, err
+				if !unordered {
+					return nil, err
+				}
+				dl.wantsLoop = true
 			}
 			out = append(out, resolvedDep{depSvc, spec.depType})
 		}
@@ -2860,9 +2888,14 @@ func checkBeforeCycles(svc service.Service, deps []resolvedDep) error {
 // naming each other is how one ordering is written from both ends. A
 // wants: waits for nothing, and may name the service further up that is
 // ordered after it; a loop it does close is refused in settleLoad, with
-// the whole tree in.
+// the whole tree in. So may the edge back to a service that is loading
+// what it only wants: (or a systemd unit a Wants= with no After=).
 func (dl *DirLoader) checkLoadingCycle(svc, dep service.Service, depType service.DependencyType) error {
-	if !depType.Holds() || !depType.Waits() || !dl.loading[dep.Name()] {
+	if !depType.Holds() || !depType.Waits() {
+		return nil
+	}
+	if !dl.loading[dep.Name()] {
+		dl.wantsLoop = dl.wantsLoop || dl.openWants[dep.Name()]
 		return nil
 	}
 	return &ServiceLoadError{

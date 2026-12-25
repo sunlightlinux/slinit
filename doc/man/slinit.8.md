@@ -885,6 +885,11 @@ systemd drops an ordering job on a cycle. A loop on which no systemd
 unit declared an ordering edge (a slinit description's **before:** or
 **after:**, or dependencies alone) refuses the load instead, as dinit
 refuses it, and what the load brought in for it is unloaded again.
+A **Wants=** on such a loop that its unit does not order, as wickedd's, is
+taken as **wants:**, which waits for nothing, and no ordering is dropped.
+Since 4.24.0 that holds for a longer loop as well (rpc-statd, with
+rpc-statd-notify and nfs-server); it was refused, depending on which of
+its units was loaded first.
 
 Links in *NAME.service.wants/*, *.requires/* and *.upholds/*, which are
 dependencies to systemd too, are not read; since 4.22.0 a warning names

@@ -42,33 +42,20 @@ import (
 // declared refuses the load (a loop of dependencies, or a slinit
 // description's after:/before:, as dinit refuses them); and the loops
 // left are broken. Loading a before: target unmarks the service that
-// declared it (resolveDependencies), which is what lets the first two
-// happen at all: they are caught here, once the tree is in, rather than
-// at the edge.
+// declared it (resolveDependencies), as does loading a wants:, or a
+// Wants= a systemd unit is not ordered after, which is what lets the
+// first two happen at all: they are caught here, once the tree is in,
+// rather than at the edge.
 
 // settleLoad finishes LoadService: see above. svc and err are what
 // loading returned; the error returned is the load's.
 func (dl *DirLoader) settleLoad(svc service.Service, err error) error {
 	dl.dropDangling()
-	if roots := dl.touchedInSet(); err == nil &&
-		(onCycle(roots, service.DependencyType.Waits) || onCycle(roots, service.DependencyType.Holds)) {
-		for _, r := range roots {
-			path := findStartCycle(r)
-			if path == nil {
-				path = findCycle(r, service.DependencyType.Holds)
-			}
-			if path == nil || dl.systemdOrderingEdge(path) != nil || dl.unorderedWants(path) != nil {
-				continue
-			}
-			err = &ServiceLoadError{ServiceName: r.Name(),
-				Message: "cyclic dependency: " + cycleString(path)}
-			for _, e := range path {
-				if slices.Contains(dl.touched, e.From) {
-					dl.unloadLoaded(e.From)
-				}
-			}
-			dl.dropDangling()
-			break
+	// After a failure too, where one may have been let by: the services
+	// that did load stay, and must not wait for each other for good.
+	if err == nil || dl.wantsLoop {
+		if loop := dl.refuseLoops(); err == nil {
+			err = loop
 		}
 	}
 	if err == nil && dl.set.FindService(svc.Name(), false) != svc {
@@ -76,6 +63,48 @@ func (dl *DirLoader) settleLoad(svc service.Service, err error) error {
 		err = &ServiceLoadError{ServiceName: svc.Name(), Message: "a dependency of it was refused"}
 	}
 	dl.breakOrderingCycles(dl.touchedInSet())
+	return err
+}
+
+// refuseLoops unloads the services this call loaded that are on a loop
+// breakOrderingCycles cannot open, and returns the error that names it.
+//
+// A loop of dependencies that shares a service with one that can be opened
+// goes unseen, as it always did, unless wantsLoop is set: the check at the
+// edge would have refused it then.
+func (dl *DirLoader) refuseLoops() (err error) {
+	for again := true; again; {
+		again = false
+		roots := dl.touchedInSet()
+		if !onCycle(roots, service.DependencyType.Waits) && !onCycle(roots, service.DependencyType.Holds) {
+			break
+		}
+		for _, r := range roots {
+			path := findStartCycle(r)
+			opens := path != nil && (dl.systemdOrderingEdge(path) != nil || dl.unorderedWants(path) != nil)
+			if opens && !dl.wantsLoop {
+				continue
+			}
+			if path == nil || opens {
+				path = findCycle(r, service.DependencyType.Holds)
+			}
+			if path == nil {
+				continue
+			}
+			if err == nil {
+				err = &ServiceLoadError{ServiceName: r.Name(),
+					Message: "cyclic dependency: " + cycleString(path)}
+			}
+			for _, e := range path {
+				if slices.Contains(dl.touched, e.From) {
+					dl.unloadLoaded(e.From)
+				}
+			}
+			dl.dropDangling()
+			again = dl.wantsLoop
+			break
+		}
+	}
 	return err
 }
 

@@ -379,6 +379,14 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `READY=1`, `FDSTORE=1` and the other flags count wherever they are. slinit
   took the last one, so a `READY=0` after `READY=1` undid it.
 
+- systemd units: a longer loop through a `Wants=` without `After=` no longer
+  refuses the load. `rpc-statd.service` wants `rpc-statd-notify.service`, which
+  is `After=nfs-server.service`, which wants `rpc-statd.service` and starts
+  after it: "cyclic dependency on 'rpc-statd'", where systemd has no loop. The
+  services start in the order the units ask for, whichever is loaded first. A
+  `wants:` in slinit files is no reason to refuse a load either, unless the
+  services of the loop wait for each other, or each holds the next.
+
 - `slinit-journald` marks a journal file it opens again as in use on the disk
   before it adds anything. After a power cut at the wrong moment the next
   start took the file for a closed one and wrote over its newest entries.
