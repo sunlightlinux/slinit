@@ -1479,6 +1479,31 @@ before calling anything, and treat a missing response as the daemon
 being absent, which drops them into degraded modes with broken menus
 and no power controls.
 
+## What differs from elogind
+
+Errors have the names systemd and elogind give them (since 4.24.0; an
+unknown object was *UnknownInterface*, and an unknown or read-only
+property had a name of its own), *CreateSession* fills in an empty type
+and class as they do, *UserNew* comes before the user's first
+*SessionNew*, and a user's *Slice* is the unit name. *ReloadConfig* is
+elogind's name for *Reload*. What stays different:
+
+- *AttachDevice* and *FlushDevices* do not exist, so elogind's **loginctl
+  attach** and **flush-devices** fail: there is one seat, *seat0*.
+- The runtime directory of a user stays after the last logout; elogind
+  removes it.
+- A restarted daemon does not announce the seats, users and sessions it
+  finds with *SeatNew*, *UserNew* and *SessionNew* again.
+- *Suspend* and the other sleep methods are answered after the wake, not
+  at once.
+- A session ends with its leader. elogind keeps it until the descriptor
+  *CreateSession* returned is closed.
+- root may release any session by its id.
+- A session's *Scope* is the path of its cgroup; it is empty in elogind,
+  and a unit name in systemd.
+- *Inhibit* knows *block-weak*, and a *block* lock holds root back too,
+  as in systemd 257.
+
 ## A bus daemon that stops reading
 
 Since 4.11.0 signals (*SessionNew*, *UserRemoved*, *PropertiesChanged*,
