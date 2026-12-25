@@ -130,6 +130,7 @@ _slinitctl() {
         'unsetenv:Remove environment variable'
         'unsetenv-global:Remove global environment variable'
         'untrigger:Reset trigger state'
+        'wait-bus-name:Wait until a D-Bus name has an owner (needs no daemon)'
         'wake:Start without marking active'
         'whoami:The service each process belongs to (default\: slinitctls own)'
     )

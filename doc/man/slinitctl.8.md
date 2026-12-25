@@ -122,7 +122,7 @@ verbs that restart (**try-restart**, **condrestart**,
     a daemon that might be pathologically slow, so the script can
     move on rather than block indefinitely. Note that a timeout only
     stops the CLI from waiting; the underlying operation may still
-    complete server-side.
+    complete server-side. For **wait-bus-name** it bounds the whole wait.
 
 **\--pin**
 :   For **start** and **stop**: pin the service in the requested state
@@ -1630,6 +1630,18 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     the same name do. Exit 0 if the relation holds, 1 if it does not or
     a path does not exist, 2 if a path cannot be examined for another
     reason. Needs no running daemon.
+
+**wait-bus-name** *name*
+:   Wait until the D-Bus name *name* has an owner and exit 0 (since
+    4.24.0). It talks to the bus alone, no daemon is needed: the system bus,
+    or with **\--user** before the command, and for a user other than root
+    without **\--system**, the user's session bus (`$DBUS_SESSION_BUS_ADDRESS`,
+    else `$XDG_RUNTIME_DIR/bus`). A bus that is not up yet, or goes away, is
+    waited for, and an activatable service of that name is not started. With
+    **-w** *SEC* it gives up after *SEC* seconds and exits 1; without it the
+    wait has no end. A name that is not a well-known bus name is a usage
+    error. **slinit** runs it for a service with **bus-name**, see
+    **slinit-service**(5).
 
 **platform**
 :   Detect and print the virtualisation or container platform. Needs no

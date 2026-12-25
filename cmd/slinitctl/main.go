@@ -303,6 +303,19 @@ doneFlags:
 		return
 	}
 
+	if command == "wait-bus-name" {
+		// The bus of the same choice as the manager's, as busctl's.
+		userBus := userMode || (!systemMode && os.Getuid() != 0)
+		if err := cmdWaitBusName(cmdArgs[0], userBus, time.Duration(waitSecs)*time.Second); err != nil {
+			var ue usageError
+			if errors.As(err, &ue) {
+				usageFatal("%v", err)
+			}
+			fatal("Error: %v", err)
+		}
+		return
+	}
+
 	// is-enabled reads the waits-for.d link on disk, which is what
 	// "enabled" means; it needs no daemon, so it never contacts one.
 	// reboot --boot-loader-entry=help lists entries from login1 alone.
@@ -967,6 +980,7 @@ Commands:
                            The socket-listen listeners of loaded services
   list-paths [PATTERN...]  The start-on-path-* watches of loaded services
   whoami [PID...]          The service each process belongs to (default: slinitctl's own)
+  wait-bus-name NAME       Wait until a D-Bus name has an owner (needs no daemon)
   start <service>...       Start services (marks active)
   run [flags] -- CMD [ARGS...]
                            Start CMD as a transient one-shot service (systemd-run)
@@ -1395,6 +1409,7 @@ var commands = map[string]cmdArity{
 	"help":          {max: 1, usage: "Usage: slinitctl help [COMMAND]"},
 	"completion":    noArgs,
 	"is-newer-than": {min: 2, max: 2, usage: "Usage: slinitctl is-newer-than <file-a> <file-b>"},
+	"wait-bus-name": {min: 1, max: 1, usage: "Usage: slinitctl [--system|--user] [-w SECONDS] wait-bus-name <name>"},
 	"rusage":        {min: 1, max: 1, usage: "Usage: slinitctl rusage self|children|<service>"},
 	"clean": {min: 1, max: -1, usage: "Usage: slinitctl clean [--what=KIND[,KIND...]] <service>...",
 		opts: []cmdOpt{{names: "--what", arg: "KIND", help: "What to remove (runtime, state, cache, logs, configuration, fdstore, all)"}}},

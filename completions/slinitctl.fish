@@ -8,7 +8,7 @@ function __slinitctl_services
 end
 
 # Subcommands
-set -l commands action activate-profile active-profile add-dep analyze attach boot-time cat catlog check clean completion condreload condrestart cont continue daemon-reload dependents disable edit enable force-reload freeze getallenv getallenv-global graph halt help hibernate hybrid-sleep import-environment is-active is-enabled is-failed is-newer-than is-older-than is-started is-system-running kexec kill list list-actions list-dependencies list-paths list-profiles list-sockets list-timers list-unit-files list-units list5 load-mech log-level ls mask once pause platform poweroff query-load-mech query-name reboot release reload reload-all reload-or-restart reload-or-try-restart reload-signal reset-env reset-failed restart revert rm-dep run rusage service-dirs set-environment set-property setenv setenv-global show show-environment shutdown signal soft-reboot softreboot start start-all status status5 stop suspend switch-root switch_root thaw trigger try-reload-or-restart try-restart unload unmask unpin unset-environment unsetenv unsetenv-global untrigger wake whoami
+set -l commands action activate-profile active-profile add-dep analyze attach boot-time cat catlog check clean completion condreload condrestart cont continue daemon-reload dependents disable edit enable force-reload freeze getallenv getallenv-global graph halt help hibernate hybrid-sleep import-environment is-active is-enabled is-failed is-newer-than is-older-than is-started is-system-running kexec kill list list-actions list-dependencies list-paths list-profiles list-sockets list-timers list-unit-files list-units list5 load-mech log-level ls mask once pause platform poweroff query-load-mech query-name reboot release reload reload-all reload-or-restart reload-or-try-restart reload-signal reset-env reset-failed restart revert rm-dep run rusage service-dirs set-environment set-property setenv setenv-global show show-environment shutdown signal soft-reboot softreboot start start-all status status5 stop suspend switch-root switch_root thaw trigger try-reload-or-restart try-restart unload unmask unpin unset-environment unsetenv unsetenv-global untrigger wait-bus-name wake whoami
 
 # Disable file completions by default
 complete -c slinitctl -f
@@ -135,6 +135,7 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a unset-en
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a unsetenv -d 'Remove environment variable'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a unsetenv-global -d 'Remove global environment variable'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a untrigger -d 'Reset trigger state'
+complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a wait-bus-name -d 'Wait until a D-Bus name has an owner (needs no daemon)'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a wake -d 'Start without marking active'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a whoami -d 'The service each process belongs to (default: slinitctls own)'
 # Each command's own options

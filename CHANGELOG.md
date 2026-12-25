@@ -318,6 +318,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `rc-service --ifstarted foo restart` brings it back. `rc-update add` and
   `del` take several runlevels, and change nothing if one does not exist.
 
+- `slinitctl wait-bus-name NAME` waits until a D-Bus name has an owner, on the
+  system bus or with `--user` on the session bus, and for a bus that is not up
+  yet. `-w SECONDS` bounds the wait. It listens to the bus instead of asking
+  it again and again.
+
 ### Fixed
 
 - Shutdown: a shell on a terminal now and then stayed until the end of the

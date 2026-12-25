@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -24,16 +25,31 @@ import (
 // daemon refuses to deliver replies, and Hello never returns.
 func PrivateBus(t *testing.T) string {
 	t.Helper()
+	dir := t.TempDir()
+	addr, _ := startBus(t, dir, "unix:dir="+dir)
+	return addr
+}
+
+// BusAt is PrivateBus with its socket at path, for tests of a bus that
+// comes late or goes away. stop kills the daemon, which leaves the socket
+// there; a second BusAt puts a new one in its place.
+func BusAt(t *testing.T, path string) (stop func()) {
+	t.Helper()
+	_, stop = startBus(t, t.TempDir(), "unix:path="+path)
+	return stop
+}
+
+func startBus(t *testing.T, dir, listen string) (addr string, stop func()) {
+	t.Helper()
 	if _, err := exec.LookPath("dbus-daemon"); err != nil {
 		t.Skip("dbus-daemon not on PATH (the reference daemon; dbus-broker cannot stand in, its launcher needs a systemd manager)")
 	}
-	dir := t.TempDir()
 	conf := filepath.Join(dir, "bus.conf")
 	os.WriteFile(conf, []byte(`<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig>
   <type>session</type>
-  <listen>unix:dir=`+dir+`</listen>
+  <listen>`+listen+`</listen>
   <auth>EXTERNAL</auth>
   <policy context="default">
     <allow send_destination="*"/>
@@ -46,12 +62,14 @@ func PrivateBus(t *testing.T) string {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	var once sync.Once
+	stop = func() { once.Do(func() { cmd.Process.Kill(); cmd.Wait() }) }
+	t.Cleanup(stop)
 	line, err := bufio.NewReader(out).ReadString('\n')
 	if err != nil {
 		t.Fatalf("dbus-daemon address: %v", err)
 	}
-	return strings.TrimSpace(line)
+	return strings.TrimSpace(line), stop
 }
 
 // InSignatures returns each method of iface with its input signature, from

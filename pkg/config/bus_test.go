@@ -65,7 +65,7 @@ func TestIsValidDBusName(t *testing.T) {
 		"-a.b",
 	}
 	for _, s := range good {
-		if !isValidDBusName(s) {
+		if !IsValidDBusName(s) {
 			t.Errorf("expected valid: %q", s)
 		}
 	}
@@ -82,7 +82,7 @@ func TestIsValidDBusName(t *testing.T) {
 		strings.Repeat("a.b", 100), // 300 chars, over the 255 cap
 	}
 	for _, s := range bad {
-		if isValidDBusName(s) {
+		if IsValidDBusName(s) {
 			t.Errorf("expected invalid: %q", s)
 		}
 	}

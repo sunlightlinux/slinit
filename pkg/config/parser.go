@@ -3679,7 +3679,7 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		// Well-known D-Bus names are dot-separated (org.example.Foo).
 		// Empty is legal (accept + no auto-wire); anything with an
 		// obviously-invalid char rejects.
-		if v != "" && !isValidDBusName(v) {
+		if v != "" && !IsValidDBusName(v) {
 			return fmt.Errorf("bus-name: invalid D-Bus name %q (expected e.g. org.example.MyService)", value)
 		}
 		desc.BusName = v
@@ -5227,14 +5227,14 @@ func parseNonColonOp(expr string) (varName string, op byte, operand string, ok b
 	return "", 0, "", false
 }
 
-// isValidDBusName does a permissive syntax check for a well-known
+// IsValidDBusName does a permissive syntax check for a well-known
 // D-Bus bus name (dot-separated segments of letters, digits, underscore
 // and dash; none starts with a digit). Colon-prefixed unique names (":1.42") are
 // NOT accepted here — those are runtime-assigned and never appear as
 // a config-side well-known name. Rejects any whitespace or control
 // character (visible early: an operator that typoed "my service"
 // gets the error at parse rather than a confusing runtime failure).
-func isValidDBusName(s string) bool {
+func IsValidDBusName(s string) bool {
 	if len(s) == 0 || len(s) > 255 {
 		return false
 	}
