@@ -101,6 +101,6 @@ func SettleForExec(logger *logging.Logger) error {
 func settleStateWrites(logger *logging.Logger) {
 	if !lateWriteStuck.Load() && !statefile.Settle(stateWriteTimeout) {
 		lateWriteStuck.Store(true)
-		logger.Error("Writing the record of a timer or a pin: not done after %v, going on beside it", stateWriteTimeout)
+		logger.Error("Writing the record of a timer, a pin or an enable: not done after %v, going on beside it", stateWriteTimeout)
 	}
 }
