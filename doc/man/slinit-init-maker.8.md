@@ -112,15 +112,15 @@ A typical run with the defaults emits, into *DIR*:
 |---|---|
 | boot | Top-level **internal** target (named by **--name**); **waits-for** every other generated service. |
 | system-init | **internal** synchronisation marker that the other services depend on; runs nothing. |
-| fsck-root | **scripted** service checking the root filesystem while it is read-only (since 4.24.0; this and the next four unless **--with-mounts=false**). When errors are left, or the repair needs a reboot, nothing is mounted or made writable, but the gettys start. |
+| fsck-root | **scripted** service checking the root filesystem while it is read-only (since 4.24.0; this and the next four unless **--with-mounts=false**). When errors are left, or the repair needs a reboot, nothing is mounted or made writable, but the gettys start. What **fsck**(8) says goes to the console and the journal: **slinitctl status fsck-root** shows it. |
 | root-rw | **scripted** service running */bin/mount -o remount,rw /* (since 4.24.0). Its failure holds up nothing. |
-| fsck | **scripted** service checking the other local filesystems of */etc/fstab*, without the mounted and the **noauto** ones; a **nofail** device may be missing (since 4.24.0). When it fails, **system-mounts** does not start, but the root is writable and the swap on. |
+| fsck | **scripted** service checking the other local filesystems of */etc/fstab*, without the mounted and the **noauto** ones; a **nofail** device may be missing (since 4.24.0). When it fails, **system-mounts** does not start, but the root is writable and the swap on. Its messages go where those of **fsck-root** do. |
 | system-mounts | **scripted** service running */bin/mount -a*. The gettys wait for it (since 4.24.0), and start also when it fails. |
 | swap | **scripted** service running */sbin/swapon -a* (since 4.24.0). |
 | network | Stub bring-up (only with **--with-network**). |
 | getty-ttyN | One **process** service per VT running *GETTY* **--keep-baud** *BAUD* *ttyN* **linux**, with **restart = true** and an **inittab-id** / **inittab-line**. |
 | env | **KEY=VALUE** file with **PATH**, and **HOSTNAME** / **TZ** when given. It is not loaded automatically: pass it to **slinit --env-file**. |
-| README.md | The kernel command line to boot with, naming *DIR* (since 4.24.0; before, it left that out and slinit looked in */etc/slinit.d*), the **slinit-check** command for the layout, and what the first boot needs. |
+| README.md | The kernel command line to boot with, naming *DIR* (since 4.24.0; before, it left that out and slinit looked in */etc/slinit.d*), the **slinit-check** command for the layout, what the first boot needs (a getty on a serial line and */dev/pts*, which the layout does not have, among it) and what to do when a check fails. |
 | shutdown-hook.sample | Commented template, not executable (only with **--with-shutdown-hook**). |
 
 # EXIT STATUS

@@ -1306,10 +1306,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
   gives. That did not name the directory, so slinit looked in
   `/etc/slinit.d`; the root filesystem stayed read-only and swap off; and
   the gettys did not wait for the mounts. There are now `fsck-root`,
-  `root-rw`, `fsck` and `swap` beside `system-mounts`. The README says what else a first boot
-  needs, and the warning about a missing `/etc/machine-id`, which pointed to
-  this tool, gives a command that makes one. Compat: `fsck-root`,
-  `root-rw`, `fsck` and `swap` are no longer free as the `--name` of the boot service.
+  `root-rw`, `fsck` and `swap` beside `system-mounts`, and what they
+  say is in the journal, where that of `mount -a` was dropped. The README
+  says what else a first boot needs and what to do when a check fails, and
+  the warning about a missing `/etc/machine-id`, which pointed to this tool,
+  gives a command that makes one. Compat: `fsck-root`, `root-rw`, `fsck` and
+  `swap` are no longer free as the `--name` of the boot service.
 
 ## [4.23.1] — 2026-12-20
 

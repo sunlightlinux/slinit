@@ -17,15 +17,16 @@ type = internal
 
 const tmplFsckRoot = `# fsck-root: checks the root filesystem while it is still read-only, as the
 # kernel mounts it, if /etc/fstab gives it a pass number. It has no time
-# limit.
+# limit. What fsck says goes to the console and to the journal, for a getty
+# may clear the console: "slinitctl status fsck-root" shows it.
 #
 # It fails when errors are left, or when the repair needs a reboot (status 2
 # and 3). The root then stays read-only and nothing else is checked or
 # mounted, but the gettys start, for you to log in and see to it.
 type = scripted
-command = /bin/sh -c "command -v fsck >/dev/null && [ -e /etc/fstab ] || exit 0; o=; f=; p=0; while read -r d m t x r; do case $$m in /) o=,$$x, f=$$t;; esac; done </proc/mounts; case $$o in *,ro,*) ;; *) exit 0;; esac; while read -r d m t x u n r; do case $$d in [#]*) continue;; esac; case $$m in /) p=$${n:-0};; esac; done </etc/fstab; [ $$p = 0 ] && exit 0; command -v fsck.$$f >/dev/null || { echo fsck-root: no fsck.$$f, the root filesystem is not checked; exit 0; }; fsck -T -a /; s=$$?; [ $$s -le 1 ] && exit 0; echo fsck-root: status $$s: the root filesystem stays read-only. Check it by hand, then reboot.; exit $$s"
+command = /bin/sh -c "command -v fsck >/dev/null && [ -e /etc/fstab ] || exit 0; set -f; p() { echo $$*; { echo $$* >>/dev/console; } 2>/dev/null; }; r() { s=$$({ { fsck $$* 2>&1; echo $$? >&3; } | while read -r l; do p $$l; done >&4; } 3>&1); } 4>&1; o=; f=; p=0; while read -r d m t x r; do case $$m in /) o=,$$x, f=$$t;; esac; done </proc/mounts; case $$o in *,ro,*) ;; *) exit 0;; esac; while read -r d m t x u n r; do case $$d in [#]*) continue;; esac; case $$m in /) p=$${n:-0};; esac; done </etc/fstab; [ $$p = 0 ] && exit 0; command -v fsck.$$f >/dev/null || { p fsck-root: no fsck.$$f, the root filesystem is not checked; exit 0; }; r -T -a /; [ $$s -le 1 ] && exit 0; p fsck-root: status $$s: the root filesystem stays read-only. Check it by hand, then reboot.; exit $$s"
 start-timeout = 0
-options = shares-console
+log-type = journal
 restart = false
 depends-on: system-init
 `
@@ -36,6 +37,7 @@ const tmplRootRW = `# root-rw: makes the root filesystem writable. The kernel mo
 # squashfs, a container's) lets this service fail, and nothing else.
 type = scripted
 command = /bin/mount -o remount,rw /
+log-type = journal
 restart = false
 depends-on: fsck-root
 `
@@ -49,9 +51,9 @@ const tmplFsck = `# fsck: checks the other filesystems /etc/fstab gives a pass n
 # busybox fsck cannot skip what is mounted, nor a "nofail" device that is not
 # there: the first is looked up here, and the second no failure.
 type = scripted
-command = /bin/sh -c "command -v fsck >/dev/null && [ -e /etc/fstab ] || exit 0; T=noopts=_netdev,noopts=noauto; case $$(fsck --version 2>&1) in *util-linux*) fsck -A -R -M -T -a -t $$T; s=$$?;; *) while read -r d m t x u n r; do case $$d in [#]*) continue;; esac; case $${n:-0}$$m in 0*|?/) continue;; esac; while read -r a b c; do case $$b in $$m) exit 0;; esac; done </proc/mounts; done </etc/fstab; fsck -A -R -T -a -t $$T,noopts=nofail; s=$$?; fsck -A -R -T -a -t $$T,opts=nofail; s=$$((s | $$? & 23));; esac; [ $$s -le 1 ] && exit 0; echo fsck: status $$s: no more filesystems are mounted. Repair the one named above, then: slinitctl start system-mounts; exit $$s"
+command = /bin/sh -c "command -v fsck >/dev/null && [ -e /etc/fstab ] || exit 0; set -f; p() { echo $$*; { echo $$* >>/dev/console; } 2>/dev/null; }; r() { s=$$({ { fsck $$* 2>&1; echo $$? >&3; } | while read -r l; do p $$l; done >&4; } 3>&1); } 4>&1; T=noopts=_netdev,noopts=noauto; case $$(fsck --version 2>&1) in *util-linux*) r -A -R -M -T -a -t $$T;; *) while read -r d m t x u n r; do case $$d in [#]*) continue;; esac; case $${n:-0}$$m in 0*|?/) continue;; esac; while read -r a b c; do case $$b in $$m) exit 0;; esac; done </proc/mounts; done </etc/fstab; r -A -R -T -a -t $$T,noopts=nofail; a=$$s; r -A -R -T -a -t $$T,opts=nofail; s=$$((a | s & 23));; esac; [ $$s -le 1 ] && exit 0; p fsck: status $$s: no more filesystems are mounted. Repair the one named above, then: slinitctl start system-mounts; exit $$s"
 start-timeout = 0
-options = shares-console
+log-type = journal
 restart = false
 depends-on: fsck-root
 `
@@ -61,6 +63,7 @@ const tmplSystemMounts = `# system-mounts: brings up every filesystem in /etc/fs
 # Feel free to replace this with explicit mount units if you prefer.
 type = scripted
 command = /bin/mount -a
+log-type = journal
 restart = false
 depends-on: fsck
 waits-for: root-rw
@@ -70,6 +73,7 @@ const tmplSwap = `# swap: turns on the swap of /etc/fstab. After the mounts, sin
 # file may be on one of them.
 type = scripted
 command = /sbin/swapon -a
+log-type = journal
 restart = false
 depends-on: fsck-root
 waits-for: root-rw
@@ -200,11 +204,25 @@ leave the mount point out on the kernel command line.
   one:
 
       tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
+{{if .WithMounts}}- Nothing here mounts /dev/pts, which a login over the network or a terminal
+  emulator needs, or /dev/shm. In /etc/fstab, for the mount of util-linux:
 
+      devpts /dev/pts devpts nosuid,noexec,gid=5,mode=620,x-mount.mkdir 0 0
+      tmpfs  /dev/shm tmpfs  nosuid,nodev,x-mount.mkdir 0 0
+{{end}}{{if gt .GettyCount 0}}- The gettys are on the virtual terminals only. For one on a serial line, as
+  a server or a virtual machine needs it:
+
+      cd {{.OutputDir}}
+      sed 's/tty1/ttyS0/g; s/ linux$/ vt100/; s/^inittab-id.*/inittab-id = S0/' getty-tty1 > getty-ttyS0
+      echo 'waits-for: getty-ttyS0' >> {{.BootServiceName}}
+{{end}}
 {{if .WithMounts}}## When a check fails
 
 A check repairs what it can without asking. When it cannot, the boot stops
 short but the gettys start, so log in as root.
+
+What the check said is in ` + "`" + `slinitctl status fsck-root` + "`" + ` or ` + "`" + `slinitctl status
+fsck` + "`" + `.
 
 - fsck-root failed: the root filesystem stays read-only and nothing else is
   mounted. Status 2 or 3 means it was repaired and the machine has to be

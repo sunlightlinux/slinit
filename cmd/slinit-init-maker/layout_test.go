@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // generate writes the default layout and returns its directory.
@@ -107,7 +109,7 @@ func checkRun(t *testing.T, name, fstab, mounts, fsck string) (int, string) {
 	calls := filepath.Join(dir, "calls")
 	files := map[string]string{"fstab": fstab, "mounts": mounts}
 	if fsck != "" {
-		files["fsck"] = "#!/bin/sh\n[ \"$1\" = --version ] || echo \"$*\" >> " + calls + "\n" + fsck
+		files["fsck"] = "#!/bin/sh\n[ \"$1\" = --version ] || echo \"$*\" >> " + calls + "\n" + strings.Replace(fsck, "exit ", "echo '*** a word' >&2; exit ", 1)
 		files["fsck.ext4"] = "#!/bin/sh\n"
 	}
 	for f, text := range files {
@@ -116,11 +118,24 @@ func checkRun(t *testing.T, name, fstab, mounts, fsck string) (int, string) {
 		}
 	}
 	command := strings.NewReplacer("/etc/fstab", filepath.Join(dir, "fstab"),
-		"/proc/mounts", filepath.Join(dir, "mounts")).Replace(d.Command[2])
+		"/proc/mounts", filepath.Join(dir, "mounts"), "/dev/console", filepath.Join(dir, "console")).Replace(d.Command[2])
 	cmd := exec.Command(d.Command[0], d.Command[1], command)
 	cmd.Env = []string{"PATH=" + dir}
 	out, _ := cmd.CombinedOutput()
 	t.Logf("%s: %s", name, out)
+	// What it says is for whoever has to repair the filesystem: it went to
+	// /dev/null. "***" must not become the names of files.
+	if d.LogType != service.LogToJournal {
+		t.Errorf("%s: log-type %v, want journal", name, d.LogType)
+	}
+	console, _ := os.ReadFile(filepath.Join(dir, "console"))
+	if string(console) != string(out) {
+		t.Errorf("%s: %q on the console, %q in the journal", name, console, out)
+	}
+	if status := cmd.ProcessState.ExitCode(); status != 0 &&
+		(!strings.HasPrefix(string(out), "*** a word\n") || !strings.Contains(string(out), fmt.Sprintf("%s: status %d: ", name, status))) {
+		t.Errorf("%s: failed with status %d and said %q", name, status, out)
+	}
 	got, _ := os.ReadFile(calls)
 	return cmd.ProcessState.ExitCode(), string(got)
 }
@@ -160,7 +175,7 @@ func TestFsckRootCommand(t *testing.T) {
 // service is started again, fsck.vfat would write to a /boot in use.
 func TestFsckCommand(t *testing.T) {
 	const (
-		ul       = "[ \"$1\" = --version ] && { echo fsck from util-linux 2.41; exit 0; }\n"
+		ul       = "[ \"$1\" = --version ] && echo fsck from util-linux 2.41 && exit\n"
 		ulCall   = "-A -R -M -T -a -t noopts=_netdev,noopts=noauto\n"
 		bbCall   = "-A -R -T -a -t noopts=_netdev,noopts=noauto,noopts=nofail\n"
 		bbNofail = "-A -R -T -a -t noopts=_netdev,noopts=noauto,opts=nofail\n"
