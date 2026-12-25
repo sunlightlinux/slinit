@@ -179,7 +179,9 @@ func startDaemon(opts Options) (procIdentity, <-chan string, error) {
 	// is never handed to the daemon even if something put it back.
 	cmd.Env = append(scrubEnviron(os.Environ()), opts.Env...)
 
-	sys := &syscall.SysProcAttr{}
+	// A session of its own, as OpenRC gives it: a daemon that signals its
+	// process group (kill 0) is not to hit the supervisor.
+	sys := &syscall.SysProcAttr{Setsid: true}
 	if opts.Chroot != "" {
 		sys.Chroot = opts.Chroot
 	}

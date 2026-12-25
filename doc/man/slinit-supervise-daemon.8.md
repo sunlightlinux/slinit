@@ -39,7 +39,8 @@ daemon.
     returning. If *PIDFILE* names a running supervisor, **--start**
     exits 1; a pid that now runs anything else is a stale pidfile and
     does not block the start. The daemon PID is recorded alongside the
-    supervisor pidfile as *PIDFILE***.daemon**. The supervisor is this same
+    supervisor pidfile as *PIDFILE***.daemon**. The daemon runs in a
+    session of its own (since 4.24.0). The supervisor is this same
     program re-executed with a private first argument; no environment
     variable marks it, so nothing the daemon starts inherits the
     switch, and a **--stop** or **--signal** run from under a

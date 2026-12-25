@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // TestStartDaemonSpawnsAndReports fires startDaemon at /bin/sleep and
@@ -33,6 +35,13 @@ func TestStartDaemonSpawnsAndReports(t *testing.T) {
 	})
 	if !processAlive(pid) {
 		t.Fatalf("pid %d already dead", pid)
+	}
+	// In our group and session, a daemon's kill(0) reached its supervisor.
+	if pgid, err := syscall.Getpgid(pid); err != nil || pgid != pid {
+		t.Errorf("process group %d, %v; want its own, %d", pgid, err, pid)
+	}
+	if sid, err := unix.Getsid(pid); err != nil || sid != pid {
+		t.Errorf("session %d, %v; want its own, %d", sid, err, pid)
 	}
 	select {
 	case msg := <-exitCh:

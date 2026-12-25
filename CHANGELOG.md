@@ -1096,6 +1096,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   service. The scripts that may provide a name another one needs have two
   seconds together, and one that hangs is stopped with all it started.
 
+- The daemon of `slinit-supervise-daemon` has a session and a process group of
+  its own, as under OpenRC. One that signals its own group (`kill 0`) hit the
+  supervisor too, and nothing started it again.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
