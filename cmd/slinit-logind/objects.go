@@ -313,6 +313,17 @@ var sessionMutableProps = map[string]bool{
 }
 
 func (m *manager) registerSessionObject(rec SessionRecord) {
+	m.exportSessionObject(rec)
+	m.announceSession(rec)
+}
+
+// announceSession emits SessionNew on the Manager. Wire signature per
+// systemd: (session_id: s, object_path: o).
+func (m *manager) announceSession(rec SessionRecord) {
+	_ = m.emit(dbus.ObjectPath(objPath), iface+".SessionNew", rec.ID, sessionPath(rec.ID))
+}
+
+func (m *manager) exportSessionObject(rec SessionRecord) {
 	so := &sessionObject{m: m, id: rec.ID}
 	path := sessionPath(rec.ID)
 
@@ -360,11 +371,6 @@ func (m *manager) registerSessionObject(rec SessionRecord) {
 	}
 	_ = dbusservice.Export(m.conn, introspect.NewIntrospectable(node), path,
 		"org.freedesktop.DBus.Introspectable")
-
-	// Fire SessionNew on the Manager. Wire signature per systemd:
-	// (session_id: s, object_path: o).
-	_ = m.emit(dbus.ObjectPath(objPath),
-		iface+".SessionNew", rec.ID, path)
 }
 
 // unregisterSessionObject drops the object from the bus + fires

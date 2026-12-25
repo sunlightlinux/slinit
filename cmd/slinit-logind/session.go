@@ -424,6 +424,7 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 	if derr := checkCreateSessionArgs(uid, sessionType, sessionClass, desktop, seatID, vtnr); derr != nil {
 		return SessionRecord{}, derr
 	}
+	sessionType, sessionClass = defaultTypeClass(sessionType, sessionClass, tty, display)
 	// Neither PID 1 nor this daemon leads a session: either would be
 	// moved into the session's scope, and ending the session would then
 	// kill it. systemd-logind refuses both (pidref_is_self).
@@ -612,10 +613,14 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 	// when applicable) so subscribers get the same wake-up systemd
 	// delivers.
 	if m.conn != nil {
-		m.registerSessionObject(rec)
+		// UserNew first, as in systemd and elogind: a client that is told of
+		// a session can count on its user. The user's Display names the
+		// session, so that is on the bus by then.
+		m.exportSessionObject(rec)
 		if firstSessionForUser {
 			m.registerUserObject(userRec)
 		}
+		m.announceSession(rec)
 	}
 	// seat0's Sessions list grows, and ActiveSession moves if the new
 	// session is already on the foreground VT.

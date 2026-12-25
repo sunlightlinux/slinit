@@ -1372,6 +1372,13 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `slinit-runit-convert`: a `run`, `finish` or `check` that is a program, or
   a link to one, is the command itself. It was given to `/bin/sh`.
 
+- **slinit-logind: `CreateSession` fills in an empty type and class**, as
+  systemd and elogind do: *x11* with a display, *tty* with a terminal, else
+  *unspecified*; and *background* for an unspecified type, else *user*. They were
+  stored empty, so `sd_session_get_class()` failed for the session. pam_slinit
+  and pam_elogind always send both. A user's first login is announced as
+  *UserNew*, then *SessionNew*; it was the other way round.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

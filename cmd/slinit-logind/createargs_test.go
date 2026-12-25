@@ -4,7 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/godbus/dbus/v5"
 )
 
 // What systemd's manager_create_session_by_bus() refuses, refused here
@@ -130,5 +133,64 @@ func TestCreateSessionRefusesItsOwnPidAndPid1(t *testing.T) {
 		if err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
 			t.Errorf("leader %d: %v, want InvalidArgs", pid, err)
 		}
+	}
+}
+
+// TestDefaultTypeClass: an empty type and class were stored as they came,
+// so sd_session_get_class(3) failed for the session, and one that systemd
+// calls background was elected the user's display session.
+func TestDefaultTypeClass(t *testing.T) {
+	for _, tc := range []struct{ typ, class, tty, display, wantType, wantClass string }{
+		{"", "", "", "", "unspecified", "background"},
+		{"", "", "pts/1", "", "tty", "user"},
+		{"", "", "tty2", ":0", "x11", "user"},
+		{"unspecified", "", "", "", "unspecified", "background"},
+		{"wayland", "", "", "", "wayland", "user"},
+		{"", "greeter", "", "", "unspecified", "greeter"},
+		{"tty", "user-early", "", ":0", "tty", "user-early"},
+	} {
+		if typ, class := defaultTypeClass(tc.typ, tc.class, tc.tty, tc.display); typ != tc.wantType || class != tc.wantClass {
+			t.Errorf("%+v: got %s, %s", tc, typ, class)
+		}
+	}
+}
+
+// TestCreateSessionFillsInAndAnnounces: what CreateSession makes of a call
+// that leaves type and class empty, and the order in which it tells clients
+// of a user's first session: SessionNew came before UserNew.
+func TestCreateSessionFillsInAndAnnounces(t *testing.T) {
+	if !inMountNS(t) {
+		return
+	}
+	m := nsLogind(t)
+	bus, _ := exportBus(t)
+	m.conn = bus.conn
+	var mu sync.Mutex
+	var said []string
+	e := newBusEmitter(func(_ dbus.ObjectPath, name string, _ ...any) error {
+		if n := name[strings.LastIndexByte(name, '.')+1:]; n == "UserNew" || n == "SessionNew" {
+			mu.Lock()
+			said = append(said, n)
+			mu.Unlock()
+		}
+		return nil
+	}, 64, func(string, ...any) {})
+	m.emitOnce.Do(func() { m.emitter = e })
+	id, _, _, _, _, _, _, _, derr := m.CreateSession(root, 0, nsLeader(t),
+		"login", "", "", "", "", 0, "pts/1", "", false, "", "", nil)
+	if derr != nil {
+		t.Fatal(derr)
+	}
+	var rec SessionRecord
+	if !readJSON(sessionFile(id), &rec) || rec.Type != "tty" || rec.Class != "user" {
+		t.Errorf("type %q, class %q, want tty, user", rec.Type, rec.Class)
+	}
+	now := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(said, " ")
+	}
+	if !settle(func() bool { return strings.Count(now(), "New") == 2 }) || now() != "UserNew SessionNew" {
+		t.Errorf("announced %q, want UserNew SessionNew", now())
 	}
 }

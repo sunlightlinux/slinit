@@ -70,8 +70,8 @@ var seatHasVTs = func(id string) bool {
 }
 
 // checkCreateSessionArgs refuses what systemd refuses, with its errors,
-// after seatFromTTY has placed a virtual-console tty on seat0. Empty type
-// and class are left as they are: the daemon has always stored them so.
+// after seatFromTTY has placed a virtual-console tty on seat0. An empty type
+// and class are fine: defaultTypeClass fills them in.
 func checkCreateSessionArgs(uid uint32, sessionType, sessionClass, desktop, seat string, vtnr uint32) *dbus.Error {
 	invalid := func(format string, a ...any) *dbus.Error {
 		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{fmt.Sprintf(format, a...)})
@@ -110,6 +110,28 @@ func checkCreateSessionArgs(uid uint32, sessionType, sessionClass, desktop, seat
 		return invalid("Seat has no VTs but VT number not 0")
 	}
 	return nil
+}
+
+// defaultTypeClass is what systemd and elogind make of a type and class the
+// caller leaves empty (manager_create_session).
+func defaultTypeClass(sessionType, class, tty, display string) (string, string) {
+	if sessionType == "" {
+		switch {
+		case display != "":
+			sessionType = "x11"
+		case tty != "":
+			sessionType = "tty"
+		default:
+			sessionType = "unspecified"
+		}
+	}
+	if class == "" {
+		class = "user"
+		if sessionType == "unspecified" {
+			class = "background"
+		}
+	}
+	return sessionType, class
 }
 
 // envFileValue is systemd's env_file_fputs_escaped(): a value with a
