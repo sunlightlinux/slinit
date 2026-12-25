@@ -130,8 +130,8 @@ daemon.
 :   Append an environment entry. Repeatable.
 
     The rest of the daemon's environment is the caller's, as OpenRC
-    passes it on (since 4.24.0): without **RC_\\***, **SSD_\\***,
-    **EINFO_\\*** and **SVCNAME**, and with the **HOME** and **USER** of
+    passes it on (since 4.24.0): without **RC_\***, **SSD_\***,
+    **EINFO_\*** and **SVCNAME**, and with the **HOME** and **USER** of
     the user given with **--user**.
 
 **-0**, **--stdin** *FILE*
