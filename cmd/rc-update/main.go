@@ -182,30 +182,61 @@ func run(argv []string, stdout, stderr *os.File) int {
 		bin = resolved
 	}
 
-	// All but the last as children, the last in our place.
-	code := 0
-	for _, out := range all[:len(all)-1] {
-		cmd := exec.Command(bin, out...)
-		cmd.Stdout, cmd.Stderr = stdout, stderr
-		if err := cmd.Run(); err != nil {
-			code = 1
-			if ee, ok := err.(*exec.ExitError); !ok {
-				fmt.Fprintf(stderr, "rc-update: %s: %v\n", bin, err)
-			} else if ee.ExitCode() > 0 {
-				code = ee.ExitCode()
-			}
-		}
-	}
-	if code != 0 {
-		return code
+	if len(all) > 1 {
+		return runAll(bin, all, stdout, stderr)
 	}
 
-	argvOut := append([]string{bin}, all[len(all)-1]...)
+	argvOut := append([]string{bin}, all[0]...)
 	if err := execFunc(bin, argvOut, os.Environ()); err != nil {
 		fmt.Fprintf(stderr, "rc-update: exec %s: %v\n", bin, err)
 		return 1
 	}
 	return 0
+}
+
+// runAll runs the commands of an add or del with several runlevels. As in
+// OpenRC, nothing is changed when one of the runlevels does not exist (or,
+// for an add, the service); a command that fails after that does not keep
+// the others from running. The exit status is the first failure's.
+func runAll(bin string, all [][]string, stdout, stderr *os.File) int {
+	names := []string{}
+	for _, out := range all { // --from RUNLEVEL enable|disable SERVICE
+		names = append(names, out[1])
+	}
+	if all[0][2] == "enable" {
+		names = append(names, all[0][3])
+	}
+	for _, name := range names {
+		if code := runChild(bin, []string{"query-name", name}, nil, stderr); code != 0 {
+			return code
+		}
+	}
+	first := 0
+	for _, out := range all {
+		if code := runChild(bin, out, stdout, stderr); first == 0 {
+			first = code
+		}
+	}
+	return first
+}
+
+// runChild runs slinitctl and returns its exit status.
+func runChild(bin string, args []string, stdout, stderr *os.File) int {
+	cmd := exec.Command(bin, args...)
+	if stdout != nil {
+		cmd.Stdout = stdout
+	}
+	cmd.Stderr = stderr
+	err := cmd.Run()
+	if err == nil {
+		return 0
+	}
+	if ee, ok := err.(*exec.ExitError); !ok {
+		fmt.Fprintf(stderr, "rc-update: %s: %v\n", bin, err)
+	} else if ee.ExitCode() > 0 {
+		return ee.ExitCode()
+	}
+	return 1
 }
 
 const helpText = `rc-update — OpenRC-style runlevel membership tool for slinit.

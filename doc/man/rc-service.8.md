@@ -6,7 +6,7 @@ rc-service - OpenRC-compatible service control shim for slinit
 
 # SYNOPSIS
 
-**rc-service** [*OPTIONS*] *service* *action*
+**rc-service** [*OPTIONS*] [**\--**] *service* *action*
 
 **rc-service** **-e** | **--exists** *service*
 
@@ -90,11 +90,13 @@ is done and the exit status is 0, as with OpenRC.
 
 **-s**, **--ifstarted**; **-N**, **--ifnotstarted**
 :   Only if it is started; only if it is not (starting and stopping
-    count as not started).
+    count as not started). As in OpenRC, a service that crashed counts as
+    started.
 
 **-S**, **--ifstopped**; **-c**, **--ifcrashed**
-:   Only if it is stopped, after a failure or not; only if it stopped
-    on a failure.
+:   Only if it is stopped and has not crashed; only if it crashed. A
+    crash is a failure after the service had started; one whose start
+    failed, or that a failed dependency kept from starting, is stopped.
 
 **-I**, **--ifinactive**
 :   Never does anything: slinit has no "inactive" state.

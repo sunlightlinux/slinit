@@ -129,6 +129,10 @@ var errHelp = fmt.Errorf("help requested")
 // code (for tests). In production main passes it to os.Exit.
 func run(argv []string, stdout, stderr *os.File) int {
 	opts, argv := splitOptions(argv)
+	if opts.ended && len(argv) > 0 && strings.HasPrefix(argv[0], "-") {
+		fmt.Fprintf(stderr, "rc-service: invalid service name %q\n", argv[0])
+		return 2
+	}
 	out, err := translate(argv)
 	if err != nil {
 		if err == errHelp {
@@ -241,7 +245,7 @@ func isAbsPath(p string) bool { return len(p) > 0 && p[0] == '/' }
 const helpText = `rc-service — OpenRC-style wrapper over slinitctl.
 
 Usage:
-  rc-service [options] <service> <action>
+  rc-service [options] [--] <service> <action>
   rc-service -e|--exists <service>
   rc-service -l|--list
   rc-service -r|--resolve <service>
@@ -249,10 +253,10 @@ Usage:
 Options, before the service; if a condition is not met, nothing is done
 and the exit status is 0:
   -i, --ifexists                     Only if the service exists
-  -s, --ifstarted                    Only if it is started
+  -s, --ifstarted                    Only if it is started, or crashed
   -N, --ifnotstarted                 Only if it is not started
-  -S, --ifstopped                    Only if it is stopped
-  -c, --ifcrashed                    Only if it stopped on a failure
+  -S, --ifstopped                    Only if it is stopped, not crashed
+  -c, --ifcrashed                    Only if it failed after it had started
   -I, --ifinactive                   Never: slinit has no such state
   -Z, --dry-run                      Print the slinitctl command only
   -D, --nodeps                       Accepted with a warning, no effect

@@ -33,12 +33,16 @@ the symlink on every load — there is no separate cache to rebuild.
 **add** *service* [*runlevel*...]
 :   Add *service* to *runlevel*, or to each of several (since 4.24.0).
     If *runlevel* is omitted, defaults to **default**. Translates to:
-    **slinitctl --from** *runlevel-NAME* **enable** *service*
+    **slinitctl --from** *runlevel-NAME* **enable** *service*.
+    With several runlevels nothing is changed if one of them, or the
+    service, does not exist.
 
 **del**, **delete** *service* [*runlevel*...]
 :   Remove *service* from *runlevel*, or from each of several. Defaults to **default** when
     omitted. Translates to:
-    **slinitctl --from** *runlevel-NAME* **disable** *service*
+    **slinitctl --from** *runlevel-NAME* **disable** *service*.
+    With several runlevels nothing is changed if one of them does not
+    exist.
 
 **show** [*runlevel*]
 :   Translates to **slinitctl graph** *runlevel-NAME* (*runlevel*

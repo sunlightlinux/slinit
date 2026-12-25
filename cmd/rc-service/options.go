@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // options are what rc-service takes before the service, as OpenRC's does.
@@ -18,6 +19,7 @@ type options struct {
 	ifStopped    bool
 	noDeps       bool
 	dryRun       bool
+	ended        bool // "--" was given: the service comes next
 }
 
 // longOptions gives the letter of each long one.
@@ -33,6 +35,10 @@ var longOptions = map[string]byte{
 func splitOptions(argv []string) (o options, rest []string) {
 	for len(argv) > 0 {
 		a := argv[0]
+		if a == "--" {
+			o.ended = true
+			return o, argv[1:]
+		}
 		letters := ""
 		if c, ok := longOptions[a]; ok {
 			letters = string(c)
@@ -72,15 +78,37 @@ func (o options) needsState() bool {
 	return o.ifCrashed || o.ifInactive || o.ifStarted || o.ifNotStarted || o.ifStopped
 }
 
-// met reports whether every condition holds in the state is-failed
-// prints. slinit has no "inactive". A service that failed is stopped.
-func (o options) met(state string) bool {
-	started := state == "STARTED"
-	return !(o.ifCrashed && state != "FAILED" ||
+// met reports whether every condition holds in the state is-failed prints.
+// slinit has no "inactive". One that crashed, which failed after it had
+// started, counts as started, as in OpenRC: a restart after an upgrade is
+// for it as well. One whose start failed is stopped.
+func (o options) met(state string, crashed bool) bool {
+	started := state == "STARTED" || crashed
+	return !(o.ifCrashed && !crashed ||
 		o.ifInactive ||
 		o.ifStarted && !started ||
 		o.ifNotStarted && started ||
-		o.ifStopped && state != "STOPPED" && state != "FAILED")
+		o.ifStopped && (crashed || state != "STOPPED" && state != "FAILED"))
+}
+
+// hadStarted reports whether the last start of a service that failed
+// succeeded. FAILED is also the word for one whose start failed, or never
+// began because a dependency did not start.
+func hadStarted(bin, service string) bool {
+	out, err := exec.Command(bin, "show", "-p", "Result", "-p", "StartRequestTimestamp",
+		"-p", "ActiveEnterTimestamp", service).Output()
+	if err != nil {
+		return false
+	}
+	keys := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
+		keys[k] = v
+	}
+	// Both to the second; the last is missing if it never was started.
+	asked, err1 := time.Parse(time.RFC3339, keys["StartRequestTimestamp"])
+	active, err2 := time.Parse(time.RFC3339, keys["ActiveEnterTimestamp"])
+	return err1 == nil && err2 == nil && !active.Before(asked) && keys["Result"] != "dependency"
 }
 
 // check decides whether the action is to run. If not, code is the exit
@@ -110,7 +138,7 @@ func (o options) check(bin, service string, stderr *os.File) (code int, run bool
 		}
 		return 1, false
 	}
-	return 0, o.met(state)
+	return 0, o.met(state, state == "FAILED" && hadStarted(bin, service))
 }
 
 // isMissing reports whether there is no description of service. A daemon

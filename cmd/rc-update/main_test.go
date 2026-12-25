@@ -133,27 +133,41 @@ func TestSeveralRunlevels(t *testing.T) {
 		t.Error("a bad name after a good one was accepted")
 	}
 
-	// run does them in order, the last one by exec, and stops short of
-	// that when one before it failed.
+	// All are looked at before the first is changed. The service "gone" and
+	// the runlevel bad do not exist; web is not in b.
 	dir := t.TempDir()
 	log := filepath.Join(dir, "log")
 	stub := filepath.Join(dir, "slinitctl")
-	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho \"$2\" >> "+log+"\n[ \"$2\" != runlevel-bad ] || exit 3\n"), 0o755); err != nil {
+	if err := os.WriteFile(stub, []byte(`#!/bin/sh
+if [ "$1" = query-name ]; then
+	case $2 in runlevel-bad|gone) exit 3;; esac
+	exit 0
+fi
+echo "$2 $3" >> `+log+`
+[ "$2" != runlevel-b ] || exit 1
+`), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	origBin, origExec := slinitctlBin, execFunc
-	t.Cleanup(func() { slinitctlBin, execFunc = origBin, origExec })
+	orig := slinitctlBin
+	t.Cleanup(func() { slinitctlBin = orig })
 	slinitctlBin = stub
-	last := ""
-	execFunc = func(_ string, argv, _ []string) error { last = argv[2]; return nil }
-	if code := run([]string{"del", "web", "a", "b", "c"}, os.Stdout, os.Stderr); code != 0 || last != "runlevel-c" {
-		t.Errorf("exit %d, last %q", code, last)
-	}
-	if got, _ := os.ReadFile(log); string(got) != "runlevel-a\nrunlevel-b\n" {
-		t.Errorf("ran %q before the last", got)
-	}
-	if code := run([]string{"del", "web", "bad", "c"}, os.Stdout, os.Stderr); code != 3 {
-		t.Errorf("a failure before the last: exit %d, want 3", code)
+	for _, tc := range []struct {
+		args []string
+		code int
+		ran  string
+	}{
+		{[]string{"add", "web", "a", "c"}, 0, "runlevel-a enable\nrunlevel-c enable\n"},
+		{[]string{"del", "web", "b", "c"}, 1, "runlevel-b disable\nrunlevel-c disable\n"},
+		{[]string{"add", "web", "bad", "a", "c"}, 3, ""},
+		{[]string{"del", "web", "a", "bad"}, 3, ""},
+		{[]string{"add", "gone", "a", "c"}, 3, ""},
+		{[]string{"del", "gone", "a", "c"}, 0, "runlevel-a disable\nrunlevel-c disable\n"},
+	} {
+		os.Remove(log)
+		code := run(tc.args, os.Stdout, os.Stderr)
+		if got, _ := os.ReadFile(log); code != tc.code || string(got) != tc.ran {
+			t.Errorf("%q: exit %d, ran %q; want %d, %q", tc.args, code, got, tc.code, tc.ran)
+		}
 	}
 }
 

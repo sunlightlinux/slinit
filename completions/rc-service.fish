@@ -17,12 +17,12 @@ for __c in rc-service
     complete -c $__c -s d -l debug -d 'Accepted, no effect'
     complete -c $__c -s Z -l dry-run -d 'Print the slinitctl command only'
     complete -c $__c -s e -l exists
-    complete -c $__c -s c -l ifcrashed -d 'Only if it stopped on a failure'
+    complete -c $__c -s c -l ifcrashed -d 'Only if it failed after it had started'
     complete -c $__c -s i -l ifexists -d 'Only if the service exists'
     complete -c $__c -s I -l ifinactive -d 'Never: slinit has no such state'
     complete -c $__c -s N -l ifnotstarted -d 'Only if it is not started'
-    complete -c $__c -s s -l ifstarted -d 'Only if it is started'
-    complete -c $__c -s S -l ifstopped -d 'Only if it is stopped'
+    complete -c $__c -s s -l ifstarted -d 'Only if it is started, or crashed'
+    complete -c $__c -s S -l ifstopped -d 'Only if it is stopped, not crashed'
     complete -c $__c -s l -l list
     complete -c $__c -s D -l nodeps -d 'Accepted with a warning, no effect'
     complete -c $__c -s r -l resolve

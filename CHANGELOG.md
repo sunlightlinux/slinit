@@ -199,7 +199,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
   that begins with `$'`. Every other value is printed as before.
 
 - `rc-update` refuses a command it does not know, with exit 2. It passed it to
-  `slinitctl`, so that `rc-update stop foo` stopped foo.
+  `slinitctl`, so that `rc-update stop foo` stopped foo. Compat: call
+  `slinitctl` for its commands (`rc-update list` is `slinitctl list`).
 
 ### Added
 
@@ -311,7 +312,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `rc-service` takes OpenRC's conditions: `--ifexists`, `--ifstarted`,
   `--ifnotstarted`, `--ifstopped`, `--ifcrashed` and `--ifinactive`, and
   `--dry-run`; `--nodeps`, `--debug`, `--quiet`, `--verbose` and `--nocolor`
-  are accepted. `rc-update add` and `del` take several runlevels.
+  are accepted. A service that crashed counts as started, as there, so that
+  `rc-service --ifstarted foo restart` brings it back. `rc-update add` and
+  `del` take several runlevels, and change nothing if one does not exist.
 
 ### Fixed
 
