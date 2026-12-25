@@ -320,7 +320,16 @@ func TestCatchAllFlushWaitsForASlowConsole(t *testing.T) {
 
 // A console that takes nothing does not hold Flush past its limit.
 func TestCatchAllFlushGivesUpOnAStoppedConsole(t *testing.T) {
-	c, _, _ := flushRig(t)
+	c, consR, _ := flushRig(t)
+	// Not always 64 KiB: a user with many pipes gets small ones.
+	size := 0
+	rc, err := consR.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cerr := rc.Control(func(fd uintptr) { size, err = unix.FcntlInt(fd, unix.F_GETPIPE_SZ, 0) }); cerr != nil || err != nil {
+		t.Fatal(cerr, err)
+	}
 	go func() {
 		for range 400 { // the console's pipe, the queue and our own pipe
 			if _, err := fmt.Fprintln(c.pipeW, strings.Repeat("x", 1000)); err != nil {
@@ -330,7 +339,7 @@ func TestCatchAllFlushGivesUpOnAStoppedConsole(t *testing.T) {
 	}()
 	// More than the console's pipe takes, so it is stuck and stays so.
 	reached := func() int64 { return int64(c.consoleLines.Load())*1001 + c.consoleQueued.Load() }
-	for end := time.Now().Add(30 * time.Second); reached() < 100_000; time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(30 * time.Second); reached() < int64(size)+10_000; time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("%d bytes have reached the console's queue after 30 s", reached())
 		}
