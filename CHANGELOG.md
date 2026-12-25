@@ -128,6 +128,30 @@ Behaviour that changes with the fourth batch:
 - Shell completion inserts a service name with special characters
   quoted, and never runs what a name says.
 
+A fifth batch, four commits, changes the end of a shutdown: the
+unmount pass, swap, loop devices and the final kill. It was rewritten
+for the 4.0 line like the fourth, and went in on its own so that it can
+be taken out on its own.
+
+Behaviour that changes with the fifth batch:
+
+- `/proc`, `/sys`, `/dev`, `/run` and what is mounted below the first
+  three stay mounted until the reboot call. A `/usr` on its own file
+  system is remounted read-only beside `/`, no longer unmounted (not on
+  a network file system, not in a container).
+- The unmount pass goes round again while it makes progress, so a file
+  system under a loop mount or a swap file, or hidden under a later
+  mount, is unmounted cleanly. A busy mount is detached only when the
+  rounds get no further.
+- Swap is turned off after the first unmount round, not before the
+  unmounts. Loop devices no longer in use are detached (not in a
+  container, not outside the initial PID namespace).
+- A process of root's whose `argv[0]` starts with `@` (mdmon, iscsid:
+  the storage under the root) is not killed and not waited for at
+  shutdown, soft reboot and switch-root; a line in the log names it.
+- Not brought from `main`: the read-only remount before each unmount,
+  and the changes for containers.
+
 ### Security
 
 - **A `dynamic-user` UID is not given to another service while
@@ -664,6 +688,50 @@ Behaviour that changes with the fourth batch:
   Backported from 4.22.0 (`0f7336f4`).
 
 ### Fixed
+
+- **The shutdown's own unmount pass took `/proc`, `/sys`, `/dev`, `/run`
+  and a separate `/usr` away with everything else,** before the steps
+  that need them. The scripts in `system-shutdown` directories ran
+  without `/proc`, `/sys` and device nodes (mdadm's reads `/proc/mdstat`)
+  and, on a machine with `/usr` on its own file system, could not be
+  started at all; the last sync could no longer read `/proc/meminfo`
+  and gave a slow disk 30 seconds whatever its progress; and a `/usr`
+  in use was detached lazily, never read-only. Those mount points now
+  stay, as they do under systemd, and `/usr` is remounted read-only
+  with `/`. Only the built-in pass changes; a `shutdown-hook` that
+  exits 0 still does its own unmounting.
+  Backported from 4.18.0 (`f193c388`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `decc0c34` says what differs.
+
+- Shutdown: more file systems are unmounted cleanly, where they went down
+  writable and were checked or replayed at the next boot. The unmount pass
+  goes round again for what was busy or hidden as long as it gets
+  somewhere, as systemd's does, so the file system holding the image of a
+  mounted loop device, or a mount under a later one, is unmounted too.
+  Loop devices left attached by `losetup`, which also kept `/` from going
+  read-only, are detached. A file system on a disk is remounted read-only
+  before it is unmounted, for one that an overlay still has its layers on.
+  Backported from 4.22.0 (`5db1aa0e`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `7afa40a1` says what differs.
+
+- Shutdown: swap is disabled after the first round of unmounts, not before.
+  What a tmpfs had in swap was read back into memory only to be dropped,
+  and a machine where it did not fit could panic before it had unmounted
+  anything.
+  Backported from 4.22.0 (`5db1aa0e`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `7afa40a1` says what differs.
+
+- Shutdown, soft reboot and switch-root: a process of root's whose `argv[0]`
+  starts with `@` is not killed with the rest, as under systemd. That is how
+  a daemon the root file system depends on (mdmon, iscsid, a FUSE server
+  started in the initramfs) asks to stay: without it the last writes to `/`
+  had nobody to carry them out, and were lost.
+  Backported from 4.22.0 (`5e2788ec`, `1bb5d200`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `a7c7cb88` says what differs.
 
 - `namespace-user` with a map that leaves root out: files the service wrote
   as root, and the contents of its state, cache and logs directories, have
