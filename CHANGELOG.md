@@ -1036,6 +1036,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   supervisor", or exit 5) and `slinit-start-stop-daemon --start` started
   another one.
 
+- `slinit-start-stop-daemon --user USER:GROUP` works, as OpenRC scripts give
+  it (`command_user="redis:redis"`); the whole of it was looked up as a user
+  name and the start failed.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

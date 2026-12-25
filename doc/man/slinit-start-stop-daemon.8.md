@@ -99,7 +99,7 @@ daemon).
     start-stop-daemon warns); use **--exec** to match exactly. With
     **--interpreted**, the script name is compared whole.
 
-**-u**, **--user** *USER*
+**-u**, **--user** *USER*[:*GROUP*]
 :   Match processes owned by *USER* (name or uid). On **--start** this
     also sets the child credentials unless **--chuid** is given.
 
