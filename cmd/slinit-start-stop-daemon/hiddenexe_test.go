@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -69,15 +70,46 @@ func TestScriptWithoutPtrace(t *testing.T) {
 	}
 }
 
-// A daemon that wrote a title over its arguments shows no path there.
+// Daemons write a title over their arguments, which then is the first of
+// them, with blanks in it. BIN is the path of the program.
 func TestTitleWithoutPtrace(t *testing.T) {
-	bin := copySelf(t, filepath.Join(t.TempDir(), "titled"))
-	_, pidfile := startAs(t, bin, "titled: master process")
+	for _, tc := range []struct{ name, title string }{
+		{"redis-server", "BIN 127.0.0.1:6379"},
+		{"redis-server", "/proc/self/exe 127.0.0.1:6379"},
+		{"nginx", "nginx: master process BIN -c /etc/nginx/nginx.conf"},
+		{"sshd", "sshd: BIN [listener] 0 of 10-100 startups"},
+		{"postgres", "postgres: checkpointer "},
+		{"php-fpm", "php-fpm: master process (/etc/php-fpm.conf)"},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := copySelf(t, filepath.Join(dir, tc.name))
+			_, pidfile := startAs(t, bin, strings.ReplaceAll(tc.title, "BIN", bin))
+			hideExe(t)
+			if !found(t, MatchCriteria{Exec: bin, PidFile: pidfile}) {
+				t.Error("the daemon its pidfile names is not found")
+			}
+			if found(t, MatchCriteria{Exec: bin, UID: -1}) {
+				t.Error("found by its title without a pidfile")
+			}
+			if found(t, MatchCriteria{Exec: filepath.Join(dir, "other"), PidFile: pidfile}) {
+				t.Error("a process of another name matched")
+			}
+		})
+	}
+
+	// The path in a title counts whatever the task is called.
+	dir := t.TempDir()
+	bin := copySelf(t, filepath.Join(dir, "redis-server"))
+	_, pidfile := startAs(t, copySelf(t, filepath.Join(dir, "valkey-server")), bin+" *:6379")
 	hideExe(t)
 	if !found(t, MatchCriteria{Exec: bin, PidFile: pidfile}) {
-		t.Error("the daemon its pidfile names is not found")
+		t.Error("the daemon whose title begins with --exec is not found")
 	}
-	if found(t, MatchCriteria{Exec: bin + "x", PidFile: pidfile}) {
-		t.Error("a process of another name matched")
+
+	// Where the arguments are as they were given, the first is the path.
+	_, pidfile = startAs(t, bin, "/opt/my redis/redis-server", "--port", "1")
+	if found(t, MatchCriteria{Exec: bin, PidFile: pidfile}) {
+		t.Error("a program of the same name at another path matched")
 	}
 }

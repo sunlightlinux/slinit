@@ -214,7 +214,18 @@ func runsExec(pid int, exe string, exeErr error, argv []string, script string, i
 	}
 	if errors.Is(exeErr, os.ErrPermission) {
 		if filepath.IsAbs(argv[0]) {
-			return sameExecutable(m, argv[0], "")
+			if sameExecutable(m, argv[0], "") {
+				return true
+			}
+			// "/usr/bin/redis-server 127.0.0.1:6379" is no path but a
+			// title, all in one argument.
+			word, _, title := strings.Cut(argv[0], " ")
+			if !title || strings.Join(argv[1:], "") != "" {
+				return false
+			}
+			if sameExecutable(m, word, "") {
+				return true
+			}
 		}
 		return commOf(pid) == commName(filepath.Base(m.Exec))
 	}
