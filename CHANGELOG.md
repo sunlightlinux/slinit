@@ -24,6 +24,71 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+**Upgrading from 4.23.1.** Most service files need no change. Install all of
+slinit's programs from the same version: `slinit` starts some services through
+`slinit-runner` with options that an older runner does not know. The control
+protocol stays at version 7, with no new command. A unit that slinit loads
+itself is read by the new rules at its next load. A file that
+`slinit-systemd-convert` wrote stays as it is until it is converted again.
+Every change of behaviour is listed below, most with a Compat note. The ones
+most likely to be met first:
+
+- **`ExecStartPre=`, `ExecStartPost=` and `ExecStopPost=` have 90 seconds**, or
+  the unit's own `TimeoutStartSec=` or `TimeoutStopSec=`, not 5. One that hangs
+  holds its service up for that long.
+- **`namespace-net` and `namespace-ipc` bring a mount namespace.** A service
+  with one of them that mounts something for the host needs
+  `namespace-mount = no`.
+- **Directives of systemd units that had no effect now have one:**
+  `RestrictNetworkInterfaces=`, `BindNetworkInterface=`, `StabilitySec=`,
+  `RestartMaxConsecutive=`, `SyslogFacility=`, `CPUAffinity=numa` and
+  `CPUSchedulingResetOnFork=no`. Where one of the first two cannot be applied,
+  as in many containers, the service does not start.
+- **More systemd units are refused, or read more strictly**, as systemd does:
+  a `User=` or `Group=` that is `""` or expands to nothing, a list whose
+  quotes do not balance, a capability without its `CAP_`, a service that
+  requires another's masked socket, a real-time priority without a real-time
+  policy. A quoted `ConditionKernelVersion=` is checked. Run `slinit-check` on
+  the services before the reboot.
+- **The sockets of a service with several socket units** have each their own
+  mode and owner, and `%N` and the like in a socket unit name the socket unit,
+  which can move a socket to another path.
+- **Pins kept with `--persist-intent` on a `/var` of its own are applied.**
+  They never were; look at them with `slinitctl` and remove old ones with
+  `slinitctl unpin`.
+- **`slinitctl set-property` holds until the next start**, and new `cgroup-*`
+  values of a reload come with the next start too.
+- **`slinit-tmpfiles` fails an `f` line whose path is a directory**, and a line
+  with a backslash that begins no valid escape.
+- **`slinit-sysusers` gives a new user a group of its own**, and not the number
+  of another's group. Accounts that exist are not changed.
+
+**Going back to 4.23.1.** Install all programs of 4.23.1 together, and reboot.
+Before that, take out of the service files what it does not know, or it does
+not load them:
+
+- the settings `restart-max-consecutive`, `stability-sec`, `syslog-facility`,
+  `restrict-network-interfaces` and `bind-network-interface`;
+- `+=` on `socket-permissions`, `socket-uid`, `socket-gid` and
+  `socket-directory-mode`;
+- `numa-mempolicy = preferred` without `numa-nodes`;
+- `riscv64` in `system-call-architectures`, and in `system-call-filter` and
+  `system-call-log` the names `listns`, `rseq_slice_yield`, `fchroot` and
+  `uprobe` and those of another architecture. On arm64 and riscv64 a service
+  with a system call filter does not start there at all.
+
+A file converted by 4.24.0 may have any of them: convert it again with the old
+converter. A systemd unit loaded directly is loaded, but without what 4.23.1
+does not know, the limits on its network interfaces included; the log says
+what is left out.
+
+The journal files, the records of persistent timers, the pins, the saved clock
+and the snapshot of a soft reboot have the same format, and 4.23.1 reads them.
+Its `slinit-journalctl --verify` can fail a file that was not closed, as after
+a power cut. Let `slinit-sysusers` succeed once before you go back: 4.23.1
+does not finish a `u!` account that is not locked yet, whose comment in
+`/etc/passwd` says so.
+
 ### Changed
 
 - On arm64 and riscv64, `memory-deny-write-execute` also refuses attaching
@@ -147,7 +212,8 @@ verified with `git tag -v`.
   to be stable, after which the restart backoff starts over as well.
   `slinitctl show` prints `NConsecutiveRestarts=`, and `StabilityUSec=` and
   `RestartMaxConsecutive=` for a service that sets either. One that sets
-  neither restarts as before.
+  neither restarts as before. Compat: a unit that has them, which had no
+  effect until now, is restarted by them.
 
 - `restrict-network-interfaces`, systemd's `RestrictNetworkInterfaces=`: the
   network interfaces a service's packets may go over, or with `~` may not,
@@ -167,7 +233,9 @@ verified with `git tag -v`.
 
 - `slinit-journalctl -t` and `-T` take shell patterns, as journalctl does
   since systemd 263: `-t 'ssh*'`. A name with `*`, `?` or `[` in it was
-  compared as it stands and matched nothing.
+  compared as it stands. Compat: it still finds the identifier written that
+  way, and now others with it. A daemon of an older release compares the name
+  as it stands.
 
 - `socket-permissions`, `socket-uid`, `socket-gid` and
   `socket-directory-mode` take one value per `socket-listen` with `+=`, in
@@ -189,15 +257,29 @@ verified with `git tag -v`.
 - `slinit-systemd-convert --verbose` names the services that a target the
   unit pulls in would start, as the host key services of
   `sshd-keygen.target` for `sshd.service`. slinit has no targets and does
-  not start them; that was not said. The log has the note at level info when
-  slinit loads the unit itself. To have such a service started, add a
-  `waits-for` on it.
-
-- `slinit-systemd-convert -verbose` names the services that a target the
-  unit pulls in would start, as the host key services of
-  `sshd-keygen.target` for `sshd.service`. slinit has no targets and does
   not start them; that was not said. Of more than five it gives the number,
-  and for several units in one run it says the same only once.
+  and for several units in one run it says the same only once. The log has the
+  note at level info when slinit loads the unit itself. To have such a service
+  started, add a `waits-for` on it.
+
+- systemd units: a note says that slinit does not try again a start that fails
+  before the service is ready, where systemd does, for a unit with `Restart=`
+  and `Type=notify`, `notify-reload`, `forking`, `exec` or `dbus`. With
+  `on-abnormal` and `on-abort` systemd does so after some failures only, which
+  the note names. `slinit-systemd-convert --verbose` prints it, and the log has
+  it at level info. (An automatic restart that fails for want of processes,
+  memory or file descriptors is tried again now: see Fixed.)
+
+- systemd units: a warning says that `PrivateDevices=yes` without
+  `DevicePolicy=` gives a private `/dev` only. systemd also turns the device
+  filter on (`DevicePolicy=closed`), and nothing said that slinit does not.
+
+- `slinit-systemd-convert` says when a file it writes cannot start where the
+  cgroup tree is not writable, as in many containers: a unit with
+  `Delegate=` that gets `slice = system.slice` for another setting
+  (`ExitType=cgroup`, `Type=forking` without `PIDFile=`, a resource limit).
+  The file fails to start there, where the unit loaded directly starts
+  without the delegation; nothing told the two apart.
 
 ### Fixed
 
@@ -230,13 +312,11 @@ verified with `git tag -v`.
   user at *seat0* like the rest, as with systemd-logind and elogind.
 
 - **slinit-loginctl: control characters are escaped.** The status commands,
-  the lists and error messages wrote text other users choose, such as the
-  command lines in a session's process tree, its display or the reason of
-  an inhibitor, to the terminal as it came. Control characters are now
-  shown as `\xHH`, as **slinit-inhibit \--list** shows them, and
-  slinit-logind's refusals quote an inhibitor the same way. The *show-*
-  commands, which programs read, still give a value as it is, but one with
-  a newline in it, which would add a line to the output, reads
+  the lists and error messages wrote some text to the terminal as it came.
+  Control characters are now shown as `\xHH`, as **slinit-inhibit \--list**
+  shows them, and slinit-logind's refusals quote an inhibitor the same way. The
+  *show-* commands, which programs read, still give a value as it is, but one
+  with a newline in it, which would add a line to the output, reads
   *[unprintable]*, as in systemd.
 
 - `slinit-supports NAME` knows the values of `options` by their own name:
@@ -267,14 +347,6 @@ verified with `git tag -v`.
   service that keeps restarting, and again after a start or restart that
   was asked for.
 
-- A converted or directly loaded systemd unit with `Restart=` and
-  `Type=notify`, `notify-reload`, `forking`, `exec` or `dbus` gets a note
-  that slinit does not try again a start that fails before the service is
-  ready, where systemd does (but for an automatic restart that fails for want
-  of processes, memory or file descriptors, see below). Nothing said so
-  before. It is a note, not a warning: `slinit-systemd-convert --verbose`
-  prints it, and the log has it at level info.
-
 - A service restarted at once no longer loses the end of its output. With a
   `logfile` that is rotated, filtered or copied (or `log-type = journal`,
   or a `stderr-logfile`) the new start closed the pipe of the run before
@@ -292,13 +364,6 @@ verified with `git tag -v`.
 - A service with `run-as` whose command is a bare name found only in the
   service's own `PATH` starts. It failed as not found, where the same
   service without `run-as` started.
-
-- `slinit-systemd-convert` says when a file it writes cannot start where the
-  cgroup tree is not writable, as in many containers: a unit with
-  `Delegate=` that gets `slice = system.slice` for another setting
-  (`ExitType=cgroup`, `Type=forking` without `PIDFile=`, a resource limit).
-  The file fails to start there, where the unit loaded directly starts
-  without the delegation; nothing told the two apart.
 
 - A start that takes back a stop still waiting for the service's dependents
   leaves the service as it is, as dinit's does (its 5433c9e). A `bgprocess`
@@ -372,10 +437,9 @@ verified with `git tag -v`.
   stopped is no longer started once it is down. `slinitctl unpin` removes it.
 
 - A second slinit no longer takes the control socket away from a running one
-  whose queue of connections is full. It took that one for dead, removed its
-  socket, and left it running but out of reach of `slinitctl`. A second
-  `slinit-logind` made the same mistake with its Varlink socket, and slinit
-  with a `/dev/log` that another daemon serves as a stream socket.
+  that is busy, which left that one running but out of reach of `slinitctl`.
+  The same goes for the Varlink socket of `slinit-logind`, and for a `/dev/log`
+  that another daemon serves as a stream socket.
 
 - A service enabled or disabled is still so after a power cut soon
   afterwards, with the daemon and with `--offline`. The directory of the
@@ -433,8 +497,8 @@ verified with `git tag -v`.
   handle yet. A SIGTERM in the first milliseconds, before the container's
   init had its handlers, went that way, one in three in a test, and the
   container ran on until the service's stop timeout. Before there is an init
-  it now ends the launch; in the init's first 5 seconds it is held until the
-  init handles it.
+  it now ends the launch, with exit status 128 plus the signal's number; in the
+  init's first 5 seconds it is held until the init handles it.
 
 - `slinit-sysusers` leaves a user who is in the group of an **m** line alone.
   It ran `gpasswd` for each at every boot, which writes the files anew and
@@ -445,9 +509,8 @@ verified with `git tag -v`.
   remove the new entry, and `slinit-machinectl` and `slinit-journalctl -M` did
   not know the container.
 
-- `slinit-nspawn` covers */proc/kcore*, */proc/keys*, */proc/sysrq-trigger* and
-  the others in every container, whatever its image has in the place of */tmp*
-  and */run*.
+- `slinit-nspawn` covers the files of */proc* it keeps from a container, such as
+  */proc/kcore*, in every container, whatever its image holds.
 
 - A stop waits for a dependent that is up although it is starting again, a
   stop of its own having been taken back and its dependencies being on their
@@ -599,10 +662,10 @@ verified with `git tag -v`.
   Compat: check who may connect to the sockets of such a service; without a
   `SocketMode=` of its own a unit has systemd's 0666.
 
-- A systemd unit with a `User=""`, a `Group=""`, a name with a `:` in one of
-  them, a `RootDirectory=""` or one that is not absolute is refused
-  whatever comes after it, as in systemd. A later empty line of the same
-  setting made the unit load without the user or the directory.
+- A systemd unit with a `:` in the name of `User=` or `Group=`, or with a
+  `RootDirectory=` that is not absolute, is refused whatever comes after it, as
+  in systemd. A later empty line of the same setting made the unit load without
+  the user or the directory.
 
 - A systemd unit whose `User=` or `Group=` expands to nothing (`User=%i` in a
   unit that is no template) is refused, as in systemd. The service ran as
@@ -649,22 +712,11 @@ verified with `git tag -v`.
   5 seconds. A file converted before keeps the old limit until it is
   converted again.
 
-- The same goes for the commands of a service: `pre-start-command`,
-  `env-generator`, `exec-condition`, `ready-check-command`, `pre-stop-hook`,
-  the `control-command`s, `finish-command`, `healthcheck-command`,
-  `unhealthy-command` and `cron-command`. One that was stuck in the kernel
-  kept its service in STARTING or STOPPING for good. It counts as failed now;
-  a `cron-command` is not run again while the old run is still there, nor a
-  `healthcheck-command` beside 8 of them. One left out so does not count: it
-  says nothing about the service, which may have been restarted since.
-  Reading the dependencies of an OpenRC script is bounded so too.
-
 - **The D-Bus daemons guard their table of objects.** slinit-logind makes and
-  removes objects while it answers, and the D-Bus library's table of them is
-  read without its lock in some places: the daemon could end, was started
-  again and kept its sessions, but a login in progress was lost. Exports now
-  take turns, and introspection is answered from a table of slinit's own,
-  with the same text. *slinit-hostnamed*, *slinit-localed*,
+  removes objects while it answers, and in rare cases their table was read at
+  the moment it changed: the daemon ended, was started again and kept its
+  sessions, but a login in progress was lost. Exports now take turns, and
+  introspection is answered from a table of slinit's own, with the same text. *slinit-hostnamed*, *slinit-localed*,
   *slinit-timedated* and *slinit-systemd1-env* do the same.
 
 - **slinit-logind: the list of sessions in a user's or a seat's properties
@@ -781,8 +833,10 @@ verified with `git tag -v`.
     `ready-check-command`, `pre-stop-hook`, the `control-command`s,
     `finish-command`, `healthcheck-command`, `unhealthy-command` and
     `cron-command`. The service stayed STARTING or STOPPING. The command
-    counts as failed now; a check and a `cron-command` are not run again
-    while the old run is still there.
+    counts as failed now. A `cron-command` is not run again while the old run
+    is still there, nor a `healthcheck-command` beside 8 of them. A check left
+    out so does not count: it says nothing about the service, which may have
+    been restarted since.
   - Reading the dependencies of an OpenRC script.
 
 - A `scripted` service whose stop waits for its dependents runs its command
@@ -803,15 +857,12 @@ verified with `git tag -v`.
   users with that group in `/etc/passwd`, and give each its own with
   `groupadd --system NAME` and `usermod -g NAME NAME`.
 
-- The unit converter warns that `PrivateDevices=yes` without `DevicePolicy=`
-  gives a private `/dev` only: systemd also turns the device filter on
-  (`DevicePolicy=closed`), and nothing said that slinit does not.
-
 - `CPUSchedulingResetOnFork=no` in a systemd unit is kept: the converter
   dropped it, and slinit's own default, `sched-reset-on-fork = yes`, ran the
   children and threads of a real-time service as ordinary processes. A unit
   with `CPUSchedulingPolicy=fifo` or `rr` and no such line still gets that
-  default, and a note says that systemd's is the other one.
+  default, and a note says that systemd's is the other one. Compat: where the
+  line is there, what such a service starts now runs in real time too.
 
 - `sched-policy = deadline` with `sched-reset-on-fork = no` started or not by
   chance: the kernel lets such a process start no thread, and `slinit-runner`
@@ -822,22 +873,14 @@ verified with `git tag -v`.
   A `reload-command` or `stop-command` wrote the values of the description
   into the running service's cgroup again, without a word: a `MemoryMax=`
   raised for a while was back at its old value after a reload, below what the
-  service used by then. New `cgroup-*` values that `slinitctl reload` has read
-  therefore come with the next launch of the main process, no longer with a
+  service used by then. Compat: new `cgroup-*` values that `slinitctl reload`
+  has read come with the next launch of the main process, no longer with a
   reload- or stop-command; a `smooth-recovery` or on-demand launch of it
   applies the description again as well.
 
 - A service with `delegate` and `run-as` gets `memory.oom.group` and
   `memory.reclaim` of its cgroup as well, as from systemd: a container
   runtime in it was refused them.
-
-- A converted or directly loaded systemd unit with `Restart=` and
-  `Type=notify`, `notify-reload`, `forking`, `exec` or `dbus` gets a note
-  that slinit does not try again a start that fails before the service is
-  ready, where systemd does (with `on-abnormal` and `on-abort`, after some
-  failures only, which the note names). Nothing said so before. It is a note, not a
-  warning: `slinit-systemd-convert --verbose` prints it, and the log has it
-  at level info.
 
 - **`slinit-sysusers`: a `u!` account does not stay unlocked.** When the
   step that locks it failed or was interrupted, later runs found the account
@@ -854,8 +897,8 @@ verified with `git tag -v`.
   it alone, as in systemd. It gave the directory the mode of the file, such
   as 0644, with which nobody but root could enter it, and reported success.
   An `e` line passes over what is not a directory, with a message. Compat:
-  an `f` line for a FIFO or a device fails too, where it set owner and
-  mode; use `z`, or `p` for the FIFO.
+  the exit status is 1 with such an `f` line now. One for a FIFO or a device
+  fails too, where it set owner and mode; use `z`, or `p` for the FIFO.
 
 - `slinit-tmpfiles`: a line of more than 64 KiB no longer makes the whole
   file unread. Lines may be of any length.
