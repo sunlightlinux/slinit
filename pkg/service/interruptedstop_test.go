@@ -7,10 +7,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/nss"
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // dinit 5433c9e (test_interrupted_stop): a start that takes back a stop
@@ -618,6 +620,10 @@ func TestNewRunThatNeverBeganLeavesTheRunBefore(t *testing.T) {
 		{"start command that is not there", false, func(t *testing.T, s *ScriptedService) {
 			s.SetStartCommand([]string{filepath.Join(t.TempDir(), "none")})
 		}},
+		{"start command slinit-runner cannot execute", false, func(t *testing.T, s *ScriptedService) {
+			errno, _ := refuseForks(t, true)
+			errno.Store(int32(syscall.ENOENT))
+		}},
 	} {
 		for _, again := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, started again: %t", tc.name, again), func(t *testing.T) {
@@ -658,5 +664,75 @@ func TestNewRunThatNeverBeganLeavesTheRunBefore(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A new run that ends with its command under way: what there is of the two
+// runs is undone, after the dependents.
+func TestNewRunEndedUnderWayIsUndoneAfterDependents(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		stop     bool // else a dependency fails
+		notThere bool // slinit-runner could not execute the command
+	}{{"failed dependency", false, false}, {"failed dependency, no command", false, true},
+		{"stop", true, false}, {"stop, no command", true, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			real, hold := startMain, make(chan *process.ExecError)
+			first := true
+			swapVar(t, &startMain, func(p process.ExecParams) (int, <-chan process.ChildExit, error) {
+				pid, exits, err := real(p)
+				if first || err != nil {
+					first = false
+					return pid, exits, err
+				}
+				held := make(chan process.ChildExit, 1)
+				go func() {
+					exit := <-exits
+					exit.ExecErr = <-hold
+					held <- exit
+				}()
+				return pid, held, nil
+			})
+			set, _ := newTestSet()
+			downs, fins := filepath.Join(t.TempDir(), "down"), filepath.Join(t.TempDir(), "fin")
+			dep := newFlakyDep(set)
+			s := NewScriptedService(set, "job")
+			s.SetStartCommand([]string{"/bin/true"})
+			s.SetStopCommand([]string{"/bin/sh", "-c", "echo x >> " + downs})
+			s.SetFinishCommand([]string{"/bin/sh", "-c", "echo x >> " + fins})
+			s.Flags.StartInterruptible = tc.stop
+			s.Record().AddDep(dep, DepMilestone)
+			set.AddService(s)
+			set.StartService(dep)
+			release := stopHeldByDependent(t, set, s)
+			set.StartOnPath(s, "/y", func() {})
+			wantState(t, s, StateStarting)
+			if tc.stop {
+				set.StopService(s)
+			} else {
+				dep.dies()
+			}
+			wantState(t, s, StateStopping)
+			var err *process.ExecError
+			if tc.notThere {
+				err = &process.ExecError{Stage: process.StageDoExec, Err: syscall.ENOENT}
+			}
+			hold <- err
+			waitUntil(t, "the end of the new run", func() (over bool) {
+				set.WithGraphLock(func() { over = s.startPID == 0 })
+				return over
+			})
+			wantState(t, s, StateStopping)
+			set.WithGraphLock(func() {
+				if s.stopPID > 0 {
+					t.Error("stop command run before the dependent stopped")
+				}
+			})
+			release()
+			reached(t, s, StateStopped)
+			if d, f := linesIn(downs), linesIn(fins); d != 1 || f != 1 {
+				t.Errorf("stop command ran %d times, finish command %d times, want 1 and 1", d, f)
+			}
+		})
 	}
 }

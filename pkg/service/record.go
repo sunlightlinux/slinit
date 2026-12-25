@@ -5382,35 +5382,20 @@ func (sr *ServiceRecord) DoPropagation() {
 		if !depFailed {
 			sr.stopReason = ReasonFailed
 		}
-		if sr.startUnderWay() {
+		if underWay := sr.startUnderWay(); underWay || sr.runUp {
 			// It was launched before its dependency went down, to fail
-			// when it came back. Declared STOPPED here, what runs of it
-			// ran on with nothing supervising it, past a shutdown too,
-			// and the next start launched another beside it.
-			sr.runAnew = false
-			ended := sr.endLaunch()
-			sr.failedToStart(depFailed, false)
-			if ended {
-				sr.waitingForDeps = !sr.stopCheckDependents()
-				sr.services.AddTransitionQueue(sr.self)
-			}
-		} else if sr.runUp {
-			// This start took back a stop, and the service is up still:
-			// it is stopped as any that is up, once its dependents are
-			// down. Declared STOPPED here, its process ran on with
-			// nothing supervising it. The new run it may have been is
+			// when it came back; or this start took back a stop, and the
+			// service is up still. It is stopped as any other. Declared
+			// STOPPED here, what runs of it ran on with nothing
+			// supervising it, past a shutdown too, and the next start
+			// launched another beside it. The new run it may have been is
 			// not asked for any more (wantNewRun).
 			sr.runAnew = false
+			ended := !underWay || sr.endLaunch()
 			sr.failedToStart(depFailed, false)
-			sr.waitingForDeps = !sr.stopCheckDependents()
-			// One that is up, its start having gone on while this service
-			// was down and up again, does not fail with it: tell it.
-			for _, dept := range sr.dependents {
-				if dept.IsHard() && dept.From.State() == StateStarted {
-					dept.From.Record().followStoppingDependency()
-				}
+			if ended {
+				sr.undoRun()
 			}
-			sr.services.AddTransitionQueue(sr.self)
 		} else {
 			sr.state.Store(StateStopped)
 			sr.failedToStart(depFailed, true)
@@ -5965,7 +5950,20 @@ func (sr *ServiceRecord) bringUpFailed() {
 func (sr *ServiceRecord) newRunEnds(fail func(immediateStop bool)) {
 	sr.runAnew = false
 	fail(false)
+	sr.undoRun()
+}
+
+// undoRun goes on with the stop of a service that is up and STOPPING, once
+// its dependents are down. One that is up, its start having gone on while
+// this service was down and up again, has not failed with it: it is told.
+// Caller holds queueMu.
+func (sr *ServiceRecord) undoRun() {
 	sr.waitingForDeps = !sr.stopCheckDependents()
+	for _, dept := range sr.dependents {
+		if dept.IsHard() && dept.From.State() == StateStarted {
+			dept.From.Record().followStoppingDependency()
+		}
+	}
 	sr.services.AddTransitionQueue(sr.self)
 }
 

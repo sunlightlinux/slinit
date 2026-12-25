@@ -1589,6 +1589,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
   It is stopped now like any start that is cancelled, and failed as before. A
   start-command without `start-interruptible` runs to its end first.
 
+- A scripted service that is still up when a timer or a watched path runs it
+  again, and whose command then cannot be executed under its `run-as` user or
+  sandbox, is stopped with its `stop-command` and after its dependents, as
+  without those settings. It was reported stopped at once, and what it had set
+  up stayed. The same where a stop or a failed dependency ends the new run.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

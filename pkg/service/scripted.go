@@ -83,6 +83,8 @@ type ScriptedService struct {
 	// fired. Per attempt, unlike stopReason, which outlives the attempt
 	// and must not decide how the next one ends. Cleared in BringUp.
 	startTimedOut bool
+	// exitBefore is how the start-command of the run before ended.
+	exitBefore process.ChildExit
 
 	// interruptingStart records that the start command was told to give
 	// up — by a stop or by the start-timeout — so that its exit, in
@@ -459,6 +461,7 @@ func (s *ScriptedService) bringUpCheckedLocked() bool {
 	}
 
 	s.startPID = pid
+	s.exitBefore = s.finishExit
 	s.launched()
 	s.publishPID()
 	s.startHandle = process.ProcessHandle{PID: pid, ExitCh: exitCh}
@@ -698,7 +701,12 @@ func (s *ScriptedService) handleStartExit(exit process.ChildExit) {
 	s.cancelTimer()
 	s.recordExit(exit)
 	// A command that could not be executed has nothing to clean up after.
-	s.finishExit, s.finishDue = exit, exit.ExecErr == nil
+	// The run before a new run (wantNewRun) has.
+	if exit.ExecErr != nil && s.runUp {
+		s.finishExit = s.exitBefore
+	} else {
+		s.finishExit, s.finishDue = exit, exit.ExecErr == nil
+	}
 
 	if s.interruptingStart && s.state.Load() == StateStopping {
 		s.endInterruptedStart(exit)
@@ -711,7 +719,7 @@ func (s *ScriptedService) handleStartExit(exit process.ChildExit) {
 			s.serviceName, exit.ExecErr)
 		s.stopReason = ReasonExecFailed
 		s.noteStartError(exit.ExecErr)
-		s.failedToStart(false, true)
+		s.bringUpFailed()
 		s.services.processQueuesLocked()
 		return
 	}
@@ -752,10 +760,13 @@ func (s *ScriptedService) handleStartExit(exit process.ChildExit) {
 // a command that exited with a failure status is taken to need no
 // cleanup, and the service is stopped; one that completed, or died of
 // the signal, may have set something up, so the stop command runs.
-// Caller holds queueMu.
+// So it does, once the dependents are down, for the run before a new run
+// (wantNewRun): that one is up still. Caller holds queueMu.
 func (s *ScriptedService) endInterruptedStart(exit process.ChildExit) {
 	s.interruptingStart = false
 	switch {
+	case exit.ExecErr != nil && s.runUp:
+		s.undoRun()
 	case exit.ExecErr != nil:
 		s.Stopped()
 	case exit.Exited() && !s.isCleanChildExit(exit):
@@ -766,6 +777,13 @@ func (s *ScriptedService) endInterruptedStart(exit process.ChildExit) {
 		if exit.Signaled() {
 			s.services.logger.Info("Service '%s': start cancelled from signal %d",
 				s.serviceName, int(exit.Status.Signal()))
+		}
+		if s.runUp && s.stopReason != ReasonTimedOut {
+			// A start that takes the stop back meanwhile keeps the new
+			// run, if it is whole.
+			s.runAnew = exit.Signaled()
+			s.undoRun()
+			return
 		}
 		s.BringDown()
 	}
@@ -839,7 +857,7 @@ func (s *ScriptedService) handleTimerExpired(timer *time.Timer) {
 			s.markFailedBySlinitAs("timeout")
 		}
 		if s.startPID <= 0 {
-			s.failedToStart(false, true)
+			s.bringUpFailed()
 			s.services.processQueuesLocked()
 			return
 		}
