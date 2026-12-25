@@ -1,6 +1,8 @@
 package service
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +42,22 @@ func TestIdleStartsAtOnceWhenNothingElseStarts(t *testing.T) {
 	}
 	if d := time.Since(begin); d > time.Second {
 		t.Errorf("took %v with nothing else starting", d)
+	}
+	stopAll(set, svc)
+}
+
+// The boot debugger lets go of the console before the pre-start-command: the
+// stty of a getty failed when the terminal's mode was put back meanwhile, and
+// the console had no login prompt.
+func TestIdleTakesTheConsoleBeforePreStart(t *testing.T) {
+	set, _ := newTestSet()
+	free := filepath.Join(t.TempDir(), "free")
+	set.OnConsoleAcquire = func() { os.WriteFile(free, nil, 0o600) }
+	svc := newIdleService(set, "getty")
+	svc.SetPreStartCommand([]string{"/bin/sh", "-c", `test -e "$0"`, free})
+	set.StartService(svc)
+	if got := waitState(t, svc, StateStarted, 5*time.Second); got != StateStarted {
+		t.Errorf("state = %v: the console was not free for the pre-start-command", got)
 	}
 	stopAll(set, svc)
 }

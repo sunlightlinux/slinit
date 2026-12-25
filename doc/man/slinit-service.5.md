@@ -1710,7 +1710,9 @@ error. Repeat the line for several targets.
     service is busy starting, for at most five seconds, as systemd's
     **Type=idle** does. `type = process` only. It is for a service whose
     output must not be interleaved with the others', a login prompt above
-    all. Default *no*.
+    all. Default *no*. The Ctrl-B menu of the boot is no longer there once
+    such a service starts, since both would read the console (since 4.24.0;
+    before, once the boot service had started).
 
     A service waiting for its dependencies does not count as busy, nor does
     another in this same wait. One that stays in *STARTING* by design, such

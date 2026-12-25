@@ -1461,6 +1461,14 @@ does not finish a `u!` account that is not locked yet, whose comment in
   make slinit grow by hundreds of megabytes: past 16 MiB of waiting events in
   all, a client with more than 256 KiB of them is disconnected.
 
+- Now and then a boot ended without a login prompt on the console, when the
+  getty's `pre-start-command` is an `stty`, as in the services of Sunlight.
+  The boot's Ctrl-B menu puts the mode of the terminal back when the boot
+  ends, and an `stty` that runs at that moment fails, and the getty with it.
+  The menu now lets go of the console when the first service with
+  `start-when-idle` starts, before its `pre-start-command`. Compat: Ctrl-B is
+  no longer read from then on, while other services may still be starting.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

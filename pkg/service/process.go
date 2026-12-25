@@ -2625,6 +2625,13 @@ func (s *ProcessService) bringUpSocketsLocked(paths []string, group string) bool
 	// will get and startProcess uses it rather than running the
 	// generator under the lock. An exec-condition may have computed it
 	// already (startExecConditionLocked).
+	// A login prompt takes the terminal, and its pre-start-command may set
+	// it up. The boot debugger puts the mode it found back as the boot ends;
+	// between stty's change and its look at the result, that failed stty,
+	// and there was no login prompt on the console.
+	if s.startWhenIdle && s.services.OnConsoleAcquire != nil {
+		s.services.OnConsoleAcquire()
+	}
 	if len(s.preStartCommand) > 0 || s.envGenerator != "" {
 		argv := s.preStartCommand
 		cred := s.hookCredential(s.privHooks.PreStart)
