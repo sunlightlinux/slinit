@@ -200,18 +200,16 @@ func InitDToServiceDescription(scriptPath string) (*ServiceDescription, error) {
 	// The openrc-run shebang also changes how the wrapper invokes
 	// the script: /sbin/openrc-run is not shipped by slinit, so an
 	// execve of the script would fail with ENOENT on the interpreter
-	// line. Instead we source the script and call the start()/stop()
-	// shell function directly, mirroring what openrc-run itself does
-	// on OpenRC systems.
-	if !lsbHasDeps(lsb) {
-		if header, err := readShebang(scriptPath); err == nil &&
-			LooksLikeOpenRCScript(header) {
+	// line. Instead openrcrun does what openrc-run does with it, also
+	// for a script that has LSB headers besides.
+	if header, err := readShebang(scriptPath); err == nil && LooksLikeOpenRCScript(header) {
+		if !lsbHasDeps(lsb) {
 			if dep, err := ParseOpenRCDepend(scriptPath); err == nil && dep.HasAny() {
 				applyOpenRCDepend(desc, dep)
 			}
-			desc.Command = wrapOpenRCScript(scriptPath, name, "start")
-			desc.StopCommand = wrapOpenRCScript(scriptPath, name, "stop")
 		}
+		desc.Command = wrapOpenRCScript(scriptPath, "start")
+		desc.StopCommand = wrapOpenRCScript(scriptPath, "stop")
 	}
 
 	// Don't auto-restart init.d scripts (they're typically one-shot)

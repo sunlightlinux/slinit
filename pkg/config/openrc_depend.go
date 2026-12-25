@@ -5,12 +5,11 @@
 // (see `netmount` which shells out to `fstabinfo` mid-body).
 //
 // A regex scan would miss those conditional branches, so we execute
-// the function in a sandbox: `sh -c` sources the script with every
+// the function: internal/openrcrun sources the script, after the
+// configuration files it reads under OpenRC, with every
 // depend-directive (need/use/want/after/before/provide/keyword)
-// rebound to a line-emitter, plus every openrc-run helper (ebegin,
-// eerror, etc.) stubbed to a no-op. The resulting stdout is
-// deterministic even for scripts that would print status text at
-// source-time.
+// printing one "KIND NAME" line per name. Lines of any other kind, such
+// as status text printed at source-time, are ignored.
 package config
 
 import (
@@ -21,9 +20,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/openrcrun"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -49,73 +50,6 @@ func (d *OpenRCDepend) HasAny() bool {
 		len(d.After)+len(d.Before)+len(d.Provide)+len(d.Keyword) > 0
 }
 
-// The sandbox script wraps the target init.d script with:
-//   - directive rebinds that emit one "KIND ARG" line per argument
-//   - openrc-run helpers rebound to no-ops (so any accidental call at
-//     source-time from top-level shell code stays silent)
-//   - the actual invocation of depend() with stdout captured
-//
-// Argument shell-safety: the target path is single-quoted after any
-// literal quotes inside are escaped by the caller. sh's dot builtin
-// tolerates the script's `#!/sbin/openrc-run` shebang because the
-// line is treated as a comment.
-const openrcDependSandbox = `
-_emit() {
-  kind=$1
-  shift
-  for x in "$@"; do
-    printf '%s %s\n' "$kind" "$x"
-  done
-}
-need()    { _emit need    "$@"; }
-use()     { _emit use     "$@"; }
-want()    { _emit want    "$@"; }
-after()   { _emit after   "$@"; }
-before()  { _emit before  "$@"; }
-provide() { _emit provide "$@"; }
-keyword() { _emit keyword "$@"; }
-
-# Neutralise openrc-run helpers that a script might invoke at
-# source-time (top-level assignments occasionally call einfo etc.).
-ebegin()  { :; }
-eend()    { :; }
-einfo()   { :; }
-einfon()  { :; }
-ewarn()   { :; }
-ewarnn()  { :; }
-eerror()  { :; }
-eerrorn() { :; }
-veinfo()  { :; }
-vewarn()  { :; }
-eindent() { :; }
-eoutdent(){ :; }
-yesno()   { return 1; }
-
-# Some scripts read fstabinfo/mountinfo mid-depend() to decide
-# conditional deps. Stub them so the parse doesn't hang on a missing
-# binary or emit noise.
-fstabinfo()  { :; }
-mountinfo()  { :; }
-
-# Silence unbound variable references common in OpenRC scripts.
-: "${RC_SVCNAME:=}"
-: "${RC_LIBEXECDIR:=}"
-: "${RC_CACHEDIR:=}"
-: "${RC_SYS:=}"
-: "${RC_DEFAULTLEVEL:=default}"
-: "${RC_BOOTLEVEL:=boot}"
-
-# Absorb the script; anything not a function definition still runs
-# but our stubs above absorb the side effects.
-. "$1" 2>/dev/null || :
-
-# If the script does not define depend(), our call is a no-op. The
-# trailing ':' guarantees a zero exit so the caller does not treat a
-# depend-less script as a parse failure.
-type depend >/dev/null 2>&1 && depend 2>/dev/null
-:
-`
-
 // dependParseTimeout caps the sandbox at a small budget. Real scripts
 // return within a few milliseconds; anything longer is almost always
 // an accidental infinite loop and would stall the loader otherwise.
@@ -139,13 +73,13 @@ func ParseOpenRCDepend(scriptPath string) (*OpenRCDepend, error) {
 	// with an empty or minimal PATH — exec.LookPath("sh") returns
 	// nothing there and the whole parse silently degrades to
 	// "no deps" without an obvious symptom in production.
-	cmd := exec.CommandContext(ctx, resolveShell(), "-c", openrcDependSandbox, "sandbox", scriptPath)
+	argv := openrcrun.Command(resolveShell(), openrcRCConf, openrcConfDDir, scriptPath, openrcrun.ActionDepend)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	// Detach from any env vars the parent has bound so RC_SVCNAME
-	// etc. seen by the script are only the defaults we set inside
-	// the sandbox.
+	// Detach from any env vars the parent has bound: the script sees
+	// only what openrcrun and its configuration files set.
 	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
 
 	run := runDependParse // read here: the run may outlive the wait
@@ -212,7 +146,25 @@ func parseDependOutput(text string) *OpenRCDepend {
 			dep.Keyword = append(dep.Keyword, arg)
 		}
 	}
-	return dep
+	return dep.dropNegated()
+}
+
+// dropNegated applies the "!name" of OpenRC, which takes a dependency
+// back: rc_need="!net" in conf.d undoes the script's own "need net". A
+// keyword's "!" means something else and stays.
+func (d *OpenRCDepend) dropNegated() *OpenRCDepend {
+	for _, l := range []*[]string{&d.Need, &d.Use, &d.Want, &d.After, &d.Before, &d.Provide} {
+		gone := map[string]bool{}
+		for _, n := range *l {
+			if after, ok := strings.CutPrefix(n, "!"); ok {
+				gone[n], gone[after] = true, true
+			}
+		}
+		if len(gone) > 0 {
+			*l = slices.DeleteFunc(*l, func(n string) bool { return gone[n] })
+		}
+	}
+	return d
 }
 
 // resolveShell picks the sh binary to run the sandbox with. Falls

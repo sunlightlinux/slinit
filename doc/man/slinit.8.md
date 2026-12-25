@@ -653,6 +653,23 @@ alias (dbus-daemon's *dbus.service* and dbus-broker's), the one the link
 names is the one loaded. Two links naming each other are refused as a
 loop.
 
+An OpenRC script (`#!/sbin/openrc-run`) runs without OpenRC (since
+4.24.0; before, only its own **start** and **stop** were called, and one
+that sets **command** and has neither did not start). *rc.conf*,
+*rc.conf.d/\*.conf* and the *conf.d* files of the service are read
+first, before **depend** too, whose **rc_need** and the like they can
+add to (`!name` takes a dependency back). The script has the default
+**start**, **stop** and **status**, with **supervisor**=*supervise-daemon*
+as well as *start-stop-daemon*; its *_pre* and *_post* functions run
+around them; **required_files**, **required_dirs** and **rc_ulimit** are
+applied; and it can call **yesno**, **ebegin** and its kind,
+**checkpath**, the **service_started** family and
+**service_set_value**. **slinit-start-stop-daemon**(8) and
+**slinit-supervise-daemon**(8) do the work. The service is up when
+**start** has ended: slinit does not watch the daemon itself. The
+**extra_commands** and other **supervisor**s are not used; a script that
+sources files of OpenRC's own needs those files.
+
 An instance of a template unit, *foo@bar*, is *foo@bar.service* when a
 directory has that file, and else *foo@.service* read with *bar* as its
 instance (since 4.22.0): *getty@tty2*, *modprobe@loop*. **%i** is the

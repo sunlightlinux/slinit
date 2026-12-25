@@ -1053,6 +1053,14 @@ does not finish a `u!` account that is not locked yet, whose comment in
   does. All were given to `/bin/sh`: a bash script failed where `sh` is dash
   or busybox, and `#!/bin/sh -e` lost its `-e`.
 
+- OpenRC init scripts run without OpenRC. slinit called a script's own
+  `start` and `stop`, so one that sets `command` and has neither (crond,
+  sshd, dbus, redis, most of Alpine's) did not start. `openrc-run`'s part is
+  there now: the default functions, `*_pre` and `*_post`, `required_files`,
+  `supervise-daemon`, `yesno`, `RC_SVCNAME`, and `rc.conf` and `conf.d` read
+  before `depend`. The interpreter line decides, also for a script with LSB
+  headers. See FOREIGN SERVICE FORMATS in `slinit(8)`.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

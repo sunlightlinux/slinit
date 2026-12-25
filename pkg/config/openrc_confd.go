@@ -15,6 +15,8 @@ package config
 
 import (
 	"fmt"
+
+	"github.com/sunlightlinux/slinit/internal/openrcrun"
 )
 
 // OpenRC-ish paths. Configurable via setters so distributions that
@@ -78,27 +80,13 @@ func wrapInitdWithConfD(scriptPath, name, action string) []string {
 	return []string{openrcShellPath, "-c", snippet}
 }
 
-// wrapOpenRCScript sources an openrc-run-flavoured init.d script
-// and invokes the named function (start / stop) directly instead of
-// exec'ing the script. OpenRC scripts do not carry a dispatcher —
-// their `#!/sbin/openrc-run` shebang tells the OpenRC runtime to
-// call the right function based on the invocation name. Under slinit
-// there is no openrc-run interpreter, so we source and dispatch in
-// shell ourselves, after the same rc.conf + conf.d overlays the
-// regular wrapper applies.
-//
-// `action` is passed verbatim as a shell function name; only
-// caller-controlled constants ("start"/"stop") reach it, so no
-// escaping is needed.
-func wrapOpenRCScript(scriptPath, name, action string) []string {
-	snippet := fmt.Sprintf(
-		"set -a; [ -r %s ] && . %s; [ -r %s/%s ] && . %s/%s; set +a; . %s && %s",
-		shellQuote(openrcRCConf), shellQuote(openrcRCConf),
-		shellQuote(openrcConfDDir), shellQuote(name),
-		shellQuote(openrcConfDDir), shellQuote(name),
-		shellQuote(scriptPath), action,
-	)
-	return []string{openrcShellPath, "-c", snippet}
+// wrapOpenRCScript runs start or stop of an openrc-run-flavoured init.d
+// script. Such a script has no code that calls its functions, and most
+// define only variables: openrc-run, which slinit does not have, brings
+// the default functions and helpers. internal/openrcrun stands in for it,
+// and reads rc.conf and conf.d as the regular wrapper does.
+func wrapOpenRCScript(scriptPath, action string) []string {
+	return openrcrun.Command(openrcShellPath, openrcRCConf, openrcConfDDir, scriptPath, action)
 }
 
 // shellQuote produces a single-quoted POSIX-shell literal for s.
