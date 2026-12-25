@@ -1188,7 +1188,7 @@ func (c *Connection) handleStopService(payload []byte) error {
 				return c.writePacket(RplyAlreadySS, nil)
 			}
 			c.holdRestart()
-		} else if !restart && c.server.services.RestartPending(svc) {
+		} else if !restart && (c.server.services.RestartPending(svc) || c.server.services.TriggerStartPending(svc)) {
 			// Only a stop that drops something counts: one of a
 			// service that is simply down changes nothing.
 			c.server.services.MarkOperatorStop()

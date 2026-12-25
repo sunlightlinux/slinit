@@ -31,7 +31,7 @@ const (
 type onFailureStart struct {
 	from string
 	name string
-	why  string   // "" for on-failure, "on-success", "upholds" (upholds.go)
+	why  string   // "" for on-failure, "on-success", "upholds" (upholds.go), "chain-to"
 	env  []string // what the service started is told of from's end (monitorEnvOf)
 }
 
@@ -77,7 +77,18 @@ func (ss *ServiceSet) startQueuedOnFailure() bool {
 	}
 	now := time.Now()
 	for _, st := range q {
+		if ss.startAfterLoad(st) {
+			continue
+		}
 		h, err := ss.LoadService(st.name)
+		if st.why == "chain-to" { // only one startAfterLoad has had
+			if err != nil {
+				ss.logger.Error("Couldn't chain to service %s: %v", st.name, err)
+			} else {
+				h.Start()
+			}
+			continue
+		}
 		if err != nil {
 			ss.logger.Error("Service '%s': on-failure: cannot load '%s': %v", st.from, st.name, err)
 			continue

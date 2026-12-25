@@ -259,3 +259,45 @@ func TestInitDOptionalWithMissingNeedIsSaid(t *testing.T) {
 		t.Errorf("console: %q, want one line on dns and resolver", out)
 	}
 }
+
+// The service that chain-to names is loaded off the lock when an init.d
+// script has to be read for it, and at once when none has.
+func TestChainToHangingScript(t *testing.T) {
+	l, _ := initdLoader(t, map[string]string{"hangs": orc + "depend() { sleep 30; }\n"})
+	l.set.SetLoader(l)
+	for name, text := range map[string]string{
+		"quick":     "type = internal\n",
+		"wants":     "type = internal\nwaits-for = hangs\n",
+		"to-quick":  "type = internal\noptions = always-chain\nchain-to = quick\n",
+		"to-script": "type = internal\noptions = always-chain\nchain-to = wants\n",
+	} {
+		if err := os.WriteFile(filepath.Join(l.dirs[0], name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(name string) {
+		t.Helper()
+		svc, err := l.LoadService(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.set.StartService(svc)
+		l.set.StopService(svc)
+	}
+	run("to-quick")
+	if s := l.set.FindService("quick", false); s == nil || s.State() != service.StateStarted {
+		t.Error("quick is not started at once")
+	}
+	run("to-script")
+	if l.set.FindService("wants", false) != nil {
+		t.Error("the stop has waited for the script")
+	}
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if s := l.set.FindService("wants", false); s != nil && s.State() == service.StateStarted {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("wants is not started")
+		}
+	}
+}

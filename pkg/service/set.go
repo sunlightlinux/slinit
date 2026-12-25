@@ -98,6 +98,8 @@ type ServiceSet struct {
 	// onFailureQueue holds on-failure starts until the queues are
 	// drained (onfailure.go).
 	onFailureQueue []onFailureStart
+	// triggerLoads are the services such starts wait for (triggerload.go).
+	triggerLoads map[string]*triggerLoad
 
 	// queueMu protects the processing queues, console queue, and
 	// activeServices counter, plus service-state fields mutated during
@@ -731,6 +733,7 @@ func (ss *ServiceSet) WakeService(svc Service) bool {
 func (ss *ServiceSet) StopService(svc Service) {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
+	ss.dropTriggerStarts(svc)
 	svc.Stop(true)
 	ss.propagateStop(svc)
 	ss.processQueuesLocked()
@@ -829,6 +832,7 @@ func (ss *ServiceSet) RestartProgress(svc Service, gen uint64, tell func(Service
 func (ss *ServiceSet) ForceStopService(svc Service) {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
+	ss.dropTriggerStarts(svc)
 	svc.Stop(true)
 	svc.Record().ForcedStop()
 	ss.propagateStop(svc)
@@ -1014,6 +1018,7 @@ func (ss *ServiceSet) StopAllServices(shutdownType ShutdownType) {
 	// The type first: whoever sees the shutdown sees its type.
 	ss.shutdownType.Store(uint32(shutdownType))
 	ss.restartEnabled.Store(false)
+	ss.triggerLoads = nil // not waited for
 	// Shutting down: startup-* cgroup values hold again, as systemd's
 	// do in MANAGER_STOPPING.
 	ss.retuneStartupCgroups(true, snapshot)
@@ -1293,11 +1298,12 @@ func (ss *ServiceSet) RestartPending(svc Service) bool {
 // the start of a restart.
 func (ss *ServiceSet) ClientRestartPending() bool { return ss.clientRestarts.Load() > 0 }
 
-// CountActiveServices returns the number of active services.
+// CountActiveServices returns the number of active services, with those that
+// are about to be loaded and started (triggerload.go).
 func (ss *ServiceSet) CountActiveServices() int {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
-	return ss.activeServices
+	return ss.activeServices + len(ss.triggerLoads)
 }
 
 // InactiveCh returns a channel that receives a signal when any service

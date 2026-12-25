@@ -227,6 +227,22 @@ func (dl *DirLoader) PrepareLoad(name string, reload bool) {
 	dl.prepareLoad(name, newScanBudget(), map[string]bool{}, reload)
 }
 
+// LoadRunsScripts reports whether a load of name, which is not loaded, would
+// read init.d scripts, its own or those of what it depends on: PrepareLoad
+// can then take long. It runs none.
+func (dl *DirLoader) LoadRunsScripts(name string) bool {
+	return dl.hasInitDScript() && dl.wantsScripts(name, map[string]bool{})
+}
+
+func (dl *DirLoader) wantsScripts(name string, seen map[string]bool) bool {
+	if seen[name] || dl.set.FindService(name, false) != nil {
+		return false
+	}
+	seen[name] = true
+	return dl.initDScript(name) != "" ||
+		slices.ContainsFunc(dl.namedServices(name), func(r string) bool { return dl.wantsScripts(r, seen) })
+}
+
 func (dl *DirLoader) prepareLoad(name string, b *scanBudget, seen map[string]bool, root bool) {
 	if dl.scripts.Err() != nil || seen[name] || (!root && dl.set.FindService(name, false) != nil) {
 		return
@@ -240,29 +256,8 @@ func (dl *DirLoader) prepareLoad(name string, b *scanBudget, seen map[string]boo
 		}
 		dl.settleInitDRefs(desc, name, b, false)
 		refs = slices.Concat(desc.DependsOn, desc.WaitsFor, desc.AfterOptional, desc.BeforeOptional)
-	} else if strings.Contains(name, "/") {
-		return
 	} else {
-		for _, dir := range dl.dirs {
-			if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Mode().IsRegular() {
-				data, _ := os.ReadFile(filepath.Join(dir, name))
-				for _, m := range nativeRefs(data) {
-					ref := m.name
-					if !m.dir {
-						refs = append(refs, ref)
-						continue
-					}
-					if !filepath.IsAbs(ref) {
-						ref = filepath.Join(dir, ref)
-					}
-					entries, _ := os.ReadDir(ref)
-					for _, e := range entries {
-						refs = append(refs, e.Name())
-					}
-				}
-				break
-			}
-		}
+		refs = dl.namedServices(name)
 	}
 	for _, r := range refs {
 		dl.prepareLoad(r, b, seen, false)
@@ -305,6 +300,35 @@ func nativeRefs(data []byte) []nativeRef {
 		if len(val) > 0 {
 			refs = append(refs, nativeRef{string(val), dir})
 		}
+	}
+	return refs
+}
+
+// namedServices are the services the slinit description of name refers to.
+func (dl *DirLoader) namedServices(name string) (refs []string) {
+	if strings.Contains(name, "/") {
+		return nil
+	}
+	for _, dir := range dl.dirs {
+		if fi, err := os.Stat(filepath.Join(dir, name)); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		data, _ := os.ReadFile(filepath.Join(dir, name))
+		for _, m := range nativeRefs(data) {
+			ref := m.name
+			if !m.dir {
+				refs = append(refs, ref)
+				continue
+			}
+			if !filepath.IsAbs(ref) {
+				ref = filepath.Join(dir, ref)
+			}
+			entries, _ := os.ReadDir(ref)
+			for _, e := range entries {
+				refs = append(refs, e.Name())
+			}
+		}
+		break
 	}
 	return refs
 }

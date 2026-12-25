@@ -6567,7 +6567,7 @@ func (sr *ServiceRecord) Stopped() {
 		if sr.chainTo != "" && !sr.services.IsShuttingDown() {
 			shouldChain := sr.Flags.AlwaysChain ||
 				(sr.stopReason.DidFinish() && sr.cleanEnd(sr.self.GetExitStatus()) && !willRestart)
-			if shouldChain {
+			if shouldChain && !sr.services.startAfterLoad(onFailureStart{from: sr.serviceName, name: sr.chainTo, why: "chain-to"}) {
 				chainSvc, err := sr.services.LoadService(sr.chainTo)
 				if err != nil {
 					sr.services.logger.Error("Couldn't chain to service %s: %v", sr.chainTo, err)

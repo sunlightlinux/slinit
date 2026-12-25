@@ -1254,8 +1254,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   machine's lock. The scripts that may provide a name another one needs have
   two seconds together, and one that hangs is stopped with all it started.
   Where more than eight of them hang, the load runs the others under the
-  lock, for about two seconds. A load by `chain-to`, `on-failure` or
-  `on-success` runs all of its scripts there. A shutdown stops the
+  lock, for about two seconds. The same for a service that `chain-to`,
+  `on-failure`, `on-success` or `upholds` names: it starts once its scripts
+  have been read, two seconds later for each one of a chain that hangs,
+  unless it is stopped or a shutdown begins meanwhile. A shutdown stops the
   scripts that run and starts no other.
 
 - The daemon of `slinit-supervise-daemon` has a session and a process group of
