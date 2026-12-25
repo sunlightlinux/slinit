@@ -883,6 +883,8 @@ verified with `git tag -v`.
   `memory.events`, where each such service had a timer that read it every
   second.
 
+- `--sentinel-dir` no longer wakes slinit five times a second.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

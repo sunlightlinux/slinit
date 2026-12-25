@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -71,12 +70,10 @@ type SentinelLogger interface {
 // touch is ignored, matching runit's "chmod +x" convention.
 type SentinelWatcher struct {
 	dir        string
-	fd         int
+	f          *os.File // the inotify instance, in the netpoller
 	logger     SentinelLogger
 	handler    SentinelHandler
-	quit       chan struct{}
 	done       chan struct{}
-	once       sync.Once
 	runStarted atomic.Bool // set true when Run() enters its loop
 }
 
@@ -126,10 +123,9 @@ func NewSentinelWatcher(dir string, logger SentinelLogger, handler SentinelHandl
 
 	return &SentinelWatcher{
 		dir:     dir,
-		fd:      fd,
+		f:       os.NewFile(uintptr(fd), "inotify"),
 		logger:  logger,
 		handler: handler,
-		quit:    make(chan struct{}),
 		done:    make(chan struct{}),
 	}, nil
 }
@@ -159,9 +155,9 @@ func (w *SentinelWatcher) Run() {
 	defer close(w.done)
 	buf := make([]byte, 4096)
 	for {
-		n, err := w.readEvents(buf)
+		n, err := w.f.Read(buf)
 		if err != nil {
-			if errors.Is(err, errSentinelQuit) {
+			if errors.Is(err, os.ErrClosed) {
 				return
 			}
 			w.logger.Warn("sentinel: read error: %v", err)
@@ -175,49 +171,9 @@ func (w *SentinelWatcher) Run() {
 // returns; when it was not, only closes the inotify fd. Safe to
 // call from an unrelated goroutine.
 func (w *SentinelWatcher) Close() {
-	w.once.Do(func() {
-		close(w.quit)
-	})
-	unix.Close(w.fd)
+	_ = w.f.Close() // ends the Read
 	if w.runStarted.Load() {
 		<-w.done
-	}
-}
-
-var errSentinelQuit = errors.New("sentinel: quit")
-
-// readEvents blocks until inotify data is available OR the quit
-// channel closes. Uses a poll timeout of 200 ms so shutdown is prompt
-// without busy-waiting.
-func (w *SentinelWatcher) readEvents(buf []byte) (int, error) {
-	for {
-		select {
-		case <-w.quit:
-			return 0, errSentinelQuit
-		default:
-		}
-		fds := []unix.PollFd{{Fd: int32(w.fd), Events: unix.POLLIN}}
-		_, err := unix.Poll(fds, 200)
-		if err != nil {
-			if errors.Is(err, syscall.EINTR) {
-				continue
-			}
-			return 0, err
-		}
-		if fds[0].Revents&(unix.POLLIN|unix.POLLHUP|unix.POLLERR) == 0 {
-			continue
-		}
-		n, err := unix.Read(w.fd, buf)
-		if err != nil {
-			if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) {
-				continue
-			}
-			if errors.Is(err, syscall.EBADF) {
-				return 0, errSentinelQuit
-			}
-			return 0, err
-		}
-		return n, nil
 	}
 }
 
