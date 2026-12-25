@@ -151,6 +151,8 @@ func TestPathRerunIsHeldToALimit(t *testing.T) {
 // hold still, and each failure has the paths watched again.
 func TestPathRerunFailingJobIsHeldToALimit(t *testing.T) {
 	set, _ := newTestSet()
+	// The run held back at the end is due in some 9 s, in another test.
+	defer set.StopAllServices(ShutdownPoweroff)
 	s, l := pathJob(set, "job", "/bin/false")
 	for i := range uint64(pathRerunBurst) {
 		startOnPath(t, set, s, "/p")
