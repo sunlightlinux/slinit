@@ -78,7 +78,9 @@ daemon).
     with *PATH* or the kernel task name is that of *PATH* (since
     4.24.0). Without a **--pidfile** only the executable
     counts, as any user's process can choose its arguments; for a script
-    give **--interpreted**.
+    give **--interpreted**. Processes that may be the daemon by those
+    signs, but whose executable may not be read, are left out, and a
+    warning names the first ten; the exit status does not change.
 
     Also names the binary to spawn on **--start**. A name without a
     directory is looked for in **PATH**, for matching too (since

@@ -84,30 +84,63 @@ func (m MatchCriteria) prepare() MatchCriteria {
 // slinit), and a --name scan could catch the script calling us. Nor,
 // unless a pidfile names it, does a process of another PID namespace.
 func FindMatchingPIDs(m MatchCriteria) ([]int, error) {
+	pids, unseen, err := findPIDs(m)
+	if w := unseenWarning(m, unseen); w != "" {
+		fmt.Fprintln(os.Stderr, w)
+	}
+	return pids, err
+}
+
+// maxUnseen is how many pids unseenWarning names.
+const maxUnseen = 10
+
+// unseenWarning says which processes may be the daemon but were not
+// matched, "" for none.
+func unseenWarning(m MatchCriteria, pids []int) string {
+	if len(pids) == 0 {
+		return ""
+	}
+	what, more := m.Exec, ""
+	if what == "" {
+		what = m.Name
+	}
+	if n := len(pids) - maxUnseen; n > 0 {
+		pids, more = pids[:maxUnseen], fmt.Sprintf(" and %d more", n)
+	}
+	list := strings.Trim(fmt.Sprint(pids), "[]")
+	return fmt.Sprintf("warning: pid %s%s may be %q but was left out: reading /proc/PID/exe takes CAP_SYS_PTRACE; use --pidfile",
+		list, more, what)
+}
+
+// findPIDs is FindMatchingPIDs. unseen are the processes of a search that
+// may be the daemon by their arguments or task name, which would do for
+// the one that a pidfile names, but whose executable may not be read.
+func findPIDs(m MatchCriteria) (pids, unseen []int, err error) {
 	m = m.prepare()
 	self, parent := os.Getpid(), os.Getppid()
 	if m.PidFile != "" {
 		pid, err := readTrustedPIDFile(m.PidFile, m.Exec == "" && m.Name == "" && m.UID < 0)
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return nil, nil, nil
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if pid <= 1 || pid == self || pid == parent {
-			return nil, nil
+			return nil, nil, nil
 		}
 		if !processMatches(pid, m) {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return []int{pid}, nil
+		return []int{pid}, nil, nil
 	}
 
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []int
+	named := m
+	named.PidFile = "-" // as if one named the process
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -120,10 +153,13 @@ func FindMatchingPIDs(m MatchCriteria) ([]int, error) {
 			continue
 		}
 		if processMatches(pid, m) {
-			out = append(out, pid)
+			pids = append(pids, pid)
+		} else if _, err := readExeLink("/proc/" + e.Name() + "/exe"); errors.Is(err, os.ErrPermission) &&
+			inOurPIDNamespace(pid) && processMatches(pid, named) {
+			unseen = append(unseen, pid)
 		}
 	}
-	return out, nil
+	return pids, unseen, nil
 }
 
 func processMatches(pid int, m MatchCriteria) bool {

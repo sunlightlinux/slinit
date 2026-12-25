@@ -1075,7 +1075,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   is a busybox applet: `/proc/PID/exe` is busybox for all of them, and its
   argv[0] now tells which one the process is. And it finds one that runs as
   another user without `CAP_SYS_PTRACE`, which root does not have in a
-  container by default. Both were started and never stopped.
+  container by default. Both were started and never stopped. Without a
+  `--pidfile` such a daemon is still not matched, as its arguments prove
+  nothing there; a warning now names the pids that were left out.
 
 - `slinit-supervise-daemon --stop` and `--signal` work without
   `CAP_SYS_PTRACE` when the daemon runs as another user. They ended with

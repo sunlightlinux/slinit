@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -111,5 +112,54 @@ func TestTitleWithoutPtrace(t *testing.T) {
 	_, pidfile = startAs(t, bin, "/opt/my redis/redis-server", "--port", "1")
 	if found(t, MatchCriteria{Exec: bin, PidFile: pidfile}) {
 		t.Error("a program of the same name at another path matched")
+	}
+}
+
+// TestSearchNamesWhatItCouldNotSee: --stop --exec without a pidfile said
+// "no matching process", exit 0, with the daemon running.
+func TestSearchNamesWhatItCouldNotSee(t *testing.T) {
+	bin := copySelf(t, filepath.Join(t.TempDir(), "unseendaemon"))
+	pid := startSleeper(t, bin, nil)
+	there := 0
+	t.Run("another namespace", func(t *testing.T) {
+		there = startSleeper(t, bin, &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWPID})
+		hideExe(t)
+		if _, unseen, err := findPIDs(MatchCriteria{Exec: bin, UID: -1}); err != nil || !slices.Equal(unseen, []int{pid}) {
+			t.Errorf("unseen %v, %v; want %d, and not %d", unseen, err, pid, there)
+		}
+	})
+	if _, unseen, err := findPIDs(MatchCriteria{Exec: bin, UID: -1}); err != nil || len(unseen) != 0 {
+		t.Errorf("unseen %v, %v with nothing hidden", unseen, err)
+	}
+	hideExe(t)
+	for _, tc := range []struct {
+		m    MatchCriteria
+		want []int
+	}{
+		{MatchCriteria{Exec: bin, UID: -1}, []int{pid}},
+		{MatchCriteria{Exec: bin, UID: os.Getuid() + 1}, nil},
+		{MatchCriteria{Exec: bin + "x", UID: -1}, nil},
+	} {
+		pids, unseen, err := findPIDs(tc.m)
+		if err != nil || len(pids) != 0 || !slices.Equal(unseen, tc.want) {
+			t.Errorf("%s of uid %d: matched %v, unseen %v, %v; want none and %v", tc.m.Exec, tc.m.UID, pids, unseen, err, tc.want)
+		}
+	}
+}
+
+func TestUnseenWarning(t *testing.T) {
+	m := MatchCriteria{Exec: "/usr/sbin/foo"}
+	if got := unseenWarning(m, nil); got != "" {
+		t.Errorf("nothing unseen: %q", got)
+	}
+	if got := unseenWarning(m, []int{7, 8}); !strings.Contains(got, "pid 7 8 may be \"/usr/sbin/foo\"") {
+		t.Errorf("two unseen: %q", got)
+	}
+	many := make([]int, 500)
+	for i := range many {
+		many[i] = 1000 + i
+	}
+	if got := unseenWarning(m, many); !strings.Contains(got, "1009 and 490 more") || strings.Contains(got, "1010") {
+		t.Errorf("many unseen: %q", got)
 	}
 }
