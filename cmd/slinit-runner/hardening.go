@@ -206,12 +206,19 @@ func applyHardening(h hardeningSpec) error {
 		}
 	}
 
-	// EPERM is a runner without CAP_SETPCAP, as under a non-root slinit:
-	// what is left is of no use, as every one of these knobs sets
-	// no-new-privs below and the inheritable and ambient sets are lowered.
+	// EPERM is a runner without CAP_SETPCAP, as under a non-root slinit or
+	// in a container that took it. The capability is given up in every set
+	// instead (dropBoundingCap), and as each of these knobs sets
+	// no-new-privs below, an exec does not bring it back.
 	for _, c := range hardeningBoundingDrops(h) {
-		if err := dropBoundingCap(c); err != nil &&
-			err != unix.EINVAL && err != unix.EPERM {
+		err := dropBoundingCap(c)
+		if err == unix.EPERM {
+			err = capRaise(c, func(d *capUserData, bit uint32) {
+				d.effective &^= bit
+				d.permitted &^= bit
+			})
+		}
+		if err != nil && err != unix.EINVAL {
 			return fmt.Errorf("hardening PR_CAPBSET_DROP cap=%d: %w", c, err)
 		}
 	}
