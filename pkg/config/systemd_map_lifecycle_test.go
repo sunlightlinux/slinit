@@ -101,13 +101,20 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 		{name: "realtime signal", unit: "SuccessExitStatus=RTMIN+2",
 			none: []string{"normal-exit", "success-exit-status"}, warn: []string{"WARN", "realtime", "success-exit-status cannot name"}},
 		{name: "force", unit: "RestartForceExitStatus=7 SIGHUP",
-			want: []string{"restart-force-exit-status = 7"}, warn: []string{"WARN", "SIGHUP", "exit codes only"},
+			want: []string{"restart-force-exit-status = 7 SIGHUP"},
 			check: func(d *ServiceDescription) error {
-				if !slices.Equal(d.RestartForceExitCodes, []int{7}) {
-					return fmt.Errorf("restart-force-exit-status = %v", d.RestartForceExitCodes)
+				if !slices.Equal(d.RestartForceExitCodes, []int{7}) || !slices.Equal(d.RestartForceExitSignals, []syscall.Signal{syscall.SIGHUP}) {
+					return fmt.Errorf("restart-force-exit-status = %v %v", d.RestartForceExitCodes, d.RestartForceExitSignals)
 				}
 				return nil
 			}},
+		{name: "force, realtime signal", unit: "RestartForceExitStatus=7 RTMIN+2",
+			want: []string{"restart-force-exit-status = 7"}, warn: []string{"WARN", "realtime", "restart-force-exit-status cannot name"}},
+		// systemd asks RestartPreventExitStatus= first, slinit the other.
+		{name: "force and prevent", unit: "RestartForceExitStatus=7 SIGHUP SIGKILL\nRestartPreventExitStatus=KILL 7",
+			want: []string{"restart-force-exit-status = SIGHUP", "normal-exit = SIGKILL 7"}},
+		{name: "force and prevent alike", unit: "RestartPreventExitStatus=SIGKILL\nRestartForceExitStatus=SIGKILL",
+			want: []string{"normal-exit = SIGKILL"}, none: []string{"restart-force-exit-status"}},
 
 		// Killing.
 		{name: "kill-mode", unit: "KillMode=control-group", want: []string{"kill-mode = control-group"},
@@ -196,12 +203,10 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 				return nil
 			}},
 		// systemd restarts after a status RestartForceExitStatus= lists
-		// whatever Restart= says. slinit's list takes no signal: with
-		// on-failure an ABRT end restarts all the same, with
-		// on-watchdog every signal is in normal-exit and it does not.
+		// whatever Restart= says, and slinit's list wins over the
+		// normal-exit on-watchdog is made of.
 		{name: "restart on-watchdog with a forced signal", unit: "Restart=on-watchdog\nRestartForceExitStatus=SIGABRT 3",
-			want: []string{"restart-force-exit-status = 3"},
-			warn: []string{"WARN", "RestartForceExitStatus=", "SIGABRT", "on-watchdog", "not restarted"}},
+			want: []string{"restart-force-exit-status = SIGABRT 3"}},
 		{name: "restart on-watchdog forking", unit: "Type=forking\nPIDFile=/run/d.pid\nRestart=on-watchdog",
 			want: []string{"restart = on-failure"}, none: []string{"normal-exit"},
 			warn: []string{"NOTE", "Restart=on-watchdog", "Type=forking", "exit code"}},
@@ -946,16 +951,11 @@ func TestSystemdKillModeNotes(t *testing.T) {
 	}
 }
 
-// An empty RestartForceExitStatus= resets the list, the signals it
-// named with it: nothing left to warn about under on-watchdog.
-func TestSystemdOnWatchdogForcedSignalReset(t *testing.T) {
-	_, warns, _ := lcConvert(t, "Restart=on-watchdog\nRestartForceExitStatus=SIGABRT\nRestartForceExitStatus=")
-	if lcWarned(warns, "WARN", "not restarted") {
-		t.Errorf("warned about a signal an empty assignment reset: %v", warns)
-	}
-	_, warns, _ = lcConvert(t, "Restart=on-failure\nRestartForceExitStatus=SIGABRT")
-	if lcWarned(warns, "WARN", "not restarted") {
-		t.Errorf("on-failure restarts after SIGABRT anyway, and was warned about: %v", warns)
+// An empty RestartForceExitStatus= resets the list, signals included.
+func TestSystemdForcedSignalReset(t *testing.T) {
+	_, warns, desc := lcConvert(t, "Restart=on-watchdog\nRestartForceExitStatus=SIGABRT\nRestartForceExitStatus=")
+	if len(desc.RestartForceExitSignals) != 0 || lcWarned(warns, "WARN", "RestartForceExitStatus") {
+		t.Errorf("signals %v after the reset, warnings %v", desc.RestartForceExitSignals, warns)
 	}
 }
 

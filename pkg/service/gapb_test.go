@@ -3,6 +3,7 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -77,9 +78,9 @@ func TestParseExitType(t *testing.T) {
 	}
 }
 
-// TestIsForceRestartExit: only Exited() statuses whose code is in the
-// configured list return true. Signals never match (documented
-// contract), and an empty list disables the check entirely.
+// TestIsForceRestartExit: an exit whose code, or an end by a signal
+// that, is in the configured list returns true. A code is no signal's
+// number, and an empty list disables the check entirely.
 func TestIsForceRestartExit(t *testing.T) {
 	set, _ := newTestSet()
 	svc := NewInternalService(set, "svc")
@@ -101,9 +102,15 @@ func TestIsForceRestartExit(t *testing.T) {
 	if rec.IsForceRestartExit(makeExited(5)) {
 		t.Fatalf("code 5 should not match")
 	}
-	// Signal-terminated: not eligible.
-	if rec.IsForceRestartExit(makeSignaled(9)) {
-		t.Fatalf("signalled exit should never match force-restart list")
+	if rec.IsForceRestartExit(makeSignaled(7)) {
+		t.Fatalf("signal 7 matched exit code 7")
+	}
+	rec.SetRestartForceExitSignals([]syscall.Signal{syscall.SIGHUP, syscall.SIGKILL})
+	if !rec.IsForceRestartExit(makeSignaled(9)) || rec.IsForceRestartExit(makeSignaled(15)) {
+		t.Fatalf("a listed signal should match, another not")
+	}
+	if rec.IsForceRestartExit(makeExited(9)) || rec.IsForceRestartExit(ExitStatus{}) {
+		t.Fatalf("exit code 9, or no status at all, matched signal 9")
 	}
 }
 

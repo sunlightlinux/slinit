@@ -71,6 +71,7 @@ not load them:
   `restrict-network-interfaces` and `bind-network-interface`;
 - `+=` on `socket-permissions`, `socket-uid`, `socket-gid` and
   `socket-directory-mode`;
+- a signal in `restart-force-exit-status`;
 - `numa-mempolicy = preferred` without `numa-nodes`;
 - `riscv64` in `system-call-architectures`, and in `system-call-filter` and
   `system-call-log` the names `listns`, `rseq_slice_yield`, `fchroot` and
@@ -1283,6 +1284,14 @@ does not finish a `u!` account that is not locked yet, whose comment in
   started at once, now with a warning. With `dbus-send` nothing else changes.
   Where `slinitctl` is missing, or older than slinit, the name is looked up
   with `dbus-send` as before.
+
+- **`RestartForceExitStatus=` keeps its signals.** `restart-force-exit-status`
+  took exit codes only, so `RestartForceExitStatus=SIGPIPE` was left out with
+  a warning, and with `Restart=no` or `on-watchdog` the service stayed down
+  where systemd restarts it. The setting takes signal names now, as
+  `normal-exit` and `success-exit-status` do. A status that
+  `RestartPreventExitStatus=` names too is left out of it, as systemd asks
+  that one first.
 
 ## [4.23.1] — 2026-12-20
 

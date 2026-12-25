@@ -159,6 +159,7 @@ func TestRenderShowProcessPopulated(t *testing.T) {
 	sr.stoppedTime = ts.Add(-time.Hour)
 	sr.normalExitCodes = []int{0, 2}
 	sr.restartForceExitCodes = []int{75}
+	sr.restartForceExitSignals = []syscall.Signal{syscall.SIGPIPE, syscall.SIGKILL}
 	sr.jobTimeout = 2500 * time.Millisecond
 	sr.runtimeMax = time.Minute
 	sr.termSignal = syscall.SIGTERM
@@ -231,6 +232,7 @@ func TestRenderShowProcessPopulated(t *testing.T) {
 		"InactiveEnterTimestamp":   "2026-11-26T09:00:00Z",
 		"NormalExitCodes":          "0 2",
 		"RestartForceExitCodes":    "75",
+		"RestartForceExitSignals":  "SIGPIPE SIGKILL",
 		"JobTimeoutUSec":           "2500000",
 		"RuntimeMaxUSec":           "60000000",
 		"KillSignal":               "SIGTERM",

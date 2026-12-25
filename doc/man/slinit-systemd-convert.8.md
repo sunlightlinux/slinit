@@ -126,9 +126,7 @@ too; it is *capability-bounding-set = none* now.)
 **on-watchdog** also puts every exit code and every named signal in
 **normal-exit**, so that, as in systemd, only the watchdog firing
 restarts the service, and, unlike systemd, **runtime-max-sec** and a
-realtime signal (a signal **RestartForceExitStatus** names is warned
-about: **restart-force-exit-status** takes exit codes only, so a run
-that ends by it is not restarted, where systemd restarts it);
+realtime signal;
 **on-abnormal** and **on-abort** also put
 every exit code, 1 to 255, in **normal-exit**, so that, as in systemd,
 an exit code does not restart a service that had started while an

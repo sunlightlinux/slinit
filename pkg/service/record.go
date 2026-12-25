@@ -165,7 +165,8 @@ type ServiceRecord struct {
 	// normalExitCodes (which suppresses restart); this override wins
 	// even when restart=no. Applied in doStop before the per-mode
 	// auto-restart branch.
-	restartForceExitCodes []int
+	restartForceExitCodes   []int
+	restartForceExitSignals []syscall.Signal
 	// systemd RestartMode=. `direct` skips the cascade to hard
 	// dependents on a user-initiated or auto-restart; `normal`
 	// (default) preserves the historical cascade.
@@ -2718,24 +2719,25 @@ func (sr *ServiceRecord) SetNormalExitCodes(c []int) { sr.normalExitCodes = c }
 // regardless of the `restart =` setting. Sibling of normal-exit codes.
 func (sr *ServiceRecord) SetRestartForceExitCodes(c []int) { sr.restartForceExitCodes = c }
 
+// SetRestartForceExitSignals is SetRestartForceExitCodes for signals.
+func (sr *ServiceRecord) SetRestartForceExitSignals(s []syscall.Signal) {
+	sr.restartForceExitSignals = s
+}
+
 // SetRestartMode chooses the cascade behaviour on restart:
 // RestartModeDirect skips the dependent-restart cascade so the
 // dependents keep running through the parent's flip.
 func (sr *ServiceRecord) SetRestartMode(m RestartMode) { sr.restartMode = m }
 
-// IsForceRestartExit reports whether the given exit status matches one
-// of the configured RestartForceExitStatus codes. Signals aren't part
-// of this list — the operator writes signal-based force-restart via
-// autoRestart RestartAlways instead.
+// IsForceRestartExit reports whether es is one of the exit codes or
+// signals restart-force-exit-status lists. As in systemd, a process that
+// exits with 128+N on a signal it caught ended with a code.
 func (sr *ServiceRecord) IsForceRestartExit(es ExitStatus) bool {
-	if !es.Exited() || len(sr.restartForceExitCodes) == 0 {
-		return false
-	}
-	code := es.ExitCode()
-	for _, c := range sr.restartForceExitCodes {
-		if c == code {
-			return true
-		}
+	switch {
+	case es.Exited():
+		return slices.Contains(sr.restartForceExitCodes, es.ExitCode())
+	case es.Signaled():
+		return slices.Contains(sr.restartForceExitSignals, es.Signal())
 	}
 	return false
 }
@@ -6782,10 +6784,10 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 		wantedRestart := false
 		autoRestart := sr.autoRestartThisRun()
 
-		// systemd RestartForceExitStatus: codes that force a restart
+		// systemd RestartForceExitStatus: codes and signals that force a restart
 		// regardless of the `restart =` setting. Applied FIRST so
 		// even a normal-exit code entry gets overridden — the
-		// operator's declared "always come back on THIS code" wins
+		// operator's declared "always come back on THIS" wins
 		// over both `restart = no` and `normal-exit`.
 		if !sr.onceRun && sr.desired.Load() == StateStarted && sr.IsForceRestartExit(exitStatus) {
 			wantedRestart = true

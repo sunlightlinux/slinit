@@ -241,11 +241,12 @@ type ServiceDescription struct {
 	// "use the built-in defaults" (code 0 + admin signals like SIGTERM
 	// for restart=on-failure; nothing extra for restart=yes).
 	NormalExitCodes []int
-	// systemd RestartForceExitStatus: exit codes that force a restart
-	// independent of the `restart =` setting. Sibling of NormalExitCodes;
-	// a code in both wins the force interpretation.
-	RestartForceExitCodes []int
-	NormalExitSignals     []syscall.Signal
+	// systemd RestartForceExitStatus: exit codes and signals that force a
+	// restart independent of the `restart =` setting. Sibling of
+	// NormalExitCodes; one in both wins the force interpretation.
+	RestartForceExitCodes   []int
+	RestartForceExitSignals []syscall.Signal
+	NormalExitSignals       []syscall.Signal
 	// success-exit-status (systemd SuccessExitStatus=): exit codes and
 	// signals that count as a clean exit, as exit code 0 does.
 	SuccessExitCodes   []int
@@ -2439,19 +2440,17 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			desc.SuccessExitSignals = append(desc.SuccessExitSignals, sigs...)
 		}
 	case "restart-force-exit-status":
-		// Same numeric grammar as normal-exit but signal-name tokens
-		// are rejected — force-restart is exit-code-only per systemd.
-		codes, sigs, err := parseNormalExit(value)
+		// normal-exit's grammar, signals included.
+		codes, sigs, err := parseExitStatusList("restart-force-exit-status", value)
 		if err != nil {
-			return fmt.Errorf("restart-force-exit-status: %w", err)
-		}
-		if len(sigs) > 0 {
-			return fmt.Errorf("restart-force-exit-status: signal tokens not accepted")
+			return err
 		}
 		if op == OpEquals {
 			desc.RestartForceExitCodes = codes
+			desc.RestartForceExitSignals = sigs
 		} else {
 			desc.RestartForceExitCodes = append(desc.RestartForceExitCodes, codes...)
+			desc.RestartForceExitSignals = append(desc.RestartForceExitSignals, sigs...)
 		}
 
 	// Timeouts

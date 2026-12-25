@@ -121,15 +121,14 @@ func RenderShow(s Service) string {
 	if len(sr.restartForceExitCodes) > 0 {
 		p("RestartForceExitCodes", intListStr(sr.restartForceExitCodes))
 	}
+	if len(sr.restartForceExitSignals) > 0 {
+		p("RestartForceExitSignals", sigListStr(sr.restartForceExitSignals))
+	}
 	if len(sr.successExit.Codes) > 0 {
 		p("SuccessExitCodes", intListStr(sr.successExit.Codes))
 	}
 	if len(sr.successExit.Signals) > 0 {
-		names := make([]string, len(sr.successExit.Signals))
-		for i, sig := range sr.successExit.Signals {
-			names[i] = sigName(sig)
-		}
-		p("SuccessExitSignals", strings.Join(names, " "))
+		p("SuccessExitSignals", sigListStr(sr.successExit.Signals))
 	}
 	if sr.jobTimeout > 0 {
 		p("JobTimeoutUSec", strconv.FormatInt(sr.jobTimeout.Microseconds(), 10))
@@ -937,6 +936,15 @@ func intListStr(xs []int) string {
 	parts := make([]string, len(xs))
 	for i, x := range xs {
 		parts[i] = strconv.Itoa(x)
+	}
+	return strings.Join(parts, " ")
+}
+
+// sigListStr renders signals as space-separated names.
+func sigListStr(sigs []syscall.Signal) string {
+	parts := make([]string, len(sigs))
+	for i, sig := range sigs {
+		parts[i] = sigName(sig)
 	}
 	return strings.Join(parts, " ")
 }

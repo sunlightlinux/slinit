@@ -1914,12 +1914,15 @@ error. Repeat the line for several targets.
     thousand identical services don't all hit the runtime cap at
     the same wallclock instant.
 
-**restart-force-exit-status**=*STATUS*...
-:   Exit codes that FORCE a restart even when **restart** = *no* or
-    **on-failure** would normally suppress it. Complements
-    **normal-exit** (which suppresses restart). Signal tokens are
-    not accepted here — signals go through the autoRestart /
-    RestartAlways path. Repeatable via *+=*.
+**restart-force-exit-status**=*STATUS*|*SIGNAL*...
+:   Exit codes and signals that FORCE a restart even when **restart** =
+    *no* or **on-failure** would normally suppress it. Complements
+    **normal-exit** (which suppresses restart), with the same grammar,
+    and wins over it. A signal counts when it ended the process, not when
+    the process caught it and exited. Signals are accepted since 4.24.0;
+    before, a file with one was refused. Repeatable via *+=*, and an
+    empty value clears the list. Equivalent to systemd's
+    **RestartForceExitStatus=**.
 
 **restart-mode**=*normal*|*direct*
 :   *direct* skips the dependent-restart cascade — dependents keep
