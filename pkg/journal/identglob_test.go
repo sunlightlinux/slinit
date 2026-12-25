@@ -3,6 +3,7 @@ package journal
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // journalctl's -t and -T take shell patterns (systemd 263).
@@ -64,5 +65,51 @@ func TestIdentifierGlobsBounded(t *testing.T) {
 	}
 	if f.Match(&Event{SyslogIdentifier: strings.Repeat("a", 60000)}) {
 		t.Error("a pattern was tried on an identifier of 60000 bytes")
+	}
+}
+
+// The patterns are read once for a query, not for each event of the ring:
+// 340 of them took PID 1 seconds.
+func TestIdentifierGlobsReadOnce(t *testing.T) {
+	f := manyGlobs(t)
+	e := &Event{SyslogIdentifier: strings.Repeat("ab", maxGlobIdent/2)}
+	if n := testing.AllocsPerRun(20, func() { f.Match(e) }); n > 5 {
+		t.Errorf("%v allocations for an event", n)
+	}
+}
+
+func manyGlobs(t testing.TB) *QueryFilter {
+	f := &QueryFilter{MinPriority: -1}
+	for range 340 {
+		f.Identifiers = append(f.Identifiers, "*b?")
+	}
+	if err := f.CompileIdentifiers(); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func BenchmarkIdentifierGlobsFullRing(b *testing.B) {
+	buf := NewEventBuffer(0)
+	for range 4096 {
+		buf.Push(&Event{SyslogIdentifier: strings.Repeat("ab", maxGlobIdent/2)})
+	}
+	f := manyGlobs(b)
+	for b.Loop() {
+		buf.Query(*f, 0)
+	}
+}
+
+func TestQueryUntilStops(t *testing.T) {
+	buf := NewEventBuffer(16)
+	for range 16 {
+		buf.Push(&Event{Msg: "x"})
+	}
+	f := QueryFilter{MinPriority: -1, Matches: [][]string{{"MESSAGE=x"}}}
+	asked := 0
+	defer func(d time.Duration) { queryStopInterval = d }(queryStopInterval)
+	queryStopInterval = 0
+	if got, _ := buf.QueryUntil(f, 0, func() bool { asked++; return asked == 5 }); len(got) != 4 {
+		t.Errorf("%d events, want the 4 before the stop", len(got))
 	}
 }

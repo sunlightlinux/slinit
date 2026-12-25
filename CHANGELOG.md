@@ -890,6 +890,10 @@ verified with `git tag -v`.
   input devices and graphics cards every five minutes and not every ten
   seconds, as an event tells it of them at once.
 
+- `slinit-journalctl -t` with many patterns kept PID 1 busy for seconds: each
+  was read again for every entry it keeps. They are read once and tried
+  together, and a query whose client has gone ends.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

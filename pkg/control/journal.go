@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/journal"
@@ -173,6 +176,26 @@ func journalEntryPayload(evt *journal.Event) ([]byte, bool) {
 	return data, len(data) <= MaxPayloadSize
 }
 
+// peerGone reports whether the client has closed the connection, or the
+// server has. A client that only ended its requests is still there.
+func (c *Connection) peerGone() bool {
+	sc, ok := c.conn.(syscall.Conn)
+	if !ok {
+		return false
+	}
+	rc, err := sc.SyscallConn()
+	if err != nil {
+		return true
+	}
+	gone := false
+	err = rc.Control(func(fd uintptr) {
+		p := []unix.PollFd{{Fd: int32(fd)}} // POLLHUP needs no asking
+		n, _ := unix.Poll(p, 0)
+		gone = n > 0 && p[0].Revents&(unix.POLLHUP|unix.POLLERR) != 0
+	})
+	return gone || err != nil
+}
+
 // handleJournalQuery reads a JSON-encoded JournalQueryRequest, resolves
 // it against the process-wide journal ring buffer, and streams matching
 // events back as RplyJournalEntry packets followed by RplyJournalDone.
@@ -213,7 +236,10 @@ func (c *Connection) handleJournalQuery(payload []byte) error {
 	// Before the ring is read: this may be slinit-journald, which has just
 	// bound its socket.
 	journal.GlobalExpectListener()
-	events, _ := buf.Query(filter, req.EffectiveLimit())
+	events, _ := buf.QueryUntil(filter, req.EffectiveLimit(), c.peerGone)
+	if c.peerGone() {
+		return errConnClosed
+	}
 	for _, evt := range events {
 		data, ok := []byte(nil), false
 		if req.Long {
@@ -311,7 +337,10 @@ func (c *Connection) handleJournalSubscribe(payload []byte) error {
 	// (systemd prints last N then follows). Only if a buffer exists.
 	var sent map[*journal.Event]struct{}
 	if buf := journal.GlobalBuffer(); buf != nil && !req.NoBacklog {
-		past, _ := buf.Query(filter, req.EffectiveLimit())
+		past, _ := buf.QueryUntil(filter, req.EffectiveLimit(), c.peerGone)
+		if c.peerGone() {
+			return errConnClosed
+		}
 		sent = make(map[*journal.Event]struct{}, len(past))
 		for _, evt := range past {
 			sent[evt] = struct{}{}

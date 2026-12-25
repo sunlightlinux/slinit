@@ -22,7 +22,7 @@ const (
 // identSet is the names of -t or of -T prepared by CompileIdentifiers.
 type identSet struct {
 	exact map[string]bool
-	globs []string
+	globs *posixglob.Set // nil: no pattern
 }
 
 func compileIdentSet(names []string) (*identSet, error) {
@@ -30,16 +30,20 @@ func compileIdentSet(names []string) (*identSet, error) {
 		return nil, nil
 	}
 	s := &identSet{exact: make(map[string]bool, len(names))}
+	var globs []string
 	size := 0
 	for _, n := range names {
 		s.exact[n] = true // a pattern too: "[x]" may be the identifier
 		if strings.ContainsAny(n, "*?[") {
-			s.globs = append(s.globs, n)
+			globs = append(globs, n)
 			size += len(n)
 		}
 	}
 	if size > MaxIdentGlobBytes {
 		return nil, fmt.Errorf("identifier patterns of %d bytes (max %d)", size, MaxIdentGlobBytes)
+	}
+	if len(globs) > 0 {
+		s.globs = posixglob.NewSet(globs)
 	}
 	return s, nil
 }
@@ -48,23 +52,14 @@ func (s *identSet) match(ident string) bool {
 	if s.exact[ident] {
 		return true
 	}
-	if len(s.globs) == 0 || len(ident) > maxGlobIdent {
-		return false
-	}
-	for _, g := range s.globs {
-		if identGlob(g, ident) {
-			return true
-		}
-	}
-	return false
+	return s.globs != nil && len(ident) <= maxGlobIdent && s.globs.Match(ident)
 }
 
 // identGlob is fnmatch(3) with FNM_NOESCAPE, as journalctl matches
 // identifiers: unlike in a unit's name, a wildcard takes a slash, or
 // "postfix*" would leave out "postfix/smtpd".
 func identGlob(pattern, ident string) bool {
-	noSlash := func(s string) string { return strings.ReplaceAll(s, "/", "\x01") }
-	return posixglob.Match(noSlash(pattern), noSlash(ident))
+	return posixglob.NewSet([]string{pattern}).Match(ident)
 }
 
 // CompileIdentifiers checks the patterns among Identifiers and

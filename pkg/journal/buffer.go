@@ -525,6 +525,16 @@ func (q QueryFilter) TimesAndBootOnly() bool {
 // (most recent kept). Also returns the current Seq so the caller can
 // detect eviction between calls.
 func (b *EventBuffer) Query(filter QueryFilter, limit int) (events []*Event, seq uint64) {
+	return b.QueryUntil(filter, limit, func() bool { return false })
+}
+
+// queryStopInterval is how often QueryUntil asks whether to stop. A var
+// for tests.
+var queryStopInterval = 50 * time.Millisecond
+
+// QueryUntil is Query for one who may lose interest: with a grep pattern
+// it can take long. It ends with what it has once stop reports true.
+func (b *EventBuffer) QueryUntil(filter QueryFilter, limit int, stop func() bool) (events []*Event, seq uint64) {
 	snap, s := b.Snapshot()
 
 	if filter.isEmpty() {
@@ -537,7 +547,14 @@ func (b *EventBuffer) Query(filter QueryFilter, limit int) (events []*Event, seq
 
 	// Slow path: filter each event.
 	matched := make([]*Event, 0, len(snap))
+	asked := time.Now()
 	for _, e := range snap {
+		if time.Since(asked) >= queryStopInterval {
+			if stop() {
+				break
+			}
+			asked = time.Now()
+		}
 		if filter.Match(e) {
 			matched = append(matched, e)
 		}
