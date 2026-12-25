@@ -14,9 +14,11 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
+	"golang.org/x/sys/unix"
 )
 
 // PrivateBus starts a dbus-daemon of its own for the test and returns its
@@ -188,6 +190,34 @@ func Peer(t *testing.T, opts ...dbus.ConnOption) (conn *dbus.Conn, peer *net.Uni
 	}
 	t.Cleanup(func() { peer.Close() })
 	return conn, peer
+}
+
+// Stall has conn, made by Peer, send a signal of more than the socket takes,
+// so that this write holds conn's send lock until the test reads from peer
+// or closes it. It returns when the write is under way.
+func Stall(t *testing.T, conn *dbus.Conn, peer *net.UnixConn) {
+	t.Helper()
+	go conn.Emit("/stall", "stall.Stall.Signal", strings.Repeat("x", 8<<20))
+	rc, err := peer.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
+		var n int
+		var ierr error
+		if err := rc.Control(func(fd uintptr) { n, ierr = unix.IoctlGetInt(int(fd), unix.TIOCINQ) }); err != nil || ierr != nil {
+			t.Fatal(err, ierr)
+		}
+		if n >= 8<<20 {
+			t.Skip("the socket took the whole signal: no stall to test behind")
+		}
+		if n > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the signal is not being written")
+		}
+	}
 }
 
 // saslServer answers a godbus client's handshake. It reads a byte at a

@@ -6,7 +6,6 @@ import (
 	"net"
 	"os"
 	"strconv"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -85,29 +84,8 @@ func TestReplyFDSurvivesAStalledBus(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The bus stops reading: signals until a write blocks, holding the
-	// send lock.
-	var sent atomic.Int64
-	go func() {
-		big := make([]byte, 60000)
-		for i := 0; i < 100; i++ {
-			if server.Emit("/r", "r.R.S", big) != nil {
-				return
-			}
-			sent.Add(1)
-		}
-	}()
-	for last := int64(-1); ; {
-		time.Sleep(100 * time.Millisecond)
-		n := sent.Load()
-		if n == last {
-			break
-		}
-		last = n
-	}
-	if sent.Load() == 100 {
-		t.Skip("the socket took every signal: no stall to test behind")
-	}
+	// The bus stops reading: a write that blocks holds the send lock.
+	dbustest.Stall(t, server, peer)
 
 	call := &dbus.Message{
 		Type: dbus.TypeMethodCall,

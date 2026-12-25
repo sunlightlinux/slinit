@@ -7,7 +7,6 @@ import (
 	"os"
 	"reflect"
 	"sort"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -88,27 +87,7 @@ func stalledGive(t *testing.T, grace time.Duration, opts ...dbus.ConnOption) (co
 	if err := Export(conn, g, "/g", "g.G"); err != nil {
 		t.Fatal(err)
 	}
-	var sent atomic.Int64
-	go func() {
-		big := make([]byte, 60000)
-		for i := 0; i < 100; i++ {
-			if conn.Emit("/g", "g.G.S", big) != nil {
-				return
-			}
-			sent.Add(1)
-		}
-	}()
-	for last := int64(-1); ; {
-		time.Sleep(100 * time.Millisecond)
-		n := sent.Load()
-		if n == last {
-			break
-		}
-		last = n
-	}
-	if sent.Load() == 100 {
-		t.Skip("the socket took every signal: no stall to test behind")
-	}
+	dbustest.Stall(t, conn, peer)
 	call := &dbus.Message{
 		Type: dbus.TypeMethodCall,
 		Headers: map[dbus.HeaderField]dbus.Variant{
