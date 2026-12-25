@@ -8,7 +8,9 @@
 # which runs as that user too. `--ulimit` gives PID 1 the low hard limit.
 # Only a real root may raise it: the kernel does not take the capability of
 # a user namespace for it, so under rootless Podman `--cap-add` changes
-# nothing.
+# nothing. Its nproc limits are high because rootless Podman counts the
+# caller's processes on the host too: with 200 its own clone failed on a
+# busy machine.
 
 N=slinit-ct-rlim-$$
 SVC=$(new_svcdir)
@@ -32,16 +34,16 @@ log-type = file
 logfile = /tmp/$1.log
 EOF
 }
-mk up nobody 150:unlimited
+mk up nobody 6000:unlimited
 mk root root unlimited
-mk plain nobody 150:160
+mk plain nobody 6000:6400
 cat > "$SVC/inst" <<'EOF'
 type = process
 command = /bin/grep -e processes -e stack /proc/self/limits
 run-as = nobody
 socket-listen = tcp:127.0.0.1:7037
 socket-accept = yes
-rlimit-nproc = 150:unlimited
+rlimit-nproc = 6000:unlimited
 rlimit-stack = 1048576:unlimited
 log-type = file
 logfile = /tmp/inst.log
@@ -50,7 +52,7 @@ EOF
 limits() { "$RUNTIME" exec $N cat "/tmp/$1.log" 2>&1 | tr -s ' '; }
 
 for cap in add drop; do
-    ct_start $N "$SVC" --ulimit nproc=100:200 --ulimit stack=2097152:4194304 --cap-$cap SYS_RESOURCE
+    ct_start $N "$SVC" --ulimit nproc=4000:8000 --ulimit stack=2097152:4194304 --cap-$cap SYS_RESOURCE
     ct_wait_ready $N 10
     check $? "cap-$cap: boot service reached STARTED"
     sleep 1
@@ -60,24 +62,24 @@ for cap in add drop; do
     done
     real=$("$RUNTIME" exec $N cat /proc/self/uid_map 2>/dev/null | tr -s ' ')
     if [ $cap = add ] && [ "${real# }" = "0 0 4294967295" ]; then
-        up="150 unlimited" root="unlimited unlimited"
+        up="6000 unlimited" root="unlimited unlimited"
     else
-        up="150 200" root="200 200"
+        up="6000 8000" root="8000 8000"
     fi
     limits up | grep -q "Max processes $up "
     check $? "cap-$cap: run-as nobody: $up (got: $(limits up))"
     limits root | grep -q "Max processes $root "
     check $? "cap-$cap: root: $root (got: $(limits root))"
-    limits plain | grep -q "Max processes 150 160 "
-    check $? "cap-$cap: below the hard limit: 150 160 (got: $(limits plain))"
+    limits plain | grep -q "Max processes 6000 6400 "
+    check $? "cap-$cap: below the hard limit: 6000 6400 (got: $(limits plain))"
     inst=$("$RUNTIME" exec $N timeout 10 nc 127.0.0.1 7037 < /dev/null 2>&1 | tr -s ' ')
     echo "$inst" | grep -q "Max processes $up "
     check $? "cap-$cap: instance of socket-accept: $up (got: $inst)"
-    stack="1048576 ${up#150 }"
-    [ "$up" = "150 200" ] && stack="1048576 4194304"
+    stack="1048576 ${up#6000 }"
+    [ "$up" = "6000 8000" ] && stack="1048576 4194304"
     echo "$inst" | grep -q "Max stack size $stack "
     check $? "cap-$cap: its rlimit-stack: $stack (got: $inst)"
-    if [ "$root" = "200 200" ]; then
+    if [ "$root" = "8000 8000" ]; then
         limits inst | grep -q "rlimit-nproc"
         check $? "cap-$cap: the log of socket-accept names the limit (got: $(limits inst))"
         limits up | grep -q "rlimit-nproc"
