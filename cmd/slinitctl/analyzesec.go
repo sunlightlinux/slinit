@@ -17,8 +17,8 @@ import (
 // analyzeSecOpts are analyze security's options; the other analyze
 // subcommands refuse them.
 var analyzeSecOpts = []cmdOpt{
-	{names: "--json", arg: "MODE", help: "security: print JSON: pretty, short or off"},
-	{names: "-j", help: "security: --json=pretty on a terminal, short otherwise"},
+	{names: "--json", arg: "MODE", help: "security, restart-delays: print JSON: pretty, short or off"},
+	{names: "-j", help: "security, restart-delays: --json=pretty on a terminal, short otherwise"},
 	{names: "--threshold", arg: "N", help: "security: fail when an exposure is above N tenths (0-100)"},
 }
 

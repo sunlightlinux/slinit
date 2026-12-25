@@ -5505,8 +5505,8 @@ Flags:
       --output-fields=A,B,C   Restrict verbose/export/JSON to these field keys
   -u, --unit=NAME             Filter by service unit (repeatable — OR-set)
   -U, --user-unit=NAME        Filter by user-scope unit (also forces --user)
-  -t, --identifier=IDENT      Include events with matching SYSLOG_IDENTIFIER (repeatable)
-  -T, --exclude-identifier=I  Drop events with matching SYSLOG_IDENTIFIER (repeatable)
+  -t, --identifier=IDENT      Include events with matching SYSLOG_IDENTIFIER (shell pattern, repeatable)
+  -T, --exclude-identifier=I  Drop events with matching SYSLOG_IDENTIFIER (shell pattern, repeatable)
       --facility=NAME|N       Keep entries of these syslog facilities (comma-separated;
                               "help" lists the names)
   -g, --grep=PATTERN          RE2 regex on MESSAGE; default case-insensitive if pattern is all-lowercase
