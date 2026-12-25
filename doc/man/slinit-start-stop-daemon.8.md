@@ -158,8 +158,9 @@ does not stop the start.
 :   Write /proc/*PID*/oom_score_adj. Value range **-1000** to **1000**.
 
 **-k**, **--umask** *OCT*
-:   Set the process umask (octal). Default **022**, as in OpenRC (since
-    4.24.0; before, that of the caller).
+:   Set the process umask (octal). Default **022** as in OpenRC,
+    plus what the caller's umask takes away beyond that: one of **077**
+    stays (since 4.24.0; before, that of the caller).
 
 **-0**, **--stdin** *PATH*
 :   Redirect stdin from *PATH*.

@@ -185,10 +185,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
 
 - A daemon that `slinit-start-stop-daemon` or `slinit-supervise-daemon` starts
   gets what OpenRC gives it: the `HOME` and `USER` of its `--user`, a umask of
-  022, and none of the init script's variables (`RC_*`, `SSD_*`, `EINFO_*`,
+  at least 022, and none of the init script's variables (`RC_*`, `SSD_*`, `EINFO_*`,
   `SVCNAME`). It had those of whoever called, so a daemon started from an
-  administrator's shell differed from one started at boot. Compat: a caller
-  with a stricter umask gives `--umask`; `--env` sets a variable as before.
+  administrator's shell differed from one started at boot. A caller with
+  a stricter umask, such as 077, passes it on, where OpenRC always takes 022;
+  `--umask` decides alone. Compat: a caller with a umask of 002 that wants it
+  for the daemon gives `--umask 002`; `--env` sets a variable as before.
 
 - `slinitctl getallenv`, `getallenv-global` and `show-environment` print a
   value with a newline on one line, as `$'...'` with C escapes, as

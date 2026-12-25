@@ -152,9 +152,14 @@ func runSupervisor(opts Options) int {
 	}
 }
 
-// defaultUmask is the daemon's without --umask, as in OpenRC, whatever
-// that of the shell is that calls us.
-const defaultUmask = 0o022
+// daemonUmask is the daemon's: --umask, or 022 as in OpenRC. Unlike there,
+// a caller with a stricter one keeps what it takes away.
+func daemonUmask(given *uint32, caller int) int {
+	if given != nil {
+		return int(*given)
+	}
+	return caller | 0o022
+}
 
 // startDaemon fork/execs the child under the configured attrs and
 // returns its identity plus a channel that signals daemon exit. The
@@ -212,12 +217,9 @@ func startDaemon(opts Options) (procIdentity, <-chan string, error) {
 		closeStdio(cmd)
 		return procIdentity{}, nil, err
 	}
-	umask := defaultUmask
-	if opts.Umask != nil {
-		umask = int(*opts.Umask)
-	}
-	old := syscall.Umask(umask)
+	old := syscall.Umask(0o077) // the only way to read it
 	defer syscall.Umask(old)
+	syscall.Umask(daemonUmask(opts.Umask, old))
 
 	err = cmd.Start()
 	// The child has its own copies now; ours would stay open until a

@@ -166,9 +166,14 @@ func waitWithProgress(d time.Duration, opts Options) {
 	fmt.Fprintln(os.Stderr)
 }
 
-// defaultUmask is the daemon's without --umask, as in OpenRC, whatever
-// that of the shell is that calls us.
-const defaultUmask = 0o022
+// daemonUmask is the daemon's: --umask, or 022 as in OpenRC. Unlike there,
+// a caller with a stricter one keeps what it takes away.
+func daemonUmask(given *uint32, caller int) int {
+	if given != nil {
+		return int(*given)
+	}
+	return caller | 0o022
+}
 
 // childEnv is the daemon's environment: --env over what OpenRC leaves of
 // ours for the user it runs as.
@@ -245,12 +250,9 @@ func spawn(binary string, argv []string, opts Options) (int, *notifyState, error
 	if err != nil {
 		return 0, nil, err
 	}
-	umask := defaultUmask
-	if opts.Umask != nil {
-		umask = int(*opts.Umask)
-	}
-	old := syscall.Umask(umask)
+	old := syscall.Umask(0o077) // the only way to read it
 	defer syscall.Umask(old)
+	syscall.Umask(daemonUmask(opts.Umask, old))
 
 	if err := cmd.Start(); err != nil {
 		if state != nil {

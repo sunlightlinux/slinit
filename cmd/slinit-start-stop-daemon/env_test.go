@@ -32,27 +32,39 @@ func TestChildEnv(t *testing.T) {
 	}
 }
 
-// The daemon's umask is 022 unless --umask says otherwise, not that of
-// the shell that calls.
+// The daemon's umask is 022 or what the caller's takes away beyond that;
+// --umask decides alone. The caller's own is as before.
 func TestChildUmask(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip(err)
 	}
-	defer syscall.Umask(syscall.Umask(0o077))
+	before := syscall.Umask(0o022)
+	defer syscall.Umask(before)
 	t.Setenv("RC_SVCNAME", "web")
-	own := uint32(0o027)
-	for want, umask := range map[string]*uint32{"0022": nil, "0027": &own} {
+	loose := uint32(0o022)
+	for _, tc := range []struct {
+		caller int
+		given  *uint32
+		want   string
+	}{{0, nil, "0022"}, {0o002, nil, "0022"}, {0o027, nil, "0027"}, {0o077, nil, "0077"}, {0o077, &loose, "0022"}} {
 		out := filepath.Join(t.TempDir(), "out")
-		if _, _, err := spawn(sh, []string{sh, "-c", `echo "$(umask)$RC_SVCNAME"`}, Options{Stdout: out, Umask: umask}); err != nil {
+		syscall.Umask(tc.caller)
+		_, _, err := spawn(sh, []string{sh, "-c", `echo "$(umask)$RC_SVCNAME"`}, Options{Stdout: out, Umask: tc.given})
+		if now := syscall.Umask(0o022); now != tc.caller {
+			t.Errorf("our own umask is %#o after the start, want %#o", now, tc.caller)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Readable whatever the caller's umask was.
+		if err := os.Chmod(out, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		got, err := os.ReadFile(out)
-		if err != nil || strings.TrimSpace(string(got)) != want {
-			t.Errorf("umask and RC_SVCNAME: %q, %v; want %s and none", got, err, want)
+		if err != nil || strings.TrimSpace(string(got)) != tc.want {
+			t.Errorf("caller %#o, --umask %v: umask and RC_SVCNAME %q, %v; want %s and none",
+				tc.caller, tc.given != nil, got, err, tc.want)
 		}
-	}
-	if now := syscall.Umask(0o077); now != 0o077 {
-		t.Errorf("our own umask is now %#o", now)
 	}
 }

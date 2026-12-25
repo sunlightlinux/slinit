@@ -118,8 +118,9 @@ daemon.
 :   Write to /proc/*PID*/oom_score_adj. Range **-1000** to **1000**.
 
 **-k**, **--umask** *OCT*
-:   Octal umask. Default **022**, as in OpenRC (since 4.24.0; before,
-    that of the caller).
+:   Octal umask. Default **022** as in OpenRC, plus what the
+    caller's umask takes away beyond that: one of **077** stays (since
+    4.24.0; before, that of the caller).
 
 **-I**, **--ionice** *CLASS*[**:***LEVEL*]
 :   **ioprio_set**(2). *CLASS* is **rt**/**realtime** (1),
