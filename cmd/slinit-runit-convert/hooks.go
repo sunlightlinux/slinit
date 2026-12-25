@@ -59,6 +59,27 @@ func callsSV(script string) bool {
 	return false
 }
 
+// svWarnings says where a script calls sv in a way that --with-sv does not
+// answer: from an interpreter that is no shell, or as a program, by its
+// path or through exec, where a shell function is not looked for.
+func svWarnings(name, script string) []warning {
+	if isBinary(script) {
+		return nil
+	}
+	for _, line := range strings.Split(script, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") || !svWordRe.MatchString(line) {
+			continue
+		}
+		if !isShell(script) || svProgramRe.MatchString(line) {
+			return []warning{{"WARN", fmt.Sprintf(
+				"%s calls sv in %q, which nothing answers under slinit — edit the script (in a shell script, a plain `sv` works)",
+				name, line)}}
+		}
+	}
+	return nil
+}
+
 // control is a control-command-SIGNAL setting.
 type control struct{ signal, command string }
 
@@ -93,6 +114,7 @@ func controlScripts(dir string) (out []control, warns []warning) {
 			warns = append(warns, warning{"WARN", fmt.Sprintf(
 				"control/%s reads supervise/, which runsv keeps and slinit does not — edit the script", name)})
 		}
+		warns = append(warns, svWarnings("control/"+name, string(b))...)
 		run := `"$0"`
 		if callsSV(string(b)) && isShell(string(b)) {
 			run = `'` + strings.ReplaceAll(self(), `'`, `'\''`) + `' --with-sv "$0"`

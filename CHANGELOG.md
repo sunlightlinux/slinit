@@ -1345,23 +1345,32 @@ does not finish a `u!` account that is not locked yet, whose comment in
 
 - `slinit-runit-convert`: the `NAME-log` service made from `log/run` is
   started with the service. Nothing started it, so the log went nowhere and
-  a daemon that writes much stood still once the pipe was full.
+  a daemon that writes much stood still once the pipe was full. With a
+  `log/down` it is `manual` and the service does not wait for it. `log/finish`
+  and `log/control`, which `runsv` does not run, are left out.
 
 - `slinit-runit-convert` writes `restart-limit-count = 0`: `runsv` starts a
   service again as long as it takes, and slinit gave up after three starts
-  in ten seconds, as when the service waits for another in its `run`.
+  in ten seconds, as when `run` ends with an error until another service is
+  there. One with a `check` script that ends before the check passes is a
+  start that failed, which slinit does not try again.
 
 - `slinit-runit-convert` maps `control/t` and its kind to
   `control-command-TERM` and so on, and keeps the signal for a script that
   fails, as `runsv` does. `finish` and the control scripts run as root also
   where `chpst -u` gives the daemon another user; with a `check` script, or
-  `chpst -C` and any of these, `run` keeps its `chpst`.
+  `chpst -C` and any of these, `run` keeps its `chpst`. They have a minute
+  (`hook-timeout`), not five seconds; `runsv` waits for ever.
 
 - `sv` works in the scripts of a converted runit service:
   `slinit-runit-convert --with-sv SCRIPT` runs one with an `sv` that asks
   `slinitctl`. smartd's `finish`, which takes the service down with `sv d`,
-  and a check in an `if` had no answer. A script that is no shell's gets
-  the warning as before.
+  and a check in an `if` had no answer. A script that is no shell's, or
+  that calls `sv` by its path, gets a warning. slinit 4.23.1 and older
+  cannot run a file with `--with-sv` in it: convert again after going back.
+
+- `slinit-runit-convert`: a `run`, `finish` or `check` that is a program, or
+  a link to one, is the command itself. It was given to `/bin/sh`.
 
 ## [4.23.1] — 2026-12-20
 

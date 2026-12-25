@@ -1,7 +1,20 @@
 # shellcheck shell=dash disable=SC1090
 # Read before a runit script that calls sv(8): sh -c THIS SCRIPT [ARGS].
 # Nothing runs runsv under slinit, so sv always failed. This one asks
-# slinitctl, by the last part of the service's path, as slinit names it.
+# slinitctl, by the last part of the service's path, as slinit names it;
+# the log service of NAME, NAME/log, is NAME-log.
+_sv_name() {
+	_sv_n=${1%/}
+	case $_sv_n in
+	. | ./*) _sv_n=$PWD${_sv_n#.} ;;
+	.. | ../*) _sv_n=${PWD%/*}${_sv_n#..} ;;
+	esac
+	case $_sv_n in
+	/etc/sv/log | */service/log) ;;
+	*/log) _sv_n=${_sv_n%/log}-log ;;
+	esac
+	_sv_n=${_sv_n##*/}
+}
 _sv_up() {
 	_sv_i=0
 	until slinitctl --system is-started "$1" >/dev/null 2>&1; do
@@ -24,15 +37,14 @@ sv() {
 	_sv_cmd=$1
 	shift
 	for _sv_n; do
-		_sv_n=${_sv_n%/}
-		[ "$_sv_n" != . ] || _sv_n=$PWD
-		_sv_n=${_sv_n##*/}
+		_sv_name "$_sv_n"
 		# --no-wait: a script of the service itself may ask, and slinit
 		# waits for the script.
 		case $_sv_cmd in
 		check) _sv_up "$_sv_n" ;;
 		s | status) slinitctl --system is-started "$_sv_n" ;;
-		u | up | o | once) slinitctl --system --no-wait start "$_sv_n" ;;
+		o | once) slinitctl --system once "$_sv_n" ;;
+		u | up) slinitctl --system --no-wait start "$_sv_n" ;;
 		start) slinitctl --system --no-wait start "$_sv_n" >/dev/null && _sv_up "$_sv_n" ;;
 		d | down | stop | force-stop | shutdown | force-shutdown | x | exit)
 			slinitctl --system --no-wait stop "$_sv_n" ;;

@@ -31,7 +31,7 @@ Each svdir becomes a **process** service with **restart = yes**,
 | *check* | **ready-check-command =** *interpreter* *svdir*/check |
 | *down* | **manual = yes** |
 | *conf* | read by the *run* script itself, which is then run by its shell (since 4.24.0; before, an **env-file**) |
-| *log/run* | a companion service *name*-log with **consumer-of** *name*; **log-type = pipe** and **waits-for** *name*-log on the primary |
+| *log/run* | a companion service *name*-log with **consumer-of** *name*; **log-type = pipe** and **waits-for** *name*-log on the primary; with *log/down* the companion is **manual** and there is no **waits-for** |
 | *control/* **t h a i q k 1 2 p c** | **control-command-TERM** and so on (since 4.24.0); the signal is sent if the script fails, as **runsv** does |
 | *control/* **d u o x** | not mapped, with a warning |
 | `sv check DEP` in *run* | **waits-for: DEP**, and the check left out |
@@ -49,13 +49,19 @@ A script with any other use of **sv**, and a *finish*, *check* or control
 script that has one, is run as **slinit-runit-convert \--with-sv**
 *script* (since 4.24.0), by the path the program had when it converted.
 That gives the script an **sv** which asks **slinitctl**(8) about the
-service named by the last part of the path. A script for an interpreter
-that is no shell is not changed, with a warning.
+service named by the last part of the path; *name*/log is *name*-log. It
+is a function of the shell: a script for an interpreter that is no shell,
+or one that calls */usr/bin/sv* or **exec sv**, gets a warning. slinit
+before 4.24.0 has no **\--with-sv**: convert again after going back to one.
 
 **runsv** runs *finish*, *check* and the control scripts itself, as root
 in the svdir. They stay so where **chpst -u** makes a **run-as**
 (**+** before the command); with a *check* script, or with **chpst -C**
-and any of them, *run* is run by its shell and keeps **chpst**.
+and any of them, *run* is run by its shell and keeps **chpst**. With
+*finish* or a control script, **hook-timeout** is 60: **runsv** waits for
+them without a limit. It runs neither for the log service, so *log/finish*
+and *log/control* are left out. A script that is a program, or a link to
+one, is the command itself.
 
 **chpst** options in the *run* script map where slinit has an
 equivalent: **-u** → **run-as**, **-b** → argv[0], **-e** → **env-dir**

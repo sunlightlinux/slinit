@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
 )
@@ -79,6 +80,82 @@ func TestLogServiceIsStarted(t *testing.T) {
 	}
 	if log == nil || log.ConsumerOf != "svc" {
 		t.Errorf("log service %+v", log)
+	}
+}
+
+// With log/down runsv starts the service and not the log service; a
+// waits-for on one that is manual never ends. It runs no finish and no
+// control script for the log service either.
+func TestLogServiceThatIsDown(t *testing.T) {
+	_, desc, log, warns := convertDir(t, map[string]string{
+		"run": "#!/bin/sh\nexec sleep 1\n", "log/run": "#!/bin/sh\nexec cat\n", "log/down": "",
+		"log/finish": "#!/bin/sh\n", "log/control/t": "#!/bin/sh\n",
+	})
+	if len(desc.WaitsFor) != 0 || !log.ManualStart {
+		t.Errorf("waits-for %v, log manual %v", desc.WaitsFor, log.ManualStart)
+	}
+	if len(log.FinishCommand) != 0 || len(log.ControlCommands) != 0 {
+		t.Errorf("log service: finish-command %q, control-commands %q", log.FinishCommand, log.ControlCommands)
+	}
+	if !slices.ContainsFunc(warns, func(w warning) bool { return w.level == "WARN" && strings.Contains(w.msg, "log/down") }) {
+		t.Errorf("warnings %v", warns)
+	}
+}
+
+// A run that is a link to a program was given to /bin/sh.
+func TestRunThatIsAProgram(t *testing.T) {
+	dir, _, _, _ := convertDir(t, map[string]string{"run": "", "log/run": "", "finish": "", "check": ""})
+	for _, name := range []string{"run", "log/run", "finish", "check"} {
+		p := filepath.Join(dir, name)
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/proc/self/exe", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, _, err := convertService(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{"run": cfg.command, "log/run": cfg.logChild.command,
+		"finish": cfg.finishCommand, "check": cfg.readyCheckCmd} {
+		if want := joinCommand([]string{filepath.Join(dir, name)}); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+}
+
+// "#!/bin/sh -" ends the options, and -c is one.
+func TestShellWithAnOptionEnd(t *testing.T) {
+	for _, line := range []string{"#!/bin/sh -", "#!/bin/sh --", "#! /usr/bin/env -S sh -e --"} {
+		argv := append(shellOf(line+"\n"), "-c", `echo "$0"`, "x")
+		if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil || string(out) != "x\n" {
+			t.Errorf("%s: %q: %v %q", line, argv, err, out)
+		}
+		if c := withoutChecks(line+"\n", "/x/run"); c == "" || strings.Contains(c, " - ") || strings.Contains(c, " -- ") {
+			t.Errorf("%s: %q", line, c)
+		}
+	}
+}
+
+// An sv started as a program is not the function: that is said.
+func TestSvAsAProgramIsWarnedAbout(t *testing.T) {
+	const plain = "#!/bin/sh\nexec sleep 1\n"
+	for _, line := range []string{"/usr/bin/sv check a", "exec sv t a"} {
+		for _, files := range []map[string]string{
+			{"run": "#!/bin/sh\nif true; then " + line + "; fi\nexec sleep 1\n"},
+			{"run": plain, "finish": "#!/bin/sh\n" + line + "\n"},
+			{"run": plain, "control/t": "#!/bin/sh\n" + line + "\n"},
+		} {
+			if _, _, _, warns := convertDir(t, files); !warned(warns) {
+				t.Errorf("%v: no warning: %v", files, warns)
+			}
+		}
+	}
+	_, desc, _, warns := convertDir(t, map[string]string{"run": plain, "finish": "#!/bin/sh\ncd /etc/sv && sv check a\n"})
+	if warned(warns) || desc.HookTimeout < 10*time.Second {
+		t.Errorf("warnings %v, hook-timeout %v: sv check waits seven seconds", warns, desc.HookTimeout)
 	}
 }
 
@@ -177,6 +254,10 @@ func TestSvUnderSlinit(t *testing.T) {
 			{"sv 1 up", "--system signal USR1 up"},
 			{"sv nonsense up", "100"},
 			{"echo $1 $2 >> " + log, "11 0"},
+			{"sv once a", "--system once a"},
+			{"sv t /etc/sv/foo/log bar/log/ ./log", "--system signal TERM foo-log\n--system signal TERM bar-log\n--system signal TERM my-svc-log"},
+			{"cd / && mkdir -p " + bin + "/x/log && cd " + bin + "/x/log && sv t . ..", "--system signal TERM x-log\n--system signal TERM x"},
+			{"sv t /var/service/log", "--system signal TERM log"},
 		} {
 			_ = os.Truncate(log, 0)
 			text := "#!/usr/bin/env " + sh + "\n" + c.call + " || echo $? >> " + log + "\n"

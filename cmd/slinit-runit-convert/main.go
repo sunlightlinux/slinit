@@ -220,6 +220,7 @@ type slinitConfig struct {
 	restart       string
 	restartDelay  string
 	restartLimit  string
+	hookTimeout   string
 
 	waitsFor    []string      // auto-emitted from `sv check DEP` in run script
 	consumerOf  string        // set only on log-companion configs
@@ -286,8 +287,18 @@ func convertService(dir string) (*slinitConfig, []warning, error) {
 	// runit's $1 (exit code) / $2 (signal or status byte) args. Slinit's
 	// execFinishCommand appends exitCode+signalNum after the configured
 	// argv, so `/bin/sh <path>` passes them on as $1/$2 — matching runit.
-	if _, err := os.Stat(filepath.Join(absDir, "finish")); err == nil {
+	if exists("finish") {
 		cfg.finishCommand = asRoot + scriptCommand(filepath.Join(absDir, "finish"))
+	}
+	if cfg.hasHooks {
+		// runsv waits for them as long as they take. slinit kills them after
+		// five seconds by default, before a `sv check` gives up.
+		cfg.hookTimeout = "60"
+	}
+	for _, name := range []string{"finish", "check"} {
+		if b, err := os.ReadFile(filepath.Join(absDir, name)); err == nil {
+			warns = append(warns, svWarnings(name, string(b))...)
+		}
 	}
 
 	// check → ready-check-command, the same way. Slinit polls the
@@ -320,10 +331,25 @@ func convertService(dir string) (*slinitConfig, []warning, error) {
 				err)})
 		} else {
 			logCfg.svcName = name + "-log"
-			// runsv starts the log service before the service, and ends it
-			// after. Nothing else starts it, and with nobody reading the
-			// pipe the daemon blocks when it is full.
-			cfg.waitsFor = append(cfg.waitsFor, logCfg.svcName)
+			// runsv starts the log service before the service. Nothing else
+			// starts it, and with nobody reading the pipe the daemon blocks
+			// when it is full. A stop sends both a SIGTERM together; the
+			// pipe stays, so what the daemon still says is there for the
+			// next run of the log service.
+			//
+			// With log/down runsv leaves the log service down and starts
+			// the service. A wait for one that is manual would not end.
+			if logCfg.manual {
+				warns = append(warns, warning{"WARN", "log/down: " + logCfg.svcName + " is not started with the service, " +
+					"and until somebody starts it the service stops at a full pipe, as under runit"})
+			} else {
+				cfg.waitsFor = append(cfg.waitsFor, logCfg.svcName)
+			}
+			// runsv runs neither for the log service.
+			if logCfg.finishCommand != "" || len(logCfg.controls) > 0 {
+				warns = append(warns, warning{"NOTE", "log/finish and log/control not mapped: runsv does not run them"})
+				logCfg.finishCommand, logCfg.controls, logCfg.hookTimeout = "", nil, ""
+			}
 			logCfg.consumerOf = name
 			// The log service's own comments already reference the log
 			// subdir path; prepend one making the parent link explicit.
@@ -375,14 +401,19 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 	var lastExec string
 	var sawComplexLogic bool
 
+	if isBinary(script) {
+		// A link to a program: runsv executes ./run, whatever it is.
+		cfg.command = joinCommand([]string{filepath.Join(cfg.runitDir, "run")})
+		return []warning{{"NOTE", "run is a program and not a script — it is the command"}}
+	}
+
 	checks, otherSV := svChecks(script)
 	if otherSV != "" {
-		if isShell(script) {
+		if w := svWarnings("run", script); len(w) > 0 {
+			warns = append(warns, w...)
+		} else {
 			warns = append(warns, warning{"NOTE", fmt.Sprintf(
 				"the script calls sv in %q — run with an sv that asks slinitctl", otherSV)})
-		} else {
-			warns = append(warns, warning{"WARN", fmt.Sprintf(
-				"the script calls sv in %q, which nothing answers under slinit — edit the script", otherSV)})
 		}
 	}
 	wrapped := func() string {
@@ -570,10 +601,20 @@ func interpreter(script string) []string {
 //
 // A shell script that calls sv is run by this program, which gives it one.
 func interpreterCommand(script, path string) string {
+	if isBinary(script) {
+		return joinCommand([]string{path})
+	}
 	if callsSV(script) && isShell(script) {
 		return joinCommand([]string{self(), "--with-sv", path})
 	}
 	return joinCommand(append(interpreter(script), path))
+}
+
+// isBinary reports whether this is a program and not a script, as a shell
+// tells: a NUL in the first line, or the ELF magic.
+func isBinary(script string) bool {
+	first, _, _ := strings.Cut(script, "\n")
+	return strings.HasPrefix(script, "\x7fELF") || strings.Contains(first, "\x00")
 }
 
 // scriptCommand is interpreterCommand for a script not read yet. One that
@@ -659,8 +700,10 @@ var (
 	// svNameRe is a name, and not "$DEP" or a path.
 	svNameRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@+-]*$`)
 	// confRe is how Void's scripts read a conf file that may not be there.
-	confRe   = regexp.MustCompile(`^\[ -[efr] (?:\./)?conf \] && (?:\.|source) \./conf$`)
-	svWordRe = regexp.MustCompile(`(?:^|[\s;&|(!{` + "`" + `/])sv\s`)
+	confRe = regexp.MustCompile(`^\[ -[efr] (?:\./)?conf \] && (?:\.|source) \./conf$`)
+	// svProgramRe is an sv that the shell starts as a program.
+	svProgramRe = regexp.MustCompile(`(?:/|(?:^|[\s;&|(])(?:exec|command|env|nice|xargs|timeout\s+\S+)\s+)sv\s+[-a-z]`)
+	svWordRe    = regexp.MustCompile(`(?:^|[\s;&|(!{` + "`" + `/])sv\s`)
 )
 
 // svChecks finds the lines of a run script that are such a check and
@@ -744,6 +787,10 @@ func shellOf(script string) []string {
 	}
 	switch filepath.Base(name) {
 	case "sh", "dash", "ash", "bash", "ksh", "mksh":
+		// "#!/bin/sh -" ends the options; more of them follow here.
+		if last := argv[len(argv)-1]; last == "-" || last == "--" {
+			argv = argv[:len(argv)-1]
+		}
 		return argv
 	}
 	return nil
@@ -1022,6 +1069,9 @@ func emitSlinitFile(w io.Writer, c *slinitConfig) {
 	}
 	if c.restartLimit != "" {
 		fmt.Fprintf(w, "restart-limit-count = %s\n", c.restartLimit)
+	}
+	if c.hookTimeout != "" {
+		fmt.Fprintf(w, "hook-timeout = %s\n", c.hookTimeout)
 	}
 	for _, k := range c.controls {
 		fmt.Fprintf(w, "control-command-%s = %s\n", k.signal, k.command)
