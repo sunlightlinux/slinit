@@ -1096,11 +1096,6 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `CAP_SYS_PTRACE` when the daemon runs as another user. They ended with
   "cannot verify supervisor", and the daemon kept running.
 
-- `slinit-runit-convert` runs a wrapped `run`, `finish` or `check` script
-  with the interpreter of its `#!` line and that line's argument, as `runsv`
-  does. All were given to `/bin/sh`: a bash script failed where `sh` is dash
-  or busybox, and `#!/bin/sh -e` lost its `-e`.
-
 - OpenRC init scripts run without OpenRC. slinit called a script's own
   `start` and `stop`, so one that sets `command` and has neither (crond,
   sshd, dbus, redis, most of Alpine's) did not start. `openrc-run`'s part is
