@@ -224,7 +224,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   fails to start, or ends by itself, the first stays up. A stop or restart of
   it still reaches the first. A `BindsTo=` is as before, with the warning.
   A longer loop through such a pair, which loaded with that warning or was
-  refused depending on the unit loaded first, can be refused always now.
+  refused depending on the unit loaded first, can be refused always now. So
+  can two units that want each other, one of them `Before=` the other, with
+  such a loop beside them: they loaded if the right one of them came first.
   `slinit-systemd-convert` writes the same for a `Requires=`, `wants:` for a
   `Wants=`, and `wants:` and `stop-propagated-from:` for a `BindsTo=`, where
   slinit refused the two files.
