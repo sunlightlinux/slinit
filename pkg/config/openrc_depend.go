@@ -30,6 +30,7 @@ import (
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/internal/openrcrun"
 	"github.com/sunlightlinux/slinit/pkg/process"
+	"golang.org/x/sys/unix"
 )
 
 // OpenRCDepend is the parsed shape of a `depend()` function.
@@ -140,14 +141,20 @@ func dependFiles(path string) string {
 	name := filepath.Base(path)
 	prefix, _, _ := strings.Cut(name, ".")
 	var b strings.Builder
-	for _, f := range []string{path, openrcRCConf, openrcRCConf + ".d",
+	// The files of rc.conf.d by name: writing to one leaves the directory's
+	// own times as they are.
+	more, _ := filepath.Glob(filepath.Join(openrcRCConf+".d", "*.conf"))
+	for _, f := range append([]string{path, openrcRCConf,
 		filepath.Join(openrcConfDDir, prefix), filepath.Join(openrcConfDDir, prefix+".default"),
-		filepath.Join(openrcConfDDir, name), filepath.Join(openrcConfDDir, name+".default")} {
-		if fi, err := os.Stat(f); err == nil {
-			fmt.Fprintf(&b, "%d %d;", fi.ModTime().UnixNano(), fi.Size())
-		} else {
+		filepath.Join(openrcConfDDir, name), filepath.Join(openrcConfDDir, name+".default")}, more...) {
+		var st unix.Stat_t
+		if err := unix.Stat(f, &st); err != nil {
 			b.WriteString("-;")
+			continue
 		}
+		// Inode and ctime, as cp -p and mv keep the time of the file they put
+		// in place of another.
+		fmt.Fprintf(&b, "%s %d:%d %d %d %d;", f, st.Dev, st.Ino, st.Size, unix.TimespecToNsec(st.Mtim), unix.TimespecToNsec(st.Ctim))
 	}
 	return b.String()
 }

@@ -81,6 +81,48 @@ func TestInitDScriptIsReadAgainWhenChanged(t *testing.T) {
 	}
 }
 
+// Neither change shows in the times of a file or directory that were looked
+// at: writing to a file of rc.conf.d leaves the directory's alone, and cp -p
+// keeps those of the script it copies.
+func TestInitDScriptIsReadAgainWhenTimesStay(t *testing.T) {
+	l, dir := initdLoader(t, map[string]string{"web": orc + "depend() { use aa; }\n"})
+	openrcRCConf = filepath.Join(dir, "rc.conf")
+	conf, script := filepath.Join(openrcRCConf+".d", "10-local.conf"), l.initDScript("web")
+	if err := os.Mkdir(openrcRCConf+".d", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	uses := func(want string) {
+		t.Helper()
+		dep, err := ParseOpenRCDepend(script)
+		if err != nil || strings.Join(dep.Use, " ") != want {
+			t.Errorf("%v %v, want %s", dep, err, want)
+		}
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(conf, "rc_use=one\n")
+	uses("aa one")
+	write(conf, "rc_use=three\n")
+	uses("aa three")
+
+	fi, err := os.Stat(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(script+".new", orc+"depend() { use bb; }\n")
+	if err := os.Chtimes(script+".new", fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(script+".new", script); err != nil {
+		t.Fatal(err)
+	}
+	uses("bb three")
+}
+
 // Scripts that hang share one time limit, whatever is started from them
 // ends with them, and one that works is found among them.
 func TestInitDHangingProviders(t *testing.T) {
