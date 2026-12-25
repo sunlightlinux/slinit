@@ -1002,6 +1002,19 @@ func (s *BGProcessService) stopInterruptedStart() {
 	s.dropStartSlot()
 }
 
+// letStartEnd is for a start that has failed after its launcher ended, the
+// daemon it forked not found yet: the stop looks for it, and brings it down.
+// Not for follow-pid, which launched nothing. Caller holds queueMu.
+func (s *BGProcessService) letStartEnd() bool {
+	if s.daemonPID > 0 || s.followPID != "" {
+		return false
+	}
+	s.cancelTimer()
+	s.interruptedStopBy = time.Time{}
+	s.pollForForkedDaemon()
+	return true
+}
+
 // CheckRestart checks if the service should auto-restart (rate limiting).
 func (s *BGProcessService) CheckRestart() bool {
 	if s.consecutiveLimitReached() {
@@ -1585,7 +1598,7 @@ func pidFileStillComing(err error) bool {
 // does, and until it is read the service tracks no process at all.
 // recoveryPoll marks that case. Caller holds queueMu.
 func (s *BGProcessService) pollForPIDFile(pidFile string, firstErr error) {
-	pollState := StateStarting
+	pollState, start := StateStarting, s.startGen.Load()
 	var gen uint64
 	if s.state.Load() == StateStarted {
 		pollState = StateStarted
@@ -1598,7 +1611,8 @@ func (s *BGProcessService) pollForPIDFile(pidFile string, firstErr error) {
 	// to finish, and a later recovery's poll owns it instead.
 	polling := func() bool {
 		return s.state.Load() == pollState &&
-			(pollState == StateStarting || (s.recoveryPoll && s.recoveryPollGen == gen))
+			(pollState == StateStarting && s.startGen.Load() == start ||
+				pollState == StateStarted && s.recoveryPoll && s.recoveryPollGen == gen)
 	}
 	deadline := s.startTimeout
 	if deadline <= 0 {

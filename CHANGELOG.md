@@ -1580,6 +1580,14 @@ does not finish a `u!` account that is not locked yet, whose comment in
   socket is enabled. The same holds for every service with such a socket and a
   template beside it.
 
+- A service whose dependency died while it was starting, and did not come back,
+  was reported stopped with what it had launched still running: a process that
+  was not ready yet (with `depends-ms`), a daemon still looked for, or the
+  start-command of a scripted service, whose stop-command then never ran. A
+  shutdown did not wait for it, and the next start launched another beside it.
+  It is stopped now like any start that is cancelled, and failed as before. A
+  start-command without `start-interruptible` runs to its end first.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

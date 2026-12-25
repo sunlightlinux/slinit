@@ -609,6 +609,15 @@ func (s *ScriptedService) stopInterruptedStart() {
 	s.dropStartSlot()
 }
 
+// letStartEnd is for a start that has failed with its command under way,
+// which is not to be interrupted: the service is STOPPING until the command
+// ends, and then stopped as an interrupted start is (endInterruptedStart).
+// The start-timeout goes on. False if no command runs. Caller holds queueMu.
+func (s *ScriptedService) letStartEnd() bool {
+	s.interruptingStart = s.startPID > 0
+	return s.interruptingStart
+}
+
 func (s *ScriptedService) monitorStart(exitCh <-chan process.ChildExit) {
 	for {
 		timer := s.getTimer()
@@ -822,9 +831,12 @@ func (s *ScriptedService) handleTimerExpired(timer *time.Timer) {
 
 	switch purpose {
 	case scriptedTimerStartTimeout:
-		s.stopReason = ReasonTimedOut
+		failed := s.state.Load() == StateStopping // letStartEnd
 		s.startTimedOut = true
-		s.markFailedBySlinitAs("timeout")
+		if !failed {
+			s.stopReason = ReasonTimedOut
+			s.markFailedBySlinitAs("timeout")
+		}
 		if s.startPID <= 0 {
 			s.failedToStart(false, true)
 			s.services.processQueuesLocked()
@@ -846,7 +858,9 @@ func (s *ScriptedService) handleTimerExpired(timer *time.Timer) {
 			// more start-timeout to honour SIGINT, then SIGKILL.
 			s.armTimer(s.startTimeout, scriptedTimerStopTimeout)
 		}
-		s.failedToStart(false, false)
+		if !failed {
+			s.failedToStart(false, false)
+		}
 		s.services.processQueuesLocked()
 
 	case scriptedTimerStopTimeout:
