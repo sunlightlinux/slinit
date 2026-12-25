@@ -4931,6 +4931,15 @@ func (sr *ServiceRecord) stopNotRestart() {
 	sr.restartStop = false
 }
 
+// setStopReason is for a stop another party asks for. A start that has failed
+// and is still ending keeps what it failed for: it goes by that whether
+// on-failure follows. Caller holds queueMu.
+func (sr *ServiceRecord) setStopReason(why StoppedReason) {
+	if sr.state.Load() != StateStopping || !sr.startFailed {
+		sr.stopReason = why
+	}
+}
+
 // Stop removes explicit activation and optionally stops the service.
 func (sr *ServiceRecord) Stop(bringDown bool) {
 	if sr.startExplicit {
@@ -4957,7 +4966,7 @@ func (sr *ServiceRecord) Stop(bringDown bool) {
 	}
 
 	if bringDown && sr.state.Load() != StateStopped {
-		sr.stopReason = ReasonNormal
+		sr.setStopReason(ReasonNormal)
 		sr.doStop(false)
 	} else if bringDown {
 		// Already STOPPED — but possibly only because a restart was
@@ -7119,9 +7128,9 @@ func (sr *ServiceRecord) stopDependents(forRestart bool, restartDeps bool) bool 
 					// failed only if this service did (dinit's
 					// is_dept_failure).
 					if sr.stopIsFailure() {
-						depFrom.stopReason = ReasonDepFailed
+						depFrom.setStopReason(ReasonDepFailed)
 					} else {
-						depFrom.stopReason = ReasonNormal
+						depFrom.setStopReason(ReasonNormal)
 					}
 					depFrom.UnrecoverableStop()
 				} else {
@@ -7130,7 +7139,7 @@ func (sr *ServiceRecord) stopDependents(forRestart bool, restartDeps bool) bool 
 					// decided on this branch in dinit too.
 					if depFrom.failureConditions.Dependency {
 						if depFailure {
-							depFrom.stopReason = ReasonDepFailed
+							depFrom.setStopReason(ReasonDepFailed)
 							depFrom.depRestartDenied = depRestartDenied
 						} else if depFrom.stopReason != ReasonDepFailed ||
 							depFrom.state.Load() != StateStopping {
@@ -7138,7 +7147,7 @@ func (sr *ServiceRecord) stopDependents(forRestart bool, restartDeps bool) bool 
 							// keeps it. A restart that outruns the dependent
 							// brings this service here a second time, its
 							// exit status gone, looking like a clean stop.
-							depFrom.stopReason = ReasonNormal
+							depFrom.setStopReason(ReasonNormal)
 						}
 					}
 					sr.passPartOfWave(depFrom)
@@ -7167,7 +7176,7 @@ func (sr *ServiceRecord) stopDependents(forRestart bool, restartDeps bool) bool 
 						sr.services.AddPropQueue(dept.From)
 					}
 				} else if restartDeps && dept.From.Record().state.Load() != StateStopping {
-					depFrom.stopReason = ReasonDepRestart
+					depFrom.setStopReason(ReasonDepRestart)
 					sr.passPartOfWave(depFrom)
 					depFrom.inUserRestart = true
 					depFrom.propStop = true

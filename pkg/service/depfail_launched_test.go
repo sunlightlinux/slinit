@@ -266,3 +266,55 @@ func TestDependencyFailureGivesUpOnPIDFile(t *testing.T) {
 		})
 	}
 }
+
+// lingering is a service whose process, told to end, does so once goOn is
+// written to.
+func lingering(t *testing.T, set *ServiceSet, dir string) (s *ProcessService, up, goOn string) {
+	up, goOn = filepath.Join(dir, "up"), fifo(t, dir, "goon")
+	s = NewProcessService(set, "s")
+	s.SetCommand([]string{"/bin/sh", "-c", "trap 'read x < " + goOn + "; exit 0' INT TERM\n" +
+		"echo x >> " + up + "; while :; do sleep 0.02; done"})
+	s.SetReadyNotification(-1, "READY_FD") // it never says so
+	set.AddService(s)
+	return s, up, goOn
+}
+
+// A stop asked for while the failed start is still ending changes nothing of
+// why it failed: on-failure is not for a dependency's failure.
+func TestDependencyFailureKeepsReasonOverStop(t *testing.T) {
+	for _, how := range []string{"stop", "force", "release"} {
+		for _, counts := range []bool{false, true} {
+			t.Run(how+map[bool]string{true: " counted"}[counts], func(t *testing.T) {
+				set, _ := newTestSet()
+				s, up, goOn := lingering(t, set, t.TempDir())
+				rescue := addTestSvcs(t, set, "rescue")[0]
+				s.SetOnFailure([]string{"rescue"})
+				s.SetFailureConditions(FailureConditions{Dependency: counts})
+				failWhileStarting(t, set, s, DepMilestone, func() bool { return linesIn(up) == 1 })
+				pid := s.PID()
+				t.Cleanup(func() { killIfAlive(pid) })
+				wantState(t, s, StateStopping)
+				switch how {
+				case "stop":
+					set.StopService(s)
+				case "force":
+					set.ForceStopService(s)
+				case "release":
+					set.ReleaseService(s)
+				}
+				letGo(t, goOn)
+				reached(t, s, StateStopped)
+				set.WithGraphLock(func() {
+					if !s.startFailed || s.stopReason != ReasonDepFailed {
+						t.Errorf("failed %v, stop reason %v", s.startFailed, s.stopReason)
+					}
+				})
+				want := StateStopped
+				if counts {
+					want = StateStarted
+				}
+				wantState(t, rescue, want)
+			})
+		}
+	}
+}

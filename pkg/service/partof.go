@@ -80,7 +80,7 @@ func (ss *ServiceSet) stopForAnother(m Service, why string) bool {
 		r.startExplicit = false
 		r.Release(true)
 	}
-	r.stopReason = ReasonNormal
+	r.setStopReason(ReasonNormal)
 	r.propStop = true
 	ss.AddPropQueue(m)
 	return true

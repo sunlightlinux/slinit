@@ -1611,6 +1611,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   dependent it stayed STOPPING for good, waiting for that one, which had not
   been told to stop; without one, both could end up running.
 
+- A service whose start failed because a dependency did keeps that reason when
+  a stop comes while its process is still ending. It counted as a failure of
+  its own, and `on-failure` ran without `dependency` in `failure-conditions`.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
