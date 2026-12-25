@@ -64,10 +64,10 @@ Directives:
     another **u** line) anywhere in the configuration. Without *gid*,
     a group named *name* — existing or declared by a **g** line —
     becomes the primary group, as with **systemd-sysusers**;
-    otherwise **useradd** creates it (**\--user-group** since 4.24.0,
-    whatever *USERGROUPS_ENAB* in */etc/login.defs* says; before, with
-    *no* there or without the file, the user got the default group of
-    **useradd**, the same one for all). An account that exists already
+    otherwise it is created first, with **groupadd** (since 4.24.0;
+    before, **useradd** was to create it, and with *USERGROUPS_ENAB no*
+    in */etc/login.defs*, or without that file, put the user in its
+    default group, the same one for all). An account that exists already
     keeps its group. The home directory is only
     recorded, never created (**useradd --no-create-home**); without
     *home* it is */*, as with **systemd-sysusers** (before 4.18.0
@@ -89,13 +89,12 @@ Directives:
 :   As **u**, for a fully locked account: the account also expires at
     once (**usermod --expiredate 1**, as **systemd-sysusers** sets day
     1), so logins without a password, by SSH key for one, are refused
-    too. Until that is done the account has no login shell and the
-    comment *account not yet locked (slinit-sysusers)*; a run that finds
-    it so, after a failure or a power cut, finishes it (since 4.24.0;
-    before, it stayed unlocked). An account that exists without that
-    comment is not touched, so one unlocked on purpose stays so. Before
-    4.21.0 the expiry was given to **useradd**, which
-    writes none for a system account; before 4.6.0 the line was an
+    too. Until that is done the account has the shell */sbin/nologin*
+    and the comment *account not yet locked (slinit-sysusers)*; a run
+    that finds it with both, after a failure or a power cut, finishes it
+    (since 4.24.0; before, it stayed unlocked). Any other account that
+    exists is not touched, so one unlocked on purpose stays so. Before
+    4.21.0 the expiry was given to **useradd**, which writes none for a system account; before 4.6.0 the line was an
     unknown type and the user was not created as declared.
 
 **g** *name* *gid*
@@ -149,7 +148,8 @@ Missing fields at end-of-line are treated as **-**
 
 */etc/shadow* and */etc/gshadow* are made when they are missing and an
 account or a group is to be created: empty and with mode 0000, as
-**systemd-sysusers** makes them (since 4.24.0; before, on a first boot
+**systemd-sysusers** makes them, and not readable by a group *shadow*
+as on Debian, which is for the administrator to set (since 4.24.0; before, on a first boot
 with an empty */etc*, no **u!** account could be locked).
 
 # OPTIONS

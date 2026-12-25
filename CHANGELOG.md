@@ -837,7 +837,9 @@ verified with `git tag -v`.
 - **`slinit-sysusers`: a `u!` account does not stay unlocked.** When the
   step that locks it failed or was interrupted, later runs found the account
   there and reported success. It is now marked, with a comment and no login
-  shell, until it is locked, and every run tries again or fails. Missing
+  shell, until it is locked, and every run tries again or fails. The group
+  of a user is made before the user, so a full disk cannot leave one
+  without its group. Missing
   `/etc/shadow` and `/etc/gshadow` are made, without which the lock could
   not be set on a first boot with an empty `/etc`. Accounts older versions
   left unlocked cannot be told from those unlocked on purpose: `chage -l

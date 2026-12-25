@@ -725,11 +725,7 @@ func apply(e entry, warn io.Writer) error {
 
 func applyUser(e entry, warn io.Writer) error {
 	if userExists(e.name) {
-		if uid, gecos := fileUser(e.name); gecos == unfinishedGECOS {
-			e.idOrGid = uid // the one it got: it decides the default shell
-			return finishUser(e)
-		}
-		return nil
+		return resumeUser(e)
 	}
 	// The ID is a suggestion, as systemd-sysusers' uid_is_ok has it: one
 	// that is someone else's already is not used, and one is allocated.
@@ -744,9 +740,7 @@ func applyUser(e entry, warn io.Writer) error {
 	// The other way round, a user without an ID gets the number of the
 	// group of its name, if free ("g render 105", "u render -").
 	if e.idOrGid == "" && e.gid == "" {
-		if n := groupGID(e.name); n != "" && !claimedIDs["u"+n] && !reservedIDs["u"+n] && !idTaken(passwdFile, "passwd", n) {
-			e.idOrGid = n
-		}
+		e.idOrGid = freeUIDOfGroup(e.name)
 	}
 	// A user whose group does not exist yet gets a group of the same
 	// number if that is free, as systemd-sysusers makes them: "u nobody
@@ -768,30 +762,90 @@ func applyUser(e entry, warn io.Writer) error {
 	if err := ensureShadow("shadow", "gshadow"); err != nil {
 		return err
 	}
-	if ownGroup && gid != "" {
-		if _, err := lookPath("groupadd"); err != nil {
-			return fmt.Errorf("groupadd(8) not in PATH — shadow-utils required")
-		}
-		if err := runCmd("groupadd", "--system", "--gid", gid, e.name); err != nil {
+	// The group first, as systemd-sysusers writes them: useradd writes it
+	// after the user, so on a full disk the user was there and the group,
+	// whose number a later line could then get, was not. A group alone is
+	// taken up by the next run.
+	if ownGroup {
+		if err := addGroup(e.name, gid); err != nil {
 			return err
+		}
+		if e.idOrGid == "" {
+			e.idOrGid = freeUIDOfGroup(e.name)
 		}
 	}
 	if !e.locked {
-		return runCmd("useradd", userAddArgs(e, groupExists)...)
+		return runCmd("useradd", userAddArgs(e)...)
 	}
 	// A u! account is made in two steps, and marked until the second is
 	// done: one that is there without the mark is left as it is, so a
 	// failure or a power cut in between would leave it open for good.
 	made := e
-	made.gecos, made.shell = unfinishedGECOS, "/sbin/nologin"
-	if err := runCmd("useradd", userAddArgs(made, groupExists)...); err != nil {
+	made.gecos, made.shell = unfinishedGECOS, unfinishedShell
+	if err := runCmd("useradd", userAddArgs(made)...); err != nil {
 		return err
 	}
 	return finishUser(e)
 }
 
-// unfinishedGECOS is the comment of a u! account that is not locked yet.
-const unfinishedGECOS = "account not yet locked (slinit-sysusers)"
+// unfinishedGECOS and unfinishedShell mark a u! account that is not locked
+// yet. The comment alone does not: it is a text anybody may have.
+const (
+	unfinishedGECOS = "account not yet locked (slinit-sysusers)"
+	unfinishedShell = "/sbin/nologin"
+)
+
+// resumeUser finishes the account of e, which exists, if it is one this
+// tool began and did not lock. Any other is left as it is.
+func resumeUser(e entry) error {
+	uid, gid, gecos, shell := fileUser(e.name)
+	if gecos != unfinishedGECOS || shell != unfinishedShell {
+		return nil
+	}
+	e.idOrGid = uid // the one it got: it decides the default shell
+	if err := ensureShadow("shadow", "gshadow"); err != nil {
+		return err
+	}
+	// The group was made first, but a power cut can lose the older of two
+	// files too. The account keeps its GID unless that is another's now.
+	if e.gid == "" && !groupExists(e.name) {
+		if idTaken(groupFile, "group", gid) {
+			gid = ""
+		}
+		if err := addGroup(e.name, gid); err != nil {
+			return err
+		}
+		if gid == "" {
+			if err := runCmd("usermod", "--gid", e.name, e.name); err != nil {
+				return err
+			}
+		}
+	}
+	return finishUser(e)
+}
+
+// addGroup makes the group of a user, with the number gid or, when that
+// is "", one groupadd picks.
+func addGroup(name, gid string) error {
+	if _, err := lookPath("groupadd"); err != nil {
+		return fmt.Errorf("groupadd(8) not in PATH — shadow-utils required")
+	}
+	args := []string{"--system"}
+	if gid != "" {
+		args = append(args, "--gid", gid)
+	}
+	return runCmd("groupadd", append(args, name)...)
+}
+
+// freeUIDOfGroup is the number of the group called name when no user has
+// it or is to get it, or "".
+func freeUIDOfGroup(name string) string {
+	n := groupGID(name)
+	if n == "" || claimedIDs["u"+n] || reservedIDs["u"+n] || idTaken(passwdFile, "passwd", n) {
+		return ""
+	}
+	return n
+}
 
 // finishUser locks an account made with unfinishedGECOS and then, in a
 // step of its own so that the mark goes last, gives it its real comment
@@ -838,23 +892,20 @@ func ensureShadow(names ...string) error {
 	return nil
 }
 
-// userAddArgs builds useradd's argv for e. groupExists is asked
-// whether a group named after the user is already there: it becomes the
-// primary group, as with systemd-sysusers, where useradd would fail to
-// make it again. With none, useradd is told to make one (--user-group):
-// left to itself it does so only if login.defs has USERGROUPS_ENAB yes,
-// and otherwise puts every account in the one group it has as a default.
-func userAddArgs(e entry, groupExists func(string) bool) []string {
+// userAddArgs builds useradd's argv for e. Without a group in the line
+// the primary group is the one of the user's name, which is there by now:
+// left to itself useradd makes one only if login.defs has USERGROUPS_ENAB
+// yes, and otherwise puts every account in the one group it has as a
+// default.
+func userAddArgs(e entry) []string {
 	args := []string{"--system"}
 	if e.idOrGid != "" {
 		args = append(args, "--uid", e.idOrGid)
 	}
 	if e.gid != "" {
 		args = append(args, "--gid", e.gid)
-	} else if groupExists(e.name) {
-		args = append(args, "--gid", e.name)
 	} else {
-		args = append(args, "--user-group")
+		args = append(args, "--gid", e.name)
 	}
 	if e.gecos != "" {
 		args = append(args, "--comment", e.gecos)
@@ -919,9 +970,6 @@ func applyGroup(e entry, warn io.Writer) error {
 		fmt.Fprintf(warn, "slinit-sysusers: Suggested group ID %s for %s already used.\n", e.idOrGid, e.name)
 		e.idOrGid = ""
 	}
-	if _, err := lookPath("groupadd"); err != nil {
-		return fmt.Errorf("groupadd(8) not in PATH — shadow-utils required")
-	}
 	if e.idOrGid == "" && len(idPool) > 0 {
 		id, err := allocID("g", false)
 		if err != nil {
@@ -932,12 +980,7 @@ func applyGroup(e entry, warn io.Writer) error {
 	if err := ensureShadow("gshadow"); err != nil {
 		return err
 	}
-	args := []string{"--system"}
-	if e.idOrGid != "" {
-		args = append(args, "--gid", e.idOrGid)
-	}
-	args = append(args, e.name)
-	return runCmd("groupadd", args...)
+	return addGroup(e.name, e.idOrGid)
 }
 
 func applyMembership(e entry) error {
@@ -1071,16 +1114,15 @@ func validHome(p string) bool {
 	return true
 }
 
-// fileUser is the UID and the comment of the account called name in the
-// passwd file.
-func fileUser(name string) (uid, gecos string) {
+// fileUser is what the passwd file has for the account called name.
+func fileUser(name string) (uid, gid, gecos, shell string) {
 	b, _ := readFile(passwdFile)
 	for _, l := range strings.Split(string(b), "\n") {
-		if f := strings.Split(l, ":"); len(f) > 4 && f[0] == name {
-			return f[2], f[4]
+		if f := strings.Split(l, ":"); len(f) > 6 && f[0] == name {
+			return f[2], f[3], f[4], f[6]
 		}
 	}
-	return "", ""
+	return "", "", "", ""
 }
 
 // groupGID is the GID of the group called name in the group file, or "".

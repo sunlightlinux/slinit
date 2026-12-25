@@ -90,36 +90,14 @@ func TestParseLineUserUIDGID(t *testing.T) {
 
 func TestUserAddArgs(t *testing.T) {
 	e, _ := parseLine(`u httpd 400:web "Web" /var/www /bin/sh`)
-	got := strings.Join(userAddArgs(e, noGroups), " ")
+	got := strings.Join(userAddArgs(e), " ")
 	want := "--system --uid 400 --gid web --comment Web --home-dir /var/www --no-create-home --shell /bin/sh httpd"
 	if got != want {
 		t.Errorf("useradd args:\n got %q\nwant %q", got, want)
 	}
 	e, _ = parseLine(`u nobody -`)
-	got = strings.Join(userAddArgs(e, noGroups), " ")
-	want = "--system --user-group --home-dir / --no-create-home --shell /sbin/nologin nobody"
-	if got != want {
-		t.Errorf("useradd args:\n got %q\nwant %q", got, want)
-	}
-}
-
-func noGroups(string) bool { return false }
-
-// TestUserAddArgsReusesExistingGroup: `g foo` then `u foo` made
-// useradd --system try to create group foo again and exit 9.
-// systemd-sysusers makes the existing group the user's primary one.
-func TestUserAddArgsReusesExistingGroup(t *testing.T) {
-	exists := func(name string) bool { return name == "foo" }
-	e, _ := parseLine(`u foo -`)
-	got := strings.Join(userAddArgs(e, exists), " ")
-	want := "--system --gid foo --home-dir / --no-create-home --shell /sbin/nologin foo"
-	if got != want {
-		t.Errorf("useradd args:\n got %q\nwant %q", got, want)
-	}
-	// An explicit group still wins.
-	e, _ = parseLine(`u foo 400:web`)
-	got = strings.Join(userAddArgs(e, exists), " ")
-	want = "--system --uid 400 --gid web --home-dir / --no-create-home --shell /sbin/nologin foo"
+	got = strings.Join(userAddArgs(e), " ")
+	want = "--system --gid nobody --home-dir / --no-create-home --shell /sbin/nologin nobody"
 	if got != want {
 		t.Errorf("useradd args:\n got %q\nwant %q", got, want)
 	}
@@ -205,8 +183,10 @@ func (f *fakeShadow) run(bin string, args ...string) error {
 	switch bin {
 	case "groupadd":
 		id := opt("--gid")
-		if id == "" {
-			id = "999"
+		for n := 999; id == ""; n-- {
+			if !f.has(groupFile, strconv.Itoa(n)) {
+				id = strconv.Itoa(n)
+			}
 		}
 		f.appendLine(groupFile, name+":x:"+id+":")
 	case "useradd":
@@ -214,18 +194,18 @@ func (f *fakeShadow) run(bin string, args ...string) error {
 		if g != "" && !f.has(groupFile, g) {
 			return fmt.Errorf("useradd: group '%s' does not exist", g)
 		}
-		// As with USERGROUPS_ENAB no: only --user-group makes a group.
-		if slices.Contains(args, "--user-group") {
-			if g != "" || f.has(groupFile, name) {
-				return fmt.Errorf("useradd: group %s exists", name)
-			}
-			f.appendLine(groupFile, name+":x:998:")
+		// As with USERGROUPS_ENAB no: no group, or the shared default one.
+		if g == "" {
+			g = "100"
 		}
 		uid := opt("--uid")
 		if uid == "" {
 			uid = "998"
 		}
-		f.appendLine(passwdFile, name+":x:"+uid+":998:"+opt("--comment")+":/:"+opt("--shell"))
+		if n := groupGID(g); n != "" {
+			g = n
+		}
+		f.appendLine(passwdFile, name+":x:"+uid+":"+g+":"+opt("--comment")+":/:"+opt("--shell"))
 	case "usermod":
 		if slices.Contains(args, "--expiredate") {
 			if f.noExpiry {
@@ -333,7 +313,8 @@ func TestMemberImplicit(t *testing.T) {
 	})
 	checkCmds(t, rc, cmds, stderr,
 		"groupadd --system wheelx",
-		"useradd --system --user-group --home-dir / --no-create-home --shell /sbin/nologin alice",
+		"groupadd --system alice",
+		"useradd --system --uid 998 --gid alice --home-dir / --no-create-home --shell /sbin/nologin alice",
 		"gpasswd -a alice wheelx")
 }
 
@@ -344,8 +325,10 @@ func TestMemberOfUserGroup(t *testing.T) {
 		"x.conf": "m alice svc\nu svc -\nu alice -\n",
 	})
 	checkCmds(t, rc, cmds, stderr,
-		"useradd --system --user-group --home-dir / --no-create-home --shell /sbin/nologin svc",
-		"useradd --system --user-group --home-dir / --no-create-home --shell /sbin/nologin alice",
+		"groupadd --system svc",
+		"useradd --system --uid 999 --gid svc --home-dir / --no-create-home --shell /sbin/nologin svc",
+		"groupadd --system alice",
+		"useradd --system --uid 998 --gid alice --home-dir / --no-create-home --shell /sbin/nologin alice",
 		"gpasswd -a alice svc")
 }
 
@@ -356,7 +339,8 @@ func TestUserGroupOfLaterUser(t *testing.T) {
 		"x.conf": "u foo -:bar\nu bar -\n",
 	})
 	checkCmds(t, rc, cmds, stderr,
-		"useradd --system --user-group --home-dir / --no-create-home --shell /sbin/nologin bar",
+		"groupadd --system bar",
+		"useradd --system --uid 999 --gid bar --home-dir / --no-create-home --shell /sbin/nologin bar",
 		"useradd --system --gid bar --home-dir / --no-create-home --shell /sbin/nologin foo")
 }
 
@@ -370,7 +354,8 @@ func TestDuplicateFirstWins(t *testing.T) {
 	})
 	checkCmds(t, rc, cmds, stderr,
 		"groupadd --system --gid 100 grp",
-		"useradd --system --user-group --home-dir / --no-create-home --shell /sbin/nologin u1",
+		"groupadd --system u1",
+		"useradd --system --uid 999 --gid u1 --home-dir / --no-create-home --shell /sbin/nologin u1",
 		"gpasswd -a u1 grp")
 	if n := strings.Count(stderr, "conflict with earlier configuration for group 'grp'"); n != 1 {
 		t.Errorf("want one conflict warning, got %d:\n%s", n, stderr)
@@ -606,7 +591,7 @@ func TestUserAddArgsHome(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parse %q: %v", tc.in, err)
 		}
-		if got := strings.Join(userAddArgs(e, noGroups), " "); !strings.Contains(got, tc.want) {
+		if got := strings.Join(userAddArgs(e), " "); !strings.Contains(got, tc.want) {
 			t.Errorf("%q: useradd %s, want %s in it", tc.in, got, tc.want)
 		}
 	}
@@ -653,8 +638,10 @@ func TestSuggestedIDAlreadyUsed(t *testing.T) {
 		"groupadd --system --gid 60 free",
 		"groupadd --system --gid 70 first",
 		"useradd --system --uid 70 --gid first --comment First --home-dir / --no-create-home --shell /sbin/nologin first",
-		"useradd --system --user-group --comment Avahi --home-dir / --no-create-home --shell /sbin/nologin avahi",
-		"useradd --system --user-group --home-dir / --no-create-home --shell /sbin/nologin root2")
+		"groupadd --system avahi",
+		"useradd --system --uid 998 --gid avahi --comment Avahi --home-dir / --no-create-home --shell /sbin/nologin avahi",
+		"groupadd --system root2",
+		"useradd --system --uid 997 --gid root2 --home-dir / --no-create-home --shell /sbin/nologin root2")
 	for _, want := range []string{
 		"Suggested group ID 59 for tss already used",
 		"Suggested user ID 70 for avahi already used",
@@ -680,9 +667,11 @@ func TestOwnGroupHasTheUsersNumber(t *testing.T) {
 		"groupadd --system --gid 105 same",
 		"groupadd --system --gid 65534 nobody",
 		"useradd --system --uid 65534 --gid nobody"+tail+"nobody",
-		"useradd --system --uid 70 --user-group"+tail+"clash",
+		"groupadd --system clash",
+		"useradd --system --uid 70 --gid clash"+tail+"clash",
 		"useradd --system --uid 80 --gid own"+tail+"own",
-		"useradd --system --user-group"+tail+"auto",
+		"groupadd --system auto",
+		"useradd --system --uid 998 --gid auto"+tail+"auto",
 		"useradd --system --uid 105 --gid same"+tail+"same")
 }
 
@@ -702,13 +691,49 @@ func TestUserAlwaysGetsOwnGroup(t *testing.T) {
 	}
 }
 
+// useradd writes the user before the group: on a full disk the user was
+// there and the group was not, and no later run made it. A group left alone
+// is the user's at the next run.
+func TestGroupIsMadeBeforeItsUser(t *testing.T) {
+	resetIDs(t)
+	runConfs(t, nil)
+	dir := filepath.Join(filepath.Dir(passwdFile), "sysusers.d")
+	os.WriteFile(filepath.Join(dir, "a.conf"), []byte("u one -\nu two 70\nu! three -\n"), 0o644)
+	fs := &fakeShadow{t: t}
+	full := true
+	runCmd = func(bin string, args ...string) error {
+		if name := args[len(args)-1]; bin == "useradd" && !fileHasName(groupFile, name) {
+			t.Errorf("useradd runs for %s before its group is there", name)
+		}
+		if bin == "useradd" && full {
+			return errors.New("useradd: failure while writing changes to /etc/passwd")
+		}
+		return fs.run(bin, args...)
+	}
+	var out, errb bytes.Buffer
+	if rc := run([]string{dir}, false, &out, &errb); rc != 1 {
+		t.Errorf("exit %d, want 1", rc)
+	}
+	full = false
+	if rc := run([]string{dir}, false, &out, &errb); rc != 0 {
+		t.Errorf("exit %d: %s", rc, errb.String())
+	}
+	for _, name := range []string{"one", "two", "three"} {
+		uid, gid, _, _ := fileUser(name)
+		if uid == "" || gid != uid || groupGID(name) != gid {
+			t.Errorf("%s: uid %q, gid %q, its group %q", name, uid, gid, groupGID(name))
+		}
+	}
+}
+
 // useradd --system ignores --expiredate, so a u! account was not locked:
 // an SSH key still let it in.
 func TestLockedUserExpires(t *testing.T) {
 	const tail = " --home-dir / --no-create-home --shell /sbin/nologin "
 	rc, cmds, stderr := runConfs(t, map[string]string{"a.conf": "u! svc -\n"})
 	checkCmds(t, rc, cmds, stderr,
-		"useradd --system --user-group --comment "+unfinishedGECOS+tail+"svc",
+		"groupadd --system svc",
+		"useradd --system --uid 999 --gid svc --comment "+unfinishedGECOS+tail+"svc",
 		"usermod --expiredate 1 svc",
 		"usermod --comment  --shell /sbin/nologin svc")
 }
@@ -719,9 +744,10 @@ func TestLockedUserExpires(t *testing.T) {
 func TestUnlockedAccountIsFinishedLater(t *testing.T) {
 	runConfs(t, nil) // the scratch tree
 	dir := filepath.Join(filepath.Dir(passwdFile), "sysusers.d")
-	os.WriteFile(filepath.Join(dir, "a.conf"), []byte("u! svc 0 'A daemon' /srv /bin/sh\nu! other 0\nu! admins -\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "a.conf"), []byte("u! svc 0 'A daemon' /srv /bin/sh\nu! other 0\nu! admins -\nu! remark -\n"), 0o644)
 	fs := &fakeShadow{t: t, noExpiry: true}
-	fs.appendLine(passwdFile, "admins:x:500:500:Unlocked on purpose:/:/bin/sh")
+	const others = "admins:x:500:500:Unlocked on purpose:/:/bin/sh\nremark:x:501:501:" + unfinishedGECOS + ":/:/bin/sh"
+	fs.appendLine(passwdFile, others)
 	runCmd = fs.run
 	again := func(want int) {
 		t.Helper()
@@ -732,17 +758,27 @@ func TestUnlockedAccountIsFinishedLater(t *testing.T) {
 		}
 	}
 	again(1)
-	if b, _ := os.ReadFile(passwdFile); strings.Count(string(b), "/sbin/nologin\n") != 2 {
+	if b, _ := os.ReadFile(passwdFile); strings.Count(string(b), unfinishedGECOS+":/:/sbin/nologin\n") != 2 {
 		t.Errorf("a login shell on an account not locked yet:\n%s", b)
 	}
 	again(1)
+	// useradd's order: on a full disk a user could be there without its
+	// group and the shadow files.
+	os.WriteFile(groupFile, []byte("root:x:0:\nnewer:x:998:\n"), 0o644)
+	os.Remove(filepath.Join(filepath.Dir(passwdFile), "shadow"))
 	fs.noExpiry = false
 	again(0)
+	if groupGID("svc") != "999" || groupGID("other") == "" || !slices.Contains(fs.argv, "usermod --gid other other") {
+		t.Errorf("the groups were not made again: %q", fs.argv)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(passwdFile), "shadow")); err != nil {
+		t.Error(err)
+	}
 	if !slices.Equal(fs.locked, []string{"svc", "other"}) {
 		t.Errorf("locked %q, want svc and other", fs.locked)
 	}
 	b, _ := os.ReadFile(passwdFile)
-	for _, want := range []string{":A daemon:/:/bin/sh\n", "other:x:998:998::/:/sbin/nologin\n"} {
+	for _, want := range []string{":A daemon:/:/bin/sh\n", "other:x:998:998::/:/sbin/nologin\n", others + "\n"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("passwd lacks %q:\n%s", want, b)
 		}
@@ -791,7 +827,7 @@ func TestShadowFilesAreMade(t *testing.T) {
 // no other user has it, or, given a pool, is to get it.
 func TestGroupsNumberAlreadyAUsers(t *testing.T) {
 	const tail = " --home-dir / --no-create-home --shell /sbin/nologin "
-	const group, other = "groupadd --system --gid 105 same", "useradd --system --uid 105 --user-group" + tail + "other"
+	const group, otherGroup, other = "groupadd --system --gid 105 same", "groupadd --system other", "useradd --system --uid 105 --gid other" + tail + "other"
 	const free, taken = "useradd --system --uid 105 --gid same" + tail + "same", "useradd --system --gid same" + tail + "same"
 	for _, c := range []struct {
 		name, conf string
@@ -800,12 +836,12 @@ func TestGroupsNumberAlreadyAUsers(t *testing.T) {
 		want       []string
 	}{
 		{"free", "g same 105\nu same -\n", false, nil, []string{group, free}},
-		{"a user before it", "g same 105\nu other 105\nu same -\n", false, nil, []string{group, other, taken}},
+		{"a user before it", "g same 105\nu other 105\nu same -\n", false, nil, []string{group, otherGroup, other, taken}},
 		// First come, first served, as in systemd; an r line's pool is there
 		// for the one without an ID.
-		{"a user after it", "g same 105\nu same -\nu other 105\n", false, nil, []string{group, free, "useradd --system --user-group" + tail + "other"}},
+		{"a user after it", "g same 105\nu same -\nu other 105\n", false, nil, []string{group, free, otherGroup, "useradd --system --uid 999 --gid other" + tail + "other"}},
 		{"a user after it and a pool", "r - 800-804\ng same 105\nu same -\nu other 105\n", false, nil,
-			[]string{group, "useradd --system --uid 804 --gid same" + tail + "same", other}},
+			[]string{group, "useradd --system --uid 804 --gid same" + tail + "same", otherGroup, other}},
 		{"an account elsewhere", "g same 105\nu same -\n", true, nil, []string{group, taken}},
 		{"a path line", "g same 105\nu same -\n", false, map[string]bool{"u105": true}, []string{group, taken}},
 	} {
@@ -855,18 +891,18 @@ func TestUserAddArgsRootShell(t *testing.T) {
 	defaultRootShell = func() string { return "/bin/sh" }
 	defer func() { defaultRootShell = old }()
 	e, _ := parseLine(`u root 0:0 "Super User" /root`)
-	got := strings.Join(userAddArgs(e, noGroups), " ")
+	got := strings.Join(userAddArgs(e), " ")
 	want := "--system --uid 0 --gid 0 --comment Super User --home-dir /root --no-create-home --shell /bin/sh root"
 	if got != want {
 		t.Errorf("useradd args:\n got %q\nwant %q", got, want)
 	}
 	// Another UID, and an explicit shell, are unchanged.
 	e, _ = parseLine(`u svc 5`)
-	if got := strings.Join(userAddArgs(e, noGroups), " "); !strings.Contains(got, "--shell /sbin/nologin") {
+	if got := strings.Join(userAddArgs(e), " "); !strings.Contains(got, "--shell /sbin/nologin") {
 		t.Errorf("useradd args: %q", got)
 	}
 	e, _ = parseLine(`u root 0 - - /bin/zsh`)
-	if got := strings.Join(userAddArgs(e, noGroups), " "); !strings.Contains(got, "--shell /bin/zsh") {
+	if got := strings.Join(userAddArgs(e), " "); !strings.Contains(got, "--shell /bin/zsh") {
 		t.Errorf("useradd args: %q", got)
 	}
 }
