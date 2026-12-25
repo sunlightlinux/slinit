@@ -105,6 +105,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
 
 ### Changed
 
+- `slinit-journald` drops the fields `UNIT=`, `TS_NSEC=`, `MTS_NSEC=` and
+  `SLINIT_TARGET_PID=` of a sender that is not root on its events socket:
+  slinit puts them on an entry itself. Compat: a program of a plain user
+  that sent them there logs without them.
+
 - On arm64 and riscv64, `memory-deny-write-execute` also refuses attaching
   a System V shared memory segment as executable, as on x86-64.
 
@@ -251,6 +256,14 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `ExecStopPost=` in a drop-in for the socket unit takes them out.
 
 ### Added
+
+- `slinit-journald` can serve systemd-journald's client sockets, for
+  programs that log through libsystemd: `-native-socket` for
+  `sd_journal_send` (dbus-broker, podman's `journald` log driver,
+  `logger --journald`), `-stdout-socket` for `systemd-cat`. Both are off by
+  default. The sender is what the kernel says, entries have size and rate
+  limits, their fields can be matched and shown, and a socket that another
+  daemon serves is left alone. See slinit-journald(8).
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,
   count the IPv6 clients of one prefix, such as a /64, as one source. The

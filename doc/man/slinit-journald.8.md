@@ -143,6 +143,17 @@ removed all the same where the disk needs it.
 :   Events socket path to bind. slinit's emitters connect here.
     Default */run/slinit/events.sock*.
 
+**-native-socket** *PATH*
+:   Also serve systemd-journald's native socket at *PATH*, for the programs
+    that log through **sd_journal_send**(3) (since 4.24.0). They look for it
+    at */run/systemd/journal/socket*. Default empty: off. See **SYSTEMD'S
+    JOURNAL CLIENTS**.
+
+**-stdout-socket** *PATH*
+:   Also serve systemd-journald's stdout socket at *PATH*, for
+    **sd_journal_stream_fd**(3) and **systemd-cat**(1) (since 4.24.0). They
+    look for it at */run/systemd/journal/stdout*. Default empty: off.
+
 **-admin-socket** *PATH*
 :   UNIX SOCK_DGRAM admin control socket, mode 0600; commands from
     any uid other than root (or journald's own) are refused and logged.
@@ -179,6 +190,57 @@ removed all the same where the disk needs it.
 **-version**
 :   Print the version and exit.
 
+# SYSTEMD'S JOURNAL CLIENTS
+
+Some programs log to systemd's journal alone: dbus-broker does not start
+without its socket, and others (podman's *journald* log driver,
+python-systemd, **logger --journald**) lose their messages in silence. With
+**-native-socket** and **-stdout-socket** the daemon takes them. A service
+file for it:
+
+    type = process
+    command = /usr/bin/slinit-journald --native-socket=/run/systemd/journal/socket --stdout-socket=/run/systemd/journal/stdout
+    ready-check-command = /usr/bin/test -S /run/systemd/journal/stdout
+    options = stops-last
+
+A service whose program needs the sockets has **waits-for** on it. Nothing
+else changes for services: their output goes where **log-type** says, and
+no **JOURNAL_STREAM** is set.
+
+With **-namespace** the paths are not changed: a client in systemd's
+namespace *NS* looks in */run/systemd/journal.NS/*.
+
+A path that another daemon serves, such as systemd-journald, is left alone
+with a warning, and the rest of the daemon runs on. Only the directory of
+the socket is made, so **sd_booted**(3) still says that systemd does not
+run. While the daemon is down messages are lost, and a stdout stream ends
+when it stops: the program behind it gets EPIPE at its next write.
+
+The sender's ids and name come from the kernel, and a field whose name
+starts with **_** is dropped, as systemd-journald drops it. No service is
+recorded, as for */dev/log*, but for a stream root opened that names one.
+The names slinit itself puts on an entry (*UNIT*, *TS_NSEC*, *MTS_NSEC*,
+*SLINIT_TARGET_PID*) are dropped from a sender that is not root, here and on
+the events socket.
+An entry has every field its sender gave: **slinit-journalctl** shows them
+with **-o verbose**, *export* and *json*, and matches them (*FIELD=value*).
+The limits are lower than systemd's, and what is over is cut or left out:
+
+- 64 fields an entry; a field given twice keeps its first value
+- 64 KiB a value, and 256 KiB an entry, 64 KiB when its sender is not root;
+  the message is cut to three quarters of that
+- 4 MiB of a file sent in place of a large datagram, 1 MiB when the sender is
+  not root; it must be a memfd or on a tmpfs, as libsystemd sends it
+- while too many closes are under way, files are not taken
+- 48 KiB a line of a stream; 32 streams a user (root has no limit of its
+  own), 256 for all but root and 512 in all; each subordinate uid
+  (**subuid**(5)) counts as a user of its own
+- 1000 entries in 10 seconds from root, 200 from any other user, on both
+  sockets together; a warning in the journal says how many were dropped
+
+A stream's forward to syslog, kmsg and the console is not done, and
+systemd's **_LINE_BREAK** and **_STREAM_ID** are not stored.
+
 # SIGNALS
 
 **SIGTERM**, **SIGINT**
@@ -212,6 +274,10 @@ removed all the same where the disk needs it.
 
 */run/slinit/events.sock*
 :   Events socket that slinit's emitters connect to.
+
+*/run/systemd/journal/socket*, */run/systemd/journal/stdout*
+:   Where systemd's journal clients look for their sockets
+    (**-native-socket**, **-stdout-socket**).
 
 */run/slinit-journald.ctl*
 :   Admin control socket (flush / relinquish).

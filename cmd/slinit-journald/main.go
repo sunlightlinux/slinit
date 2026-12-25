@@ -452,6 +452,8 @@ func main() {
 		maxTotalSize = flag.Int64("vacuum-size", journald.DefaultMaxTotalSize, "prune rotated files until total under this many bytes (0 = disabled)")
 		vacuumAge    = flag.Duration("vacuum-age", journald.DefaultVacuumMaxAge, "prune rotated files older than this (0 = disabled)")
 		keepFree     = flag.Int64("vacuum-keep-free", 0, "prune the oldest rotated files until the file system has this many bytes free (0 = disabled; systemd's SystemKeepFree=)")
+		nativeSock   = flag.String("native-socket", "", "also serve systemd-journald's native socket at this path, where its clients look for "+journald.SystemdNativeSocket+" ('' = off)")
+		stdoutSock   = flag.String("stdout-socket", "", "also serve systemd-journald's stdout socket at this path, where its clients look for "+journald.SystemdStdoutSocket+" ('' = off)")
 		controlSock  = flag.String("control-socket", "/run/slinit.socket", "slinit control socket for backlog replay at startup ('' disables replay)")
 		compress     = flag.Bool("compress", true, "gzip-compress rotated .jsonl files (jsonl format only; binary not compressed in v1)")
 		format       = flag.String("format", "binary", "storage format: binary (default, Phase B) or jsonl (Phase C, human-grep-friendly)")
@@ -694,6 +696,7 @@ Flags:
 	}
 	fmt.Fprintf(os.Stderr, "slinit-journald: listening on %s\n", recv.Path())
 	recv.Run(ctx)
+	clients := serveSystemdClients(ctx, *nativeSock, *stdoutSock, gate)
 
 	var backlog []*journal.Event
 	replay := &replaySink{Sink: sink}
@@ -746,11 +749,14 @@ Flags:
 
 	// Block until ctx is cancelled — the read loop runs in a goroutine.
 	<-ctx.Done()
+	clients.stop()
 	if err := recv.Stop(); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-journald: stop: %v\n", err)
 		os.Exit(1)
 	}
 	got, dropped := recv.Stats()
+	cgot, cdropped := clients.Stats()
+	got, dropped = got+cgot, dropped+cdropped
 	fmt.Fprintf(os.Stderr, "slinit-journald: shutdown clean (received=%d dropped=%d)\n", got, dropped)
 }
 

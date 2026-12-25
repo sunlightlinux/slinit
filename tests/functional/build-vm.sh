@@ -181,6 +181,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/test-bind-unspec" ./tests/functional/probes/bind-unspec
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/test-sandbox" ./tests/functional/probes/sandbox
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/test-net-iface" ./tests/functional/probes/net-iface
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/test-journal-client" ./tests/functional/probes/journal-client
 
 # Prepare rootfs
 echo "[4/5] Preparing rootfs..."
@@ -437,6 +438,7 @@ install -m 755 "${BUILD_DIR}/slinit-systemd-convert" "${ROOTFS_DIR}/usr/bin/slin
 install -m 755 "${BUILD_DIR}/test-bind-unspec" "${ROOTFS_DIR}/usr/bin/test-bind-unspec"
 install -m 755 "${BUILD_DIR}/test-sandbox" "${ROOTFS_DIR}/usr/bin/test-sandbox"
 install -m 755 "${BUILD_DIR}/test-net-iface" "${ROOTFS_DIR}/usr/bin/test-net-iface"
+install -m 755 "${BUILD_DIR}/test-journal-client" "${ROOTFS_DIR}/usr/bin/test-journal-client"
 # journalctl symlink so systemd-muscle-memory scripts work unchanged.
 ln -sf slinit-journalctl "${ROOTFS_DIR}/usr/bin/journalctl"
 ln -sf slinit "${ROOTFS_DIR}/sbin/init"

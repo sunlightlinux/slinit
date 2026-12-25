@@ -259,6 +259,9 @@ slinit-journald --format=binary --fss-key=/etc/slinit/journal-key --fss-tag-ever
 # Named namespace — auto-suffixes dir/socket/pid/admin paths
 slinit-journald --namespace=prod --format=jsonl
 
+# Also take what programs send to systemd's journal (sd_journal_send, systemd-cat)
+slinit-journald --native-socket=/run/systemd/journal/socket --stdout-socket=/run/systemd/journal/stdout
+
 # Retention: prune archived files past caps
 slinit-journald --vacuum-files=100 --vacuum-size=4294967296 --vacuum-age=720h  # size in bytes
 ```

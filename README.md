@@ -143,7 +143,7 @@ summarises them by topic.
 | **Readiness** | `pipefd`/`pipevar` protocol, `ready-check-command` polling, D-Bus name readiness, `sd_notify` (with `MAINPID=` and `NOTIFYACCESS=`, senders authenticated by pidfd) |
 | **Isolation & hardening** | filesystem sandbox (`private-tmp`, `private-devices`, `protect-system`, bind/read-only/inaccessible/no-exec paths), joining an existing network or IPC namespace, seccomp with systemd's syscall groups, the `restrict-*` and `protect-*` clusters, eBPF device and IP filters on the service's cgroup, AppArmor/SELinux/SMACK transitions, capabilities, securebits — all fail-closed |
 | **Resources** | cgroup v2 limits and weights (per-device io limits included, the device resolved at start), changed live with `slinitctl set-property`, slices and delegation, nice, ioprio, oom-score-adj, rlimits, CPU affinity, real-time scheduling per service (`sched-policy` fifo, rr or deadline, with `sched-priority`), PSI pressure watches, systemd-oomd's per-service kills on memory pressure or swap (`managed-oom-*`) |
-| **Logging** | in-memory buffers, files with rotation/filtering/processors, consumer pipes, catch-all early-boot logger, `/dev/log` served into the journal for syslog(3) clients, a full journal pipeline (`slinit-journalctl`: all 28 short and 70/72 long options of systemd v262's, FSS-sealed binary format, namespaces, message catalog) |
+| **Logging** | in-memory buffers, files with rotation/filtering/processors, consumer pipes, catch-all early-boot logger, `/dev/log` served into the journal for syslog(3) clients, and optionally systemd's native and stdout journal sockets, a full journal pipeline (`slinit-journalctl`: all 28 short and 70/72 long options of systemd v262's, FSS-sealed binary format, namespaces, message catalog) |
 | **Control** | binary protocol over a Unix socket, goroutine per connection, push notifications for state and environment changes, runtime env and dependency edits, `--json` for `list` and `status`, Prometheus metrics endpoint |
 | **PID 1 duties** | console setup, Ctrl+Alt+Del, child subreaper and orphan reaping, four degrees of shutdown haste, soft-reboot, kexec, `switch-root`, hardware watchdog, UPS power events, boot-failure recovery with an interactive rescue prompt |
 
@@ -386,7 +386,7 @@ it escalates the shutdown instead.
 
 ```bash
 go test ./...                             # ~7550 unit tests and 43 benchmarks
-./tests/functional/run-tests.sh           # 466 cases, each in its own QEMU VM
+./tests/functional/run-tests.sh           # 467 cases, each in its own QEMU VM
 ./tests/functional/selftest.sh            # checks the harness can still fail a case
 ./tests/container/run.sh                  # 38 cases with slinit as a container's PID 1
 ./tests/udev/eudev.sh                     # the udev rules under Void's eudev, in a container

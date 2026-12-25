@@ -297,6 +297,15 @@ func (l *UIDLimiter) Allow(uid uint32, report func(uid uint32, n int)) bool {
 	return true
 }
 
+// Suppressed counts n more messages of uid as suppressed, those that came
+// with one Allow has just refused.
+func (l *UIDLimiter) Suppressed(uid uint32, n int) {
+	if _, tracked := l.counts[uid]; !tracked {
+		uid = uidOverflow
+	}
+	l.suppressed[uid] += n
+}
+
 // uidOverflow is the key the senders past syslogMaxRateTracks are
 // counted under: (uid_t)-1, which no process can have.
 const uidOverflow = ^uint32(0)

@@ -57,6 +57,13 @@ type Receiver struct {
 	path string
 	sink Sink
 
+	// handle stores a datagram with its ancillary data and recvmsg's flags;
+	// unlink and closeSink are what Stop does with the socket file and the
+	// sink. The native socket (native.go) has its own of each.
+	handle    func(data, oob []byte, flags int)
+	unlink    func()
+	closeSink func() error
+
 	conn   *net.UnixConn
 	stopCh chan struct{}
 	wg     sync.WaitGroup
@@ -91,6 +98,36 @@ func NewReceiver(path string, sink Sink) (*Receiver, error) {
 	}
 	_ = os.Remove(path)
 
+	conn, err := bindDatagram(path)
+	if err != nil {
+		return nil, err
+	}
+	unixsock.RefuseFDs(conn)
+	if err := os.Chmod(path, 0666); err != nil {
+		conn.Close()
+		os.Remove(path)
+		return nil, fmt.Errorf("journald: chmod: %w", err)
+	}
+
+	r := newReceiver(path, conn)
+	r.sink = sink
+	r.limit = journal.NewUIDLimiter()
+	r.handle = func(data, oob []byte, _ int) { r.handleEvent(data, oob) }
+	r.unlink = func() { _ = os.Remove(path) }
+	r.closeSink = sink.Close
+	return r, nil
+}
+
+// newReceiver returns a Receiver whose caller sets what it does with a
+// datagram (handle) and at its end (unlink, closeSink).
+func newReceiver(path string, conn *net.UnixConn) *Receiver {
+	r := &Receiver{path: path, conn: conn, stopCh: make(chan struct{})}
+	r.reader = unixsock.Reader{Closer: &r.closer, BusyOOB: journal.SenderBusyOOB}
+	return r
+}
+
+// bindDatagram binds path as a datagram socket that says who sends.
+func bindDatagram(path string) (*net.UnixConn, error) {
 	// Enable SO_PASSCRED so each recvmsg returns SCM_CREDENTIALS in
 	// ancillary data. Without this we'd have no way to trust the
 	// external client's claimed PID/UID/GID. Before the bind: a datagram
@@ -113,23 +150,7 @@ func NewReceiver(path string, sink Sink) (*Receiver, error) {
 	if err != nil {
 		return nil, fmt.Errorf("journald: bind %s: %w", path, err)
 	}
-	conn := pc.(*net.UnixConn)
-	unixsock.RefuseFDs(conn)
-	if err := os.Chmod(path, 0666); err != nil {
-		conn.Close()
-		os.Remove(path)
-		return nil, fmt.Errorf("journald: chmod: %w", err)
-	}
-
-	r := &Receiver{
-		path:   path,
-		sink:   sink,
-		conn:   conn,
-		stopCh: make(chan struct{}),
-		limit:  journal.NewUIDLimiter(),
-	}
-	r.reader = unixsock.Reader{Closer: &r.closer, BusyOOB: journal.SenderBusyOOB}
-	return r, nil
+	return pc.(*net.UnixConn), nil
 }
 
 // Path returns the on-disk socket path.
@@ -164,7 +185,7 @@ func (r *Receiver) Stop() error {
 		close(r.stopCh)
 	}
 	var firstErr error
-	_ = os.Remove(r.path)
+	r.unlink()
 	if r.conn != nil {
 		_ = r.conn.SetReadDeadline(time.Unix(1, 0)) // the read loop ends
 		if !unixsock.CloseWithin(r.conn, r.wg.Wait, receiverStopWait) {
@@ -173,7 +194,7 @@ func (r *Receiver) Stop() error {
 	}
 	// The sink is closed whatever the socket does: what it holds back would
 	// be lost.
-	if err := r.sink.Close(); err != nil && firstErr == nil {
+	if err := r.closeSink(); err != nil && firstErr == nil {
 		firstErr = err
 	}
 	return firstErr
@@ -203,7 +224,7 @@ func (r *Receiver) readLoop(ctx context.Context) {
 			return
 		default:
 		}
-		n, oobn, _, recvErr := r.reader.Recv(rawConn, bodyBuf, oobBuf)
+		n, oobn, flags, recvErr := r.reader.Recv(rawConn, bodyBuf, oobBuf)
 		if recvErr != nil {
 			if unixsock.Ended(recvErr) {
 				return // Stop
@@ -230,23 +251,22 @@ func (r *Receiver) readLoop(ctx context.Context) {
 			return
 		default:
 		}
-		if n == 0 {
-			journal.CloseSentFDs(oobBuf[:oobn], &r.closer)
-			continue
-		}
-		r.handle(bodyBuf[:n], oobBuf[:oobn])
+		r.handle(bodyBuf[:n], oobBuf[:oobn], flags)
 	}
 }
 
-// handle parses, stamps, checks and stores one datagram with its
+// handleEvent parses, stamps, checks and stores one datagram with its
 // ancillary data.
 //
 // The socket is 0666 and had no rate limit, so one local user could
 // fill the journal as fast as it is written and vacuum would delete
 // everyone's history to make room. Unprivileged senders get the limit
 // /dev/log applies; root, which PID 1 relays as, is never limited.
-func (r *Receiver) handle(data, oob []byte) {
+func (r *Receiver) handleEvent(data, oob []byte) {
 	defer journal.CloseSentFDs(oob, &r.closer)
+	if len(data) == 0 {
+		return
+	}
 	// An untrusted sender is rate-limited before its datagram is parsed:
 	// parsing first made every datagram of a sender already over its
 	// limit cost a full JSON decode (1.4 ms for a 420 KB one), so a local
@@ -356,8 +376,15 @@ func stampFromSCM(evt *journal.Event, oob []byte) bool {
 // reportSuppressed stores the note that n events from uid were dropped
 // by the rate limit, so the gap in the journal is visible.
 func (r *Receiver) reportSuppressed(uid uint32, n int) {
+	if err := r.sink.Handle(suppressedEvent(r.limit.Notice("events.sock", uid, n))); err != nil {
+		r.dropped.Add(1)
+	}
+}
+
+// suppressedEvent is the daemon's own warning that a rate limit left a gap.
+func suppressedEvent(msg string) *journal.Event {
 	evt := &journal.Event{
-		Msg:              r.limit.Notice("events.sock", uid, n),
+		Msg:              msg,
 		Prio:             journal.PriorityWarning,
 		SyslogIdentifier: "slinit-journald",
 		Transport:        journal.TransportDriver,
@@ -367,9 +394,7 @@ func (r *Receiver) reportSuppressed(uid uint32, n int) {
 	}
 	evt.Now()
 	evt.BootID, evt.MachineID, evt.Hostname = journal.CachedIDs()
-	if err := r.sink.Handle(evt); err != nil {
-		r.dropped.Add(1)
-	}
+	return evt
 }
 
 // stampUntrusted replaces everything an unprivileged sender could forge
@@ -391,6 +416,16 @@ func stampUntrusted(evt *journal.Event) {
 		if strings.HasPrefix(k, "_") {
 			delete(evt.Fields, k)
 		}
+	}
+	dropReserved(evt)
+}
+
+// dropReserved removes the fields whose names slinit-journalctl prints its
+// own values under, or reads as slinit's word (the process a line of a
+// service comes from).
+func dropReserved(evt *journal.Event) {
+	for _, k := range []string{"UNIT", "TS_NSEC", "MTS_NSEC", "SLINIT_TARGET_PID"} {
+		delete(evt.Fields, k)
 	}
 }
 

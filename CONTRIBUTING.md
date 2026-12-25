@@ -128,7 +128,7 @@ go test ./...
   dbus-daemon), `iouringtest`, `nstest` (a test re-run as root of a user
   namespace), `reftree` (finds upstream source trees to check against)
 - `completions/` - Shell completions (bash, zsh, fish): `slinitctl`'s from its command table, the other tools' from their `--help` (`internal/completion`; `UPDATE_COMPLETIONS=1 go test ./cmd/TOOL` regenerates)
-- `tests/functional/` - QEMU integration tests (466 cases)
+- `tests/functional/` - QEMU integration tests (467 cases)
 - `tests/acceptance/ssh/` - SSH-driven live-VM cases (218)
 - `tests/performance/` - performance harnesses (93 SSH + 5 QEMU harnesses + runtime microbenchmarks)
 - `tests/fuzz/` - Fuzz targets (29; 29 more beside the code)

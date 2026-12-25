@@ -470,6 +470,7 @@ jobs:
           - pkg/control
           - pkg/hostname
           - pkg/journal
+          - pkg/journald
           - pkg/posixglob
           - pkg/process
           - pkg/service

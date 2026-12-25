@@ -113,14 +113,14 @@ func TestReceiverRateLimitsUnprivilegedSenders(t *testing.T) {
 	}
 	msg := []byte(`{"ts":1,"msg":"flood","prio":6}`)
 	for i := 0; i < 1000; i++ {
-		r.handle(msg, credOOB(4300, uid))
+		r.handleEvent(msg, credOOB(4300, uid))
 	}
 	if n := sink.len(); n != journal.UIDRateLimit(uint32(uid)) {
 		t.Errorf("uid %d stored %d of 1000 messages in one window", uid, n)
 	}
 	before := sink.len()
 	for i := 0; i < 1500; i++ {
-		r.handle(msg, credOOB(1, 0))
+		r.handleEvent(msg, credOOB(1, 0))
 	}
 	if got := sink.len() - before; got != 1500 {
 		t.Errorf("root relay stored %d of 1500 messages: PID 1 must not be limited", got)
@@ -139,14 +139,14 @@ func TestReceiverLimitsBeforeParsing(t *testing.T) {
 	}
 	small := []byte(`{"ts":1,"msg":"x","prio":6}`)
 	for i := 0; i < journal.UIDRateLimit(uint32(uid)); i++ {
-		r.handle(small, credOOB(4300, uid))
+		r.handleEvent(small, credOOB(4300, uid))
 	}
 	big := []byte(`{"ts":1,"prio":6,"msg":"` + strings.Repeat("y", 200<<10) + `"}`)
 	oob := credOOB(4300, uid)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	for i := 0; i < 20; i++ {
-		r.handle(big, oob)
+		r.handleEvent(big, oob)
 	}
 	runtime.ReadMemStats(&after)
 	if grew := after.TotalAlloc - before.TotalAlloc; grew > 1<<20 {
