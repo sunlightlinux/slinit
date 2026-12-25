@@ -606,11 +606,13 @@ func splitFields(line string) ([]string, error) {
 	var out []string
 	var buf strings.Builder
 	inWord, backslash := false, false
-	var quote rune
-	for _, r := range line {
+	var quote byte
+	// Byte by byte: a name that is no UTF-8 is to be refused, not repaired.
+	for i := 0; i < len(line); i++ {
+		r := line[i]
 		switch {
 		case backslash:
-			buf.WriteRune(r)
+			buf.WriteByte(r)
 			backslash = false
 		case quote != 0:
 			switch r {
@@ -619,7 +621,7 @@ func splitFields(line string) ([]string, error) {
 			case '\\':
 				backslash = true
 			default:
-				buf.WriteRune(r)
+				buf.WriteByte(r)
 			}
 		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
 			if inWord {
@@ -635,7 +637,7 @@ func splitFields(line string) ([]string, error) {
 			case '\\':
 				backslash = true
 			default:
-				buf.WriteRune(r)
+				buf.WriteByte(r)
 			}
 		}
 	}

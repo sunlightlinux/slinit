@@ -30,6 +30,8 @@ func TestParseLineRejectsBadFields(t *testing.T) {
 		"u foo 5:-x",
 		"u foo - 'a:b'",
 		"u foo - 'a\tb'",
+		"u foo - 'caf\xff'", // no UTF-8; it was written as U+FFFD
+		"u foo - - /var/\xff",
 		"u foo - - var/lib/foo",
 		"u foo - - /var/../etc",
 		"u foo - - /var/lib:x",

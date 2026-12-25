@@ -1422,6 +1422,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - slinit(8) says what is moved into `init.scope` when slinit runs as root in
   a container without being its PID 1: all of the container's top cgroup.
 
+- `slinit-sysusers` refuses a line whose GECOS, home or shell is not valid
+  UTF-8, as systemd-sysusers does. It made the user, with U+FFFD in place of
+  each byte that was not: another home directory than the one in the line.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
