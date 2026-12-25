@@ -1419,6 +1419,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   containers) is warned about once, and again after a reload, no longer at
   every start of the service.
 
+- slinit(8) says what is moved into `init.scope` when slinit runs as root in
+  a container without being its PID 1: all of the container's top cgroup.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

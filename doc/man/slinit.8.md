@@ -1030,8 +1030,16 @@ with their limits (since 4.24.0; before, a service with a limit in a slice
 did not start there). It is the container's own cgroup also where the host's
 whole */sys/fs/cgroup* is visible (no cgroup namespace), and when a service
 of the container mounts the cgroup file system. Services without a cgroup
-setting run in *init.scope*, and so does what **docker exec** starts. With
-**docker run \--init**, where slinit is not PID 1, the same is done.
+setting run in *init.scope*, and so does what **docker exec** starts.
+
+The same is done where slinit runs as root in such a container without being
+PID 1 (since 4.24.0): with **docker run \--init**, or started by a script or
+by hand. It then moves every process of the container's top cgroup into
+*init.scope*: PID 1, the shell or script that started slinit, and whatever
+else runs there, not only its own services. A user instance
+(**\--user**) moves nothing, nor does slinit where PID 1 is in another
+cgroup than itself.
+
 Processes that cannot be moved, of another PID namespace, are counted in the
 log: while they are there limits may not apply. Where the cgroup is
 read-only, the default of Docker and Podman, nothing is moved, and a service
