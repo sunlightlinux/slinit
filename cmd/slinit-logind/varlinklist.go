@@ -300,7 +300,7 @@ func (x *vlListCtx) user(u UserRecord, recs []SessionRecord) vlUser {
 			Name:        name,
 			Linger:      userLingers(name),
 			Service:     userManagerService(u.UID),
-			Slice:       u.Slice,
+			Slice:       sliceName(u.Slice),
 			RuntimePath: u.RuntimePath,
 		},
 		Runtime: vlUserRuntime{

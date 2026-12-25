@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -387,6 +388,12 @@ func (m *manager) unregisterSessionObject(id string) {
 		iface+".SessionRemoved", id, path)
 }
 
+// sliceName is the unit name systemd has for a user's slice, whose cgroup
+// is of that name; "" stays.
+func sliceName(cgroup string) string {
+	return cgroup[strings.LastIndexByte(cgroup, '/')+1:]
+}
+
 // userPropsSpec is a user object's property table.
 func (m *manager) userPropsSpec(rec UserRecord) map[string]map[string]*prop.Prop {
 	return map[string]map[string]*prop.Prop{
@@ -398,7 +405,7 @@ func (m *manager) userPropsSpec(rec UserRecord) map[string]map[string]*prop.Prop
 			"TimestampMonotonic":     {Value: createdAtMonotonic(rec.CreatedAt, rec.CreatedMono), Emit: prop.EmitConst},
 			"RuntimePath":            {Value: rec.RuntimePath, Emit: prop.EmitConst},
 			"Service":                {Value: userManagerService(rec.UID), Emit: prop.EmitConst},
-			"Slice":                  {Value: rec.Slice, Emit: prop.EmitConst},
+			"Slice":                  {Value: sliceName(rec.Slice), Emit: prop.EmitConst},
 			"Display":                {Value: userDisplayTuple(loadSessionRecords(), rec.UID), Emit: prop.EmitTrue},
 			"State":                  {Value: userState(loadSessionRecords(), rec.UID, userLingers(rec.Name)), Emit: prop.EmitTrue},
 			"Sessions":               {Value: m.userSessions(rec.UID), Emit: prop.EmitTrue},

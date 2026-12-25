@@ -854,6 +854,9 @@ func (m *manager) Reload(sender dbus.Sender) *dbus.Error {
 	return nil
 }
 
+// ReloadConfig is elogind's name for Reload, which its loginctl calls.
+func (m *manager) ReloadConfig(sender dbus.Sender) *dbus.Error { return m.Reload(sender) }
+
 // Can<Op> methods answer whether the corresponding action would work for
 // the caller asking: "yes", "no", "challenge" (an agent would ask for a
 // password), "na", and with a block lock held "inhibited",

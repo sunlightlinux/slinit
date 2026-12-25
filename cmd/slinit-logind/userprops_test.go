@@ -174,3 +174,12 @@ func TestManagerIntrospectionListsItsChildren(t *testing.T) {
 		}
 	}
 }
+
+func TestUserSliceIsAUnitName(t *testing.T) {
+	m := &manager{}
+	for slice, want := range map[string]string{"/sys/fs/cgroup/user.slice/user-1000.slice": "user-1000.slice", "": ""} {
+		if got := m.userPropsSpec(UserRecord{UID: 1000, Slice: slice})[userIface]["Slice"].Value; got != want {
+			t.Errorf("Slice=%v, want %q", got, want)
+		}
+	}
+}

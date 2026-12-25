@@ -1389,6 +1389,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
   subsystem; and *NoSuchSession* says which session is not known, where
   loginctl printed the bare id. All as from systemd and elogind.
 
+- **slinit-logind: a user's *Slice* is a unit name**, *user-1000.slice*, as in
+  systemd, on D-Bus and Varlink. It was the path of the cgroup.
+  *ReloadConfig*, elogind's name for *Reload*, is accepted, so elogind's
+  `loginctl reload` works.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
