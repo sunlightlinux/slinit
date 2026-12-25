@@ -74,7 +74,8 @@ daemon).
     multi-call binary with the applet's name as its argv[0], or, where
     **/proc/PID/exe** may not be read (a daemon run as another user,
     without **CAP_SYS_PTRACE**, as root in a container), if its argv[0]
-    is *PATH* or, when the daemon wrote a title there, the title begins
+    is *PATH*, or the file of the same name that *PATH* is a link to,
+    or, when the daemon wrote a title there, the title begins
     with *PATH* or the kernel task name is that of *PATH* (since
     4.24.0). Without a **--pidfile** only the executable
     counts, as any user's process can choose its arguments; for a script

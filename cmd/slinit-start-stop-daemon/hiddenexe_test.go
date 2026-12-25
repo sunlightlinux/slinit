@@ -163,3 +163,37 @@ func TestUnseenWarning(t *testing.T) {
 		t.Errorf("many unseen: %q", got)
 	}
 }
+
+// /usr/bin/postgres is a link to /usr/libexec/postgresql/postgres, and
+// pg_ctl starts it as the latter: --stop with its pidfile found nothing.
+func TestLinkTargetWithoutPtrace(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{"libexec", "other"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := copySelf(t, filepath.Join(dir, "libexec", "postgres"))
+	link, applet := filepath.Join(dir, "postgres"), filepath.Join(dir, "crond")
+	for _, l := range []string{link, applet} {
+		if err := os.Symlink(bin, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := copySelf(t, filepath.Join(dir, "other", "postgres"))
+	hideExe(t)
+	for _, tc := range []struct {
+		argv0, exec string
+		want        bool
+	}{
+		{bin, link, true},
+		{bin + " -D /data", link, true},
+		{bin, applet, false},
+		{other, link, false},
+	} {
+		_, pidfile := startAs(t, bin, tc.argv0)
+		if got := found(t, MatchCriteria{Exec: tc.exec, PidFile: pidfile}); got != tc.want {
+			t.Errorf("--exec %s, running as %q: %v, want %v", tc.exec, tc.argv0, got, tc.want)
+		}
+	}
+}

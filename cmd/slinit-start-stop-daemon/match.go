@@ -250,7 +250,7 @@ func runsExec(pid int, exe string, exeErr error, argv []string, script string, i
 	}
 	if errors.Is(exeErr, os.ErrPermission) {
 		if filepath.IsAbs(argv[0]) {
-			if sameExecutable(m, argv[0], "") {
+			if sameExecutable(m, argv[0], "") || m.isTarget(argv[0]) {
 				return true
 			}
 			// "/usr/bin/redis-server 127.0.0.1:6379" is no path but a
@@ -259,7 +259,7 @@ func runsExec(pid int, exe string, exeErr error, argv []string, script string, i
 			if !title || strings.Join(argv[1:], "") != "" {
 				return false
 			}
-			if sameExecutable(m, word, "") {
+			if sameExecutable(m, word, "") || m.isTarget(word) {
 				return true
 			}
 		}
@@ -269,6 +269,14 @@ func runsExec(pid int, exe string, exeErr error, argv []string, script string, i
 		return false
 	}
 	return sameExecutable(MatchCriteria{Exec: m.execTargetPath, execInfo: m.execTarget}, exe, exeLink)
+}
+
+// isTarget reports whether path is the file that --exec, a symlink, leads
+// to: /usr/bin/postgres -> /usr/libexec/postgresql/postgres, started by the
+// latter. It has to have the name of --exec too: busybox is no crond.
+func (m MatchCriteria) isTarget(path string) bool {
+	return m.execTarget != nil && filepath.Base(path) == filepath.Base(m.Exec) &&
+		sameExecutable(MatchCriteria{Exec: m.execTargetPath, execInfo: m.execTarget}, path, "")
 }
 
 // readArgv returns the arguments of pid, nil when it has none (a kernel
