@@ -71,6 +71,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "%s is only valid with --start\n", supervisorMarker)
 			os.Exit(exitBadUsage)
 		}
+		openStartReport()
 		os.Exit(runSupervisor(opts))
 	}
 

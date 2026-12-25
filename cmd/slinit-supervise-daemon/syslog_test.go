@@ -99,3 +99,55 @@ func TestSyslogNotRead(t *testing.T) {
 		t.Fatal("the supervisor waits for the log")
 	}
 }
+
+// TestReasonWithoutASystemLog: --start named the system log, and there was
+// none, as in many containers.
+func TestReasonWithoutASystemLog(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	oldSocket, oldReport := syslogSocket, startReport
+	defer func() { syslogSocket, startReport = oldSocket, oldReport }()
+	syslogSocket, startReport = filepath.Join(t.TempDir(), "none"), w
+	opts := Options{Service: "web", Exec: "/no/such/daemon", PidFile: filepath.Join(t.TempDir(), "svc.pid")}
+	if code := runSupervisor(opts); code != exitInsufficientPri {
+		t.Errorf("exit %d, want %d", code, exitInsufficientPri)
+	}
+	conn := logSocket(t)
+	superErrorf(opts, "logged")
+	if got := logged(t, conn); !strings.Contains(got, "web: logged") {
+		t.Errorf("the log has %q", got)
+	}
+	w.Close()
+	got := readStartReport(r)
+	if !strings.HasPrefix(got, "web: cannot start the daemon: ") || !strings.Contains(got, "/no/such/daemon") {
+		t.Errorf("--start is told %q, want the reason", got)
+	}
+	if strings.Contains(got, "logged") {
+		t.Errorf("--start is told %q, which the log has", got)
+	}
+}
+
+// The binary itself, with the machine's log or none: the pipe reaches the
+// supervisor and nobody it starts.
+func TestStartReportIsNotInherited(t *testing.T) {
+	bin := buildBinary(t)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "fds")
+	_, daemon := startSupervised(t, bin, filepath.Join(dir, "svc.pid"),
+		"--stdout", out, "--exec", "/bin/sh", "--", "-c", "ls -l /proc/$$/fd; echo end; exec sleep 60")
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		b, _ := os.ReadFile(out)
+		if strings.Contains(string(b), "end\n") {
+			if strings.Contains(string(b), "pipe:") {
+				t.Errorf("the daemon %d holds a pipe:\n%s", daemon, b)
+			}
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("no list of descriptors: %q", b)
+		}
+	}
+}

@@ -1146,7 +1146,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `slinit-supervise-daemon` writes to the system log why its daemon does not
   run: it ended too often, and how the last time, or could not be started or
   stopped. The supervisor ended without a word, unless `--verbose` was given,
-  and `--start` pointed at an output that nobody could read.
+  and `--start` pointed at an output that nobody could read. Without
+  `/dev/log`, `--start` prints the reason of a start that failed.
 
 - `slinit-start-stop-daemon --exec NAME`, without a directory, finds the
   daemon it started from `PATH`. The name was compared with the full path in

@@ -240,7 +240,9 @@ skipped:
 
 Why the supervisor gave up on its daemon, or could not start or stop it,
 goes to the system log as **supervise-daemon**, facility **daemon**, level
-**err**, also without **--verbose** (since 4.24.0).
+**err**, also without **--verbose** (since 4.24.0). Where there is no
+system log, **--start** prints it on stderr if the supervisor ends before
+**--start** returns.
 
 **-h**, **--help**
 :   This help.

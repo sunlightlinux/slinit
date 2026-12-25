@@ -110,7 +110,17 @@ func cmdStart(opts Options) int {
 		return exitInsufficientPri
 	}
 
-	if err := cmd.Start(); err != nil {
+	report, reportW, err := os.Pipe()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "pipe: %v\n", err)
+		return exitInsufficientPri
+	}
+	defer report.Close()
+	cmd.ExtraFiles = []*os.File{reportW} // startReportFD
+
+	err = cmd.Start()
+	reportW.Close()
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "fork supervisor: %v\n", err)
 		return exitInsufficientPri
 	}
@@ -150,10 +160,13 @@ func cmdStart(opts Options) int {
 		// pointing at that is more use than reporting a missing file.
 		select {
 		case werr := <-supervisorDone:
+			why := "the system log says why"
+			if s := readStartReport(report); s != "" {
+				why = s
+			}
 			fmt.Fprintf(os.Stderr,
-				"supervisor exited before writing %q (%v); "+
-					"the system log says why\n",
-				opts.PidFile, waitDescription(werr))
+				"supervisor exited before writing %q (%v); %s\n",
+				opts.PidFile, waitDescription(werr), why)
 			return exitInsufficientPri
 		default:
 		}
