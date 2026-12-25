@@ -22,15 +22,9 @@ import (
 // took its place.
 var SenderOOBSize = unix.CmsgSpace(unix.SizeofUcred) + unix.CmsgSpace(4) + unix.CmsgSpace(253*4)
 
-// SenderOOB is the part of oob, of SenderOOBSize, to receive the next
-// datagram with: room for the credentials alone, so that the kernel drops
-// descriptors itself, while c waits for too many to close.
-func SenderOOB(oob []byte, c *unixsock.FDCloser) []byte {
-	if c.Busy() {
-		return oob[:unix.CmsgSpace(unix.SizeofUcred)]
-	}
-	return oob
-}
+// SenderBusyOOB is the part of it for the credentials alone, for
+// unixsock.Reader.
+var SenderBusyOOB = unix.CmsgSpace(unix.SizeofUcred)
 
 // PassSenderPidfd asks for the pidfd of every sender on the socket. Best
 // effort: an older kernel has the credentials only.

@@ -24,9 +24,9 @@ func TestSyslogReaderGoesOnAfterReadError(t *testing.T) {
 	r.self = -1
 	var failed atomic.Bool
 	read := r.read
-	r.read = func(b, oob []byte) (int, int, int, *net.UnixAddr, error) {
+	r.read = func(b, oob []byte) (int, int, int, error) {
 		if failed.CompareAndSwap(false, true) {
-			return 0, 0, 0, nil, &net.OpError{Op: "read", Net: "unixgram", Err: unix.ENOMEM}
+			return 0, 0, 0, &net.OpError{Op: "read", Net: "unixgram", Err: unix.ENOMEM}
 		}
 		return read(b, oob)
 	}

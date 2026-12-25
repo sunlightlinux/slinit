@@ -19,7 +19,7 @@ func TestReceiverGoesOnAfterReadError(t *testing.T) {
 		t.Fatal(err)
 	}
 	var failed atomic.Bool
-	recv.recvmsg = func(fd int, p, oob []byte, flags int) (int, int, int, unix.Sockaddr, error) {
+	recv.reader.Recvmsg = func(fd int, p, oob []byte, flags int) (int, int, int, unix.Sockaddr, error) {
 		if failed.CompareAndSwap(false, true) {
 			return 0, 0, 0, nil, unix.ENOMEM
 		}

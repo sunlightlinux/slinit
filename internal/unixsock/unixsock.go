@@ -13,9 +13,7 @@ import (
 // it refuses them too. The sender gets EPERM.
 //
 // Without it they are queued with the message, and it is the reader that
-// closes them: that can block for good, on a TCP socket with unsent data
-// and an endless SO_LINGER, and with it the goroutine that reads for
-// everybody. systemd refuses them on its sockets as well.
+// has to close them. systemd refuses them on its sockets as well.
 //
 // Best effort: on an older kernel nothing changes.
 func RefuseFDs(c syscall.Conn) {

@@ -1231,6 +1231,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   every service just then (`slinitctl graph`) was enough for, and the unit
   and its description in `/run/slinit.d` stayed behind.
 
+- Reading and closing slinit's sockets no longer depends on how long a
+  received descriptor takes to close.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

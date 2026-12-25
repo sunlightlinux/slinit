@@ -75,8 +75,9 @@ type SyslogReader struct {
 
 	closer unixsock.FDCloser // for what senders attach
 
-	// read is conn.ReadMsgUnix; a test changes it before Run.
-	read func(b, oob []byte) (n, oobn, flags int, addr *net.UnixAddr, err error)
+	reader unixsock.Reader
+	// read is reader.Recv on conn; a test changes it before Run.
+	read func(b, oob []byte) (n, oobn, flags int, err error)
 }
 
 // ReadRetryDelay is how long a reader of a log socket waits after a read
@@ -131,23 +132,26 @@ func NewSyslogReader(emitter *Emitter, path string) (*SyslogReader, error) {
 	if setErr != nil {
 		return fail(fmt.Errorf("journal: SO_PASSCRED on %s: %w", path, setErr))
 	}
-	return &SyslogReader{
+	r := &SyslogReader{
 		emitter: emitter,
 		conn:    conn,
-		read:    conn.ReadMsgUnix,
 		self:    os.Getpid(),
 		done:    make(chan struct{}),
 		limit:   NewUIDLimiter(),
-	}, nil
+	}
+	r.reader = unixsock.Reader{Closer: &r.closer, BusyOOB: SenderBusyOOB}
+	r.read = func(b, oob []byte) (int, int, int, error) { return r.reader.Recv(raw, b, oob) }
+	return r, nil
 }
 
 // Run reads messages until Stop is called or ctx is done.
 func (r *SyslogReader) Run(ctx context.Context) {
 	defer close(r.done)
+	defer r.reader.Release()
 	crashguard.Go("journal.Run", func() {
 		select {
 		case <-ctx.Done():
-			r.conn.Close()
+			r.Stop()
 		case <-r.done:
 		}
 	})
@@ -156,9 +160,9 @@ func (r *SyslogReader) Run(ctx context.Context) {
 	oob := make([]byte, SenderOOBSize)
 	failing := false
 	for {
-		n, oobn, _, _, err := r.read(buf, SenderOOB(oob, &r.closer))
+		n, oobn, _, err := r.read(buf, oob)
 		if err != nil {
-			if errors.Is(err, net.ErrClosed) {
+			if unixsock.Ended(err) {
 				return
 			}
 			// The kernel had no memory, say. Ending here lost every
@@ -175,10 +179,17 @@ func (r *SyslogReader) Run(ctx context.Context) {
 	}
 }
 
-// Stop closes the socket and waits for Run to return. Idempotent.
+// readerStopWait is how long Stop waits.
+const readerStopWait = 2 * time.Second
+
+// Stop ends Run and closes the socket. Idempotent.
 func (r *SyslogReader) Stop() {
-	r.stopOnce.Do(func() { r.conn.Close() })
-	<-r.done
+	r.stopOnce.Do(func() {
+		_ = r.conn.SetReadDeadline(time.Unix(1, 0)) // Run returns
+		if !unixsock.CloseWithin(r.conn, func() { <-r.done }, readerStopWait) {
+			fmt.Fprintln(os.Stderr, "journal: the syslog socket is not closed yet, going on")
+		}
+	})
 }
 
 // handle turns one datagram into an event. It runs in PID 1 on bytes any

@@ -70,8 +70,7 @@ type Receiver struct {
 
 	closer unixsock.FDCloser // for what senders attach
 
-	// recvmsg is unix.Recvmsg; a test changes it before Run.
-	recvmsg func(fd int, p, oob []byte, flags int) (n, oobn, recvflags int, from unix.Sockaddr, err error)
+	reader unixsock.Reader // a test changes its Recvmsg before Run
 }
 
 // NewReceiver binds path as a SOCK_DGRAM Unix socket with SO_PASSCRED
@@ -122,14 +121,15 @@ func NewReceiver(path string, sink Sink) (*Receiver, error) {
 		return nil, fmt.Errorf("journald: chmod: %w", err)
 	}
 
-	return &Receiver{
-		recvmsg: unix.Recvmsg,
-		path:    path,
-		sink:    sink,
-		conn:    conn,
-		stopCh:  make(chan struct{}),
-		limit:   journal.NewUIDLimiter(),
-	}, nil
+	r := &Receiver{
+		path:   path,
+		sink:   sink,
+		conn:   conn,
+		stopCh: make(chan struct{}),
+		limit:  journal.NewUIDLimiter(),
+	}
+	r.reader = unixsock.Reader{Closer: &r.closer, BusyOOB: journal.SenderBusyOOB}
+	return r, nil
 }
 
 // Path returns the on-disk socket path.
@@ -151,6 +151,9 @@ func (r *Receiver) Run(ctx context.Context) {
 	crashguard.Go1("journald.Run/readLoop", r.readLoop, ctx)
 }
 
+// receiverStopWait is how long Stop waits for the socket.
+const receiverStopWait = 2 * time.Second
+
 // Stop signals the read loop to exit, closes the listener, removes
 // the on-disk path, and closes the sink. Idempotent.
 func (r *Receiver) Stop() error {
@@ -161,13 +164,15 @@ func (r *Receiver) Stop() error {
 		close(r.stopCh)
 	}
 	var firstErr error
+	_ = os.Remove(r.path)
 	if r.conn != nil {
-		if err := r.conn.Close(); err != nil {
-			firstErr = err
+		_ = r.conn.SetReadDeadline(time.Unix(1, 0)) // the read loop ends
+		if !unixsock.CloseWithin(r.conn, r.wg.Wait, receiverStopWait) {
+			firstErr = fmt.Errorf("journald: %s is not closed yet, going on", r.path)
 		}
 	}
-	_ = os.Remove(r.path)
-	r.wg.Wait()
+	// The sink is closed whatever the socket does: what it holds back would
+	// be lost.
 	if err := r.sink.Close(); err != nil && firstErr == nil {
 		firstErr = err
 	}
@@ -176,6 +181,7 @@ func (r *Receiver) Stop() error {
 
 func (r *Receiver) readLoop(ctx context.Context) {
 	defer r.wg.Done()
+	defer r.reader.Release()
 
 	// Body: sized to MaxEventSize so an oversized JSON payload
 	// still fits in one read; oversized datagrams get truncated by
@@ -197,26 +203,11 @@ func (r *Receiver) readLoop(ctx context.Context) {
 			return
 		default:
 		}
-		var (
-			n, oobn int
-			recvErr error
-		)
-		oobRoom := journal.SenderOOB(oobBuf, &r.closer)
-		ctlErr := rawConn.Read(func(fd uintptr) bool {
-			n, oobn, _, _, recvErr = r.recvmsg(int(fd), bodyBuf, oobRoom, unix.MSG_CMSG_CLOEXEC)
-			if recvErr == unix.EAGAIN || recvErr == unix.EWOULDBLOCK {
-				// Netpoller will call us back when data arrives.
-				return false
-			}
-			return true
-		})
-		if ctlErr != nil {
-			return // the socket is closed: Stop
-		}
-		if recvErr == unix.EINTR {
-			continue
-		}
+		n, oobn, _, recvErr := r.reader.Recv(rawConn, bodyBuf, oobBuf)
 		if recvErr != nil {
+			if unixsock.Ended(recvErr) {
+				return // Stop
+			}
 			// The kernel had no memory, say. Ending here left a daemon
 			// that ran on and recorded nothing.
 			if !failing {
@@ -233,6 +224,12 @@ func (r *Receiver) readLoop(ctx context.Context) {
 			continue
 		}
 		failing = false
+		select {
+		case <-r.stopCh: // which may have gone on without us
+			journal.CloseSentFDs(oobBuf[:oobn], &r.closer)
+			return
+		default:
+		}
 		if n == 0 {
 			journal.CloseSentFDs(oobBuf[:oobn], &r.closer)
 			continue

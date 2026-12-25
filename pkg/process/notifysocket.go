@@ -132,10 +132,8 @@ const notifyStopWait = 2 * time.Second
 // Stop tells the reader goroutine to exit, closes the socket, removes
 // the on-disk path, and waits for the goroutine. Idempotent.
 //
-// Closing the socket also closes the descriptors in messages nobody read,
-// and the kernel can be made to wait in that (FDCloser); the caller holds
-// the service set's lock, so it is not waited for longer than
-// notifyStopWait. A reader left behind hands nothing more over.
+// It waits notifyStopWait at most (unixsock.CloseWithin). A reader left
+// behind hands nothing more over.
 func (l *NotifySocketListener) Stop() {
 	select {
 	case <-l.stopCh:
@@ -144,20 +142,12 @@ func (l *NotifySocketListener) Stop() {
 		close(l.stopCh)
 	}
 	_ = os.Remove(l.path)
-	done := make(chan struct{})
-	crashguard.Go("process.NotifySocketListener.Stop", func() {
-		defer close(done)
-		if l.conn != nil {
-			l.conn.Close()
-		}
-		l.wg.Wait()
-	})
-	t := time.NewTimer(notifyStopWait)
-	defer t.Stop()
-	select {
-	case <-done:
-	case <-t.C:
-		fmt.Fprintf(os.Stderr, "slinit: notify socket %s: a descriptor sent to it does not close, going on without\n", l.path)
+	if l.conn == nil {
+		return
+	}
+	_ = l.conn.SetReadDeadline(time.Unix(1, 0)) // the reader ends
+	if !unixsock.CloseWithin(l.conn, l.wg.Wait, notifyStopWait) {
+		fmt.Fprintf(os.Stderr, "slinit: notify socket %s: it is not closed yet, going on\n", l.path)
 	}
 }
 
@@ -183,9 +173,10 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 	// pidfd last, so with less room the sender's descriptors would push
 	// it out, and the sender would go unchecked.
 	oobAll := make([]byte, unix.CmsgSpace(253*4)+unix.CmsgSpace(unix.SizeofUcred)+unix.CmsgSpace(4))
-	// Room for the credentials alone: the kernel then drops descriptors
-	// itself. For while too many closes are waiting.
-	oobCreds := oobAll[:unix.CmsgSpace(unix.SizeofUcred)]
+	// While too many closes are waiting there is room for the credentials
+	// alone, and no descriptor is taken.
+	reader := unixsock.Reader{Closer: l.closer, BusyOOB: unix.CmsgSpace(unix.SizeofUcred), Recvmsg: notifyRecvmsg}
+	defer reader.Release()
 
 	failing, refusing := false, false
 	for {
@@ -194,40 +185,19 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 			return
 		default:
 		}
-		var (
-			n, oobn, flags int
-			recvErr        error
-		)
-		oobBuf := oobAll
 		if busy := l.closer.Busy(); busy {
 			if !refusing {
 				fmt.Fprintf(os.Stderr, "slinit: notify socket %s: %d descriptors sent to it do not close, taking no more\n", l.path, unixsock.MaxPendingCloses)
 			}
-			oobBuf, refusing = oobCreds, true
+			refusing = true
 		} else {
 			refusing = false
 		}
-		ctlErr := rawConn.Read(func(fd uintptr) bool {
-			n, oobn, flags, _, recvErr = notifyRecvmsg(int(fd), bodyBuf, oobBuf, unix.MSG_CMSG_CLOEXEC)
-			// Net.UnixConn puts the underlying fd in non-blocking mode
-			// so it can integrate with the netpoller. When there is no
-			// datagram queued Recvmsg returns EAGAIN; tell the runtime
-			// to park us on read-readiness and call us back when one
-			// actually arrives. Returning true here would treat the
-			// EAGAIN as "done" and exit the loop without ever delivering
-			// a single packet — the bug this guards against.
-			if recvErr == unix.EAGAIN || recvErr == unix.EWOULDBLOCK {
-				return false
-			}
-			return true
-		})
-		if ctlErr != nil {
-			return // the socket is closed: Stop
-		}
-		if recvErr == unix.EINTR {
-			continue
-		}
+		n, oobn, flags, recvErr := reader.Recv(rawConn, bodyBuf, oobAll)
 		if recvErr != nil {
+			if unixsock.Ended(recvErr) {
+				return // Stop
+			}
 			// The kernel had no memory, say. Ending here lost every later
 			// READY=1 and WATCHDOG=1. Logged once until a read works;
 			// the pause keeps an error that stays from spinning.
@@ -255,7 +225,7 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 		var fromSelf bool
 		pidfdPID := 0 // the sender as its pidfd names it; 0: none, or gone
 		if oobn > 0 {
-			if cmsgs, err := unix.ParseSocketControlMessage(oobBuf[:oobn]); err == nil {
+			if cmsgs, err := unix.ParseSocketControlMessage(oobAll[:oobn]); err == nil {
 				for _, cm := range cmsgs {
 					if cm.Header.Level == unix.SOL_SOCKET && cm.Header.Type == unix.SCM_CREDENTIALS {
 						if cred, err := unix.ParseUnixCredentials(&cm); err == nil {
