@@ -465,7 +465,16 @@ func (s *ProcessService) linkSocket() {
 		made, errs := createSocketSymlinks(target, []string{link}, s.listenerAttrs(at).dirMode)
 		s.socketLinks = append(s.socketLinks, made...)
 		for _, err := range errs {
-			s.services.logger.Error("Service '%s': socket-symlinks: %v", s.serviceName, err)
+			report := s.services.logger.Error
+			if errors.Is(err, errLinkTaken) {
+				// No fault: /dev/log is there before systemd-journald
+				// opens its sockets on every system that has a logger.
+				report = s.services.logger.Info
+				if l, ok := s.services.logger.(interface{ Notice(string, ...any) }); ok {
+					report = l.Notice
+				}
+			}
+			report("Service '%s': socket-symlinks: %v", s.serviceName, err)
 		}
 	}
 }
@@ -487,7 +496,7 @@ func (s *ProcessService) unlinkSocket() {
 }
 
 // errLinkTaken: something other than our symlink is at the name.
-var errLinkTaken = errors.New("taken")
+var errLinkTaken = errors.New("left as it is")
 
 // openLinkDir opens the directory a socket-symlink lives in, for the
 // *at calls. O_NOFOLLOW does not stop a symlink in its last component
@@ -531,7 +540,7 @@ func createSocketSymlinks(target string, links []string, dirMode uint32) ([]sock
 		}
 		unix.Close(dfd)
 		if errors.Is(err, errLinkTaken) {
-			errs = append(errs, fmt.Errorf("%s exists and is not a symlink to %s: left as it is", l, target))
+			errs = append(errs, fmt.Errorf("%s exists and is not a symlink to %s: %w", l, target, errLinkTaken))
 			continue
 		}
 		if err != nil {

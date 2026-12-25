@@ -32,6 +32,12 @@ func sdSocketHooks(cfg *SystemdConfig, s *sdSocket, name, path string, lines map
 	warn := func(level, format string, a ...any) {
 		warns = append(warns, SystemdWarning{level, name + ": " + fmt.Sprintf(format, a...)})
 	}
+	// The shared messages name the setting, which the service has as well.
+	named := func(ws []SystemdWarning) {
+		for _, w := range ws {
+			warn(w.Level, "%s", w.Msg)
+		}
+	}
 	// Specifiers are the socket unit's, and none of the service's settings
 	// apply to its commands.
 	self := &SystemdConfig{svcName: strings.TrimSuffix(name, ".socket"), specUnit: name, unitPath: path, scope: cfg.scope, live: cfg.live}
@@ -49,7 +55,7 @@ func sdSocketHooks(cfg *SystemdConfig, s *sdSocket, name, path string, lines map
 				continue
 			}
 			cmds, w, err := parseExecLine(self, h.key, line)
-			warns = append(warns, w...)
+			named(w)
 			if err != nil {
 				warn("WARN", "%v — not run (systemd refuses the socket unit)", err)
 				continue
@@ -74,8 +80,14 @@ func sdSocketHooks(cfg *SystemdConfig, s *sdSocket, name, path string, lines map
 					warn("WARN", "%s=%s cannot be written as a slinit command — not run", h.key, line)
 					continue
 				}
-				warns = append(warns, warnExecVarsRT(h.key, c.refs, c.bad, rt)...)
-				warns = append(warns, execPrefixNotes(h.key, line, c.execPrefixes)...)
+				if rt {
+					warn("NOTE", "%s= uses %s — expanded when the command runs, from slinit's own environment and what setenv-global "+
+						"adds to it, not from the service's environment or env-file, as in systemd", h.key, strings.Join(c.refs, " "))
+					named(warnExecVars(h.key, nil, c.bad))
+				} else {
+					named(warnExecVars(h.key, c.refs, c.bad))
+				}
+				named(execPrefixNotes(h.key, line, c.execPrefixes))
 				strict = strict || !c.ignoreFailure
 				all = append(all, foldCmd{argv: c.cmd.argv, ignore: c.ignoreFailure, value: value, argv0: c.cmd.hasArgv0, shellSet: refsShellSet(c.refs)})
 			}
@@ -93,7 +105,7 @@ func sdSocketHooks(cfg *SystemdConfig, s *sdSocket, name, path string, lines map
 				"but slinit starts it; to have that too, set socket-pre-start-command = %s", strings.Join(lines[h.key], "; "), value)
 			continue
 		}
-		warns = append(warns, fold...)
+		named(fold)
 		if s.opts.hooks == nil {
 			s.opts.hooks = map[string]string{}
 		}

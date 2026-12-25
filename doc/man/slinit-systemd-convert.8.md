@@ -450,7 +450,9 @@ and an **ExecStartPost=systemctl \--user set-environment** *VAR*=*VALUE*
 Without it a failure keeps systemd from opening the socket; slinit has always
 started such a service, so the command is left out, and a warning gives the
 setting that runs it. All of them are left out, with a warning, from a socket
-unit that sets a user or a sandbox for them, and **ExecStopPre** always is.
+unit that sets a user, a sandbox or a packet filter (**IPAddressDeny**) for
+them, and **ExecStopPre** always is. Variables in them are taken from
+slinit's own environment, not the service's.
 Specifiers in
 **Listen\*** values are expanded, and those made of a unit's name (**%n**,
 and since 4.24.0 **%N**, **%p**, **%i** and the others) are about the socket

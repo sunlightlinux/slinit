@@ -44,6 +44,9 @@ func TestSystemdSocketHooksLeftOut(t *testing.T) {
 			"socket-pre-start-command = /usr/libexec/sssd/check -r nss"},
 		"the socket unit's own user":   {sockSvc, listen + "User=nobody\nExecStartPost=/bin/x\n", "the unit sets User"},
 		"its own sandbox":              {sockSvc, listen + "PrivateTmp=yes\nExecStopPost=/bin/x\n", "the unit sets PrivateTmp"},
+		"its own address filter":       {sockSvc, listen + "IPAddressDeny=any\nExecStartPost=/bin/x\n", "the unit sets IPAddressDeny"},
+		"its own ingress filter":       {sockSvc, listen + "IPIngressFilterPath=/sys/fs/bpf/x\nExecStopPost=/bin/x\n", "the unit sets IPIngressFilterPath"},
+		"its own egress filter":        {sockSvc, listen + "IPEgressFilterPath=/sys/fs/bpf/x\nExecStopPost=/bin/x\n", "the unit sets IPEgressFilterPath"},
 		"another systemctl command":    {sockSvc, listen + "ExecStartPost=/usr/bin/systemctl start x\n", "no slinit equivalent"},
 		"a line systemd refuses":       {sockSvc, listen + "ExecStartPost=\"\" x\n", "not run"},
 		"ExecStopPre=":                 {sockSvc, listen + "ExecStopPre=/bin/x\n", "ExecStopPre=/bin/x has no slinit equivalent"},
@@ -70,6 +73,29 @@ func TestSystemdSocketHooksLeftOut(t *testing.T) {
 	writeUnit(t, dir, "foo.socket", listen+"ExecStartPost=/bin/x\nTimeoutSec=5\n")
 	if _, warns := sockConvert(t, dir, sockSvc); !sockWarned(warns, "TimeoutSec=5 not carried") {
 		t.Errorf("TimeoutSec=: %v", warns)
+	}
+}
+
+// What is said of the commands names the socket unit, as the service has
+// settings of the same names, and says where their variables come from.
+func TestSystemdSocketHookWarningsNameTheUnit(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/a\nExecStartPre=-/bin/a $HOME\n"+
+		"ExecStartPost=-+/bin/b\nExecStartPost=/bin/c $MAINPID\nExecStopPost=|/bin/d\n")
+	_, warns := sockConvert(t, dir, sockSvc)
+	n := 0
+	for _, w := range warns {
+		if !strings.Contains(w.Msg, "Exec") {
+			continue
+		}
+		n++
+		if !strings.HasPrefix(w.Msg, "foo.socket: ") || strings.Contains(w.Msg, "foo.socket: foo.socket") {
+			t.Errorf("%q does not begin with the socket unit's name", w.Msg)
+		}
+	}
+	if n < 4 || !sockWarned(warns, "ExecStartPre= uses $HOME — expanded when the command runs, from slinit's own environment") ||
+		sockWarned(warns, "from the service's environment (") {
+		t.Errorf("%d warnings: %v", n, warns)
 	}
 }
 

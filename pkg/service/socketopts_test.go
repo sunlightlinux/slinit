@@ -232,10 +232,14 @@ func TestSocketSymlinks(t *testing.T) {
 	if got, _ := os.Readlink(elsewhere); got != "/etc/passwd" {
 		t.Errorf("foreign symlink replaced: -> %q", got)
 	}
-	errs, _ := log.logged()
+	// Said, but no error: /dev/log is taken on every start of systemd-journald.
+	errs, notices := log.logged()
+	if strings.Contains(errs, "exists and is not") {
+		t.Errorf("a taken name is an error: %q", errs)
+	}
 	for _, l := range []string{file, elsewhere} {
-		if !strings.Contains(errs, l+" exists and is not a symlink to "+sock) {
-			t.Errorf("%s not reported: %q", l, errs)
+		if !strings.Contains(notices, l+" exists and is not a symlink to "+sock) {
+			t.Errorf("%s not reported: %q", l, notices)
 		}
 	}
 	if strings.Contains(errs, made) || strings.Contains(errs, stale+" ") {

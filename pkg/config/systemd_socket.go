@@ -1176,6 +1176,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 				// and filters them there; the filter of the service's
 				// cgroup does not see a socket slinit opened.
 				if val != "" {
+					confined = append(confined, key) // so are the commands
 					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s not carried: slinit filters no packet of the "+
 						"sockets it opens for a service; the port is open to every address (use a host firewall rule)", name, key, val)})
 				}
