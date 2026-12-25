@@ -174,29 +174,13 @@ func TestFindMatchingPIDsRefusesWorldWritablePidfile(t *testing.T) {
 // An exact compare found nothing: --stop left it running and --start
 // launched a second instance. OpenRC and Debian strip the suffix.
 func TestExecMatchesDeletedBinary(t *testing.T) {
-	src, err := exec.LookPath("sleep")
+	pid, viaSbin := startCopiedSleep(t, "mydaemon")
+	bin, err := filepath.EvalSymlinks(viaSbin)
 	if err != nil {
-		t.Skip(err)
-	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		t.Skip(err)
-	}
-	bin := filepath.Join(t.TempDir(), "mydaemon")
-	if err := os.WriteFile(bin, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(bin, "30")
-	if err := cmd.Start(); err != nil {
-		t.Skip(err)
-	}
-	defer func() { cmd.Process.Kill(); cmd.Wait() }()
-	pid := cmd.Process.Pid
-	// Start can return just before /proc/PID/exe is the new program.
-	for deadline := time.Now().Add(10 * time.Second); !processMatches(pid, MatchCriteria{Exec: bin, UID: -1}); time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("did not match the live binary")
-		}
+	if !processMatches(pid, MatchCriteria{Exec: bin, UID: -1}) {
+		t.Fatal("did not match the live binary")
 	}
 	if err := os.Remove(bin); err != nil {
 		t.Fatal(err)
