@@ -1,9 +1,12 @@
 package control
 
 import (
+	"bytes"
 	"encoding/binary"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
@@ -283,6 +286,8 @@ func TestReloadAllPartialFailure(t *testing.T) {
 	// succeeds.
 	server, sockPath := setupTestServer(t)
 	defer server.Stop()
+	var logged bytes.Buffer
+	server.logger.SetOutput(&logged)
 
 	svcDir := t.TempDir()
 	loader := config.NewDirLoader(server.services, []string{svcDir})
@@ -315,6 +320,11 @@ func TestReloadAllPartialFailure(t *testing.T) {
 	failed := binary.LittleEndian.Uint16(payload[2:4])
 	if ok != 1 || failed != 1 {
 		t.Errorf("expected 1 ok / 1 failed, got ok=%d failed=%d", ok, failed)
+	}
+	// "failed (see daemon log)", the client says.
+	server.logger.SetOutput(io.Discard) // and no more to logged
+	if !strings.Contains(logged.String(), "'doomed': not reloaded: ") || strings.Contains(logged.String(), "'keep'") {
+		t.Errorf("the log says %q, want the service that failed", logged.String())
 	}
 }
 

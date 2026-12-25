@@ -1223,6 +1223,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   is their answer, and a command that did what it was asked keeps its 0.
   `slinitctl status` reports every service it does not find.
 
+- `slinitctl reload-all` sends its user to the daemon's log for the services
+  that failed; they are named there now, each with the reason.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -2113,6 +2113,8 @@ func (c *Connection) handleReloadAll() error {
 			continue
 		}
 		if reloadErr != nil {
+			// The reply has only the count, and sends its reader here.
+			c.server.logger.Error("Service '%s': not reloaded: %v", svc.Name(), reloadErr)
 			failed++
 			continue
 		}
