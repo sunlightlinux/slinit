@@ -362,7 +362,8 @@ func ParseNotifyMessage(body []byte) NotifyMessage {
 			if seen[name] {
 				continue
 			}
-			seen[name] = true
+			// "status=" is slinit's; systemd does not know it.
+			seen[name] = name == string(key)
 		}
 		switch name {
 		case "READY":

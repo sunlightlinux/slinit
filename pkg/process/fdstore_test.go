@@ -361,3 +361,12 @@ func TestNotifyMessageTooLong(t *testing.T) {
 		t.Fatal("no message")
 	}
 }
+
+// A field spelled as systemd knows it wins over one that only slinit takes.
+func TestParseNotifyMessageSpelling(t *testing.T) {
+	for _, body := range []string{"status=x\nSTATUS=y", "STATUS=y\nstatus=x", "STATUS=y\nSTATUS=x"} {
+		if m := ParseNotifyMessage([]byte(body)); m.Status != "y" {
+			t.Errorf("%q: %q, want y", body, m.Status)
+		}
+	}
+}

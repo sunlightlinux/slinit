@@ -1818,8 +1818,8 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 			n.sdNotify(msg.Ready, msg.Watchdog)
 		}
 	}
-	// After READY=1, as in systemd: with it, it is the running service
-	// that asks.
+	// After READY=1: with it, it is the running service that asks. (systemd
+	// does not look at a READY=1 that comes with a STOPPING=1.)
 	if msg.Stopping {
 		if n, ok := sr.self.(interface{ notifyStopping() }); ok {
 			n.notifyStopping()
