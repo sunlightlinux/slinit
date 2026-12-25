@@ -1523,6 +1523,15 @@ does not finish a `u!` account that is not locked yet, whose comment in
   warning. `rpc-statd.service` gets `wants: rpc-statd-notify`. A file that
   loaded is converted as before.
 
+- A converted or directly loaded systemd unit with `Restart=` and
+  `Type=notify`, `notify-reload`, `forking`, `exec` or `dbus` gets a note
+  that slinit does not try again a start that fails before the service is
+  ready (but an automatic restart that fails for want of processes, memory or
+  file descriptors), where systemd does (with `on-abnormal` and `on-abort`,
+  after some failures only, which the note names). Nothing said so before. It
+  is a note, not a warning: `slinit-systemd-convert --verbose` prints it, and
+  the log has it at level info.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

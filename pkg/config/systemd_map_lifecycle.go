@@ -449,7 +449,8 @@ func lcFinishStartRetry(cfg *SystemdConfig) []SystemdWarning {
 		return nil
 	}
 	return []SystemdWarning{{"NOTE", "Restart=" + cfg.restartRaw + " on Type=" + cfg.unitType + ": slinit does not try again a start " +
-		"that fails before the service is ready, at an automatic restart either; systemd " + does}}
+		"that fails before the service is ready, nor an automatic restart that does (but for want of processes, memory or " +
+		"file descriptors); systemd " + does}}
 }
 
 // lcFinishRestartSteps maps RestartSteps= and RestartMaxDelaySec= onto

@@ -995,9 +995,10 @@ func TestLifecycleStartRetryNote(t *testing.T) {
 				does = "; systemd applies Restart= to it too"
 			}
 			if want && !slices.ContainsFunc(warns, func(w SystemdWarning) bool {
-				return strings.Contains(w.Msg, part) && strings.HasSuffix(w.Msg, does)
+				return strings.Contains(w.Msg, part) && strings.HasSuffix(w.Msg, does) &&
+					strings.Contains(w.Msg, "but for want of processes, memory or file descriptors")
 			}) {
-				t.Errorf("Type=%s Restart=%s: want a note that ends %q: %v", typ, restart, does, warns)
+				t.Errorf("Type=%s Restart=%s: want a note with the exception for a shortage that ends %q: %v", typ, restart, does, warns)
 			}
 			slices.Reverse(lines)
 			if _, warns, _ = lcConvert(t, strings.Join(lines, "\n")); lcWarned(warns, "NOTE", part) != want {
