@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 // Seams for the tests.
@@ -69,14 +71,40 @@ func udevName(s string) string {
 	return b.String()
 }
 
-// nfsData returns the options for an NFS mount with addr=, the address of
-// the server, among them. The kernel looks up no names and refuses a mount
-// without it, with no more than "invalid argument"; mount.nfs(8) adds it
+// prepareMount resolves what mount(2) does not: the source, and the address
+// of an NFS server. It returns the options to try one after the other, one
+// for each address the server has.
+func prepareMount(source, fstype, options string) (string, []string, error) {
+	dev, err := resolveSource(source)
+	if err != nil {
+		return source, nil, err
+	}
+	mo := parseMountOptions(options)
+	if mo.flags&(unix.MS_BIND|unix.MS_REMOUNT) != 0 || fstype != "nfs" && fstype != "nfs4" {
+		return dev, []string{options}, nil
+	}
+	addrs, err := nfsAddresses(dev, mo.data)
+	if err != nil {
+		return dev, nil, err
+	}
+	if len(addrs) == 0 {
+		return dev, []string{options}, nil
+	}
+	all := make([]string, len(addrs))
+	for i, a := range addrs {
+		all[i] = strings.TrimPrefix(options+",addr="+a, ",")
+	}
+	return dev, all, nil
+}
+
+// nfsAddresses returns the addresses of the server of source, none if the
+// options have one. The kernel looks up no names and refuses a mount
+// without addr=, with no more than "invalid argument"; mount.nfs(8) adds it
 // for mount(8).
-func nfsData(source, data string) (string, error) {
+func nfsAddresses(source, data string) ([]string, error) {
 	for _, o := range strings.Split(data, ",") {
 		if strings.HasPrefix(o, "addr=") {
-			return data, nil
+			return nil, nil
 		}
 	}
 	host, _, ok := strings.Cut(source, ":/")
@@ -84,23 +112,19 @@ func nfsData(source, data string) (string, error) {
 		host = strings.TrimSuffix(h, "]")
 	}
 	if !ok || host == "" {
-		return "", fmt.Errorf("NFS source %q is not SERVER:/PATH", source)
+		return nil, fmt.Errorf("NFS source %q is not SERVER:/PATH", source)
 	}
-	addr := host
-	if net.ParseIP(host) == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), lookupTimeout)
-		defer cancel()
-		addrs, err := lookupHost(ctx, host)
-		if err == nil && len(addrs) == 0 {
-			err = fmt.Errorf("no address")
-		}
-		if err != nil {
-			return "", fmt.Errorf("the address of the NFS server %s: %w (options = addr=... gives it)", host, err)
-		}
-		addr = addrs[0]
+	if net.ParseIP(host) != nil {
+		return []string{host}, nil
 	}
-	if data != "" {
-		data += ","
+	ctx, cancel := context.WithTimeout(context.Background(), lookupTimeout)
+	defer cancel()
+	addrs, err := lookupHost(ctx, host)
+	if err == nil && len(addrs) == 0 {
+		err = fmt.Errorf("no address")
 	}
-	return data + "addr=" + addr, nil
+	if err != nil {
+		return nil, fmt.Errorf("the address of the NFS server %s: %w (options = addr=... gives it)", host, err)
+	}
+	return addrs, nil
 }

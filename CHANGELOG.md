@@ -950,8 +950,9 @@ verified with `git tag -v`.
 
 - `slinit-mount`: `what =` takes `UUID=`, `LABEL=`, `PARTUUID=` and
   `PARTLABEL=`, as `/etc/fstab` does, and an NFS mount gets the `addr=` the
-  kernel asks for, from the server's name. Both failed with "invalid
-  argument" or "no such file". What cannot be found is named in the log.
+  kernel asks for, from the server's name: each address in turn until one
+  answers. Both failed with "invalid argument" or "no such file". What
+  cannot be found is named in the log.
 
 - `slinit-sysusers`: the IDs of a file named as `/PATH` are used only when
   they lie in the ranges of the `r` lines, or without those between
@@ -968,6 +969,9 @@ verified with `git tag -v`.
   change of it, as systemd-journald does, and slinit reads it again once
   the boot service has started. Both kept the name they found at their own
   start, on a first boot without `/etc/hostname` the kernel's `(none)`.
+
+- `slinit-mount`: when a reload takes a mount point away while a server's
+  address is looked up for it, nothing is mounted on its path any more.
 
 ## [4.23.1] — 2026-12-20
 

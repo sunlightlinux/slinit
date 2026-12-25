@@ -209,6 +209,13 @@ func (am *AutofsMount) ExpireMulti() (int, error) {
 	return expired, nil
 }
 
+// closed reports whether the mount point has been taken down.
+func (am *AutofsMount) closed() bool {
+	am.mu.Lock()
+	defer am.mu.Unlock()
+	return am.mounted == nil
+}
+
 // TrackMount records that a sub-mount was established. It reports false
 // when the mount point has been closed.
 func (am *AutofsMount) TrackMount(name string) bool {

@@ -47,6 +47,20 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 		source = unit.What + "/" + name
 	}
 
+	// What takes time comes first, a server's address for one. The mount
+	// point may be closed meanwhile, by a reload or at the end, and what is
+	// mounted on its path then lands on whatever is there by now.
+	source, options, err := prepareMount(source, unit.Type, unit.Options)
+	if am.closed() {
+		mh.logger.Printf("[%s] %s is not mounted, its mount point is gone", unit.Name, target)
+		return
+	}
+	if err != nil {
+		mh.logger.Printf("[%s] mount %s → %s (%s) failed: %v", unit.Name, source, target, unit.Type, err)
+		am.Fail(pkt.WaitQueueToken)
+		return
+	}
+
 	// Create target directory if needed
 	created := false
 	if unit.AutofsType == TypeIndirect {
@@ -59,8 +73,18 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 		}
 	}
 
-	// Perform the real mount
-	if err := mountFunc(source, target, unit.Type, unit.Options); err != nil {
+	// Perform the real mount, from the first address that answers. Once
+	// mount(2) has begun, it keeps to the mount point it found.
+	for _, o := range options {
+		if am.closed() {
+			mh.logger.Printf("[%s] %s is not mounted, its mount point is gone", unit.Name, target)
+			return
+		}
+		if err = mountFunc(source, target, unit.Type, o); err == nil {
+			break
+		}
+	}
+	if err != nil {
 		mh.logger.Printf("[%s] mount %s → %s (%s) failed: %v",
 			unit.Name, source, target, unit.Type, err)
 		// Before the answer, as automount(8): every name somebody looked
@@ -308,15 +332,6 @@ func sourceMountFlags(path string) (uintptr, error) {
 // mount(8), the flags apply to the top mount of an rbind only.
 func mountWithOptions(source, target, fstype, options string) error {
 	mo := parseMountOptions(options)
-	source, err := resolveSource(source)
-	if err != nil {
-		return err
-	}
-	if mo.flags&(unix.MS_BIND|unix.MS_REMOUNT) == 0 && (fstype == "nfs" || fstype == "nfs4") {
-		if mo.data, err = nfsData(source, mo.data); err != nil {
-			return err
-		}
-	}
 	if err := unix.Mount(source, target, fstype, mo.flags, mo.data); err != nil {
 		return err
 	}

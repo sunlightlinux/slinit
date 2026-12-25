@@ -5,8 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestResolveSource(t *testing.T) {
@@ -51,37 +55,83 @@ func TestResolveSource(t *testing.T) {
 			t.Errorf("%s: %q, %v", source, got, err)
 		}
 	}
-	// Refused before mount(2) is called.
-	if err := mountWithOptions("UUID=none-such", "/nonexistent", "ext4", ""); err == nil || !strings.Contains(err.Error(), "no such device") {
-		t.Errorf("mount: %v", err)
-	}
 }
 
-func TestNFSData(t *testing.T) {
+func TestPrepareMount(t *testing.T) {
 	old := lookupHost
 	defer func() { lookupHost = old }()
 	lookupHost = func(_ context.Context, host string) ([]string, error) {
 		if host == "nas" {
-			return []string{"192.0.2.7", "192.0.2.8"}, nil
+			return []string{"192.0.2.7", "2001:db8::7"}, nil
 		}
 		return nil, errors.New("not known")
 	}
-	for _, c := range []struct{ source, data, want string }{
-		{"nas:/x", "", "addr=192.0.2.7"},
-		{"nas:/x", "vers=4.2,soft", "vers=4.2,soft,addr=192.0.2.7"},
-		{"192.0.2.1:/x", "", "addr=192.0.2.1"},
-		{"[2001:db8::1]:/x", "", "addr=2001:db8::1"},
-		{"gone:/x", "addr=192.0.2.9", "addr=192.0.2.9"},
+	for _, c := range []struct {
+		source, options string
+		want            []string
+	}{
+		{"nas:/x", "", []string{"addr=192.0.2.7", "addr=2001:db8::7"}},
+		{"nas:/x", "ro,vers=4.2", []string{"ro,vers=4.2,addr=192.0.2.7", "ro,vers=4.2,addr=2001:db8::7"}},
+		{"192.0.2.1:/x", "", []string{"addr=192.0.2.1"}},
+		{"[2001:db8::1]:/x", "", []string{"addr=2001:db8::1"}},
+		{"gone:/x", "addr=192.0.2.9", []string{"addr=192.0.2.9"}},
+		{"/srv/x", "bind", []string{"bind"}},
 	} {
-		if got, err := nfsData(c.source, c.data); got != c.want || err != nil {
-			t.Errorf("%s %q: %q, %v, want %q", c.source, c.data, got, err, c.want)
+		if src, got, err := prepareMount(c.source, "nfs", c.options); src != c.source || !slices.Equal(got, c.want) || err != nil {
+			t.Errorf("%s %q: %s, %q, %v, want %q", c.source, c.options, src, got, err, c.want)
 		}
 	}
 	for _, source := range []string{"gone:/x", "/dev/sda1", ":/x"} {
-		// Through the mount, which must not reach mount(2).
-		err := mountWithOptions(source, "/nonexistent", "nfs", "ro")
-		if err == nil || !strings.Contains(err.Error(), "NFS") {
+		if _, _, err := prepareMount(source, "nfs", "ro"); err == nil || !strings.Contains(err.Error(), "NFS") {
 			t.Errorf("%s: %v", source, err)
 		}
+	}
+	if _, _, err := prepareMount("LABEL=", "ext4", ""); err == nil {
+		t.Error("a source that names nothing was accepted")
+	}
+}
+
+// A reload closed the mount point while the server's address was looked up:
+// the file system was then mounted on the directory below it, or on the
+// mount point set up in its place.
+func TestNoMountOnceClosed(t *testing.T) {
+	old := lookupHost
+	defer func() { lookupHost = old }()
+	k := newFakeKernel(t)
+	am := testMount(t, TypeDirect)
+	am.unit.What, am.unit.Type = "nas:/x", "nfs"
+	mounts := 0
+	k.mount = func(string) error { mounts++; return unix.ETIMEDOUT }
+	closeAt := 0 // the call of mount(2), or the lookup, that it is closed in
+	lookupHost = func(context.Context, string) ([]string, error) {
+		if closeAt == 0 {
+			am.mounted = nil
+		}
+		return []string{"192.0.2.7", "192.0.2.8"}, nil
+	}
+	quiet.HandleMissing(am, packet(PktTypeMissingDirect, 1, "x"))
+	if mounts != 0 {
+		t.Errorf("%d mounts after the mount point was closed", mounts)
+	}
+
+	// Between two addresses.
+	am.mounted, closeAt = map[string]time.Time{}, 1
+	k.mount = func(string) error { mounts++; am.mounted = nil; return unix.ETIMEDOUT }
+	quiet.HandleMissing(am, packet(PktTypeMissingDirect, 2, "x"))
+	if mounts != 1 {
+		t.Errorf("%d mounts, want one", mounts)
+	}
+
+	// The second address is tried when the first does not answer.
+	am.mounted, mounts = map[string]time.Time{}, 0
+	k.mount = func(string) error {
+		if mounts++; mounts == 1 {
+			return unix.ETIMEDOUT
+		}
+		return nil
+	}
+	quiet.HandleMissing(am, packet(PktTypeMissingDirect, 3, "x"))
+	if got := k.answer(3); mounts != 2 || !slices.Equal(got, []string{"ready"}) {
+		t.Errorf("%d mounts, answered %q", mounts, got)
 	}
 }
