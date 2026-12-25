@@ -309,6 +309,29 @@ Either way, the change is listed under `Security` or `Changed` with a
 
 Changes this policy would not have allowed:
 
+- **v4.24.0 changed exit statuses and three other things, in a minor.**
+  Each corrects a wrong answer, and each is in the CHANGELOG, most with a
+  *Compat* note:
+
+  - `slinitctl` exits 1 where it exited 0 with the work not done: a second
+    service that does not exist, a word that is no `KEY=VALUE` after the
+    first in `setenv`, a bad value beside good ones in `set-property`,
+    `run --unit` with a name that is taken. It and eight companion tools
+    also exit 1 when their output is lost, as on a full disk.
+  - `slinit-mount` exits 0, with a warning, where one of several `.mount`
+    files is bad; it exited 1 and mounted none.
+  - `slinitctl getallenv` prints a value that holds a newline or another
+    control character in `$'...'`, as systemctl does; every other value is
+    printed as before.
+  - `namespace-net` and `namespace-ipc` bring a mount namespace, for a `/sys`
+    and a `/dev/mqueue` of their own; the manual said that they do not.
+    `namespace-mount = no` keeps the old way.
+
+  By the letter of the rules these wait for a major. They went in 4.24.0
+  because the old status told a script that something had been done which
+  had not, and because a service with a network of its own saw the host's
+  interfaces.
+
 - **v4.0.3 and v4.0.4 carried behaviour changes onto the LTS line, in
   patches, on purpose.** Both followed audits of the whole tree. 4.0.3
   has 23 entries under *Changed* and 4.0.4 has 13: each fixes a fault,

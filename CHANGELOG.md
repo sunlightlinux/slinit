@@ -24,6 +24,23 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.24.0] — 2026-12-25
+
+**Starts, stops and restarts that hold under failure, no more boots that
+end without a login prompt, and more of systemd's units, OpenRC's scripts and
+runit's services running as written.** Three hundred and ninety-one commits
+on top of 4.23.1, most of them fixes. Eight settings are new:
+`bind-network-interface`, `restrict-network-interfaces`,
+`restart-max-consecutive`, `stability-sec`, `syslog-facility`,
+`socket-pre-start-command`, `socket-post-start-command` and
+`socket-post-stop-command`. `slinitctl` gets `wait-bus-name` and
+`analyze restart-delays`, `slinit-sysctl` gets `--save`, `--revert` and
+`--verify`, and `slinit-journald` can serve systemd-journald's client
+sockets. Several fixes are for what a local user's client could do to
+slinit's daemons, so upgrading is recommended. It is a minor because of what
+changes for an existing setup; what goes beyond the policy's rules for a minor
+is listed under *History* in [STABILITY.md](STABILITY.md#history).
+
 **Upgrading from 4.23.1.** Most service files need no change. Install all of
 slinit's programs from the same version: `slinit` starts some services through
 `slinit-runner` with options that an older runner does not know. The control
@@ -592,7 +609,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
   is new, whatever it found under the mount point. A boot that is not over
   after two minutes is noted in the log. Compat: a pin kept there and never
   applied until now is: a service pinned started is started, one pinned
-  stopped is no longer started once it is down. `slinitctl unpin` removes it.
+  stopped is no longer started once it is down. A pin of a service that the
+  boot has not loaded is not applied, as before. `slinitctl unpin` removes it.
 
 - A second slinit no longer takes the control socket away from a running one
   that is busy, which left that one running but out of reach of `slinitctl`.
