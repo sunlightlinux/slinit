@@ -5776,7 +5776,8 @@ form):
 
 **\*-control-group-controller**=*memory*|*cpu*|*io*|...
 :   Named cgroup v2 controller enabled in
-    `/sys/fs/cgroup/cgroup.controllers`.
+    `/sys/fs/cgroup/cgroup.controllers`; in a container that sees the
+    host's cgroups, in the container's own (since 4.24.0).
 
 **\*-memory-pressure**=*OP N*
 :   Instantaneous check of `/proc/pressure/memory` `some` `avg10`

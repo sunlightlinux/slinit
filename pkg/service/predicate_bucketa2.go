@@ -230,22 +230,51 @@ func checkCredential(param string) (bool, string) {
 // -------- control-group-controller ---------------------------------------
 
 // checkControlGroupController succeeds when the named cgroup v2
-// controller is available at the root — i.e. listed in
-// /sys/fs/cgroup/cgroup.controllers. Matches
+// controller is available to PID 1: listed in the cgroup.controllers of its
+// cgroup, or of the one above when that is init.scope, as systemd's
+// cg_get_root_path takes it. That is the root on a machine and in a cgroup
+// namespace; in a container without one the root is the host's. Matches
 // ConditionControlGroupController=.
 func checkControlGroupController(param string) (bool, string) {
 	want := strings.TrimSpace(param)
 	if want == "" {
 		return false, "control-group-controller: empty name"
 	}
-	data, err := os.ReadFile("/sys/fs/cgroup/cgroup.controllers")
+	file := managerCgroup(cgroupProcFS, cgroupMountPoint) + "/cgroup.controllers"
+	data, err := os.ReadFile(file)
 	if err != nil {
-		return false, fmt.Sprintf("control-group-controller: /sys/fs/cgroup/cgroup.controllers: %v", err)
+		return false, fmt.Sprintf("control-group-controller: %v", err)
 	}
 	for _, c := range strings.Fields(string(data)) {
 		if c == want {
 			return true, ""
 		}
 	}
-	return false, fmt.Sprintf("control-group-controller: %q not enabled at cgroup v2 root", want)
+	return false, fmt.Sprintf("control-group-controller: %q not in %s", want, file)
+}
+
+// Variables for the tests.
+var cgroupProcFS, cgroupMountPoint = "/proc", "/sys/fs/cgroup"
+
+// managerCgroup is the directory of PID 1's cgroup, without init.scope; the
+// mount itself where that cannot be told or is not below it.
+func managerCgroup(proc, mount string) string {
+	b, err := os.ReadFile(filepath.Join(proc, "1", "cgroup"))
+	if err != nil {
+		return mount
+	}
+	for line := range strings.Lines(string(b)) {
+		own, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "0::")
+		if !ok || strings.HasPrefix(own, "/..") {
+			continue
+		}
+		dir := filepath.Join(mount, own)
+		if filepath.Base(dir) == "init.scope" {
+			dir = filepath.Dir(dir)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "cgroup.controllers")); err == nil {
+			return dir
+		}
+	}
+	return mount
 }

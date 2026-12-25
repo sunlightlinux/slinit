@@ -1176,6 +1176,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
   system call that makes a process inside a cgroup; the service is now moved
   into it before its command runs.
 
+- `condition-control-group-controller` and `assert-…` in a container that
+  sees the host's cgroups (`--cgroupns=host`) ask for a controller in the
+  container's own cgroup, as in systemd. They asked the host's root, which
+  has them all.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
