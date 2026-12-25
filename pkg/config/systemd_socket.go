@@ -381,10 +381,8 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	}
 	// systemd counts the nodes of each socket unit alone: the unit's
 	// Symlinks= point at its own one Unix socket or FIFO, and it refuses
-	// the unit when it has none or two. slinit has one target for the
-	// whole service, so a link is made only when the unit has exactly
-	// one node and so has the service; the others are named, with the
-	// node systemd would have pointed them at.
+	// the unit when it has none or two. Where the service has other nodes,
+	// from another unit, each link names its own (CutSocketSymlink).
 	var links []string
 	total := 0
 	for _, l := range listens {
@@ -408,9 +406,9 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: Symlinks=%s left out: they need exactly one Unix socket or FIFO in the unit, not %d; systemd refuses such a unit",
 				u.name, list, len(own))})
 		case total != 1:
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: Symlinks=%s left out: systemd points them at %s, but slinit's socket-symlinks has one target for the whole service, which has %d Unix sockets and FIFOs; "+
-				"make the links from ExecStartPre= (ln -sfn %s ...) or give the service one socket",
-				u.name, list, own[0], total, own[0])})
+			for _, l := range u.opts.symlinks {
+				links = append(links, l+"="+own[0])
+			}
 		default:
 			links = append(links, u.opts.symlinks...)
 		}
@@ -1113,7 +1111,12 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 						warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: Symlinks=%s left out: not an absolute path", name, l)})
 						continue
 					}
-					s.opts.symlinks = append(s.opts.symlinks, filepath.Clean(l))
+					if l = filepath.Clean(l); strings.Contains(l, "=/") {
+						// socket-symlinks would take the rest for the socket.
+						warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: Symlinks=%s left out: slinit has no way to write a link with \"=/\" in its path", name, l)})
+						continue
+					}
+					s.opts.symlinks = append(s.opts.symlinks, l)
 				}
 			case "FileDescriptorName":
 				if val == "" {

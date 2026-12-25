@@ -134,6 +134,11 @@ func TestSocketSymlinksParse(t *testing.T) {
 			err: "not 2"},
 		// systemd's rule (socket_find_symlink_target): exactly one node
 		// in the file system, a Unix socket of any kind or a FIFO.
+		{name: "two Unix sockets, each link with its own", body: "socket-listen = /run/a.sock\nsocket-listen += unixgram:/run/b.sock\n" +
+			"socket-symlinks = /run//x=/run/a.sock /run/y=/run/b.sock\n", want: []string{"/run/x=/run/a.sock", "/run/y=/run/b.sock"}},
+		{name: "one of them without", body: "socket-listen = /run/a.sock\nsocket-listen += /run/b.sock\nsocket-symlinks = /run/x=/run/a.sock /run/y\n",
+			err: "not 2"},
+		{name: "no such socket", body: "socket-listen = /run/a.sock\nsocket-symlinks = /run/x=/run/b.sock\n", err: "no Unix socket"},
 		{name: "a FIFO", body: "socket-listen = fifo:/run/initctl\nsocket-symlinks = /dev/initctl\n",
 			want: []string{"/dev/initctl"}},
 		{name: "a datagram socket", body: "socket-listen = unixgram:/run/g\nsocket-symlinks = /run/x\n",

@@ -261,6 +261,31 @@ func TestSocketSymlinks(t *testing.T) {
 	}
 }
 
+// LINK=TARGET points a link at one of several sockets, and its directory is
+// made with that socket's mode; the stop removes both.
+func TestSocketSymlinksEachToItsSocket(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	la, lb := filepath.Join(dir, "la", "l"), filepath.Join(dir, "lb", "l")
+	s, _ := openWithOpts(t, SocketOptions{Symlinks: []string{la + "=" + a, lb + "=" + b}, DirectoryModes: []uint32{0o755, 0o700}}, a, "unixgram:"+b)
+	for link, want := range map[string]string{la: a, lb: b} {
+		if got, err := os.Readlink(link); got != want {
+			t.Errorf("%s -> %q (%v), want %q", link, got, err, want)
+		}
+	}
+	for d, want := range map[string]os.FileMode{"la": 0o755, "lb": 0o700} {
+		if st, err := os.Stat(filepath.Join(dir, d)); err != nil || st.Mode().Perm() != want {
+			t.Errorf("directory %s: %v, %v, want mode %o", d, st, err, want)
+		}
+	}
+	s.closeSocket()
+	for _, link := range []string{la, lb} {
+		if _, err := os.Lstat(link); err == nil {
+			t.Errorf("%s is still there", link)
+		}
+	}
+}
+
 // socket-symlinks to a FIFO, as systemd-initctl.socket's /dev/initctl
 // points at /run/initctl: the link is made to the FIFO's path.
 func TestSocketSymlinkToFIFO(t *testing.T) {

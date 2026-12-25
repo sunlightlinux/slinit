@@ -4667,7 +4667,7 @@ mlockall       = current+future
     slinit opened them: in blocking mode, but for *fifo:*, *netlink:*,
     *special:* and *special-rw:*. Not with **socket-accept**.
 
-**socket-symlinks**=*path* ... (since 4.14.0)
+**socket-symlinks**=*path*[**=***socket*] ... (since 4.14.0)
 :   Symlinks to the service's Unix socket, made once it is bound and
     removed when it is closed: systemd's **Symlinks=**, typically to keep
     the name a socket had before it moved (*/var/run/foo.sock* for
@@ -4683,6 +4683,10 @@ mlockall       = current+future
     other Unix sockets or FIFOs loads, the symlinks point at it, and a
     warning (also from **slinit-check**) says that systemd refuses
     the unit.
+
+    A service with several of them names the one a symlink is for (since
+    4.24.0): */dev/log=/run/foo/dev-log* makes */dev/log* point to
+    */run/foo/dev-log*, which has to be the path of a **socket-listen**.
 
     Nothing already at a symlink's name is replaced: **symlink**(2)
     never follows or overwrites it, so a file, a directory or a symlink

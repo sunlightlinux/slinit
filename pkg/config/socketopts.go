@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -103,14 +104,20 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 			return fmt.Errorf("socket-timestamping: want off, us or ns, not %q", value)
 		}
 	case "socket-symlinks":
-		// Space-separated absolute paths, as systemd's Symlinks=; `=`
+		// Space-separated absolute paths, as systemd's Symlinks=, each
+		// with the socket it is for (=/PATH) if there are several; `=`
 		// replaces the list (empty clears it), `+=` adds.
 		var links []string
 		for _, l := range strings.Fields(expandEnvVars(value, serviceArg)) {
 			if !filepath.IsAbs(l) {
 				return fmt.Errorf("socket-symlinks: %q is not an absolute path", l)
 			}
-			links = append(links, filepath.Clean(l))
+			link, target := service.CutSocketSymlink(l)
+			if link = filepath.Clean(link); target != "" {
+				// Not cleaned: it is a socket-listen as it is written.
+				link += "=" + target
+			}
+			links = append(links, link)
 		}
 		if op == OpPlusEqual {
 			o.Symlinks = append(o.Symlinks, links...)
@@ -222,7 +229,16 @@ func validateSocketOptions(desc *ServiceDescription) error {
 				"give one for all of them, or one per socket-listen", l.setting, l.n, len(desc.SocketPaths))
 		}
 	}
-	if len(o.Symlinks) > 0 {
+	bare := false // a link that does not name its socket
+	for _, l := range o.Symlinks {
+		link, target := service.CutSocketSymlink(l)
+		if target == "" {
+			bare = true
+		} else if !slices.ContainsFunc(desc.SocketPaths, func(p string) bool { return service.SymlinkTarget(p) == target }) {
+			return fmt.Errorf("socket-symlinks: %s is to point to %s, which is no Unix socket or FIFO of socket-listen", link, target)
+		}
+	}
+	if bare {
 		// The symlinks point at the service's one node in the file
 		// system, a Unix socket or a FIFO, so there has to be exactly
 		// one, as systemd's socket_find_symlink_target has it; systemd
@@ -247,7 +263,8 @@ func validateSocketOptions(desc *ServiceDescription) error {
 						"than one node to point to, so keep one, or move the others to another service", target, n))
 			}
 		case target == "":
-			return fmt.Errorf("socket-symlinks needs exactly one Unix socket or FIFO socket-listen to point to, not %d", n)
+			return fmt.Errorf("socket-symlinks needs exactly one Unix socket or FIFO socket-listen to point to, not %d "+
+				"(LINK=/PATH names the socket of one link)", n)
 		}
 	}
 	if len(o.SetEnvironment) > 0 && (len(desc.SocketPaths) == 0 || desc.SocketAccept) {

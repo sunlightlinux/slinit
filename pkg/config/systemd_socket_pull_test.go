@@ -98,18 +98,17 @@ func TestSystemdSocketEnableOnlyWarns(t *testing.T) {
 
 // systemd counts the nodes of each socket unit on its own: the Symlinks=
 // of journald's dev-log socket belong to its one node, whatever else the
-// service has. slinit has one target per service, so with more nodes the
-// links are left out loudly, and name the node systemd would use.
+// service has. They were left out where it has more nodes.
 func TestSystemdSocketSymlinksPerUnit(t *testing.T) {
 	dir := t.TempDir()
 	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/foo/stdout\nListenDatagram=/run/foo/socket\n")
 	writeUnit(t, dir, "foo-dev-log.socket", "[Socket]\nListenDatagram=/run/foo/dev-log\nSymlinks=/dev/log\n")
 	desc, warns := sockConvert(t, dir, "[Unit]\nWants=foo-dev-log.socket\n[Service]\nExecStart=/usr/bin/foo\nSockets=foo.socket foo-dev-log.socket\n")
-	if len(desc.SocketOpts.Symlinks) != 0 {
-		t.Errorf("symlinks %q made towards an ambiguous target", desc.SocketOpts.Symlinks)
+	if want := []string{"/dev/log=/run/foo/dev-log"}; !slices.Equal(desc.SocketOpts.Symlinks, want) || sockWarned(warns, "Symlinks") {
+		t.Errorf("symlinks %q, want %q; warnings: %v", desc.SocketOpts.Symlinks, want, warns)
 	}
-	if !sockWarned(warns, "foo-dev-log.socket: Symlinks=/dev/log left out") || !sockWarned(warns, "/run/foo/dev-log") {
-		t.Errorf("warnings: %v", warns)
+	if err := validateSocketOptions(desc); err != nil {
+		t.Error(err)
 	}
 	// Links of a unit without a node are not pointed at another unit's.
 	dir = t.TempDir()

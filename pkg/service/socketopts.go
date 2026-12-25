@@ -57,7 +57,8 @@ type SocketOptions struct {
 	NonBlocking bool
 	// Symlinks are made to the service's Unix socket once it is bound
 	// and removed when it is closed (socket-symlinks). The loader
-	// guarantees one Unix socket-listen to point them at.
+	// guarantees one Unix socket-listen to point them at, or one that
+	// the entry names, LINK=TARGET (CutSocketSymlink).
 	Symlinks []string
 	// MaxConnections and MaxConnectionsPerSource cap the connections
 	// slinit-inetd serves at once under socket-accept, in all and per
@@ -370,26 +371,6 @@ func (o *SocketOptions) show(p func(k, v string)) {
 	}
 }
 
-// unixSocketPath is the target of socket-symlinks (SymlinkTargetOf),
-// or "" when there is none.
-func (s *ProcessService) unixSocketPath() string {
-	paths := s.socketPaths
-	if len(paths) == 0 && s.socketPath != "" {
-		paths = []string{s.socketPath}
-	}
-	p, _, _ := SymlinkTargetOf(paths)
-	if p == "" {
-		return ""
-	}
-	// A relative socket-listen is bound relative to slinit's working
-	// directory; a symlink holding it as written would resolve relative
-	// to its own directory instead.
-	if abs, err := filepath.Abs(p); err == nil {
-		return abs
-	}
-	return p
-}
-
 // SymlinkTargetOf is what a service's socket-symlinks point at, given
 // its socket-listen values, and how many nodes in the file system they
 // make (SymlinkTarget). With exactly one, that one, as systemd's
@@ -463,19 +444,39 @@ type socketLink struct {
 // does not stop the service. The ones made are remembered for
 // unlinkSocket.
 func (s *ProcessService) linkSocket() {
-	target := s.unixSocketPath()
-	if target == "" || len(s.socketOpts.Symlinks) == 0 {
-		return
-	}
-	// Their directories are made as the socket's own is.
 	paths := s.listenPaths()
-	link, _, _ := SymlinkTargetOf(paths)
-	at := slices.IndexFunc(paths, func(l string) bool { return SymlinkTarget(l) == link })
-	made, errs := createSocketSymlinks(target, s.socketOpts.Symlinks, s.listenerAttrs(at).dirMode)
-	s.socketLinks = append(s.socketLinks, made...)
-	for _, err := range errs {
-		s.services.logger.Error("Service '%s': socket-symlinks: %v", s.serviceName, err)
+	only, _, _ := SymlinkTargetOf(paths)
+	for _, l := range s.socketOpts.Symlinks {
+		link, target := CutSocketSymlink(l)
+		if target == "" {
+			target = only
+		}
+		at := slices.IndexFunc(paths, func(l string) bool { return SymlinkTarget(l) == target })
+		if target == "" || at < 0 {
+			continue
+		}
+		// A relative socket-listen is bound relative to slinit's working
+		// directory; a symlink holding it as written would resolve
+		// relative to its own directory instead.
+		if abs, err := filepath.Abs(target); err == nil {
+			target = abs
+		}
+		// Its directory is made as the socket's own is.
+		made, errs := createSocketSymlinks(target, []string{link}, s.listenerAttrs(at).dirMode)
+		s.socketLinks = append(s.socketLinks, made...)
+		for _, err := range errs {
+			s.services.logger.Error("Service '%s': socket-symlinks: %v", s.serviceName, err)
+		}
 	}
+}
+
+// CutSocketSymlink splits an entry of socket-symlinks, LINK or
+// LINK=TARGET, both absolute paths; target is "" for the first.
+func CutSocketSymlink(entry string) (link, target string) {
+	if i := strings.Index(entry, "=/"); i > 0 {
+		return entry[:i], entry[i+1:]
+	}
+	return entry, ""
 }
 
 // unlinkSocket removes the socket-symlinks linkSocket made, those that
