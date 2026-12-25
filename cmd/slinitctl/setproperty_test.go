@@ -74,3 +74,58 @@ func TestSetPropertyLiftAndEmpty(t *testing.T) {
 		}
 	}
 }
+
+// The last value given for a limit is the one written, whatever the names
+// it was given under, and it alone: a limit that holds for a moment kills.
+func TestSetPropertyLastWins(t *testing.T) {
+	for _, c := range []struct {
+		props string // by comma
+		want  string // FILE=VALUE, by comma
+	}{
+		{"cgroup-memory-max=1G,MemoryMax=infinity", "memory.max=max"},
+		{"MemoryMax=infinity,cgroup-memory-max=1G", "memory.max=1G"},
+		{"MemoryMax=2G,cgroup-memory-max=1G", "memory.max=1G"},
+		{"cgroup-memory-max=1G,MemoryMax=2K", "memory.max=2048"},
+		{"cgroup-setting=memory.max 1G,MemoryMax=", "memory.max=max"},
+		{"MemoryMax=1K,MemoryLimit=2K", "memory.max=2048"},
+		{"MemoryLimit=2K,MemoryMax=1K", "memory.max=1024"},
+		{"MemoryLimit=2K,MemoryMax=infinity", "memory.max=max"},
+		{"cgroup-memory-low=1G,MemoryLow=0", "memory.low=0"},
+		{"cgroup-swap-max=1G,MemorySwapMax=infinity,TasksMax=5", "memory.swap.max=max,pids.max=5"},
+		{"cgroup-pids-max=5,TasksMax=infinity", "pids.max=max"},
+		{"CPUShares=2048,CPUWeight=", "cpu.weight=100"},
+		{"CPUWeight=50,CPUShares=1024", "cpu.weight=100"},
+		{"CPUWeight=idle,cgroup-cpu-weight=7", "cpu.weight=7"},
+		{"cgroup-cpu-weight=7,CPUWeight=idle", "cpu.idle=1"},
+		{"CPUQuota=50%,CPUQuotaPeriodSec=10ms", "cpu.max=5000 10000"},
+		{"CPUQuota=50%,CPUQuotaPeriodSec=10ms,cgroup-cpu-max=max", "cpu.max=max"},
+		{"cgroup-cpu-max=1000 100000,CPUQuota=", "cpu.max=max"},
+		{"CPUQuota=,CPUQuota=50%", "cpu.max=50000 100000"},
+		{"cgroup-io-weight=30,IOWeight=", "io.weight=default 100"},
+		{"IOWeight=40,cgroup-io-weight=default 30", "io.weight=default 30"},
+		{"IOWeight=40,cgroup-io-device-weight=8:0 30", "io.weight=40,io.weight=8:0 30"},
+		{"IOReadBandwidthMax=8:0 1K,cgroup-io-read-bandwidth-max=8:0 2K", "io.max=8:0 rbps=2000"},
+		{"IOReadBandwidthMax=8:0 1K,cgroup-io-write-bandwidth-max=8:0 2K", "io.max=8:0 rbps=1000,io.max=8:0 wbps=2000"},
+		{"cgroup-setting=io.max 8:0 rbps=1 wbps=2,IOReadBandwidthMax=8:0 infinity", "io.max=8:0 rbps=1 wbps=2,io.max=8:0 rbps=max"},
+		// A list adds up under its own name; an empty one starts again.
+		{"AllowedCPUs=0,AllowedCPUs=2", "cpuset.cpus=0,2"},
+		{"AllowedCPUs=0,AllowedCPUs=,AllowedCPUs=2", "cpuset.cpus=2"},
+		{"AllowedCPUs=0,cgroup-cpuset-cpus=1,AllowedCPUs=2", "cpuset.cpus=2"},
+		{"cgroup-cpuset-cpus=1,AllowedCPUs=", "cpuset.cpus=\n"},
+	} {
+		got, err := setPropertySettings(strings.Split(c.props, ","), io.Discard)
+		var s []string
+		for _, g := range got {
+			s = append(s, g.File+"="+strings.TrimPrefix(g.Device+" "+g.Value, " "))
+		}
+		if err != nil || strings.Join(s, ",") != c.want {
+			t.Errorf("%s: %q, %v; want %q", c.props, s, err, c.want)
+		}
+	}
+	// One of them refused, all are: nothing says the others were set.
+	for _, bad := range []string{"MemoryMax=abc", "CPUWeight=60,MemoryMax=abc", "CPUWeight=60,IOReadBandwidthMax=sda x", "CPUQuotaPeriodSec=10ms,TasksMax=5"} {
+		if got, err := setPropertySettings(strings.Split(bad, ","), io.Discard); err == nil {
+			t.Errorf("%s: accepted: %+v", bad, got)
+		}
+	}
+}

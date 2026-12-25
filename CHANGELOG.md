@@ -1188,6 +1188,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - A cgroup file system that a service of a container mounts is used by the
   services after it. slinit looked for it only once, at its own start.
 
+- `slinitctl set-property`: of several values for one limit the last one
+  given counts, whatever name it was given under.
+  `cgroup-memory-max=1G MemoryMax=infinity` left the limit at 1G. A value
+  that is not valid fails the command before anything is set; it was left
+  out, with exit status 0 when another was good.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
