@@ -530,6 +530,9 @@ type ServiceRecord struct {
 	// which controllers; empty means whatever the parent can offer.
 	delegate            bool
 	delegateControllers []string
+	// delegateMissing is the last warning about controllers that are not
+	// there; SetDelegate, so a reload, forgets it.
+	delegateMissing atomic.Pointer[string]
 
 	// privatePIDs is private-pids: the runner mounts a /proc of the
 	// service's PID namespace.
@@ -3576,6 +3579,15 @@ func (sr *ServiceRecord) Slice() string           { return sr.slice }
 func (sr *ServiceRecord) SetDelegate(on bool, controllers []string) {
 	sr.delegate = on
 	sr.delegateControllers = controllers
+	sr.delegateMissing.Store(nil)
+}
+
+// warnDelegateMissing logs msg unless it was the last one: a controller the
+// kernel does not have is missing at every start of the service.
+func (sr *ServiceRecord) warnDelegateMissing(msg string) {
+	if last := sr.delegateMissing.Swap(&msg); last == nil || *last != msg {
+		logWarn(sr.services.logger, "Service '%s': %s", sr.serviceName, msg)
+	}
 }
 
 // SetPrivatePIDs sets private-pids (PrivatePIDs=).
@@ -4581,6 +4593,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.CgroupBestEffort = sr.cgroupImplied && sr.cgroupPath == ""
 	params.DelegationSkipped = func() { sr.delegateSkipped.Store(true) }
 	params.DelegateControllers = sr.delegateControllers
+	params.DelegateMissing = sr.warnDelegateMissing
 	params.DelegateSubgroup = sr.delegateSubgroup
 	params.MountAPIVFS = sr.mountAPIVFS
 	params.PrivatePIDs = sr.privatePIDs

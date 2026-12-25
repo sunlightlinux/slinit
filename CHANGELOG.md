@@ -1415,6 +1415,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `namespace-cgroup` with a `slice` or `cgroup`, where `clone3` is refused,
   still fails, but says why instead of `function not implemented`.
 
+- A controller named in `delegate` that is not there (`hugetlb` in most
+  containers) is warned about once, and again after a reload, no longer at
+  every start of the service.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

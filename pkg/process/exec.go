@@ -819,6 +819,10 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			// Everything the levels above can pass down.
 			ctrls = params.cgroupLevels().offered(params.CgroupPath)
 		}
+		levels := params.cgroupLevels()
+		if params.DelegateMissing != nil {
+			levels.Warn = params.DelegateMissing
+		}
 		uid, gid := -1, -1
 		if ids.uid != 0 {
 			uid = int(ids.uid)
@@ -826,7 +830,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		if ids.gid != 0 {
 			gid = int(ids.gid)
 		}
-		if err := DelegateCgroup(params.CgroupPath, ctrls, uid, gid, params.cgroupLevels()); err != nil {
+		if err := DelegateCgroup(params.CgroupPath, ctrls, uid, gid, levels); err != nil {
 			// Fatal for a cgroup the service asked for (slice or cgroup):
 			// a payload that expects to manage its own cgroups must not
 			// start without them. A cgroup slinit gave a systemd unit on

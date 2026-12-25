@@ -337,6 +337,9 @@ type ExecParams struct {
 	// See DelegateCgroup for the two kernel rules this has to respect.
 	Delegate            bool
 	DelegateControllers []string
+	// DelegateMissing, when set, receives in place of Warn which of them
+	// are not to be had. It is so at every start.
+	DelegateMissing func(msg string)
 	// CgroupBestEffort marks a cgroup slinit gave the service on its own
 	// (a systemd unit's resource directives, without Slice=), not one it
 	// asked for: a delegation that cannot be made is warned about and
