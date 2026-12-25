@@ -1035,7 +1035,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   its own PID namespace, and `--exec` compares the file before the path, as
   in OpenRC. On a host with containers, a process of a container that has the
   same path or name was taken for the host's daemon. A daemon that is started
-  in a PID namespace of its own is now found by its pidfile only.
+  in a PID namespace of its own is now found by its pidfile only. Compat: with
+  a `--pidfile` and `--exec PATH`, a process whose own root has another file at
+  PATH (a container's nginx, named by a pidfile on the host) no longer matches;
+  give the `--pidfile` alone for it.
 
 - `slinit-start-stop-daemon --exec SCRIPT --pidfile FILE` finds the daemon
   again when SCRIPT is a script with a `#!` line. The process runs the
