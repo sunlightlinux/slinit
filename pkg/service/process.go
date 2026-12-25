@@ -4794,6 +4794,7 @@ func (s *ProcessService) dispatchExitLocked(exit process.ChildExit) {
 			return
 		}
 		s.stopReason = ReasonExecFailed
+		s.noteStartError(exit.ExecErr)
 		s.state.Store(StateStopping)
 		s.failedToStart(false, true)
 		s.services.processQueuesLocked()

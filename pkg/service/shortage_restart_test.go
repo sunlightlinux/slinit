@@ -12,15 +12,31 @@ import (
 )
 
 // refuseForks has the start of main processes fail with the errno stored,
-// if any, and counts the attempts.
-func refuseForks(t *testing.T) (errno, tries *atomic.Int32) {
+// if any, and counts the attempts. With late the fork is good and the exec
+// after it fails, as where slinit-runner has set the user first.
+func refuseForks(t *testing.T, late bool) (errno, tries *atomic.Int32) {
 	errno, tries = new(atomic.Int32), new(atomic.Int32)
 	real := startMain
 	swapVar(t, &startMain, func(p process.ExecParams) (int, <-chan process.ChildExit, error) {
 		tries.Add(1)
 		if e := errno.Load(); e != 0 {
-			return 0, nil, &process.ExecError{Stage: process.StageDoExec,
+			err := &process.ExecError{Stage: process.StageDoExec,
 				Err: &os.PathError{Op: "fork/exec", Path: p.Command[0], Err: syscall.Errno(e)}}
+			if !late {
+				return 0, nil, err
+			}
+			p.Command, p.Running = []string{"/bin/false"}, make(chan bool, 1) // it never says so
+			pid, exits, startErr := real(p)
+			if startErr != nil {
+				return pid, exits, startErr
+			}
+			failed := make(chan process.ChildExit, 1)
+			go func() {
+				exit := <-exits
+				exit.ExecErr = err
+				failed <- exit
+			}()
+			return pid, failed, nil
 		}
 		return real(p)
 	})
@@ -91,23 +107,25 @@ var restartKinds = []restartKind{
 // forks refused.
 func eachRestartKind(t *testing.T, f func(t *testing.T, set *ServiceSet, log *recordingLogger, svc Service, end func(), errno, tries *atomic.Int32)) {
 	for _, k := range restartKinds {
-		t.Run(k.name, func(t *testing.T) {
-			swapVar(t, &shortageRetryDelay, 50*time.Millisecond)
-			errno, tries := refuseForks(t)
-			log := &recordingLogger{}
-			set := NewServiceSet(log)
-			svc, end := k.make(t, set)
-			svc.Record().SetAutoRestart(RestartAlways)
-			set.AddService(svc)
-			set.StartService(svc)
-			mustReachState(t, svc, StateStarted)
-			t.Cleanup(func() {
-				errno.Store(0)
-				set.StopService(svc)
-				mustReachState(t, svc, StateStopped)
+		for _, late := range []bool{false, true} {
+			t.Run(k.name+map[bool]string{false: " fork", true: " exec"}[late], func(t *testing.T) {
+				swapVar(t, &shortageRetryDelay, 50*time.Millisecond)
+				errno, tries := refuseForks(t, late)
+				log := &recordingLogger{}
+				set := NewServiceSet(log)
+				svc, end := k.make(t, set)
+				svc.Record().SetAutoRestart(RestartAlways)
+				set.AddService(svc)
+				set.StartService(svc)
+				mustReachState(t, svc, StateStarted)
+				t.Cleanup(func() {
+					errno.Store(0)
+					set.StopService(svc)
+					mustReachState(t, svc, StateStopped)
+				})
+				f(t, set, log, svc, end, errno, tries)
 			})
-			f(t, set, log, svc, end, errno, tries)
-		})
+		}
 	}
 }
 
@@ -251,7 +269,7 @@ func TestOtherRestartFailuresAreFinal(t *testing.T) {
 	}{{RestartAlways, syscall.ENOENT}, {RestartAlways, syscall.EACCES}, {RestartOnSuccess, syscall.EAGAIN}} {
 		t.Run(c.mode.String()+" "+c.errno.Error(), func(t *testing.T) {
 			swapVar(t, &shortageRetryDelay, time.Millisecond)
-			_, tries := refuseForks(t)
+			_, tries := refuseForks(t, false)
 			counted := startMain
 			startMain = func(p process.ExecParams) (int, <-chan process.ChildExit, error) {
 				if tries.Load() == 0 {
@@ -357,5 +375,36 @@ func TestShortageRetriesRestartMembersOnce(t *testing.T) {
 	mustReachState(t, m, StateStarted)
 	if n := mStarts.Load() - 1; n != 1 {
 		t.Errorf("the member was restarted %d times, want once", n)
+	}
+}
+
+// So is a smooth recovery's, which goes over to a restart.
+func TestSmoothRecoveryOutlastsShortage(t *testing.T) {
+	for _, k := range restartKinds[:2] {
+		for _, late := range []bool{false, true} {
+			t.Run(k.name+map[bool]string{false: " fork", true: " exec"}[late], func(t *testing.T) {
+				swapVar(t, &shortageRetryDelay, 20*time.Millisecond)
+				errno, tries := refuseForks(t, late)
+				set, _ := newTestSet()
+				svc, end := k.make(t, set)
+				svc.Record().SetAutoRestart(RestartAlways)
+				svc.(interface{ SetSmoothRecovery(bool) }).SetSmoothRecovery(true)
+				setRestartLimit(set, svc, 0)
+				set.AddService(svc)
+				set.StartService(svc)
+				mustReachState(t, svc, StateStarted)
+				t.Cleanup(func() {
+					errno.Store(0)
+					set.StopService(svc)
+					mustReachState(t, svc, StateStopped)
+				})
+				before := tries.Load()
+				errno.Store(int32(syscall.EAGAIN))
+				end()
+				waitUntil(t, "three tries", func() bool { return tries.Load() >= before+3 })
+				errno.Store(0)
+				waitUntil(t, "a new process", func() bool { return svc.State() == StateStarted && svc.PID() > 0 })
+			})
+		}
 	}
 }

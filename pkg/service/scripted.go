@@ -710,6 +710,7 @@ func (s *ScriptedService) handleStartExit(exit process.ChildExit) {
 		s.services.logger.Error("Service '%s': failed to run start command: %v",
 			s.serviceName, exit.ExecErr)
 		s.stopReason = ReasonExecFailed
+		s.noteStartError(exit.ExecErr)
 		s.failedToStart(false, true)
 		s.services.processQueuesLocked()
 		return

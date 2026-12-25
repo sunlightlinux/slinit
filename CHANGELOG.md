@@ -885,7 +885,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - A service with `restart = yes` or `on-failure` whose automatic restart fails
   because there is no process, memory or file descriptor to be had at that
   moment is tried again, after `restart-delay` and at least a second, for as
-  long as its restart limits allow. Before, it stayed down after the shortage
+  long as its restart limits allow, one whose `run-as` user is at a limit on
+  its processes too. Before, it stayed down after the shortage
   had passed. Starts somebody asks for, and every other failure, end as they
   did. Compat: `failure-action` waits until the restart limit is
   reached, and `start-limit-action` runs then, where such a service just

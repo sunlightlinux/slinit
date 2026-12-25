@@ -1182,11 +1182,19 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 		s.services.logger.Error("Service '%s': failed to start launcher: %v",
 			s.serviceName, exit.ExecErr)
 		if s.state.Load() == StateStarted {
+			if shortageOf(exit.ExecErr) != "" {
+				// As where BringUp cannot launch it: the restart that
+				// follows is tried again until there is enough.
+				s.cancelTimer()
+				s.handleUnexpectedTerminationLocked()
+				return
+			}
 			s.failSmoothRecoveryLocked()
 			return
 		}
 		s.cancelTimer()
 		s.stopReason = ReasonExecFailed
+		s.noteStartError(exit.ExecErr)
 		s.state.Store(StateStopping)
 		s.failedToStart(false, true)
 		s.services.processQueuesLocked()
