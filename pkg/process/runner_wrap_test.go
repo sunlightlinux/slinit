@@ -118,12 +118,10 @@ func TestWrapWithRunnerSupplementaryGIDs(t *testing.T) {
 	}
 }
 
-// TestWrapWithRunnerSupplementaryGIDsIgnoredWithoutRunAs pins the
-// current behaviour: without a UID/GID drop, supplementary groups
-// are not plumbed to the runner. The runner's setgroups block is
-// gated behind the same run-as check, so this keeps the two sides
-// consistent — no orphaned flag emit that the runner would ignore.
-func TestWrapWithRunnerSupplementaryGIDsIgnoredWithoutRunAs(t *testing.T) {
+// Supplementary groups with no run-as user reach the runner when slinit
+// is root, as systemd gives a service of root's its groups. A slinit that
+// is not root cannot set them, and no flag is written.
+func TestWrapWithRunnerSupplementaryGIDsWithoutRunAs(t *testing.T) {
 	p := ExecParams{
 		Command:           []string{"/bin/true"},
 		MlockallFlags:     unix.MCL_CURRENT,
@@ -131,10 +129,13 @@ func TestWrapWithRunnerSupplementaryGIDsIgnoredWithoutRunAs(t *testing.T) {
 		SupplementaryGIDs: []uint32{27, 100},
 	}
 	got := wrapWithRunner(p)
-	for _, a := range got {
-		if len(a) >= 10 && a[:10] == "--supp-gid" {
-			t.Errorf("unexpected supp-gid flag with no run-as drop: %v", got)
-		}
+	want := []string{p.RunnerPath, "--mlockall=1"}
+	if os.Geteuid() == 0 {
+		want = append(want, "--run-as-uid=0", "--run-as-gid=0", "--supp-gid=27", "--supp-gid=100")
+	}
+	want = append(want, "--", "/bin/true")
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("wrapWithRunner argv mismatch:\n got %v\nwant %v", got, want)
 	}
 }
 
