@@ -190,6 +190,12 @@ does not finish a `u!` account that is not locked yet, whose comment in
   administrator's shell differed from one started at boot. Compat: a caller
   with a stricter umask gives `--umask`; `--env` sets a variable as before.
 
+- `slinitctl getallenv`, `getallenv-global` and `show-environment` print a
+  value with a newline on one line, as `$'...'` with C escapes, as
+  systemctl does: its second line read as another variable. So is a value
+  with another control character than tab, one that is not UTF-8 and one
+  that begins with `$'`. Every other value is printed as before.
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,
@@ -1209,16 +1215,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   and slinit-logind too, says what a refusal means and not its number alone.
   `list-dependencies` with a bad `--depth` exits 2, as other usage errors.
 
-- `slinitctl getallenv`, `getallenv-global` and `show-environment` print a
-  value with a newline on one line, as `$'...'` with C escapes, as
-  systemctl does: its second line read as another variable. So is a value
-  with another control character than tab, one that is not UTF-8 and one
-  that begins with `$'`. Every other value is printed as before.
-
 - `slinitctl`, `slinit-check`, `slinit-delta`, `slinit-escape`,
   `slinit-hostnamectl`, `slinit-localectl`, `slinit-loginctl`,
   `slinit-machinectl` and `slinit-timedatectl` exit 1 when their output
-  cannot be written, on a full disk or with a closed stdout; it was lost with
+  cannot be written, as on a full disk; it was lost with
   exit status 0. The `is-*` queries of `slinitctl` keep the exit status that
   is their answer, and a command that did what it was asked keeps its 0.
   `slinitctl status` reports every service it does not find.
