@@ -2004,8 +2004,7 @@ kernel stacks filters and takes the most restrictive result.
     **remove-ipc** removes that user's objects; with **dynamic-user** the
     directories stay the pool UID's. A map without the ID the service is
     to run as fails the start. A hook, which runs outside the namespace,
-    is the host's user of the **run-as** number. (Since the release
-    after 4.0.6; before, a
+    is the host's user of the **run-as** number. (Since 4.0.7; before, a
     service without **run-as** whose map left slinit's user out kept
     running as it on the host, and the files went to the host's user of
     the **run-as** number.)
@@ -2463,7 +2462,7 @@ mlockall       = current+future
     listening fd is passed to the service via the **LISTEN_FDS** /
     **LISTEN_PID** convention. Use `+=` for multiple sockets, which
     yields *LISTEN_FDS=N* in declaration order.
-    (since 4.15.0) The directory of a socket *path* is resolved, and a
+    (since 4.0.7) The directory of a socket *path* is resolved, and a
     stale socket in it removed, without following a symbolic link owned
     by a user other than root (or a user instance's own user), or one
     pointing out of such a user's directory, so a service user cannot
