@@ -79,11 +79,14 @@ assert_eq "$(try br4re rebind4 10.59.2.9 d2 "$bind1" "$only1" "$raw")" "EPERM, l
 assert_eq "$(try r6info udp6 fd59:2::9 d2 "$only1" "$nobody")" "EPERM, left by none" "restricted: IPv6 is dropped"
 assert_eq "$(try r6raw raw6 fd59:2::9 d2 "$only1" "$raw")" "EPERM, left by none" "restricted: raw IPv6 too"
 
-# Packet sockets.
+# Packet sockets. AF_NETLINK is in the list because the probe looks the
+# interface up with it: without it that fails first, with the same error.
 assert_eq "$(try pfree packet 10.59.2.9 d2 "$raw")" "sent, left by d2" "no setting: a packet socket sends over d2"
 assert_eq "$(try prestrict packet 10.59.2.9 d2 "$only1" "$raw")" "sent, left by d2" "restricted, CAP_NET_RAW: a packet socket still does"
-assert_eq "$(try pfamily packet 10.59.2.9 d2 "$only1" "$raw" "restrict-address-families = AF_INET AF_INET6")" \
+assert_eq "$(try pfamily packet 10.59.2.9 d2 "$only1" "$raw" "restrict-address-families = AF_NETLINK AF_INET AF_INET6")" \
     "EAFNOSUPPORT, left by none" "with restrict-address-families and no AF_PACKET there is none"
+assert_eq "$(try pfamily2 packet 10.59.2.9 d2 "$only1" "$raw" "restrict-address-families = AF_NETLINK AF_INET AF_INET6 AF_PACKET")" \
+    "sent, left by d2" "and it is AF_PACKET that is missing: with it in the list the packet is sent"
 assert_eq "$(try pnocap packet 10.59.2.9 d2 "$only1" "$nobody")" "EPERM, left by none" "nor without CAP_NET_RAW"
 cat > /etc/slinit.d/n591-reads <<'EOS'
 type = process

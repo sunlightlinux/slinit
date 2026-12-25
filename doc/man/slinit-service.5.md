@@ -2964,9 +2964,9 @@ does when that directory is hidden by the sandbox, and a relative
     attached, and the same sockets left alone (those **socket-listen**
     hands the service). Packet sockets (*AF_PACKET*) are not IP sockets
     and are not filtered: a service with *CAP_NET_RAW* can send and read
-    over any interface with one. If it needs the capability, add
-    **restrict-address-families** without *AF_PACKET*, for example
-    *AF_UNIX AF_NETLINK AF_INET AF_INET6*; if not, take it away
+    over any interface with one. If it needs the capability, set
+    **restrict-address-families** to a list without *AF_PACKET*, for
+    example *AF_UNIX AF_NETLINK AF_INET AF_INET6*; if not, take it away
     (**capability-bounding-set**). Beside **namespace-net** only *lo* is
     sure to be the same interface in the service's own namespace; any
     other gives a warning when the service is loaded. systemd's

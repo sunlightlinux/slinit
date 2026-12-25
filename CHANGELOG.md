@@ -262,8 +262,8 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `BindNetworkInterface=`: every IP socket of the service is bound to one
   interface or VRF, as `ip vrf exec` does for a command. The second chooses
   the interface for a service that names none; the first confines a service,
-  and `restrict-address-families` without `AF_PACKET` goes with it for one
-  that has `CAP_NET_RAW`. Beside `namespace-net` an interface other than
+  and a `restrict-address-families` list without `AF_PACKET` goes with it for
+  one that has `CAP_NET_RAW`. Beside `namespace-net` an interface other than
   `lo` gives a warning.
 
 - `slinitctl analyze restart-delays SERVICE...`, as in systemd 263: how
