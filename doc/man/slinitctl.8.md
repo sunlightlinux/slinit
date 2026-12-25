@@ -377,7 +377,7 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
       **run-as =**.
     - **\--on-active** *DURATION* — one-shot timer form: sleep
       *DURATION* before exec'ing the target. Wraps the argv in
-      */bin/sh -c 'sleep N; exec …'*. Accepts *5s* / *200ms* /
+      */bin/sh -c 'sleep N && exec …'*. Accepts *5s* / *200ms* /
       *1h* / bare-integer-seconds. systemd-run's
       **\--on-active**.
     - **\--on-calendar** *SPEC* (since 4.14.0, as are the three

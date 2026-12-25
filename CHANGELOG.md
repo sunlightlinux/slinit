@@ -914,6 +914,10 @@ verified with `git tag -v`.
   does. All were given to `/bin/sh`: a bash script failed where `sh` is dash
   or busybox, and `#!/bin/sh -e` lost its `-e`.
 
+- `slinitctl run --on-active` waits for a delay such as `200ms` or `1h30m`,
+  which the manual gives as valid. It was handed to `sleep(1)` as written,
+  which refused it, and the command ran at once.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

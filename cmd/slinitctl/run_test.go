@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -47,7 +48,7 @@ func TestParseOnActive(t *testing.T) {
 // shape and that embedded single quotes in an argv token survive the
 // escape round-trip.
 func TestWrapWithSleep(t *testing.T) {
-	wrapped := wrapWithSleep("5s", []string{"/bin/echo", "hello world", "it's fine"})
+	wrapped := wrapWithSleep(5*time.Second, []string{"/bin/echo", "hello world", "it's fine"})
 	if len(wrapped) != 3 {
 		t.Fatalf("wrapper argv should be [sh, -c, script], got %v", wrapped)
 	}
@@ -55,7 +56,7 @@ func TestWrapWithSleep(t *testing.T) {
 		t.Errorf("wrapper prefix wrong: %v", wrapped[:2])
 	}
 	script := wrapped[2]
-	if !strings.HasPrefix(script, "sleep '5s'; exec ") {
+	if !strings.HasPrefix(script, "sleep 5 && exec ") {
 		t.Errorf("script prefix wrong: %q", script)
 	}
 	// The 'it's fine' token has an embedded single quote; POSIX-quoting
@@ -65,10 +66,39 @@ func TestWrapWithSleep(t *testing.T) {
 	}
 }
 
+// Every delay parseOnActive accepts must be one sleep takes. "200ms" and
+// "1h30m" went to it as given: it refused them, and the command ran at
+// once.
+func TestWrapWithSleepDelays(t *testing.T) {
+	for in, want := range map[string]string{
+		"200ms": "0.2", "1h30m": "5400", "1.5s": "1.5", "1us": "0.000001", "90": "90", "0": "0", "1h": "3600",
+	} {
+		d, err := parseOnActive(in)
+		if err != nil {
+			t.Errorf("%s: %v", in, err)
+			continue
+		}
+		script := wrapWithSleep(d, []string{"/bin/true"})[2]
+		if want = "sleep " + want + " && exec '/bin/true'"; script != want {
+			t.Errorf("%s: script %q, want %q", in, script, want)
+		}
+	}
+
+	d, err := parseOnActive("20ms")
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv := wrapWithSleep(d, []string{"/bin/echo", "ran"})
+	out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+	if err != nil || string(out) != "ran\n" {
+		t.Errorf("output %q, error %v; want the command's own line only", out, err)
+	}
+}
+
 // TestWrapWithSleepParsesBack: the generated body containing the
 // wrapped command must still parse cleanly through the config parser.
 func TestWrapWithSleepParsesBack(t *testing.T) {
-	wrapped := wrapWithSleep("5s", []string{"/bin/echo", "hi"})
+	wrapped := wrapWithSleep(5*time.Second, []string{"/bin/echo", "hi"})
 	body := buildRunBody("process", "", wrapped, "", "", "", "", nil)
 	desc, err := config.Parse(strings.NewReader(body), "svc", "test")
 	if err != nil {

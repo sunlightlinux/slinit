@@ -4305,18 +4305,22 @@ func parseOnActive(s string) (time.Duration, error) {
 	return time.Duration(n) * time.Second, nil
 }
 
-// wrapWithSleep transforms an argv into `/bin/sh -c 'sleep N; exec "…"'`
+// wrapWithSleep transforms an argv into `/bin/sh -c 'sleep N && exec "…"'`
 // so the service delays N before exec'ing the target. Delivers a true
 // one-shot timer via the shell without pulling slinit's periodic cron
 // runner into a case it wasn't designed for. Uses single-quote wrapping
 // of the shell command with escape for embedded single quotes; the
 // argv tokens are re-emitted with double-quote wrapping inside so
 // exec's tokenisation matches the operator's original argv.
-func wrapWithSleep(dur string, argv []string) []string {
+//
+// The delay is given in seconds: sleep knows neither "200ms" nor
+// "1h30m", and the command ran at once after its error message. With &&,
+// a delay sleep refuses for another reason fails the run instead.
+func wrapWithSleep(d time.Duration, argv []string) []string {
 	var sb strings.Builder
 	sb.WriteString("sleep ")
-	sb.WriteString(shellSingleQuote(dur))
-	sb.WriteString("; exec")
+	sb.WriteString(strconv.FormatFloat(d.Seconds(), 'f', -1, 64))
+	sb.WriteString(" && exec")
 	for _, tok := range argv {
 		sb.WriteByte(' ')
 		sb.WriteString(shellSingleQuote(tok))
@@ -4555,7 +4559,7 @@ var runArgEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", "$$")
 //	                           existing run-as directive)
 //	  --on-active DURATION     one-shot timer form: sleep DURATION
 //	                           before exec'ing the target. Wraps the
-//	                           argv in /bin/sh -c 'sleep N; exec …'
+//	                           argv in /bin/sh -c 'sleep N && exec …'
 //	                           (systemd-run --on-active).
 //	  --on-calendar SPEC       systemd-run's timer form: load only, the
 //	                           description's start-on-calendar runs it
@@ -4851,8 +4855,9 @@ commandStart:
 	// superset of what the daemon accepts, so a pass here doesn't
 	// guarantee the daemon takes it, but a fail here catches obvious
 	// typos before we hit disk / socket.
+	var activeDelay time.Duration
 	if onActive != "" {
-		if _, err := parseOnActive(onActive); err != nil {
+		if activeDelay, err = parseOnActive(onActive); err != nil {
 			return fmt.Errorf("run: --on-active: %w", err)
 		}
 	}
@@ -4876,13 +4881,13 @@ commandStart:
 			return fmt.Errorf("run: write %s: %w", envPath, err)
 		}
 	}
-	// --on-active: wrap the child in `sh -c 'sleep N; exec CMD…'`.
+	// --on-active: wrap the child in `sh -c 'sleep N && exec CMD…'`.
 	// Rejected the cron-command path — slinit's cron is inherently
 	// periodic (interval defaults to 60s when <=0), so it would fire
 	// again after the initial delay. A shell-wrap is one-shot by
 	// construction and every service type inherits from it.
 	if onActive != "" {
-		cmdParts = wrapWithSleep(onActive, cmdParts)
+		cmdParts = wrapWithSleep(activeDelay, cmdParts)
 	}
 	body := buildRunBody(svcType, description, cmdParts, slice, niceVal, runAs, envPath, properties)
 	if err := os.WriteFile(path, []byte(body), 0644); err != nil {
