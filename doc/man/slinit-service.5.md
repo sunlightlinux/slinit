@@ -1769,7 +1769,10 @@ error. Repeat the line for several targets.
     `setsid -w cmd` (wait for the child), or leave **setsid** out.
 
 **restart-delay**=*duration*
-:   Delay before a restart attempt. Default *0.2* seconds; *0*
+:   The shortest time from one start of the service to an automatic
+    restart, as in dinit: a service that ran for longer than this before
+    it ended is restarted at once. (systemd's *RestartSec=* counts from
+    the end.) Default *0.2* seconds; *0*
     restarts at once (since 3.20.0; before, an explicit *0* was ignored).
 
 **restart-delay-step**=*duration*
