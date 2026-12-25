@@ -297,8 +297,8 @@ func (w *buttonWatcher) closeWake() {
 // it of them: a scan opens every input device, which wakes one that sleeps.
 // Variables for the tests, as is pollButtons.
 var (
-	buttonRescanEvery     = 10 * time.Second
-	rescanListening = 5 * time.Minute
+	buttonRescanEvery = 10 * time.Second
+	rescanListening   = 5 * time.Minute
 
 	pollButtons = unix.Poll
 )

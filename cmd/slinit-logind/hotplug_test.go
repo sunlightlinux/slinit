@@ -473,13 +473,25 @@ func TestListenerLooksOnceItListens(t *testing.T) {
 	t.Cleanup(func() { openUeventSocket, ueventRetry, recvmsg = prev, prevRetry, prevRecv })
 	ueventRetry = time.Millisecond
 	opened := 0
+	var seen <-chan struct{}
+	graphicalLook := func(when string) {
+		select {
+		case <-seen:
+		default:
+			t.Errorf("%s: a seat that waits for a card is not probed", when)
+		}
+		seen = masterDeviceSeen.next()
+	}
+	seen = masterDeviceSeen.next()
 	openUeventSocket = func() (*os.File, error) {
 		if opened++; opened > 1 {
+			graphicalLook("after a failure")
 			return nil, unix.EPROTONOSUPPORT // ends the listener
 		}
 		return os.NewFile(uintptr(p[0]), "uevent"), nil
 	}
 	recvmsg = func(int, []byte, []byte, int) (int, int, int, unix.Sockaddr, error) {
+		graphicalLook("once it listens")
 		return 0, 0, 0, nil, unix.EBADF
 	}
 	(&manager{}).watchUevents()
