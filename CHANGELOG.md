@@ -898,6 +898,17 @@ verified with `git tag -v`.
   disk that does not answer. It waits for a few seconds now, enough for a
   slow disk.
 
+- `slinitctl`: `setenv`, `unsetenv` and their `-global` forms take every
+  variable given, and `pause`, `continue`, `freeze`, `thaw`, `once`,
+  `unpin`, `untrigger`, `reload-signal` and `reset-env` every service. The
+  second and later ones were left out in silence. Compat: a word that is no
+  `KEY=VALUE` after the first (`setenv web A=two words`) is an error now.
+
+- `slinitctl list`, `status` without a name or with `--json`, `cat`,
+  `catlog`, `getallenv`, `graph`, `list-dependencies` and `list-unit-files`
+  fail when their output cannot be written, on a full disk, and `status`
+  reports every service it does not find.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -1,0 +1,111 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+// TestMainHelper is main for runMain.
+func TestMainHelper(t *testing.T) {
+	args, ok := os.LookupEnv("SLINITCTL_TEST_ARGS")
+	if !ok {
+		t.Skip("runs in a child of the others")
+	}
+	os.Args = append([]string{"slinitctl"}, strings.Split(args, "\x1f")...)
+	main()
+	os.Exit(0)
+}
+
+// runMain runs the command line against the daemon behind sock.
+func runMain(t *testing.T, stdout *os.File, sock string, args ...string) (rc int, out, errs string) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMainHelper$")
+	cmd.Env = []string{"SLINITCTL_TEST_ARGS=" + strings.Join(append([]string{"--socket-path", sock}, args...), "\x1f")}
+	var o, e strings.Builder
+	cmd.Stdout, cmd.Stderr = &o, &e
+	if stdout != nil {
+		cmd.Stdout = stdout
+	}
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if err != nil && !errors.As(err, &ee) {
+		t.Fatal(err)
+	}
+	return cmd.ProcessState.ExitCode(), o.String(), e.String()
+}
+
+// Every variable and every service named counts, or the call fails: the
+// second and later ones were left out with exit status 0.
+func TestEveryArgumentCounts(t *testing.T) {
+	set, conn := editTestDaemon(t)
+	sock := conn.RemoteAddr().String()
+	for _, n := range []string{"a", "b"} {
+		addEditTestService(set, n, t.TempDir())
+	}
+	getenv := func(name string) string {
+		_, out, _ := runMain(t, nil, sock, "getallenv", name)
+		return strings.ReplaceAll(strings.TrimSpace(out), "\n", ",")
+	}
+	run := func(want int, args ...string) {
+		t.Helper()
+		if rc, out, errs := runMain(t, nil, sock, args...); rc != want {
+			t.Errorf("%q: exit %d, want %d: %s%s", args, rc, want, out, errs)
+		}
+	}
+	run(0, "setenv", "a", "A=1", "B=2", "C=x y")
+	if got := getenv("a"); got != "A=1,B=2,C=x y" {
+		t.Errorf("setenv of three: %q", got)
+	}
+	run(2, "setenv", "a", "A=two", "words") // and sets nothing
+	run(2, "setenv", "a", "A=3", "=1")
+	run(0, "unsetenv", "a", "B", "C")
+	if got := getenv("a"); got != "A=1" {
+		t.Errorf("after unsetenv of two: %q", got)
+	}
+	run(0, "setenv-global", "G=1", "H=2")
+	run(2, "setenv-global", "G=5", "H")
+	if _, out, _ := runMain(t, nil, sock, "getallenv-global"); out != "G=1\nH=2\n" {
+		t.Errorf("setenv-global of two: %q", out)
+	}
+	run(0, "unsetenv-global", "G", "H")
+	if _, out, _ := runMain(t, nil, sock, "getallenv-global"); strings.Contains(out, "=") {
+		t.Errorf("unsetenv-global of two: %q", out)
+	}
+	run(0, "setenv", "b", "B=1")
+	run(0, "reset-env", "a", "b")
+	if got := getenv("b"); strings.Contains(got, "=") {
+		t.Errorf("reset-env of two left b %q", got)
+	}
+	run(0, "unpin", "a", "b")
+	for _, verb := range []string{"unpin", "pause", "continue", "freeze", "thaw", "once", "untrigger", "reload-signal", "reset-env"} {
+		if rc, _, errs := runMain(t, nil, sock, verb, "a", "nosuch"); rc != 1 || !strings.Contains(errs, "nosuch") {
+			t.Errorf("%s a nosuch: exit %d, %q", verb, rc, errs)
+		}
+	}
+	if _, _, errs := runMain(t, nil, sock, "status", "nosuch1", "nosuch2"); !strings.Contains(errs, "nosuch1") || !strings.Contains(errs, "nosuch2") {
+		t.Errorf("status of two unknown ones: %q", errs)
+	}
+}
+
+// What a script saves and a full disk loses is a failure.
+func TestFullDiskFails(t *testing.T) {
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer full.Close()
+	set, conn := editTestDaemon(t)
+	addEditTestService(set, "a", t.TempDir())
+	set.GlobalSetEnv("X", "1")
+	for _, args := range [][]string{
+		{"list"}, {"list", "--json=short"}, {"status", "a", "--json=short"}, {"status"}, {"getallenv-global"},
+		{"graph"}, {"list-dependencies", "a"},
+	} {
+		if rc, _, errs := runMain(t, full, conn.RemoteAddr().String(), args...); rc != 1 || !strings.Contains(errs, "no space left") {
+			t.Errorf("%q to a full disk: exit %d, %q", args, rc, errs)
+		}
+	}
+}

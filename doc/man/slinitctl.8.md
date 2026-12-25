@@ -301,7 +301,7 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     4.15.0; extra names used to be ignored), and the exit status is 1
     if any of them could not be.
 
-**pause** *service*
+**pause** *service*...
 :   Send SIGSTOP to the service's process group (only the main process
     with **options = signal-process-only**), or run its
     **control-command-STOP** if it has one. The service remains in the
@@ -313,10 +313,10 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     **healthcheck-command** do not run while it is paused (since 4.22.0;
     before, they ended it).
 
-**continue** *service* (alias **cont**)
+**continue** *service*... (alias **cont**)
 :   Counterpart to **pause**: send SIGCONT.
 
-**freeze** *service*
+**freeze** *service*...
 :   Freeze every process in the service's cgroup via the cgroup v2
     *cgroup.freeze* interface. Unlike **pause** (which sends
     SIGSTOP and can be observed / bypassed by the target), a
@@ -332,17 +332,17 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     command is started in its cgroup, so **reload-signal** fails for a
     service with a **reload-command**.
 
-**thaw** *service*
+**thaw** *service*...
 :   Counterpart to **freeze**: clear *cgroup.freeze*.
 
-**once** *service*
+**once** *service*...
 :   Like **start**, but for one run: the service is not restarted when
     it exits, whatever its restart policy. The next ordinary **start**
     goes by the policy again. Since 4.22.0 it is refused where **start**
     is: a service pinned stopped, masked, or with
     **refuse-manual-start**.
 
-**unpin** *service*
+**unpin** *service*...
 :   Clear a previous **\--pin** on *service*.
 
 **run** [*flags*] **\--** *COMMAND* [*ARGS*...]
@@ -1235,7 +1235,7 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     loaded service, sorted alphabetically. Empty output means
     no loaded service uses the **profile** stanza.
 
-**reload-signal** *service*
+**reload-signal** *service*...
 :   Send the signal declared in *service*'s **reload-signal** stanza
     (see **slinit-service**(5)) to its main running process. This is
     the "tell the daemon to re-read its own config" idiom — typical
@@ -1329,20 +1329,20 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     symlink is removed, from the directory **enable** would use (a
     missing link is reported, not an error).
 
-**setenv** *service* *KEY*=*VALUE*
+**setenv** *service* *KEY*=*VALUE*...
 :   Set an environment variable on *service*; it applies from the
     service's next start. An empty *VALUE* sets it to the empty string
     (since 4.22.0; a daemon or **slinitctl** older than that removes the
     variable).
 
-**unsetenv** *service* *KEY*
+**unsetenv** *service* *KEY*...
 :   Remove a variable previously set with **setenv**.
 
 **getallenv** *service*
 :   Print the variables set on *service* at runtime (one *KEY*=*VALUE*
     per line).
 
-**reset-env** *service*
+**reset-env** *service*...
 :   Clear all runtime **setenv** mutations on *service*. After reset,
     the next start sees only the daemon's global environment plus the
     service's *env-file* — i.e. the defaults the service was loaded
@@ -1361,7 +1361,7 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     **STARTING** until the trigger is set, and then reaches
     **STARTED**. Rejected for services of other types.
 
-**untrigger** *service*
+**untrigger** *service*...
 :   Clear the trigger. A service already **STARTED** stays started;
     the next start waits for a new **trigger**.
 

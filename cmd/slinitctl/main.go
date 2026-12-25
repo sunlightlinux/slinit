@@ -345,7 +345,11 @@ doneFlags:
 			printListHelp(os.Stdout, lf, unitFileStateWords)
 			os.Exit(0)
 		}
-		os.Exit(cmdListUnitFiles(os.Stdout, maskSearchDirs, lf))
+		rc := cmdListUnitFiles(&stdout, maskSearchDirs, lf)
+		if stdout.err != nil {
+			fatal("Error: %v", stdout.err)
+		}
+		os.Exit(rc)
 	}
 
 	// analyze security reads the descriptions on disk, as is-enabled
@@ -509,7 +513,7 @@ doneFlags:
 		}
 		switch {
 		case mode != "":
-			err = cmdListJSON(os.Stdout, conn, mode, lf.failed && len(lf.states) == 0, lf)
+			err = cmdListJSON(&stdout, conn, mode, lf.failed && len(lf.states) == 0, lf)
 		case lf.failed && len(lf.states) == 0:
 			err = cmdListFailed(conn, lf)
 		case lf.active():
@@ -575,12 +579,12 @@ doneFlags:
 			break
 		}
 		if mode != "" {
-			err = cmdStatusJSON(os.Stdout, conn, statusArgs, mode, statusLong,
+			err = cmdStatusJSON(&stdout, conn, statusArgs, mode, statusLong,
 				sockPath == control.ReadOnlySocketPath(defaultSystemSocket))
 			break
 		}
 		if len(statusArgs) == 0 {
-			err = cmdStatusOverview(conn, os.Stdout)
+			err = cmdStatusOverview(conn, &stdout)
 			break
 		}
 		for i, name := range statusArgs {
@@ -591,7 +595,10 @@ doneFlags:
 			if sockPath == control.ReadOnlySocketPath(defaultSystemSocket) {
 				st = func(conn net.Conn, name string, _ bool, _ int) error { return cmdStatusReadOnly(conn, name, os.Stdout) }
 			}
-			if e := st(conn, name, statusLong, statusLines); e != nil && err == nil {
+			if e := st(conn, name, statusLong, statusLines); e != nil {
+				if err != nil { // the last one is said below
+					fmt.Fprintf(os.Stderr, "slinitctl: Error: %v\n", err)
+				}
 				err = e
 			}
 		}
@@ -683,14 +690,14 @@ doneFlags:
 	case "revert":
 		err = cmdRevert(conn, cmdArgs)
 	case "cat":
-		err = cmdCat(conn, cmdArgs, os.Stdout)
+		err = cmdCat(conn, cmdArgs, &stdout)
 	case "trigger":
 		// Every name (since 4.15.0; extra names used to be ignored).
 		err = eachServiceArg(trailingNames(cmdArgs), func(name string) error {
 			return cmdTrigger(conn, name)
 		})
 	case "untrigger":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(trailingNames(cmdArgs), func(name string) error {
 			return cmdUntrigger(conn, name)
 		})
 	case "signal":
@@ -711,23 +718,23 @@ doneFlags:
 			return cmdSignal(conn, name, cmdArgs[0], signalMainOnly)
 		})
 	case "pause":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(trailingNames(cmdArgs), func(name string) error {
 			return cmdPause(conn, name)
 		})
 	case "continue", "cont":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(trailingNames(cmdArgs), func(name string) error {
 			return cmdContinue(conn, name)
 		})
 	case "freeze":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(trailingNames(cmdArgs), func(name string) error {
 			return cmdFreeze(conn, name, true)
 		})
 	case "thaw":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(trailingNames(cmdArgs), func(name string) error {
 			return cmdFreeze(conn, name, false)
 		})
 	case "once":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(trailingNames(cmdArgs), func(name string) error {
 			return cmdOnce(conn, name)
 		})
 	case "boot-time", "analyze":
@@ -760,7 +767,7 @@ doneFlags:
 	case "list-profiles":
 		err = cmdListProfiles(conn)
 	case "reload-signal":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(trailingNames(cmdArgs), func(name string) error {
 			return cmdReloadSignal(conn, name, noWait)
 		})
 	case "unload":
@@ -784,32 +791,36 @@ doneFlags:
 		err = cmdCatLog(conn, svcName, clearFlag)
 	case "setenv":
 		if len(cmdArgs) < 2 {
-			usageFatal("Usage: slinitctl setenv <service> KEY=VALUE")
+			usageFatal("Usage: slinitctl setenv <service> KEY=VALUE...")
 		}
-		err = cmdSetEnv(conn, cmdArgs[0], cmdArgs[1])
+		if err = checkAssignments(cmdArgs[1:]); err == nil {
+			err = eachServiceArg(cmdArgs[1:], func(kv string) error { return cmdSetEnv(conn, cmdArgs[0], kv) })
+		}
 	case "unsetenv":
 		if len(cmdArgs) < 2 {
-			usageFatal("Usage: slinitctl unsetenv <service> KEY")
+			usageFatal("Usage: slinitctl unsetenv <service> KEY...")
 		}
-		err = cmdUnsetEnv(conn, cmdArgs[0], cmdArgs[1])
+		err = eachServiceArg(cmdArgs[1:], func(key string) error { return cmdUnsetEnv(conn, cmdArgs[0], key) })
 	case "getallenv":
 		err = requireServiceArg(cmdArgs, func(name string) error {
 			return cmdGetAllEnv(conn, name)
 		})
 	case "reset-env":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(trailingNames(cmdArgs), func(name string) error {
 			return cmdResetEnv(conn, name)
 		})
 	case "setenv-global":
 		if len(cmdArgs) < 1 {
-			usageFatal("Usage: slinitctl setenv-global KEY=VALUE")
+			usageFatal("Usage: slinitctl setenv-global KEY=VALUE...")
 		}
-		err = cmdSetEnvGlobal(conn, cmdArgs[0])
+		if err = checkAssignments(cmdArgs); err == nil {
+			err = eachServiceArg(cmdArgs, func(kv string) error { return cmdSetEnvGlobal(conn, kv) })
+		}
 	case "unsetenv-global":
 		if len(cmdArgs) < 1 {
-			usageFatal("Usage: slinitctl unsetenv-global KEY")
+			usageFatal("Usage: slinitctl unsetenv-global KEY...")
 		}
-		err = cmdUnsetEnvGlobal(conn, cmdArgs[0])
+		err = eachServiceArg(cmdArgs, func(key string) error { return cmdUnsetEnvGlobal(conn, key) })
 	case "getallenv-global":
 		err = cmdGetAllEnvGlobal(conn)
 	case "add-dep":
@@ -825,7 +836,7 @@ doneFlags:
 		depFrom, depKind, depTo := orderDepArgs(cmdArgs[0], cmdArgs[1], cmdArgs[2])
 		err = cmdRmDep(conn, depFrom, depKind, depTo)
 	case "unpin":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(trailingNames(cmdArgs), func(name string) error {
 			return cmdUnpin(conn, name)
 		})
 	case "enable", "disable":
@@ -845,7 +856,7 @@ doneFlags:
 	case "query-load-mech", "load-mech":
 		err = cmdQueryLoadMech(conn)
 	case "list-dependencies":
-		err = cmdListDependencies(os.Stdout, conn, cmdArgs)
+		err = cmdListDependencies(&stdout, conn, cmdArgs)
 	case "set-property":
 		err = cmdSetProperty(os.Stderr, conn, cmdArgs)
 	case "dependents":
@@ -889,6 +900,9 @@ doneFlags:
 		usageFatal("Unknown command: %s", command)
 	}
 
+	if err == nil {
+		err = stdout.err
+	}
 	if err != nil {
 		var ue usageError
 		if errors.As(err, &ue) {
@@ -1439,10 +1453,10 @@ var commands = map[string]cmdArity{
 		}},
 	"catlog": {min: 1, max: -1, usage: "Usage: slinitctl catlog [--clear] <service>",
 		opts: []cmdOpt{{names: "--clear", help: "Empty the buffer after showing it"}}},
-	"setenv":          {min: 2, max: -1, usage: "Usage: slinitctl setenv <service> KEY=VALUE"},
-	"unsetenv":        {min: 2, max: -1, usage: "Usage: slinitctl unsetenv <service> KEY"},
-	"setenv-global":   {min: 1, max: -1, usage: "Usage: slinitctl setenv-global KEY=VALUE"},
-	"unsetenv-global": {min: 1, max: -1, usage: "Usage: slinitctl unsetenv-global KEY"},
+	"setenv":          {min: 2, max: -1, usage: "Usage: slinitctl setenv <service> KEY=VALUE..."},
+	"unsetenv":        {min: 2, max: -1, usage: "Usage: slinitctl unsetenv <service> KEY..."},
+	"setenv-global":   {min: 1, max: -1, usage: "Usage: slinitctl setenv-global KEY=VALUE..."},
+	"unsetenv-global": {min: 1, max: -1, usage: "Usage: slinitctl unsetenv-global KEY..."},
 	"add-dep":         {min: 3, max: -1, usage: "Usage: slinitctl add-dep <from> <dep-type> <to>  (or <dep-type> <from> <to>)"},
 	"rm-dep":          {min: 3, max: -1, usage: "Usage: slinitctl rm-dep <from> <dep-type> <to>  (or <dep-type> <from> <to>)"},
 	"dependents":      {min: 1, max: -1, usage: "Usage: slinitctl dependents <service>"},
@@ -2674,7 +2688,7 @@ func cmdList(conn net.Conn) error {
 		indicator := formatIndicator(entry)
 		suffix := formatSuffix(entry)
 
-		fmt.Printf("[%s] %s%s\n", paint(stateColor(entry.State), indicator), entry.Name, suffix)
+		fmt.Fprintf(&stdout, "[%s] %s%s\n", paint(stateColor(entry.State), indicator), entry.Name, suffix)
 	}
 	return nil
 }
@@ -6915,7 +6929,7 @@ func cmdCatLog(conn net.Conn, name string, clear bool) error {
 			fmt.Fprintf(os.Stderr, "(no buffered output for service '%s')\n", name)
 			return nil
 		}
-		os.Stdout.Write(logData)
+		stdout.Write(logData)
 		if logData[len(logData)-1] != '\n' {
 			fmt.Println()
 		}
@@ -6995,6 +7009,17 @@ func formatTarget(s service.ServiceState) string {
 	default:
 		return fmt.Sprintf("target(%d)", s)
 	}
+}
+
+// checkAssignments refuses a KEY=VALUE list with something else in it, so
+// that one word too many ("A=two words") sets nothing.
+func checkAssignments(args []string) error {
+	for _, a := range args {
+		if i := strings.IndexByte(a, '='); i <= 0 {
+			return usagef("invalid format: expected KEY=VALUE, got %q", a)
+		}
+	}
+	return nil
 }
 
 func cmdSetEnv(conn net.Conn, svcName, kvPair string) error {
@@ -7107,7 +7132,7 @@ func cmdGetAllEnv(conn net.Conn, svcName string) error {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		fmt.Printf("%s=%s\n", k, env[k])
+		fmt.Fprintf(&stdout, "%s=%s\n", k, env[k])
 	}
 	return nil
 }
@@ -7191,7 +7216,7 @@ func cmdGetAllEnvGlobal(conn net.Conn) error {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		fmt.Printf("%s=%s\n", k, env[k])
+		fmt.Fprintf(&stdout, "%s=%s\n", k, env[k])
 	}
 	return nil
 }
@@ -7981,20 +8006,20 @@ func cmdGraph(conn net.Conn) error {
 	}
 
 	// Phase 4: emit DOT output
-	fmt.Println("digraph services {")
-	fmt.Println("  rankdir=LR;")
-	fmt.Println("  node [fontname=\"sans-serif\" fontsize=10];")
-	fmt.Println("  edge [fontname=\"sans-serif\" fontsize=8];")
-	fmt.Println()
+	fmt.Fprintln(&stdout, "digraph services {")
+	fmt.Fprintln(&stdout, "  rankdir=LR;")
+	fmt.Fprintln(&stdout, "  node [fontname=\"sans-serif\" fontsize=10];")
+	fmt.Fprintln(&stdout, "  edge [fontname=\"sans-serif\" fontsize=8];")
+	fmt.Fprintln(&stdout)
 
 	// Node styling by state and type
 	for _, e := range entries {
 		shape := graphNodeShape(e.stype)
 		color, fillcolor := graphNodeColor(e.state)
-		fmt.Printf("  %q [shape=%s style=filled fillcolor=%q color=%q];\n",
+		fmt.Fprintf(&stdout, "  %q [shape=%s style=filled fillcolor=%q color=%q];\n",
 			e.name, shape, fillcolor, color)
 	}
-	fmt.Println()
+	fmt.Fprintln(&stdout)
 
 	// Edges with dep type styling
 	for _, edge := range edges {
@@ -8003,10 +8028,10 @@ func cmdGraph(conn net.Conn) error {
 		if label != "" {
 			attrs += fmt.Sprintf(" label=%q", label)
 		}
-		fmt.Printf("  %q -> %q [%s];\n", edge.from, edge.to, attrs)
+		fmt.Fprintf(&stdout, "  %q -> %q [%s];\n", edge.from, edge.to, attrs)
 	}
 
-	fmt.Println("}")
+	fmt.Fprintln(&stdout, "}")
 	return nil
 }
 
