@@ -67,14 +67,17 @@ daemon).
     **/usr/sbin/crond** -> **/bin/busybox**) only its directory is
     resolved and the name compared, as OpenRC does: the link's target
     is the multi-call binary every applet runs.
-    When *PATH* is a script, the kernel runs its interpreter. With a
-    **--pidfile**, the process it names also matches if it is an
-    interpreter whose script argument is *PATH* (since 4.24.0); without
-    one, give **--interpreted**.
-    Where **/proc/PID/exe** of a process we may signal cannot be read
-    (a daemon run as another user, without **CAP_SYS_PTRACE**, as root
-    in a container), the kernel task name and the path in
-    **/proc/PID/cmdline** decide, as in OpenRC (since 4.24.0).
+
+    The process that a **--pidfile** names also matches if it is an
+    interpreter whose script argument is *PATH*, if it runs the
+    multi-call binary with the applet's name as its argv[0], or, where
+    **/proc/PID/exe** may not be read (a daemon run as another user,
+    without **CAP_SYS_PTRACE**, as root in a container), if its argv[0]
+    is *PATH* or, when that is no path, the kernel task name is that of
+    *PATH* (since 4.24.0). Without a **--pidfile** only the executable
+    counts, as any user's process can choose its arguments; for a script
+    give **--interpreted**.
+
     Also names the binary to spawn on **--start**.
 
 **-p**, **--pidfile** *PATH*
@@ -101,7 +104,8 @@ daemon).
 
 **-u**, **--user** *USER*[:*GROUP*]
 :   Match processes owned by *USER* (name or uid). On **--start** this
-    also sets the child credentials unless **--chuid** is given.
+    also sets the child credentials, *GROUP* included, unless
+    **--chuid** is given. The group plays no part in matching.
 
 # START-ONLY OPTIONS
 
@@ -184,14 +188,14 @@ child before **exec**(2) — a peer task cannot set them from outside.
 :   Comma- or space-separated list of capabilities to raise in the
     ambient set (and retain in the bounding set). Accepts kernel names
     (**cap_net_bind_service**, **cap_sys_admin**, …) or numeric bits.
+    **^cap_net_bind_service**, as OpenRC scripts write it
+    (**cap_iab**(3)), raises the capability and leaves the bounding set
+    alone (since 4.24.0).
 
 **--secbits** *BITS*
 :   **PR_SET_SECUREBITS** bitmask. Names (**keep_caps**,
     **no_setuid_fixup**, **noroot**, …) are parsed via
     **pkg/process.ParseSecurebits**.
-    **^cap_net_bind_service**, as OpenRC scripts write it
-    (**cap_iab**(3)), raises the capability and leaves the bounding set
-    alone (since 4.24.0).
 
 **--no-new-privs**
 :   Set **PR_SET_NO_NEW_PRIVS**(2) before **exec**(2).

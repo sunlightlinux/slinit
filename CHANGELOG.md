@@ -1030,12 +1030,6 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `python3.12` and the like as interpreters, and skips options before the
   script (`#!/bin/sh -e`).
 
-- `slinit-start-stop-daemon` and `slinit-supervise-daemon` find a daemon that
-  runs as another user also without `CAP_SYS_PTRACE`, which root does not have
-  in a container by default. `--stop` left the daemon running ("cannot verify
-  supervisor", or exit 5) and `slinit-start-stop-daemon --start` started
-  another one.
-
 - `slinit-start-stop-daemon --user USER:GROUP` works, as OpenRC scripts give
   it (`command_user="redis:redis"`); the whole of it was looked up as a user
   name and the start failed.
@@ -1043,6 +1037,16 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `--capabilities` of `slinit-start-stop-daemon` and
   `slinit-supervise-daemon` takes `^cap_name`, the form OpenRC scripts use:
   raised in the ambient set, the bounding set left alone.
+
+- `slinit-start-stop-daemon --exec PATH --pidfile FILE` finds a daemon that
+  is a busybox applet: `/proc/PID/exe` is busybox for all of them, and its
+  argv[0] now tells which one the process is. And it finds one that runs as
+  another user without `CAP_SYS_PTRACE`, which root does not have in a
+  container by default. Both were started and never stopped.
+
+- `slinit-supervise-daemon --stop` and `--signal` work without
+  `CAP_SYS_PTRACE` when the daemon runs as another user. They ended with
+  "cannot verify supervisor", and the daemon kept running.
 
 ## [4.23.1] — 2026-12-20
 

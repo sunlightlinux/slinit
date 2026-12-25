@@ -12,14 +12,15 @@ import (
 // another user without CAP_SYS_PTRACE.
 func hideExe(t *testing.T) {
 	t.Helper()
-	old := readExe
-	readExe = func(int) (string, error) { return "", os.ErrPermission }
-	t.Cleanup(func() { readExe = old })
+	old := readExeLink
+	readExeLink = func(string) (string, error) { return "", os.ErrPermission }
+	t.Cleanup(func() { readExeLink = old })
 }
 
 // TestExecWithoutPtrace: root in a container may signal a daemon that
 // runs as another user, but not read its /proc/PID/exe. --exec matched
-// nothing: --stop left the daemon running and --start ran one more.
+// nothing: --stop left the daemon running and --start ran one more. The
+// process the pidfile names is told by its arguments.
 func TestExecWithoutPtrace(t *testing.T) {
 	dir := t.TempDir()
 	bin := copySelf(t, filepath.Join(dir, "hiddendaemon-long"))
@@ -37,9 +38,9 @@ func TestExecWithoutPtrace(t *testing.T) {
 		exec, pidfile string
 		want          []int
 	}{
-		{bin, "", []int{pid}},
 		{bin, pidfile, []int{pid}},
-		{other, "", nil}, // the same name, another path
+		{other, pidfile, nil}, // the same name, another path
+		{bin, "", nil},        // anyone can choose its arguments
 		{filepath.Join(dir, "nope"), pidfile, nil},
 	} {
 		got, err := FindMatchingPIDs(MatchCriteria{Exec: tc.exec, PidFile: tc.pidfile, UID: -1})
@@ -65,5 +66,18 @@ func TestScriptWithoutPtrace(t *testing.T) {
 	got, err := FindMatchingPIDs(MatchCriteria{Exec: script, PidFile: pidfile, UID: -1})
 	if err != nil || !slices.Equal(got, []int{pid}) {
 		t.Errorf("matched %v, %v; want %d", got, err, pid)
+	}
+}
+
+// A daemon that wrote a title over its arguments shows no path there.
+func TestTitleWithoutPtrace(t *testing.T) {
+	bin := copySelf(t, filepath.Join(t.TempDir(), "titled"))
+	_, pidfile := startAs(t, bin, "titled: master process")
+	hideExe(t)
+	if !found(t, MatchCriteria{Exec: bin, PidFile: pidfile}) {
+		t.Error("the daemon its pidfile names is not found")
+	}
+	if found(t, MatchCriteria{Exec: bin + "x", PidFile: pidfile}) {
+		t.Error("a process of another name matched")
 	}
 }

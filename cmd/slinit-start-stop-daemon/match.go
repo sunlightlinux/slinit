@@ -33,7 +33,11 @@ type MatchCriteria struct {
 	// execResolved is Exec with its directory resolved, set instead of
 	// execInfo when Exec is itself a symlink; matched by name.
 	execResolved string
-	prepared     bool
+	// execTarget is the file that symlink leads to, execTargetPath its
+	// name.
+	execTarget     os.FileInfo
+	execTargetPath string
+	prepared       bool
 }
 
 // prepare stats Exec once so a /proc scan does not re-stat it for
@@ -55,6 +59,10 @@ func (m MatchCriteria) prepare() MatchCriteria {
 		// compare names, as OpenRC does.
 		if dir, err := filepath.EvalSymlinks(filepath.Dir(m.Exec)); err == nil {
 			m.execResolved = filepath.Join(dir, filepath.Base(m.Exec))
+		}
+		if fi, err := os.Stat(m.Exec); err == nil {
+			m.execTarget = fi
+			m.execTargetPath, _ = filepath.EvalSymlinks(m.Exec)
 		}
 		return m
 	}
@@ -132,26 +140,15 @@ func processMatches(pid int, m MatchCriteria) bool {
 		// the daemon asked for here. OpenRC skips these too.
 		return false
 	}
-	exeLink := "/proc/" + strconv.Itoa(pid) + "/exe"
-	exePath, err := readExe(pid)
-	hidden := errors.Is(err, os.ErrPermission)
+	exe, exeErr := readExeLink("/proc/" + strconv.Itoa(pid) + "/exe")
+	argv := readArgv(pid)
 	// The kernel runs a script's interpreter: the script is an argument.
 	script := ""
 	if m.Interpreted || m.PidFile != "" {
-		script = scriptOf(pid, undeleted(exePath), m)
+		script = scriptOf(undeleted(exe), argv, m)
 	}
-	if m.Exec != "" {
-		switch {
-		case script != "" && sameExecutable(m, script, ""):
-		case script != "" && m.Interpreted:
-			return false
-		case hidden:
-			if !hiddenExecutable(pid, m) {
-				return false
-			}
-		case !sameExecutable(m, exePath, exeLink):
-			return false
-		}
+	if m.Exec != "" && !runsExec(pid, exe, exeErr, argv, script, m) {
+		return false
 	}
 	if m.Name != "" {
 		match := commOf(pid) == commName(m.Name)
@@ -171,6 +168,68 @@ func processMatches(pid int, m MatchCriteria) bool {
 		}
 	}
 	return true
+}
+
+// readExeLink is os.Readlink; a test replaces it.
+var readExeLink = os.Readlink
+
+// runsExec reports whether pid runs the file --exec names. This is all
+// there is to that question:
+//
+//   - The file it executes is --exec (sameExecutable). For a process found
+//     by looking through /proc nothing else counts: any user's process can
+//     call itself what it likes.
+//
+//   - With --interpreted, a script that an interpreter runs is compared in
+//     place of the interpreter, as that option asks for.
+//
+//   - A pidfile names one process, and what is left to tell is only
+//     whether that is still the daemon. So its arguments count too, where
+//     the file it executes cannot be --exec: the interpreter of a script,
+//     and a multi-call binary, --exec /sbin/syslogd -> /bin/busybox, which
+//     is the same for all its applets.
+//
+//   - Nor can that file be read for a daemon that runs as another user, or
+//     holds capabilities, without CAP_SYS_PTRACE, which root in a container
+//     does not have by default. Then the path it was started by decides
+//     or, if it replaced that with a title, the name the kernel took from
+//     the file, as in OpenRC.
+func runsExec(pid int, exe string, exeErr error, argv []string, script string, m MatchCriteria) bool {
+	exeLink := "/proc/" + strconv.Itoa(pid) + "/exe"
+	if script != "" {
+		if sameExecutable(m, script, "") {
+			return true
+		}
+		if m.Interpreted {
+			return false
+		}
+	}
+	if exeErr == nil && sameExecutable(m, exe, exeLink) {
+		return true
+	}
+	if m.PidFile == "" || len(argv) == 0 {
+		return false
+	}
+	if errors.Is(exeErr, os.ErrPermission) {
+		if filepath.IsAbs(argv[0]) {
+			return sameExecutable(m, argv[0], "")
+		}
+		return commOf(pid) == commName(filepath.Base(m.Exec))
+	}
+	if m.execTarget == nil || exeErr != nil || filepath.Base(argv[0]) != filepath.Base(m.Exec) {
+		return false
+	}
+	return sameExecutable(MatchCriteria{Exec: m.execTargetPath, execInfo: m.execTarget}, exe, exeLink)
+}
+
+// readArgv returns the arguments of pid, nil when it has none (a kernel
+// thread, or one that has exited).
+func readArgv(pid int) []string {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if err != nil || len(b) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")
 }
 
 // sameExecutable reports whether got (a path the kernel or argv names
@@ -288,44 +347,18 @@ func commOf(pid int) string {
 	return strings.TrimRight(string(data), "\n")
 }
 
-// readExe reads /proc/PID/exe. Swapped out in tests.
-var readExe = func(pid int) (string, error) {
-	return os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
-}
-
-// hiddenExecutable is sameExecutable for a process whose /proc/PID/exe
-// may not be read. That takes CAP_SYS_PTRACE once the daemon has another
-// user, and root in a container does not have it by default. What anyone
-// can read decides then: the name the kernel took from the file, as in
-// OpenRC, and the path the daemon was started by, if it still shows one.
-// Only for a process that we may signal: to anyone else, a daemon of
-// another user is as unknown as before.
-func hiddenExecutable(pid int, m MatchCriteria) bool {
-	if syscall.Kill(pid, 0) != nil || commOf(pid) != commName(filepath.Base(m.Exec)) {
-		return false
-	}
-	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
-	if err != nil || len(data) == 0 {
-		return false // exited, not reaped yet
-	}
-	argv0, _, _ := strings.Cut(string(data), "\x00")
-	return !filepath.IsAbs(argv0) || sameExecutable(m, argv0, "")
-}
-
-// scriptOf returns the script pid runs, exe being its interpreter: the
+// scriptOf returns the script a process runs, exe being its interpreter: the
 // first argument that is not an option, as execve(2) puts it there for a
 // "#!" line and as `sh /path/to/script` does. Empty when exe is no
 // interpreter, or runs no file ("sh -c", "python3 -m").
 //
 // exe counts as one by its name, or because the "#!" line of --exec names
 // it. An editor or a pager with the script as its argument does not.
-func scriptOf(pid int, exe string, m MatchCriteria) string {
-	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
-	if err != nil {
+func scriptOf(exe string, argv []string, m MatchCriteria) string {
+	if len(argv) == 0 {
 		return ""
 	}
-	argv := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
-	if exe == "" { // not ours to read: what it was called as
+	if exe == "" && m.PidFile != "" { // not ours to read: what it was called as
 		exe = argv[0]
 	}
 	lang := interpreterName(exe, argv[0])
