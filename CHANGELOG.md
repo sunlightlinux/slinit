@@ -183,6 +183,13 @@ does not finish a `u!` account that is not locked yet, whose comment in
   it kept the caller's output open, so that `$(...)` around a start waited
   for the daemon to end.
 
+- A daemon that `slinit-start-stop-daemon` or `slinit-supervise-daemon` starts
+  gets what OpenRC gives it: the `HOME` and `USER` of its `--user`, a umask of
+  022, and none of the init script's variables (`RC_*`, `SSD_*`, `EINFO_*`,
+  `SVCNAME`). It had those of whoever called, so a daemon started from an
+  administrator's shell differed from one started at boot. Compat: a caller
+  with a stricter umask gives `--umask`; `--env` sets a variable as before.
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,

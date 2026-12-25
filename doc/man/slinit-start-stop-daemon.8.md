@@ -156,7 +156,8 @@ does not stop the start.
 :   Write /proc/*PID*/oom_score_adj. Value range **-1000** to **1000**.
 
 **-k**, **--umask** *OCT*
-:   Set the process umask (octal, e.g. **022**).
+:   Set the process umask (octal). Default **022**, as in OpenRC (since
+    4.24.0; before, that of the caller).
 
 **-0**, **--stdin** *PATH*
 :   Redirect stdin from *PATH*.
@@ -169,6 +170,11 @@ does not stop the start.
 
 **-e**, **--env** *KEY*=*VAL*
 :   Append an environment entry. Repeatable.
+
+    The rest of the daemon's environment is the caller's, as OpenRC
+    passes it on (since 4.24.0): without **RC_\\***, **SSD_\\***,
+    **EINFO_\\*** and **SVCNAME**, and with the **HOME** and **USER** of
+    the user given with **--user** or **--chuid**.
 
 **-I**, **--ionice** *CLASS*[:*LEVEL*]
 :   Set **ioprio_set**(2). *CLASS* is one of **rt**/**realtime** (1),

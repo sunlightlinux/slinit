@@ -152,6 +152,10 @@ func runSupervisor(opts Options) int {
 	}
 }
 
+// defaultUmask is the daemon's without --umask, as in OpenRC, whatever
+// that of the shell is that calls us.
+const defaultUmask = 0o022
+
 // startDaemon fork/execs the child under the configured attrs and
 // returns its identity plus a channel that signals daemon exit. The
 // channel receives a short description string once so callers can log
@@ -184,7 +188,7 @@ func startDaemon(opts Options) (procIdentity, <-chan string, error) {
 	}
 	// Always an explicit environment, so the legacy supervisor switch
 	// is never handed to the daemon even if something put it back.
-	cmd.Env = append(scrubEnviron(os.Environ()), opts.Env...)
+	cmd.Env = append(util.DaemonEnv(scrubEnviron(os.Environ()), opts.User), opts.Env...)
 
 	// A session of its own, as OpenRC gives it: a daemon that signals its
 	// process group (kill 0) is not to hit the supervisor.
@@ -208,10 +212,12 @@ func startDaemon(opts Options) (procIdentity, <-chan string, error) {
 		closeStdio(cmd)
 		return procIdentity{}, nil, err
 	}
+	umask := defaultUmask
 	if opts.Umask != nil {
-		old := syscall.Umask(int(*opts.Umask))
-		defer syscall.Umask(old)
+		umask = int(*opts.Umask)
 	}
+	old := syscall.Umask(umask)
+	defer syscall.Umask(old)
 
 	err = cmd.Start()
 	// The child has its own copies now; ours would stay open until a

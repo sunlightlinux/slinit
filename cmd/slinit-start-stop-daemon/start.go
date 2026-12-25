@@ -7,6 +7,7 @@ import (
 	"os/user"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -165,6 +166,21 @@ func waitWithProgress(d time.Duration, opts Options) {
 	fmt.Fprintln(os.Stderr)
 }
 
+// defaultUmask is the daemon's without --umask, as in OpenRC, whatever
+// that of the shell is that calls us.
+const defaultUmask = 0o022
+
+// childEnv is the daemon's environment: --env over what OpenRC leaves of
+// ours for the user it runs as.
+func childEnv(opts Options) []string {
+	spec := opts.ChUID
+	if spec == "" {
+		spec = opts.MatchUser
+	}
+	name, _, _ := strings.Cut(spec, ":")
+	return append(util.DaemonEnv(os.Environ(), name), opts.Env...)
+}
+
 // spawn is the fork/exec plumbing. In --background mode we return the
 // child's PID and detach; otherwise we wait for it and propagate its
 // exit status. The returned notifyState carries pre-fork resources
@@ -198,11 +214,7 @@ func spawn(binary string, argv []string, opts Options) (int, *notifyState, error
 		cmd.Dir = opts.ChDir
 	}
 
-	// Environment: start from ours, overlay --env additions.
-	if len(opts.Env) > 0 {
-		env := append(os.Environ(), opts.Env...)
-		cmd.Env = env
-	}
+	cmd.Env = childEnv(opts)
 
 	sysattr := &syscall.SysProcAttr{}
 	if opts.Chroot != "" {
@@ -233,10 +245,12 @@ func spawn(binary string, argv []string, opts Options) (int, *notifyState, error
 	if err != nil {
 		return 0, nil, err
 	}
+	umask := defaultUmask
 	if opts.Umask != nil {
-		old := syscall.Umask(int(*opts.Umask))
-		defer syscall.Umask(old)
+		umask = int(*opts.Umask)
 	}
+	old := syscall.Umask(umask)
+	defer syscall.Umask(old)
 
 	if err := cmd.Start(); err != nil {
 		if state != nil {
