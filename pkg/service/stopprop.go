@@ -27,7 +27,8 @@ import "slices"
 
 // SetStopPropagation sets propagates-stop-to and stop-propagated-from.
 func (sr *ServiceRecord) SetStopPropagation(to, from []string) {
-	sr.stopTo, sr.stopFrom = to, from
+	sr.stopTo = to
+	sr.setRelation(relStopFrom, from)
 }
 
 // stopTargets returns the loaded services a stop of svc reaches: those it
@@ -50,11 +51,10 @@ func (ss *ServiceSet) stopTargets(svc Service) []Service {
 			add(s)
 		}
 	}
-	for _, s := range ss.records {
-		if ss.namesLocked(s.Record().stopFrom, svc) {
-			add(s)
-		}
-	}
+	ss.eachNamerLocked(relStopFrom, svc, func(s Service) bool {
+		add(s)
+		return true
+	})
 	return out
 }
 

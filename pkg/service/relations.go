@@ -1,6 +1,7 @@
 package service
 
-// The by-name relations (partof.go, conflicts.go, upholds.go) are kept on
+// The by-name relations (partof.go, conflicts.go, upholds.go, and
+// stop-propagated-from in stopprop.go) are kept on
 // the service that declares them, and the other end asks at each of its
 // starts or stops who names it. Asking every loaded service made starting
 // or stopping N services cost N^2, with the scheduling lock held, even
@@ -19,6 +20,7 @@ const (
 	relPartOf relation = iota
 	relConflicts
 	relUpholds
+	relStopFrom
 	relationCount
 )
 
@@ -29,6 +31,8 @@ func (sr *ServiceRecord) relationList(rel relation) *[]string {
 		return &sr.partOf
 	case relConflicts:
 		return &sr.conflicts
+	case relStopFrom:
+		return &sr.stopFrom
 	}
 	return &sr.upholds
 }

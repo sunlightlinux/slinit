@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strconv"
 	"testing"
 	"time"
 )
@@ -371,4 +372,35 @@ func TestStopPropagatedFromAnAlias(t *testing.T) {
 	}
 	set.StopService(x)
 	wantStopped(t, "x stopped, named by its alias", z)
+}
+
+// A stop asked every loaded service, with the scheduling lock held, whether
+// it names the one stopped in stop-propagated-from: 1000 services that end
+// together held the lock for the sum.
+func TestStopTargetsCostNotByServices(t *testing.T) {
+	cost := func(n int) time.Duration {
+		set, _ := newTestSet()
+		var svc Service
+		for i := range n {
+			svc = NewInternalService(set, "s"+strconv.Itoa(i))
+			set.AddService(svc)
+		}
+		follower := NewInternalService(set, "follower")
+		follower.SetStopPropagation(nil, []string{svc.Name()})
+		set.AddService(follower)
+		best := time.Hour
+		for range 30 {
+			begin := time.Now()
+			for range 20 {
+				if got := set.stopTargets(svc); len(got) != 1 || got[0] != follower {
+					t.Fatalf("a stop reaches %v, want the follower", got)
+				}
+			}
+			best = min(best, time.Since(begin))
+		}
+		return best
+	}
+	if few, many := cost(50), cost(5000); many > 10*few {
+		t.Errorf("100 times the services cost %.0f times the look, want the same", float64(many)/float64(few))
+	}
 }

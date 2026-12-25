@@ -1143,6 +1143,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   is not 0, and on stderr, as OpenRC does. `eend $? "Failed to load"` said
   "Failed to load" next to `[ ok ]`, and a real failure was lost with stdout.
 
+- Stopping a service, or a service that ends, no longer looks at every
+  loaded service for one with `stop-propagated-from`. With 4000 services each
+  stop kept all other starts and stops waiting for about 0.2 ms.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
