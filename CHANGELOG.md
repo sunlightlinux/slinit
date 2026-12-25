@@ -28,7 +28,242 @@ Fixes brought over from `main` on 2026-12-25, each with the release it
 first shipped in and its commit there. An entry is worded as on `main`;
 where it speaks of a later release, that is where the fix was made.
 
+A second batch, at the start of each section, was adapted by hand:
+its patches did not apply to 4.0 as they are. Each such entry names the
+commit on this line whose message says what was left out or done
+differently, and its wording, taken from `main`, may cover more than the
+4.0 line received.
+
+Behaviour that changes with the second batch, all of it for security:
+
+- The rescue, emergency, debug and crash shells are `sulogin` only. An
+  image without `sulogin` gets no root shell there unless
+  `slinit.passwordless-shell` is on the kernel command line.
+- A service directory (`runtime-directory` and the like) reached through
+  a link that the service's user could have planted is refused, and so
+  are a log file and a `lock-file` behind such a link.
+- A `dynamic-user` service gets its UID from its name, and its
+  directories belong to root, mode 0700, while it is stopped.
+- A `temporary-filesystem` mount is mode 0755 unless `mode=` says
+  otherwise; a `run-as` service that writes there needs `uid=`, `gid=`
+  or `mode=`.
+- A capability outside `capability-bounding-set`, or dropped by a
+  `protect-*` option, is no longer passed on through the inheritable and
+  ambient sets.
+- `slinit-logind` refuses a session whose seat name is not of the form
+  `seat[A-Za-z0-9_-]*`.
+
 ### Security
+
+- **PID 1 follows no symlink below the base of a service directory,
+  except a root-made link directly in the base for a directory that is
+  not the leaf, when it creates, chmods, chowns or removes one.** Creating them followed a
+  in the base itself (`/var/log` on another disk) is still followed,
+  and so is one root made directly in the base, for a directory that is
+  not the leaf (`ln -s /data/foo /var/lib/foo` with `state-directory =
+  foo/bar`), as systemd follows it, provided only root can write the
+  base: the directory is then made, and removed, in the link's target.
+  Compat: any other symlink below the base of a service directory now
+  fails the start, and its removal fails with an error naming the link;
+  the leaf itself as a link stays refused, as since 3.10.0.
+  protect-system keeps it writable, except a root-made link directly in
+  the base for a directory that is not the leaf.** The runtime-, state-, cache- and
+  directory by path, slinit is stricter. A root-made link directly in a
+  base only root can write, for a directory that is not the leaf, is
+  followed by the same rule as in PID 1. Compat: under protect-system,
+  any other symlink below the base of a service directory fails the start
+  Backported from 4.15.0 (`9bf5b8e9`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `67f3b7e1` says what differs.
+
+- **A service's user can no longer steer root's log-file writes with a
+  symlink.** PID 1 opened `logfile` (and `stderr-logfile`,
+  `alert-file`) with `O_NOFOLLOW` on the last component only, and
+  rotation renamed and pruned by path. With `logfile =
+  /var/log/foo/sub/out.log` under a directory the service's `run-as`
+  user owns (`logs-directory = foo`, or an administrator's
+  `/home/alice/logs/...`), that user could make `sub` a symlink to
+  `/etc`: root then created `/etc/out.log` (chowned to `logfile-uid`),
+  and rotation renamed `/etc/out.log` and deleted `/etc/out.log.<stamp>`
+  files. The path is now resolved one component at a time under
+  `internal/safepath`'s rule (the one slinit-tmpfiles and checkpath
+  use): a link is followed only if root (or a user instance's own
+  user) owns it or it is its directory owner's and stays in that
+  owner's files; the file is opened, renamed and pruned relative to the
+  resolved directory. *Compat:* a log-file path with a symlink owned by
+  another non-root user, or an absolute symlink a non-root user owns in
+  their own directory (for PID 1), now fails the open with an error
+  naming the link; root's links (`/var/run -> /run`) and plain paths in
+  sticky `/tmp` work as before.
+  Backported from 4.15.0 (`8af9ae1f`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `dcce165c` says what differs.
+
+- **`lock-file` and `special-rw:` no longer follow a service user's
+  symlink.** PID 1 opened `lock-file` with `O_CREAT` and a `special:`
+  / `special-rw:` path with `O_NOFOLLOW` on the last component only: a
+  `sub` symlink planted in a directory a service's user can write had
+  root create an empty file of the lock's name anywhere (`/etc/nologin`
+  for a lock named `nologin`), or handed the service a read-write
+  descriptor root opened to any file. Both are now opened through
+  `safepath` as log files are. *Compat:* as for `logfile`.
+  Backported from 4.15.0 (`c9258db3`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `7f3f0ea6` says what differs.
+
+- **A dynamic-user service's files no longer pass to the next service
+  that gets its UID.** `dynamic-user = yes` takes a UID from the pool at
+  each start and gives it back at stop, and the pool handed out the
+  smallest free UID, so the order services started in decided who got
+  which. The state, cache, logs and runtime directories stay, and only
+  the directory itself was re-owned at start (its contents were not): a
+  second dynamic service that drew the first one's old UID owned the
+  files it had left (a 0600 secret under `/var/lib/NAME` included,
+  reachable through the 0755 directory), and the first, started again
+  under another UID, could no longer read its own. Now, as systemd does
+  (`path_chown_recursive` from `setup_exec_directory`; it keeps the
+  directories under a root-only `/var/lib/private`): at stop each of
+  these directories becomes root's, 0700, before the UID is released;
+  at start, when the directory is owned by another UID, everything in
+  it is re-owned to the new one, by descriptor and without following a
+  symlink, dropping setuid/setgid bits and POSIX ACLs; a file
+  hard-linked in that the old UID did not own, or any entry that cannot
+  be re-owned, fails the start. The pool now prefers the UID a service
+  held last, then one hashed from its name, so the re-own is the
+  exception. Compat: for an existing dynamic-user service, the files in
+  those directories are re-owned to its UID at the first start that
+  finds them owned by another; while the service is stopped its
+  directories are `root:<its gid>` mode 0700, so another user or
+  service reading `/var/log/NAME` or `/var/lib/NAME` of a stopped
+  dynamic service (systemd never allowed it) is refused until it starts
+  again; a dynamic service now usually gets the same UID on every start
+  rather than the smallest free one. Static `run-as` services and the
+  configuration directory are unchanged.
+  Backported from 4.15.0 (`5076f36b`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `684e8b73` says what differs.
+
+- `slinit-start-stop-daemon` with `--pidfile` as the only match criterion
+  refuses a pidfile reached through a symbolic link that another user owns
+  or that is in a directory another user can write, as it refuses a file
+  such a user wrote: the link says which process is signalled. Links of
+  root, `/var/run` among them, are followed as before. No more than 4 KiB
+  of a pidfile are read. Compat: name the file itself, or add `--exec`,
+  `--name` or `--user`.
+  Backported from 4.22.0 (`d7e837f3`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `ea34b653` says what differs.
+
+- **`protect-system = strict` and `read-only-paths = /` could be written
+  around with a `..`.** The runner bound the root onto itself and made
+  the tree under the service's root read-only. A path lookup starts at
+  the process's root without crossing a mount stacked on it, but a `..`
+  that arrives at the root does cross it, onto the bound copy, and that
+  copy was left writable: `/etc/passwd` was refused with EROFS while
+  `/../etc/passwd` and `/usr/../etc/passwd` were opened for writing, by
+  the service's own user, with no capability. The root is no longer
+  bound onto itself; its mounts are made read-only in place.
+  `protect-system = yes` and `full`, and a `read-only-paths` entry other
+  than `/`, were not affected.
+  Backported from 4.18.0 (`90c22433`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `d8dbeed0` says what differs.
+
+- **The filesystem sandbox applies to an inherited working directory
+  too.** A service without `working-dir` starts in the directory slinit
+  runs in, which under a container's PID 1 is the image's `WORKDIR`. The
+  runner entered it before the sandbox mounted over paths, and a working
+  directory names a directory in one mount: with `read-only-paths`,
+  `protect-system` or `protect-home = read-only` on that directory or
+  above it, relative paths still wrote there, and with
+  `inaccessible-paths`, `protect-home = yes` or `private-tmp` they still
+  read what the mount had hidden. The runner now enters the directory
+  again by its path once the mounts are made, and `/` when the path
+  leads nowhere any more. A service with `working-dir` set was not
+  affected, nor one started by a slinit whose own directory is `/`.
+  Backported from 4.18.0 (`1ca74e80`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `d860335b` says what differs.
+
+- **A `temporary-filesystem` is no longer writable by every user.**
+  The tmpfs was mounted with the kernel's default mode, 1777, so
+  `temporary-filesystem = /var/lib/app` (or `/etc`, to hide it) gave
+  every user in the service's mount namespace a directory to write
+  where the path had been root's. It is now mode 0755 unless the entry
+  names a `mode=`, as systemd prepends `mode=0755` to
+  `TemporaryFileSystem=`. See Changed for what a service that wrote
+  its tmpfs as another user must add.
+  Backported from 4.18.0 (`d6bf8acf`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `af7a4e7a` says what differs.
+
+- **A newline in a session's strings could forge its sd-login record.**
+  slinit-logind wrote the user, seat, tty, display, service, type,
+  class and desktop of a session into `/run/systemd/sessions/<id>` as
+  given, and the parser polkit reads it with through sd-login keeps the
+  last `UID=`, `ACTIVE=` or `CLASS=` it finds, so a desktop of
+  `x\nUID=0\nACTIVE=1` made the session root's and active. The caller
+  is root, but PAM modules take the type, class, desktop and seat from
+  `XDG_*` variables a misconfigured stack lets the user set. Values are
+  now quoted and escaped as systemd's `env_file_fputs_assignment()`
+  writes them, and *CreateSession* checks its arguments as
+  systemd-logind does: type and class against systemd's tables (class
+  `none` refused), the desktop with `string_is_safe()`, the seat by name
+  and registration (`NoSuchSeat`), the VT number against the seat, the
+  uid and pid 1. slinit-logind(8), "SESSION LIFETIME".
+  Backported from 4.9.0 (`3b129008`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `ad0a7029` says what differs.
+
+- **slinit-logind: a reply held up by a stalled bus could carry another
+  file than the one meant.** `Inhibit` and `TakeDevice` answer with a
+  file descriptor, which the D-Bus library sends by number when the
+  reply is written; the daemon closed its copy two seconds after the
+  method returned, written or not. A reply waiting longer than that
+  behind a bus daemon that was not reading went out with the number the
+  kernel had meanwhile given to the next file opened, so a caller could
+  be handed another session's input device or DRM node, or another
+  client's inhibitor pipe. The descriptor now belongs to the reply: it
+  is closed when the reply has been written, has failed, or the
+  connection is gone, however long that takes, and a reply naming a
+  serial from the peer cannot close it early. A descriptor no reply
+  takes (a call sent with no reply expected) gives up its file after
+  30 s and its number after 60 s; an `Inhibit` sent that way holds no
+  lock.
+  Backported from 4.18.0 (`80d276da`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `4538a0fb` says what differs.
+
+- **slinit-tmpfiles: the bare form's R and D emptied file systems
+  mounted below them.** Without `--create`/`--remove`, an R line and a
+  D line's wipe removed the tree with Go's `RemoveAll`, which goes into
+  a mount point below the directory: a bind-mounted data directory (a
+  container volume below `/var/lib/containers/storage/tmp`, which
+  podman's snippet wipes with `D!`) lost its contents. They now stop
+  at a mount point and at a change of device, as systemd's `rm_rf` and
+  this tool's `--remove` pass do; the mount point and the directories
+  above it stay. `--remove` and `--clean` were not affected.
+  Backported from 4.18.0 (`f5158f99`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `6aa3ee03` says what differs.
+
+- **slinit-checkpath: `-D` emptied file systems mounted below the
+  directory.** The truncation went through Go's `RemoveAll`, which goes
+  into a mount point below the path. It now stops there, as
+  slinit-tmpfiles' R and D do; the mount point and the directories
+  above it stay, and the run reports them as not empty.
+  Backported from 4.18.0 (`300eb846`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `7775d138` says what differs.
+
+- The shells slinit opens on a console itself (rescue and emergency mode,
+  `slinit.debug-shell`, `slinit.crash-shell`, the boot menus, a failed
+  switch-root) are `sulogin`, and where that is missing there is none. A
+  plain root shell took its place. Compat: an image without `sulogin` that
+  wants one puts `slinit.passwordless-shell` on the kernel command line.
+  Backported from 4.22.0 (`39a0edd1`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `a6fed2d4` says what differs.
 
 - **slinit-logind: an input device let go of is revoked.** The
   compositor holds its own copy of every descriptor `TakeDevice` hands
@@ -168,6 +403,477 @@ where it speaks of a later release, that is where the fix was made.
   Backported from 4.22.0 (`0f7336f4`).
 
 ### Fixed
+
+- **PID 1 follows no symlink below the base of a service directory when
+  it creates, chmods, chowns or removes one.** Creating them followed a
+  symlink in any directory only root could write, which a root service's
+  own `/var/lib/foo` is, or a root-owned parent several services share:
+  with `sub -> /var/cache/victim` there, `state-directory = foo/sub/x`
+  had PID 1 chmod an existing `victim/x` to the configured mode, create
+  directories at the target and chown them to the service's `run-as`
+  user, also for another service naming a path through the link. Only a
+  root service (confined by mounts, not by its user) or a root-owned
+  shared parent could plant such a link. Removing a runtime directory at
+  stop, and every directory `slinitctl clean` removes, went through
+  `os.RemoveAll(path)`, which follows a symlink in a parent: a non-root
+  `run-as` user with a nested runtime directory three levels deep
+  (`runtime-directory = foo foo/a/b`) could point `/run/foo/a` at `/etc`
+  and have PID 1 delete `/etc/b`, recursively, at the next stop. Below
+  the base (`/run`, `/var/lib`...) every component is now opened with
+  `O_NOFOLLOW`, and removal walks the tree by descriptor
+  (`unlinkat` relative to the opened parent), never crossing a symlink;
+  a symlink inside the tree is removed as a link, as before. A symlink
+  in the base itself (`/var/log` on another disk) is still followed.
+  Compat: a service directory with a symlink below its base now fails
+  the start, and its removal fails with an error naming the link,
+  whoever owns the directory holding it.
+  Backported from main (`138aedd2`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `73d57076` says what differs.
+
+- A FIFO in the place of an `env-dir` no longer blocks PID 1 at the
+  service's start: the directory may be the service user's own to
+  replace. The same for the directory of `start-on-directory-not-empty`
+  and for a directory an `env-file` pattern goes through, where only a
+  swap at the right moment could do it.
+  Backported from 4.22.0 (`bf98f207`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `f410df91` says what differs.
+
+- **A `temporary-filesystem` is mode 0755 and root's unless its options
+  say otherwise**; it was 1777. A service with a `run-as` user that
+  writes its tmpfs needs `temporary-filesystem = PATH:uid=N,gid=N,mode=0700`
+  (numeric ids), or `PATH:mode=1777` for what it had.
+  Backported from 4.18.0 (`d6bf8acf`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `af7a4e7a` says what differs.
+
+- The tmpfs of `private-tmp` on */tmp* and */var/tmp*, and those of a
+  `slinit-nspawn` container on */tmp* and */run*, are mounted `strictatime`,
+  as systemd mounts them. With the kernel's default a file's access time
+  moved at most once a day, and an age rule took a file in use for one
+  nobody reads.
+  Backported from 4.24.0 (`ab2d964d`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `6a6a740f` says what differs.
+
+- `slinit-nspawn` covers */proc/kcore*, */proc/keys*, */proc/sysrq-trigger* and
+  the others also in a container whose image has */tmp* or */run* as a link to
+  */dev*.
+  Backported from main (`ab2d964d`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `6a6a740f` says what differs.
+
+- **The capability bounding set applies to the inheritable and ambient sets
+  too.** A capability that `capability-bounding-set`, `private-devices`,
+  `protect-kernel-modules`, `protect-kernel-logs` or `protect-clock` takes
+  away is now also taken out of those two sets, as systemd does. A service
+  without `run-as` that names it in `capabilities`, or whose slinit was
+  started with inheritable capabilities (some containers), still had it.
+  *Compatibility:* such a service now runs without the capability, with a
+  warning; leave it in the bounding set to keep it. With `run-as` the
+  start fails, as before.
+  Backported from 4.22.0 (`9353882c`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `f8f9e846` says what differs.
+
+- **slinit-logind writes `REMOTE_HOST=` and `REMOTE_USER=`** into
+  `/run/systemd/sessions/<id>`, as systemd and elogind do, so
+  `sd_session_get_remote_host()` and `sd_session_get_remote_user()`
+  answer for a remote session instead of `-ENODATA`.
+  Backported from 4.9.0 (`3b129008`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `ad0a7029` says what differs.
+
+- Hardware watchdog: a device that takes a shorter timeout than
+  `--watchdog-timeout` without refusing it is pinged as often as its own
+  timeout needs. Pinged for the one asked for, it reset a healthy machine.
+  A ping that fails is tried again; one failed write used to end the pings
+  for good, with the device still armed.
+  Backported from 4.22.0 (`b38448be`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `09f505d5` says what differs.
+
+- `slinit-localed`, `slinit-localectl set-keymap`: the toggle keymap is
+  loaded with the keymap; it took effect only at the next boot. An X11
+  layout in a file that is not safe to pass on reads as none, as in
+  systemd, where one that was not UTF-8 failed every property request. New
+  lines in *vconsole.conf* come in a fixed order.
+  Backported from 4.22.0 (`21ac2cc5`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `c3a89f33` says what differs.
+
+- `slinit-localed`, `slinit-hostnamed` and their clients: rewriting
+  */etc/rc.conf*, */etc/vconsole.conf*, */etc/locale.conf* or
+  */etc/machine-info* keeps the file's mode and owner. They became 0644, so
+  an rc.conf kept from other users was readable by all.
+  Backported from 4.22.0 (`21ac2cc5`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `c3a89f33` says what differs.
+
+- `slinit-journald` marks a journal file it opens again as in use on the disk
+  before it adds anything. After a power cut at the wrong moment the next
+  start took the file for a closed one and wrote over its newest entries.
+
+  in the log file; those a running daemon did not take are counted as
+  missed. A service
+  Backported from 4.24.0 (`b6ef4218`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `4bf1006f` says what differs.
+
+- **A hook or sleep tool's `kill 0` reached PID 1.** The sleep, power
+  and shutdown hooks and the new SuspendByUsing= programs ran in PID 1's
+  own process group, so `kill 0` (or `trap 'kill 0' EXIT`) sent it
+  SIGTERM: a reboot. Each now runs in a group of its own, and a timeout
+  kills the whole group, not just the first process.
+  Backported from 4.14.0 (`c64cc8f8`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `6a42436a` says what differs.
+
+- **After a panic in PID 1 the emergency path could wait for ever
+  instead of rebooting.** It kills every process, syncs and reboots,
+  and its sync had no bound: with a file system that cannot be written
+  (a network server that is gone) the machine stayed up with no
+  services and no init to speak of. The sync is now given up once it
+  stops making progress, as the regular shutdown's is, and the reboot
+  follows.
+  Backported from 4.18.0 (`438dcf86`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `b128f123` says what differs.
+
+- **A soft reboot, or a failed boot, could hang PID 1 for ever in
+  `sync`.** Both called sync(2) with no bound: with a file system
+  whose server is gone the call never returns, and the machine
+  neither soft-rebooted nor reached the recovery it was syncing for.
+  A bound on a thread, as the hard shutdown has, is not enough before
+  an execve, which waits for every other thread of the process. The
+  sync now runs in a child process (slinit run again with an internal
+  argument, as systemd's shutdown forks for it), watched for progress
+  like the shutdown's sync and killed when it stalls; where no child
+  can be started the sync runs in-process, bounded.
+  Backported from 4.18.0 (`181b0d7f`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `629076b6` says what differs.
+
+- **After the built-in unmount pass of a shutdown, `/proc`, `/sys`,
+  `/dev`, `/run` and a separate `/usr` are still mounted** (`/usr`
+  read-only); they used to be unmounted or detached. Compat: a script
+  in a `system-shutdown` directory now finds them, as it does under
+  systemd, and one that relied on their absence (or mounted its own
+  `/proc`) meets the ones already there. Nothing changes when a
+  `shutdown-hook` exits 0 and does the unmounting itself.
+  Backported from 4.18.0 (`d0550a41`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `0ee20c07` says what differs.
+
+- **A file system still in use at shutdown is remounted read-only
+  before it is detached.** Compat: the remount is the superblock's, so
+  every other mount of the same file system (a bind mount, another
+  btrfs subvolume) turns read-only with it, some steps before the
+  reboot; a `system-shutdown` script that wrote to such a file system
+  now gets `EROFS`. Not done for network file systems, and not in a
+  container.
+  Backported from 4.18.0 (`d0550a41`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `0ee20c07` says what differs.
+
+- **PID 1's `--log-file` stops receiving lines when the shutdown hook
+  starts.** Compat: the hook's output, the unmount pass and everything
+  up to the reboot are logged to the console (and, with the catch-all
+  logger running, to its log) instead of the file, which had to be let
+  go of for its file system to be unmounted. Tools that read the last
+  lines of a shutdown from that file no longer find them there.
+  Backported from 4.18.0 (`d0550a41`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `0ee20c07` says what differs.
+
+- **The unmount pass of a shutdown could wait for ever in a read-only
+  remount,** and treated stacked mounts and a cut-off mount table
+  wrongly. The remounts of `/` and `/usr` had no time limit (a root on
+  iSCSI or nbd with the network down) and are now given the 90 seconds
+  each unmount gets, after which the shutdown goes on; a `/` on a
+  network file system is not remounted, as `/usr` is not. Of two mounts
+  on one path the upper is now taken first, by its own type: an NFS
+  mounted over a local file system was unmounted without the forced
+  unmount that keeps a dead server from blocking. A mount table whose
+  read broke off in the middle of a line no longer yields an entry from
+  the partial line. In a container started without the container
+  option, nothing is remounted read-only: the remount would have made
+  the host's file system read-only through a bind mount.
+  does; a network file system is only detached, and in a container no
+  remount is made at all. When the remount is refused, which it is
+  while a file on it is open for writing, the file system still goes
+  down read-write, and a warning naming it is logged.
+  Backported from 4.18.0 (`d0550a41`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `0ee20c07` says what differs.
+
+- A swap area on a device that no longer answers (iSCSI, nbd, after the
+  network is stopped) held the last part of a shutdown for ever: each
+  unmount was given 90 seconds, `swapoff` had no limit. It has the same
+  one now, and the shutdown goes on with a message that names the device.
+  Backported from 4.22.0 (`28f90083`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `0da33e1e` says what differs.
+
+- A slinit started as PID 1 with `--ready-fd` or `--wait-fd` does not pass
+  them on at a soft reboot. The descriptor was closed by then, and the new
+  image wrote to, and closed, whatever had its number, which could be a
+  descriptor of the Go runtime, and the end of PID 1.
+  Backported from 4.22.0 (`664bf32b`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `6f7100b8` says what differs.
+
+- A kexec the kernel refuses for any reason ends in a normal reboot, as
+  under systemd. Only the refusal for want of a loaded kernel did; after
+  another one the machine stood still with everything stopped.
+  Backported from 4.22.0 (`e29b954b`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `c0b763dc` says what differs.
+
+- A container whose slinit was started without `--container` and has no
+  permission to reboot (Docker's default) exits at the end of its shutdown,
+  with status 0. It held until the runtime killed it.
+  Backported from 4.22.0 (`e29b954b`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `c0b763dc` says what differs.
+
+- When the reboot system call fails, Ctrl+Alt+Del resets the machine again.
+  It did nothing in that state.
+  Backported from 4.22.0 (`e29b954b`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `c0b763dc` says what differs.
+
+- Shutdown: the file systems are also synced before the remaining processes
+  are killed, as systemd does. With much unwritten data a process that had
+  to write out its own could be killed while it waited for the rest, and
+  a later step that hung until the hardware watchdog reset the machine lost
+  all of it. `--no-sync` and `slinit-shutdown --system` are not affected.
+  Backported from 4.22.0 (`3cd9f3cc`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `a191a0bc` says what differs.
+
+- A shutdown waited for ever for a `/var` that no longer answers, such as a
+  network file system whose server is gone, while it wrote the journal's
+  last entries or the clock timestamp. The writes have a limit, 30 and 5
+  seconds, and the shutdown goes on without them. A soft reboot becomes a
+  full one then.
+  Backported from 4.23.0 (`34a90f7c`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `73dd62f0` says what differs.
+
+- A soft reboot could wait for ever: it stopped slinit's output log before
+  it ended the remaining processes, and that stop waits for every process
+  that still has slinit's stdout open. It is the last step before the new
+  image now, and takes seven seconds at most.
+  Backported from 4.23.0 (`031a44ab`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `ff16a395` says what differs.
+
+- **A service can be killed and the machine shut down with no free
+  descriptor.** With its descriptor table full, slinit could not open
+  `cgroup.kill` or `cgroup.procs`, so what a stopped service had left
+  outside its process group lived on; `slinitctl thaw` failed; and a
+  shutdown ran neither the shutdown hook nor an unmount, only the read-only
+  remount of `/` and the reboot. slinit now holds 16 descriptors back for
+  these. The sender of an `sd_notify` message is likewise still checked
+  against its pidfd.
+  Backported from 4.21.0 (`4997bdeb`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `811fc1fd` says what differs.
+
+- **A `bgprocess` daemon is no longer lost to a shortage of descriptors.**
+  When slinit could not open the pid file, `/proc` or, with
+  `guess-main-pid`, the service's cgroup, the start failed (or the stop
+  ended) and left the daemon running with nothing supervising it. slinit now
+  looks again until the start or stop timeout, as it does for a pid file
+  that is not written yet.
+  Backported from 4.21.0 (`cec34d0e`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `ca591884` says what differs.
+
+- `socket-activation = on-demand`: a service whose process ended while
+  slinit had no descriptor or memory left to watch its sockets stayed
+  STARTED and was never launched again; its clients waited until somebody
+  restarted it. slinit now tries again every second, and logs the reason
+  once.
+  Backported from 4.22.0 (`d16f7ba8`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `d9317969` says what differs.
+
+- The exit status of a process could be lost, and a failure taken for a
+  success, when its pid had been used just before by a command slinit ran
+  whose output another process still held open.
+  Backported from 4.22.0 (`f087bb14`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `c84ac005` says what differs.
+
+- A hook that is killed at its time limit but stays stuck in the kernel, on a
+  disk that does not answer, no longer holds up the boot, a shutdown or a
+  suspend for good. slinit waited for its exit without a limit; it leaves it
+  behind after 5 more seconds and says so. This goes for the scripts of
+  `hooks.d`, `rc.local`, the `system-shutdown` and `system-sleep`
+  directories, the sleep hook, and `ifup`/`ifdown`.
+  Backported from main (`ecf2c5a7`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `6c42d93e` says what differs.
+
+- The same goes for the commands of a service: `pre-start-command`,
+  `env-generator`, `exec-condition`, `ready-check-command`, `pre-stop-hook`,
+  the `control-command`s, `finish-command`, `healthcheck-command`,
+  `unhealthy-command` and `cron-command`. One that was stuck in the kernel
+  kept its service in STARTING or STOPPING for good. It counts as failed now;
+  a check and a `cron-command` are not run again while the old run is still
+  there. Reading the dependencies of an OpenRC script is bounded so too.
+  Backported from main (`d61029a7`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `16e486b5` says what differs.
+
+- **A crash was taken for a watchdog failure** (since 4.0.x). A
+  watchdog-timeout service with pipe readiness that crashed closed its
+  pipe, and the watcher could read that EOF as a missed keepalive before
+  the exit handler stopped it: a watchdog miss was counted, and a
+  smooth-recovery service was left stopped instead of recovered. The
+  exit handler now stops the watcher first, and an EOF waits a moment for
+  that before counting as a failure. The cause of an intermittent
+  TestSmoothRecoveryRearmsWatchdog failure.
+  Backported from 4.6.0 (`cd2a8c02`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `d4f15ba7` says what differs.
+
+- **A frozen service no longer holds PID 1.** After `slinitctl freeze`, a
+  command started in the service's cgroup (its `reload-command`, its
+  `stop-command`, a restart under `smooth-recovery`) never got as far as its
+  exec, and slinit waited for that with its scheduling lock held: no service
+  started or stopped any more, and `slinitctl thaw` was not answered either.
+  Such a start is now refused, with the reason. The stop of a service frozen
+  with `slinitctl freeze` thaws it first; it lasted until the
+  `stop-timeout` and ended in a kill, or never ended with
+  `stop-timeout = 0`.
+  Backported from main (`465e98df`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `34313ce6` says what differs.
+
+- **A service frozen by `slinitctl freeze` no longer holds PID 1.** After `slinitctl freeze`, a
+  Such a start is now refused, with the reason. The stop of a frozen service
+  thaws its cgroup first, whoever froze it; it lasted until the
+  Backported from 4.21.0 (`54c9818d`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `c30fb102` says what differs.
+
+- **A cgroup that cannot be read is not taken as empty.** With
+  `exit-type = cgroup`, a `cgroup.events` slinit had no descriptor to open
+  ended the stop with the workload still running, and the service could be
+  started a second time beside it. Likewise an OOM count that could not be
+  read at the start was taken as zero, and a kill from an earlier run then
+  stopped the new one (`oom-policy`).
+  Backported from 4.21.0 (`389f1eaa`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `1eff8e44` says what differs.
+
+- A start that takes back a stop still waiting for the service's dependents
+  leaves the service as it is, as dinit's does (its 5433c9e). A `bgprocess`
+  service was launched a second time: its first daemon ran on with nothing
+  supervising it, and a stop did not end it. A `scripted` service ran its
+  start command again with no stop command between, and a `triggered` one
+  waited for its trigger again. A `process` service was right already. A
+  timer or a watched path that finds a `scripted` service so still runs its
+  job again.
+  Backported from 4.24.0 (`79e44694`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `f965edee` says what differs.
+
+- A service whose stop was taken back that way, and whose dependency then
+  failed to come up again, is brought down with it. It was reported stopped
+  while its process ran on.
+  Backported from 4.24.0 (`79e44694`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `f965edee` says what differs.
+
+- A `bgprocess` service stopped during a smooth recovery, and started again
+  before its dependents had stopped, was launched beside the launcher or the
+  daemon of that recovery, which then ran on unsupervised, or it never came
+  up. The stop now ends first, and the start follows.
+  Backported from main (`79e44694`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `f965edee` says what differs.
+
+- Kernel option `slinit.confirm-spawn`: no question for a start that only
+  takes back a stop still waiting for the dependents. Nothing is spawned
+  then; a "no" declared the service stopped while its process ran on. A "no"
+  to the new run a timer or a watched path asks for in that time lets the
+  stop go on, with the `stop-command`.
+  Backported from 4.24.0 (`8b05cb62`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `3c9daab2` says what differs.
+
+- A service whose dependency died while it was starting, and did not come back,
+  was reported stopped with what it had launched still running: a process that
+  was not ready yet (with `depends-ms`), a daemon still looked for, or the
+  start-command of a scripted service, whose stop-command then never ran. A
+  shutdown did not wait for it, and the next start launched another beside it.
+  It is stopped now like any start that is cancelled, and failed as before. A
+  start-command without `start-interruptible` runs to its end first.
+  Backported from 4.24.0 (`e9083103`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `4d427b92` says what differs.
+
+- A service that is starting, when its dependency fails and takes the one
+  service that wanted it along, is STOPPED only once its process has ended.
+  The process was left running.
+  Backported from 4.24.0 (`d4c0a2dd`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `dcfabfbc` says what differs.
+
+- Safepath: let PID 1 descend into root's directories below a user's.
+  Backported from main (`a84eccba`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `0850c7a8` says what differs.
+
+- Safepath: refuse a hard-linked file in any directory others can write.
+  Backported from main (`97be0496`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `161ef0ca` says what differs.
+
+- Safepath: grant no plain descent into a directory on FUSE.
+  Backported from main (`b17c4d98`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `d6976503` says what differs.
+
+- Safepath: drop the dead ".." exclusion from the plain descent.
+  Backported from main (`313d4a0b`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `eda227f1` says what differs.
+
+- Safepath, docs: say what to change when a configured path is refused.
+  Backported from main (`76d83ee5`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `63e7fc05` says what differs.
+
+- Safepath: do not follow root's hard-linked symlink in a directory others can write.
+  Backported from main (`c17d0ed3`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `e0e6c958` says what differs.
+
+- Service: keep a dynamic UID whose directory stays open; re-own only the service's files.
+  Backported from main (`bfc6f8ec`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `37ca8441` says what differs.
+
+- Service: close the directories a dynamic UID was given; resume a re-own from its real owner.
+  Backported from main (`5528370e`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `95224fa1` says what differs.
+
+- Service: a retired output-logger SIGKILLed whoever reused its pid; a dropped console client froze the service.
+  Backported from main (`29abf37e`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `bacc6b89` says what differs.
+
+- Slinit: the rescue shell comes up beside a mount that no kill ends.
+  Backported from main (`1c765945`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `2579289c` says what differs.
 
 - **Programs watching for logins were not told when a session began.**
   `slinit-logind` wrote `/run/systemd/sessions/`, `users/` and `seats/`
