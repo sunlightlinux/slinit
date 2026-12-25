@@ -1406,6 +1406,9 @@ func (ss *ServiceSet) KillActiveServices() {
 		if h, ok := svc.(stateHookHolder); ok {
 			h.cancelStateHook()
 		}
+		if ps, ok := svc.(*ProcessService); ok {
+			ps.cancelSocketHook()
+		}
 		pid := svc.PID()
 		if sc != nil {
 			var stopCommand bool

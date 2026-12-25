@@ -1,0 +1,6 @@
+[Service]
+ExecStart=/bin/sleep 1000000
+User=nobody
+Environment=OF_SERVICE=yes
+Restart=always
+RestartSec=0

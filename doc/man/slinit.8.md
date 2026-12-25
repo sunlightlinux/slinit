@@ -838,7 +838,10 @@ the service has one Unix socket or FIFO (since 4.14.0), so a daemon written to b
 \--user set-environment** *NAME*=*VALUE* (how *dbus.socket* publishes
 *DBUS_SESSION_BUS_ADDRESS*) becomes **socket-set-environment**, made
 in the manager's environment when the sockets open (since 4.14.0);
-any other **ExecStartPost=** of a socket unit is reported. It starts with the service
+the other **ExecStartPost=** commands of a socket unit, its **ExecStopPost=** and an
+**ExecStartPre=** with a *-* become **socket-post-start-command**,
+**socket-post-stop-command** and **socket-pre-start-command** (since 4.24.0; see
+**slinit-systemd-convert**(8)). It starts with the service
 rather than on the first connection; **socket-activation** =
 *on-demand* in an override gives the lazy start. Listeners slinit
 cannot open (message queues, USB FunctionFS) are left out with a

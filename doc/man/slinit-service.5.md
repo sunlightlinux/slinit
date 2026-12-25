@@ -4622,7 +4622,34 @@ mlockall       = current+future
     *ExecStartPost=systemctl \--user set-environment NAME=VALUE*, the
     way *dbus.socket* publishes *DBUS_SESSION_BUS_ADDRESS* and
     *gcr-ssh-agent.socket* *SSH_AUTH_SOCK*, becomes this setting; any
-    other *ExecStartPost=* of a socket unit is reported and left out.
+    other program there is a **socket-post-start-command**.
+
+**socket-pre-start-command**=*command* (since 4.24.0)
+:   A command that runs before slinit opens the service's sockets: a
+    systemd socket unit's **ExecStartPre=**. The start waits for it, and
+    fails, with no socket opened, when it fails. A stop ends it.
+
+    This command and the two below belong to the sockets, not to the
+    service. They run once each time the sockets are opened or closed, so
+    not at an automatic restart, which keeps them open. They run as slinit
+    itself (root under PID 1), without the service's **run-as**,
+    **working-dir**, environment and sandbox, whether or not a *+* comes
+    before the command, and have 90 seconds each. They need a
+    **socket-listen** that slinit opens itself, not **socket-accept**.
+
+**socket-post-start-command**=*command* (since 4.24.0)
+:   A command that runs once the sockets are open: a socket unit's
+    **ExecStartPost=**. The service does not wait for it, where systemd
+    starts nothing on the socket before it has ended. A failure is only
+    logged; systemd closes the socket. A stop ends it, a restart that keeps
+    the sockets open does not.
+
+**socket-post-stop-command**=*command* (since 4.24.0)
+:   A command that runs when the sockets have been closed, or could not be
+    opened: a socket unit's **ExecStopPost=**. The service is stopped
+    meanwhile; its next start waits for the command. A failure is only
+    logged. At a shutdown, a command still running is killed with
+    everything else.
 
 **socket-directory-mode**=*octal* (since 4.22.0)
 :   The mode of the directories slinit makes for a Unix socket or a FIFO

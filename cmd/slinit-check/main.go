@@ -677,6 +677,9 @@ func checkHostCommands(desc *config.ServiceDescription, name, path string) int {
 	if desc.Type == service.TypeProcess {
 		check("pre-start-command", desc.PreStartCommand)
 		check("post-start-command", desc.PostStartCommand)
+		check("socket-pre-start-command", desc.SocketOpts.PreStart)
+		check("socket-post-start-command", desc.SocketOpts.PostStart)
+		check("socket-post-stop-command", desc.SocketOpts.PostStop)
 		check("ready-check-command", desc.ReadyCheckCommand)
 		check("pre-stop-hook", desc.PreStopHook)
 		check("healthcheck-command", desc.HealthCheckCommand)

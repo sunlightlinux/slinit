@@ -1,0 +1,5 @@
+[Socket]
+ListenStream=/run/test-614u.sock
+ExecStartPre=-/bin/sh -c 'echo "pre $(id -u) $(test -S /run/test-614u.sock && echo open)" >> /tmp/614-u; exit 1'
+ExecStartPost=/bin/sh -c 'echo "post $(id -u) $(test -S /run/test-614u.sock && echo open)$OF_SERVICE" >> /tmp/614-u'
+ExecStopPost=-/bin/sh -c 'echo "stop $(id -u) $(test -S /run/test-614u.sock && echo open)" >> /tmp/614-u'

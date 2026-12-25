@@ -1,0 +1,5 @@
+type = process
+command = /bin/sleep 1000000
+socket-listen = /run/test-614f.sock
+socket-pre-start-command = /bin/false
+socket-post-stop-command = /bin/touch /tmp/614-f

@@ -101,6 +101,73 @@ a power cut. Let `slinit-sysusers` succeed once before you go back: 4.23.1
 does not finish a `u!` account that is not locked yet, whose comment in
 `/etc/passwd` says so.
 
+**Upgrading from 4.23.1.** Most service files need no change. Install all of
+slinit's programs from the same version: `slinit` starts some services through
+`slinit-runner` with options that an older runner does not know. The control
+protocol stays at version 7, with no new command. A unit that slinit loads
+itself is read by the new rules at its next load. A file that
+`slinit-systemd-convert` wrote stays as it is until it is converted again.
+Every change of behaviour is listed below, most with a Compat note. The ones
+most likely to be met first:
+
+- **`ExecStartPre=`, `ExecStartPost=` and `ExecStopPost=` have 90 seconds**, or
+  the unit's own `TimeoutStartSec=` or `TimeoutStopSec=`, not 5. One that hangs
+  holds its service up for that long.
+- **`namespace-net` and `namespace-ipc` bring a mount namespace.** A service
+  with one of them that mounts something for the host needs
+  `namespace-mount = no`.
+- **Directives of systemd units that had no effect now have one:**
+  `RestrictNetworkInterfaces=`, `BindNetworkInterface=`, `StabilitySec=`,
+  `RestartMaxConsecutive=`, `SyslogFacility=`, `CPUAffinity=numa` and
+  `CPUSchedulingResetOnFork=no`. Where one of the first two cannot be applied,
+  as in many containers, the service does not start.
+- **More systemd units are refused, or read more strictly**, as systemd does:
+  a `User=` or `Group=` that is `""` or expands to nothing, a list whose
+  quotes do not balance, a capability without its `CAP_`, a service that
+  requires another's masked socket, a real-time priority without a real-time
+  policy. A quoted `ConditionKernelVersion=` is checked. Run `slinit-check` on
+  the services before the reboot.
+- **The sockets of a service with several socket units** have each their own
+  mode and owner, and `%N` and the like in a socket unit name the socket unit,
+  which can move a socket to another path.
+- **Pins kept with `--persist-intent` on a `/var` of its own are applied.**
+  They never were; look at them with `slinitctl` and remove old ones with
+  `slinitctl unpin`.
+- **`slinitctl set-property` holds until the next start**, and new `cgroup-*`
+  values of a reload come with the next start too.
+- **`slinit-tmpfiles` fails an `f` line whose path is a directory**, and a line
+  with a backslash that begins no valid escape.
+- **`slinit-sysusers` gives a new user a group of its own**, and not the number
+  of another's group. Accounts that exist are not changed.
+
+**Going back to 4.23.1.** Install all programs of 4.23.1 together, and reboot.
+Before that, take out of the service files what it does not know, or it does
+not load them:
+
+- the settings `restart-max-consecutive`, `stability-sec`, `syslog-facility`,
+  `restrict-network-interfaces`, `bind-network-interface`,
+  `socket-pre-start-command`, `socket-post-start-command` and
+  `socket-post-stop-command`;
+- `+=` on `socket-permissions`, `socket-uid`, `socket-gid` and
+  `socket-directory-mode`;
+- `numa-mempolicy = preferred` without `numa-nodes`;
+- `riscv64` in `system-call-architectures`, and in `system-call-filter` and
+  `system-call-log` the names `listns`, `rseq_slice_yield`, `fchroot` and
+  `uprobe` and those of another architecture. On arm64 and riscv64 a service
+  with a system call filter does not start there at all.
+
+A file converted by 4.24.0 may have any of them: convert it again with the old
+converter. A systemd unit loaded directly is loaded, but without what 4.23.1
+does not know, the limits on its network interfaces included; the log says
+what is left out.
+
+The journal files, the records of persistent timers, the pins, the saved clock
+and the snapshot of a soft reboot have the same format, and 4.23.1 reads them.
+Its `slinit-journalctl --verify` can fail a file that was not closed, as after
+a power cut. Let `slinit-sysusers` succeed once before you go back: 4.23.1
+does not finish a `u!` account that is not locked yet, whose comment in
+`/etc/passwd` says so.
+
 ### Changed
 
 - On arm64 and riscv64, `memory-deny-write-execute` also refuses attaching
@@ -234,6 +301,19 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `depends-on:`, with a warning. Write `depends-on:` back if that service does
   not wait for this one.
 
+- **The commands of a systemd socket unit run.** `ExecStartPost=` and
+  `ExecStopPost=`, and `ExecStartPre=` with a `-`, were reported and left out:
+  `cockpit.socket` never wrote its address to `/run/cockpit/issue`, which the
+  login prompt shows. They run as root whatever `User=` the service has, as in
+  systemd, for at most 90 seconds each. The service does not wait for
+  `ExecStartPost=`, and its failure is only logged. An `ExecStartPre=` without
+  `-` (the check of the sssd sockets) is still left out, as a failure would now
+  keep the service from starting; the warning says which setting runs it. So is
+  every command of a socket unit that sets a user or a sandbox for them.
+  Compat: a unit that slinit loads itself runs them from the next time its
+  sockets are opened; an empty `ExecStartPost=`, `ExecStartPre=` or
+  `ExecStopPost=` in a drop-in for the socket unit takes them out.
+
 ### Added
 
 - `slinit-inetd --per-source-ipv6-prefix LENGTH`: with `--max-per-source`,
@@ -356,6 +436,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
   system bus or with `--user` on the session bus, and for a bus that is not up
   yet. `-w SECONDS` bounds the wait. It listens to the bus instead of asking
   it again and again.
+
+- `socket-pre-start-command`, `socket-post-start-command` and
+  `socket-post-stop-command`: commands that slinit runs as itself before it
+  opens a service's sockets, once they are open, and after it has closed them.
+  A failure of the first fails the start.
 
 ### Fixed
 

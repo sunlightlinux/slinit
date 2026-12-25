@@ -426,6 +426,11 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 			cfg.setMapped("socket-set-environment", strings.Join(opts.setEnv, " "))
 		}
 	}
+	if cfg.svcType == "process" { // or no socket is opened
+		for _, setting := range slices.Sorted(maps.Keys(opts.hooks)) {
+			cfg.setMapped(setting, opts.hooks[setting])
+		}
+	}
 	if opts.accept {
 		cfg.setMapped("socket-accept", "yes")
 		if cfg.acceptFDs != "" {
@@ -646,9 +651,10 @@ type sdSocketOpts struct {
 	passCred, passSec, passPktInfo, keepAlive string
 	rcvbuf, sndbuf, backlog                   string
 	priority, timestamping                    string
-	symlinks                                  []string // Symlinks=, from every unit
-	maxConn, maxPerSource                     string   // for Accept=yes only
-	setEnv                                    []string // ExecStartPost=systemctl set-environment, from every unit
+	symlinks                                  []string          // Symlinks=, from every unit
+	maxConn, maxPerSource                     string            // for Accept=yes only
+	setEnv                                    []string          // ExecStartPost=systemctl set-environment, from every unit
+	hooks                                     map[string]string // the unit's Exec lines, by setting (sdSocketHooks)
 }
 
 // sdSocketOptKeys maps the [Socket] settings that become a per-listener
@@ -751,6 +757,18 @@ func (o *sdSocketOpts) merge(n sdSocketOpts, unit string, warns *[]SystemdWarnin
 	o.symlinks = append(o.symlinks, n.symlinks...)
 	o.setEnv = append(o.setEnv, n.setEnv...)
 	o.accept = o.accept || n.accept
+	for _, setting := range slices.Sorted(maps.Keys(n.hooks)) {
+		// Each unit's commands follow on its own sockets, which one shell
+		// for both could not tell apart.
+		if _, taken := o.hooks[setting]; taken {
+			*warns = append(*warns, SystemdWarning{"WARN", fmt.Sprintf("%s: its commands for %s are not run: an earlier socket unit of the service has some, and slinit takes one", unit, setting)})
+			continue
+		}
+		if o.hooks == nil {
+			o.hooks = map[string]string{}
+		}
+		o.hooks[setting] = n.hooks[setting]
+	}
 }
 
 type sdSocket struct {
@@ -838,11 +856,10 @@ func listensBeyondHost(l string) bool {
 }
 
 // sdSocketIgnored are [Socket] settings left out without a word, as they
-// act only through one that is reported itself: TimeoutSec= on the unit's
-// Exec*= commands, DeferTriggerMaxSec= on DeferTrigger=, MessageQueue*= on
+// act only through one that is reported itself: DeferTriggerMaxSec= on DeferTrigger=, MessageQueue*= on
 // ListenMessageQueue=.
 var sdSocketIgnored = map[string]bool{
-	"TimeoutSec": true, "DeferTriggerMaxSec": true,
+	"DeferTriggerMaxSec":      true,
 	"MessageQueueMaxMessages": true, "MessageQueueMessageSize": true,
 }
 
@@ -920,7 +937,10 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 	accept, writable := false, false
 	v6only := false // BindIPv6Only=ipv6-only
 	flush, removeOnStop := false, false
-	limits := map[string]string{} // sdSocketLimits
+	limits := map[string]string{}  // sdSocketLimits
+	hooks := map[string][]string{} // the lines of sdSocketHookKeys
+	var confined []string          // what is set of the commands' own user, sandbox and limits
+	hookTimeout := ""
 	installs := map[string]bool{} // [Install]'s
 	for _, text := range texts {
 		section := ""
@@ -1107,13 +1127,25 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					continue
 				}
 				s.fdname = v
-			case "ExecStartPost":
-				if env, ok, w := sdSocketSetEnvironment(cfg, name, val); ok {
-					warns = append(warns, w...)
-					s.opts.setEnv = append(s.opts.setEnv, env...)
+			case "ExecStartPre", "ExecStartPost", "ExecStopPost":
+				line := strings.TrimSpace(m[2])
+				if line == "" { // an empty assignment resets the list
+					delete(hooks, key)
+					if key == "ExecStartPost" {
+						s.opts.setEnv = nil
+					}
 					continue
 				}
-				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s has no slinit equivalent", name, key, val)})
+				if key == "ExecStartPost" {
+					if env, ok, w := sdSocketSetEnvironment(cfg, name, val); ok {
+						warns = append(warns, w...)
+						s.opts.setEnv = append(s.opts.setEnv, env...)
+						continue
+					}
+				}
+				hooks[key] = append(hooks[key], line)
+			case "TimeoutSec":
+				hookTimeout = val
 			case "TriggerLimitIntervalSec", "TriggerLimitBurst", "PollLimitIntervalSec", "PollLimitBurst":
 				limits[key] = val
 			case "FlushPending":
@@ -1146,10 +1178,13 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 				}
 			case "PassFileDescriptorsToExec",
 				"SmackLabel", "SmackLabelIPIn", "SmackLabelIPOut", "SELinuxContextFromNet",
-				"ExecStartPre", "ExecStopPre", "ExecStopPost", "TCPCongestion", "ReusePortGroup":
+				"ExecStopPre", "TCPCongestion", "ReusePortGroup":
 				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s has no slinit equivalent", name, key, val)})
 			default:
 				if !sdSocketIgnored[key] {
+					if val != "" {
+						confined = append(confined, key)
+					}
 					warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s not carried", name, key, val)})
 				}
 			}
@@ -1196,6 +1231,9 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 		s.opts.mode = "01000"
 	}
 	warns = append(warns, sdSocketLimitNotes(name, limits, accept)...)
+	if len(hooks) > 0 {
+		warns = append(warns, sdSocketHooks(cfg, s, name, path, hooks, confined, hookTimeout)...)
+	}
 	if flush && !accept { // systemd flushes no Accept=yes socket
 		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: FlushPending=yes not carried: what waits on the sockets when the "+
 			"service's process ends is left for the next one, where systemd drops it", name)})

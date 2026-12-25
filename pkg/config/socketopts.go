@@ -117,6 +117,12 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 		} else {
 			o.Symlinks = links
 		}
+	case "socket-pre-start-command", "socket-post-start-command", "socket-post-stop-command":
+		cmd := map[string]*[]string{"socket-pre-start-command": &o.PreStart,
+			"socket-post-start-command": &o.PostStart, "socket-post-stop-command": &o.PostStop}[setting]
+		// A "+" changes nothing: they run as slinit whatever run-as says.
+		var priv bool
+		return setPrivilegedCommand(cmd, &priv, setting, value, op, serviceArg)
 	case "socket-set-environment":
 		// NAME=VALUE words; `=` replaces the list (empty clears it),
 		// `+=` adds. A value cannot hold a space.
@@ -249,6 +255,11 @@ func validateSocketOptions(desc *ServiceDescription) error {
 		// socket-accept slinit-inetd opens them, and without one
 		// nothing is opened at all.
 		return fmt.Errorf("socket-set-environment needs a socket-listen that slinit opens (not socket-accept)")
+	}
+	if (len(o.PreStart) > 0 || len(o.PostStart) > 0 || len(o.PostStop) > 0) &&
+		(len(desc.SocketPaths) == 0 || desc.SocketAccept) {
+		return fmt.Errorf("socket-pre-start-command, socket-post-start-command and socket-post-stop-command " +
+			"need a socket-listen that slinit opens (not socket-accept)")
 	}
 	if (o.MaxConnections > 0 || o.MaxConnectionsPerSource > 0) && !desc.SocketAccept {
 		// Without socket-accept the service accepts for itself and

@@ -684,8 +684,8 @@ func TestSystemdSocketMaxConnections(t *testing.T) {
 
 // dbus.socket and gcr-ssh-agent.socket publish their socket with
 // ExecStartPost=-/usr/bin/systemctl --user set-environment NAME=%t/...;
-// it becomes socket-set-environment. Other ExecStartPost= commands keep
-// their note.
+// it becomes socket-set-environment. Another program is run, another use of
+// systemctl keeps its note.
 func TestSystemdSocketSetEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/foo.sock\n"+
@@ -698,7 +698,7 @@ func TestSystemdSocketSetEnvironment(t *testing.T) {
 	if !slices.Equal(desc.SocketOpts.SetEnvironment, want) {
 		t.Errorf("socket-set-environment %q, want %q", desc.SocketOpts.SetEnvironment, want)
 	}
-	if !sockWarned(warns, `"BAD-NAME=1"`) || !sockWarned(warns, "touch /run/marker has no slinit equivalent") ||
+	if !sockWarned(warns, `"BAD-NAME=1"`) || !slices.Equal(desc.SocketOpts.PostStart, []string{"/usr/bin/touch", "/run/marker"}) ||
 		!sockWarned(warns, "import-environment FOO has no slinit equivalent") {
 		t.Errorf("warnings: %v", warns)
 	}

@@ -152,6 +152,11 @@ var KnownSettings = map[string]OperatorType{
 	"socket-fdname":          OpEquals | OpPlusEqual,
 	"socket-set-environment": OpEquals | OpPlusEqual,
 
+	// Commands of the sockets (sockethook.go)
+	"socket-pre-start-command":  OpEquals | OpPlusEqual,
+	"socket-post-start-command": OpEquals | OpPlusEqual,
+	"socket-post-stop-command":  OpEquals | OpPlusEqual,
+
 	// Per-listener socket options (socketopts.go)
 	"socket-pass-credentials": OpEquals,
 	"socket-pass-security":    OpEquals,

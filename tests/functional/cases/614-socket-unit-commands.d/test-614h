@@ -1,0 +1,4 @@
+type = process
+command = /bin/sleep 1000000
+socket-listen = /run/test-614h.sock
+socket-post-start-command = /bin/sh -c "touch /tmp/614-h; exec sleep 1000000"

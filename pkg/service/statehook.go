@@ -63,6 +63,7 @@ const (
 	hookExecCondition                     // the start's predicates, with an exec-condition among them
 	hookResolve                           // the look-up of the names in socket-listen (socketresolve.go)
 	hookNames                             // the look-up of the start's users and groups (namelookup.go)
+	hookSocketPre                         // socket-pre-start-command (sockethook.go)
 	hookPaths                             // a look at paths of the start that may get no answer (pathcheck.go)
 )
 
@@ -70,7 +71,7 @@ const (
 // for it: one that prepares a launch the stop has called off.
 func (k hookKind) endsWithStop() bool {
 	return k == hookPreStart || k == hookEnvGen || k == hookExecCondition || k == hookResolve ||
-		k == hookNames || k == hookPaths
+		k == hookNames || k == hookSocketPre || k == hookPaths
 }
 
 // parksExit reports whether a main-process exit during the hook waits
@@ -98,6 +99,8 @@ func (k hookKind) String() string {
 		return "look-up of the socket-listen names"
 	case hookNames:
 		return "look-up of user and group names"
+	case hookSocketPre:
+		return "socket-pre-start-command"
 	case hookPaths:
 		return "look at its paths"
 	}

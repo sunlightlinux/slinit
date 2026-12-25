@@ -442,7 +442,15 @@ and **Backlog** the matching **socket-\*** options, **MaxConnections**
 and **MaxConnectionsPerSource** (with **Accept=yes**)
 **socket-max-connections** and **socket-max-connections-per-source**,
 and an **ExecStartPost=systemctl \--user set-environment** *VAR*=*VALUE*
-(**dbus.socket**'s) **socket-set-environment**; specifiers in
+(**dbus.socket**'s) **socket-set-environment**. Since 4.24.0 its other
+**ExecStartPost** and its **ExecStopPost** commands become a
+**socket-post-start-command** and a **socket-post-stop-command**, and
+**ExecStartPre** ones a **socket-pre-start-command** when each has a **-**.
+Without it a failure keeps systemd from opening the socket; slinit has always
+started such a service, so the command is left out, and a warning gives the
+setting that runs it. All of them are left out, with a warning, from a socket
+unit that sets a user or a sandbox for them, and **ExecStopPre** always is.
+Specifiers in
 **Listen\*** values are expanded, and those made of a unit's name (**%n**,
 and since 4.24.0 **%N**, **%p**, **%i** and the others) are about the socket
 unit. A masked socket unit is left out, with a note (since 4.24.0).

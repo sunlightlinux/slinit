@@ -74,6 +74,10 @@ type SocketOptions struct {
 	// services started after it find the socket (DBUS_SESSION_BUS_ADDRESS,
 	// SSH_AUTH_SOCK).
 	SetEnvironment []string
+	// PreStart, PostStart and PostStop are commands slinit runs as itself
+	// before the sockets are opened, after that, and after they are closed
+	// (socket-pre-start-command and so on; sockethook.go).
+	PreStart, PostStart, PostStop []string
 }
 
 // SetSocketOptions sets the per-listener socket options.
@@ -355,6 +359,14 @@ func (o *SocketOptions) show(p func(k, v string)) {
 	}
 	if len(o.SetEnvironment) > 0 {
 		p("SocketSetEnvironment", strings.Join(o.SetEnvironment, " "))
+	}
+	for _, h := range []struct {
+		key  string
+		argv []string
+	}{{"SocketExecStartPre", o.PreStart}, {"SocketExecStartPost", o.PostStart}, {"SocketExecStopPost", o.PostStop}} {
+		if len(h.argv) > 0 {
+			p(h.key, strings.Join(h.argv, " "))
+		}
 	}
 }
 

@@ -589,6 +589,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 609 | sysctl-save-verify | `slinit-sysctl --save` (4.24.0) keeps settings for later runs, `--revert` takes them away, `--verify` fails for a value that reads back as another and puts the old one back |
 | 610 | journalctl-identifier-glob | `slinit-journalctl -t 'zz610*'` and `-T` take shell patterns (4.24.0), a `/` in the identifier included |
 | 612 | resource-table | a table of the scheduling, NUMA, limit and cgroup settings, each a service that runs `test-sandbox` and reads back what the kernel has for its main process, a child, the run after a restart and the reload-command; settings taken out of the file, `set-property`, and the same from systemd units. Boots linux-lts with two NUMA nodes |
+| 614 | socket-unit-commands | the `ExecStartPre=-`, `ExecStartPost=` and `ExecStopPost=` of a socket unit (4.24.0) run as root around its socket, without the service's user and environment and not at a restart; a failing `socket-pre-start-command` fails the start, and a stop ends a `socket-post-start-command` that hangs |
 | 616 | bus-name-wait | `bus-name` on a real system bus: a service waits for a bus that comes later and is STARTED when its name appears, not before; its dependent waits as long; a name that never appears fails the start at `start-timeout` (4.24.0). Needs the bus image |
 
 ## How It Works

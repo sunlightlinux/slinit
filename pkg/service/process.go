@@ -119,6 +119,12 @@ type ProcessService struct {
 	postStartCancel context.CancelFunc
 	postStartDone   chan struct{}
 
+	// The sockets' commands (sockethook.go): socketHook is the last run
+	// beside the service, socketsUp that the sockets have been opened, or
+	// it was tried, and their socket-post-stop-command is still to come.
+	socketHook atomic.Pointer[socketHook]
+	socketsUp  bool
+
 	// stateHook is the hook a transition is waiting on — pre-start
 	// (with the start's environment), pre-stop-hook, a stop's
 	// control-command or finish-command — run off queueMu (statehook.go).
@@ -1956,6 +1962,7 @@ func (s *ProcessService) openSocketsAt(paths []string, group string) error {
 		return nil
 	}
 
+	s.socketsUp = true
 	s.socketOpened, s.socketGroup = slices.Clone(paths), group
 	s.socketAttrs = nil
 	for i, path := range paths {
@@ -2241,6 +2248,11 @@ func (s *ProcessService) closeSocket() {
 	s.socketOpened, s.socketAttrs = nil, nil
 	s.unlinkSocket()
 	s.removeSocketFiles()
+	if s.socketsUp {
+		// After a failure to open them too, as in systemd.
+		s.socketsUp = false
+		s.launchSocketHookLocked(s.socketOpts.PostStop, "socket-post-stop-command", true)
+	}
 }
 
 // BecomingInactive is called when the service won't restart. Cleans up socket.
@@ -2560,6 +2572,16 @@ func (s *ProcessService) execConditionDoneLocked(preds []Predicate, res []predRe
 // pre-start-command and the launch. False means the start failed.
 // Caller holds queueMu.
 func (s *ProcessService) bringUpCheckedLocked() bool {
+	if s.socketPreStartDueLocked() {
+		s.startSocketPreLocked()
+		return true
+	}
+	return s.bringUpNamesLocked()
+}
+
+// bringUpNamesLocked is the rest of it once the socket-pre-start-command has
+// run. False means the start failed. Caller holds queueMu.
+func (s *ProcessService) bringUpNamesLocked() bool {
 	paths, group := s.listenPaths(), s.SocketMulticastGroup()
 	if s.socketFD == nil && socketsHaveNames(paths, group) {
 		s.resolveSocketsLocked(paths, group)
@@ -2590,6 +2612,7 @@ func (s *ProcessService) bringUpSocketsLocked(paths []string, group string) bool
 			k, v, _ := strings.Cut(kv, "=")
 			s.services.ServiceSetGlobalEnv(k, v)
 		}
+		s.launchSocketHookLocked(s.socketOpts.PostStart, "socket-post-start-command", false)
 	}
 
 	// socket-activation = on-demand: the sockets are open and accepting,

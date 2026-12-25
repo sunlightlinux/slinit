@@ -335,6 +335,7 @@ accepted. List-valued settings accept `+=` to append.
 | `pid-file` | path | PID file written by a `bgprocess` daemon |
 | `socket-listen` | path \| `tcp:host:port` \| `udp:host:port` \| `unix:@name` \| `unixgram:`, `unixpacket:` path or `@name` \| `fifo:path` \| `netlink:FAMILY [GROUP]` \| `special:path` \| `special-rw:path` | Listening socket, FIFO or special file passed to the child via `LISTEN_FDS`; repeat or `+=` for several (every form after `udp:` since 4.15.0) |
 | `socket-activation` | `immediate` \| `on-demand` | `immediate` (default) launches the process when the service starts; `on-demand` opens the socket, marks the service started, and launches the process on the first client — and again after it exits |
+| `socket-pre-start-command`, `socket-post-start-command`, `socket-post-stop-command` | command | Run as slinit itself before the sockets are opened (a failure fails the start), once they are open, and after they are closed (since 4.24.0) |
 | `socket-reuseport` | bool | Set `SO_REUSEPORT` on `tcp:` / `udp:` listeners so several instances can share a port — see the [operator's guide](operators-guide.md#scaling-a-hot-port-across-workers) |
 | `socket-permissions` | octal | Mode of a Unix socket or FIFO; `+=` for one per `socket-listen` (since 4.24.0) |
 | `socket-uid`, `socket-gid` | integer | Ownership of a Unix socket or FIFO; `+=` for one per `socket-listen` (since 4.24.0) |
