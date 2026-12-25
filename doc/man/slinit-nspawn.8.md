@@ -127,7 +127,7 @@ In its own cgroup namespace (since 4.0.3), as under
 was started in as the root of the hierarchy, in */proc/self/cgroup* and
 in a cgroup2 file system it mounts, rather than the host's hierarchy.
 
-The init starts with a new, empty session keyring (since 4.22.0), as under
+The init starts with a new, empty session keyring (since 4.0.7), as under
 **systemd-nspawn**(1), and not the one **slinit-nspawn** was started with:
 see **session-keyring**(7).
 
@@ -243,7 +243,7 @@ signal (since 4.0.3; it was 255).
 */run/slinit/machines/*\ *NAME*
 :   Registry entry created on launch and removed when the container
     exits, unless a container started later under the same name has
-    replaced it (since 4.22.0). If **slinit-nspawn** itself is killed with SIGKILL, the
+    replaced it (since 4.0.7). If **slinit-nspawn** itself is killed with SIGKILL, the
     container dies with it but the entry stays: remove it with
     **slinit-machinectl unregister**.
 

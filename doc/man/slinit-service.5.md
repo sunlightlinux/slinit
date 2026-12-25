@@ -331,7 +331,7 @@ what tells you the oldest slinit your configuration will run on. See
     logged and skipped; numeric fallback allows namespace-managed
     GIDs with no `/etc/group` entry. Without **run-as** a service of
     root's, and its hooks, get these groups as well, as in systemd (since
-    4.22.0; before, the setting did nothing then). A user's own slinit,
+    4.0.7; before, the setting did nothing then). A user's own slinit,
     which may not set groups, and a service with **namespace-user**
     and no **run-as** still ignore it.
 
@@ -440,7 +440,7 @@ what tells you the oldest slinit your configuration will run on. See
     mount points inside are crossed. Any entry that cannot be re-owned,
     or a tree more than 512 levels deep, fails the start, and the
     directory stays closed, so the next start walks it again. Changing
-    only the directory's group does not cause a re-own. (since 4.15.0)
+    only the directory's group does not cause a re-own. (since 4.0.7)
 
     The **configuration-directory** is the administrator's and the
     service owns nothing in it. One that exists is left exactly as it
@@ -500,7 +500,7 @@ what tells you the oldest slinit your configuration will run on. See
 :   Acquire an exclusive flock on *path* before exec; fail if held.
     Useful for "only one instance ever" semantics. **type**=*process*
     only; on any other type it is ignored, with a warning at load.
-    (since 4.15.0) The file is opened as **logfile** is: never through a
+    (since 4.0.7) The file is opened as **logfile** is: never through a
     symbolic link a user other than root (or a user instance's own
     user) could have planted on *path*.
 
@@ -900,7 +900,7 @@ error. Repeat the line for several targets.
     **Type=idle** does. `type = process` only. It is for a service whose
     output must not be interleaved with the others', a login prompt above
     all. Default *no*. The Ctrl-B menu of the boot is no longer there once
-    such a service starts, since both would read the console (since 4.24.0;
+    such a service starts, since both would read the console (since 4.0.7;
     before, once the boot service had started).
 
     A service waiting for its dependencies does not count as busy, nor does
@@ -1195,7 +1195,7 @@ apply OS-level changes:
 
 **logfile**=*path*
 :   Append the service's stdout/stderr to *path*. Implies
-    **log-type=file** when not set explicitly. (since 4.15.0) The file,
+    **log-type=file** when not set explicitly. (since 4.0.7) The file,
     and its rotation, never go through a symbolic link at *path* itself
     nor through one owned by a user other than root (or a user
     instance's own user), or one pointing out of such a user's
@@ -1956,7 +1956,7 @@ these hide or make read-only that do not exist are skipped.
     **io_uring**(7) (*IORING_OP_SOCKET*), which fail with *EACCES*. Empty
     directive value = deny every socket call. Repeatable via *+=*.
     Every *AF_\** name systemd takes is recognised (case-insensitive,
-    *AF_* optional); before 4.22.0 only ten were, and a service naming
+    *AF_* optional); before 4.0.7 only ten were, and a service naming
     another, such as *AF_QIPCRTR* or *AF_ALG*, did not start. Use numbers
     for any other family. An unknown name is not caught at parse time —
     it fails the start.
@@ -1964,7 +1964,7 @@ these hide or make read-only that do not exist are skipped.
 **memory-deny-write-execute**=*yes*|*no*
 :   **prctl**(2) *PR_SET_MDWE* with *PR_MDWE_REFUSE_EXEC_GAIN*.
     Kernel 6.3+ required; older kernels return *EINVAL* and slinit
-    fail-closes to match the operator's stated intent. Since 4.22.0 a
+    fail-closes to match the operator's stated intent. Since 4.0.7 a
     seccomp filter also refuses **shmat**(2) with *SHM_EXEC* (*EPERM*),
     which the kernel check does not cover; it applies on x86-64 only,
     and does not limit the service to the native ABI.

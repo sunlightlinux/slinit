@@ -71,7 +71,7 @@ When multiple are provided, a process must satisfy **all** of them.
     by a user other than root or the caller, or writable by another
     group, or one reached through a symbolic link that another user
     owns or that is in a directory another user can write (since
-    4.22.0). Add **--exec**, **--name** or **--user** to match a
+    4.0.7). Add **--exec**, **--name** or **--user** to match a
     daemon-owned pidfile. A pidfile naming PID 1, this process or its
     parent never matches; nor do those processes in a **/proc** scan.
 

@@ -89,7 +89,7 @@ service name or rejected.
     declares **refuse-manual-stop**. Dependents are force-stopped along
     with it. A pin is not overridden: a service pinned started is
     refused, forced or not, as with **dinitctl**(8); **unpin** it first.
-    (Before 4.14.0 a forced stop of a pinned service was accepted and
+    (Before 4.0.7 a forced stop of a pinned service was accepted and
     did nothing, and **slinitctl** waited for good.) A dependent pinned
     started holds the stop: the service stays STOPPING until that
     dependent is unpinned, and then both stop; give **\--timeout** to
@@ -206,8 +206,7 @@ service name or rejected.
     SIGKILL. Requires a configured **cgroup** for the service and
     cgroup v2. The service stays in *running* from slinit's
     perspective. Stopping it thaws it first. Until it is thawed no
-    command is started in its cgroup, so **reload-signal** fails for a
-    service with a **reload-command**.
+    command is started in its cgroup.
 
 **thaw** *service*
 :   Counterpart to **freeze**: clear *cgroup.freeze*.
@@ -639,7 +638,7 @@ service name or rejected.
 **setenv** *service* *KEY*=*VALUE*
 :   Set an environment variable on *service*; it applies from the
     service's next start. An empty *VALUE* sets it to the empty string
-    (since 4.22.0; a daemon or **slinitctl** older than that removes the
+    (since 4.0.7; a daemon or **slinitctl** older than that removes the
     variable).
 
 **unsetenv** *service* *KEY*

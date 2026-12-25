@@ -86,11 +86,11 @@ concurrent readers never observe an inconsistent state.
     rc.conf without one is left alone. A zone's name is made of
     letters, digits, `-`, `_`, `+` and single slashes. *UTC* is always
     taken: where no such zone is installed, */etc/localtime* is removed,
-    which means the same (since 4.22.0).
+    which means the same (since 4.0.7).
 
 **list-timezones**
 :   Print every known zone, one per line, sorted. Prefers
-    *tzdata.zi*, which has the aliases too (since 4.22.0), falls back to
+    *tzdata.zi*, which has the aliases too (since 4.0.7), falls back to
     *zone1970.tab* and *zone.tab*, and finally to walking the zoneinfo
     tree for TZif-magic files. *UTC* is always listed.
 

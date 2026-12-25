@@ -330,7 +330,7 @@ live queries.
     systemd form. **strict** refuses an image with a LUKS, LVM or verity
     partition, or one **lsblk**(8) cannot probe, before anything of it is
     mounted. The systemd form is read and not enforced, with a warning
-    (since 4.22.0): use **strict** for an image that must not be mounted
+    (since 4.0.7): use **strict** for an image that must not be mounted
     unverified.
 
 ## FSS (Forward-Secure Sealing)
@@ -368,7 +368,7 @@ live queries.
 
 **--verify-key=**\ *TOKEN*
 :   The key that **--setup-keys** printed, for a host without the key file;
-    it goes before **--fss-key**. Before 4.24.0 it was read and not used.
+    it goes before **--fss-key**. Before 4.0.7 it was read and not used.
     It is the seed of the seals: who has it can also make them, and the
     command line shows it to other users of the host.
 

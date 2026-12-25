@@ -52,7 +52,7 @@ and the change. This needs */proc* mounted (since 3.7.0).
 :   As **-d**, but also truncates the directory by removing every entry
     inside it. Useful for rebuilding stale runtime state at boot. A file
     system mounted below the directory is left with what is in it, as
-    **systemd-tmpfiles** leaves it (since 4.18.0; before, it was
+    **systemd-tmpfiles** leaves it (since 4.0.7; before, it was
     emptied), and the directories above it stay, reported as not empty.
 
 **-f**, **--file**
@@ -88,11 +88,11 @@ New paths are created subject to the process umask.
     writable, or does not exist and no type is given, that is a
     failure.
 
-**-q**, **--quiet**, **-v**, **--verbose**, **-C**, **--nocolor**, **-s**, **--symlinks** (since 4.22.0)
+**-q**, **--quiet**, **-v**, **--verbose**, **-C**, **--nocolor**, **-s**, **--symlinks** (since 4.0.7)
 :   Accepted for init scripts written for OpenRC, and without effect.
 
 Options may follow a *PATH*, and one-letter options may be joined
-(**-dm0755**), as with OpenRC's **checkpath** (since 4.22.0). After
+(**-dm0755**), as with OpenRC's **checkpath** (since 4.0.7). After
 **--** everything is a *PATH*.
 
 # EXIT STATUS

@@ -28,7 +28,7 @@ and asks it to perform an orderly shutdown — services are stopped in
 reverse dependency order, filesystems are synced and unmounted, and
 the kernel is reset. **slinit-shutdown** exits once the daemon has
 acknowledged the request, as **systemctl reboot** does, and does not
-wait for the shutdown (since 4.23.0).
+wait for the shutdown (since 4.0.7).
 
 The action is selected by either an option flag or by the name the
 binary was invoked under (so the conventional **halt**, **reboot**,
