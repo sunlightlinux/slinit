@@ -281,6 +281,10 @@ type varlinkServer struct {
 	// streamBytes is what varlinkStreamBudget counts.
 	streamBytes int64
 	wg          sync.WaitGroup
+	accepting   sync.Mutex // held by serve
+
+	sentFDs unixsock.FDCloser // closes what clients attach
+	refused unixsock.Refuser  // closes the connections not taken
 
 	// Logs a flood would repeat for every connection, at most one per
 	// varlinkLogInterval.
@@ -409,6 +413,7 @@ func (s *varlinkServer) listen(path string) error {
 		l.Close()
 		return err
 	}
+	unixsock.RefuseFDs(l)
 	l.SetUnlinkOnClose(false) // close does, looking first
 	s.l, s.path, s.sock = l, path, fi
 	return nil
@@ -488,7 +493,11 @@ func (s *varlinkServer) close() {
 		}
 	}
 	s.sock, s.aliases = nil, nil
-	s.l.Close()
+	_ = s.l.SetDeadline(time.Unix(1, 0)) // serve ends
+	unixsock.CloseWithin(s.l, func() {
+		s.accepting.Lock()
+		s.accepting.Unlock() // serve has ended
+	}, time.Second)
 }
 
 // varlinkStopWrite is how long a peer has, once the daemon stops, to take
@@ -534,7 +543,6 @@ func (s *varlinkServer) closed(c *net.UnixConn) {
 	s.mu.Lock()
 	delete(s.open, c)
 	s.mu.Unlock()
-	c.Close()
 }
 
 // armRead and armWrite set the deadline of a read or a write that begins
@@ -594,10 +602,12 @@ func (s *varlinkServer) linkAliases(sock string) {
 }
 
 func (s *varlinkServer) serve() {
+	s.accepting.Lock()
+	defer s.accepting.Unlock()
 	for {
 		c, err := s.l.AcceptUnix()
 		if err != nil {
-			if errors.Is(err, net.ErrClosed) {
+			if unixsock.Ended(err) {
 				return
 			}
 			// EMFILE and the like: back off instead of spinning, and
@@ -610,14 +620,14 @@ func (s *varlinkServer) serve() {
 		}
 		peer, err := peerCred(c)
 		if err != nil {
-			c.Close()
+			s.refused.Close(c, nil)
 			continue
 		}
 		// Over a cap the connection is closed without a word, as
 		// sd-varlink closes it (ETOOMANYREFS): there is no call yet to
 		// answer, and a reply would be work done for the flood.
 		if why := s.admit(peer.uid); why != "" {
-			c.Close()
+			s.refused.Close(c, nil)
 			if ok, n := s.refuseLog.allow(time.Now()); ok {
 				fmt.Fprintf(os.Stderr, "slinit-logind: varlink: refusing connections: %s%s\n", why, suppressedNote(n))
 			}
@@ -629,7 +639,8 @@ func (s *varlinkServer) serve() {
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			defer s.release(peer.uid)
+			// Its place is taken for as long as it is open.
+			defer unixsock.CloseConnFunc(c, func() { s.release(peer.uid) })
 			s.handle(c, peer)
 		}()
 	}
@@ -736,7 +747,7 @@ func (s *varlinkServer) handle(c *net.UnixConn, peer *varlinkPeer) {
 	if limit+1 < size {
 		size = limit + 1
 	}
-	br := bufio.NewReaderSize(c, size)
+	br := bufio.NewReaderSize(unixsock.StreamReader(c, &s.sentFDs), size)
 	for {
 		s.armRead(c)
 		msg, err := readVarlinkMessage(br, limit)

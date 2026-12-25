@@ -9,6 +9,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 )
 
 // CloseReceivedFDs returns the options that make a connection close the
@@ -84,6 +86,8 @@ type pendingCall struct {
 }
 
 type fdCloser struct {
+	received unixsock.FDCloser // closes what senders attached
+
 	mu      sync.Mutex
 	pending map[callKey]*pendingCall // every call awaiting its answer
 
@@ -131,7 +135,7 @@ func (c *fdCloser) incoming(msg *dbus.Message) {
 		p.n++
 		c.mu.Unlock()
 		if len(fds) > 0 {
-			closeFDs(fds)
+			c.closeReceived(fds)
 			msg.Body = nil
 		}
 		return
@@ -139,7 +143,7 @@ func (c *fdCloser) incoming(msg *dbus.Message) {
 	if len(fds) == 0 {
 		return
 	}
-	closeFDs(fds)
+	c.closeReceived(fds)
 	if msg.Type != dbus.TypeSignal {
 		msg.Body = nil
 	}
@@ -180,7 +184,16 @@ func (c *fdCloser) outgoing(msg *dbus.Message) {
 	}
 	delete(c.pending, k)
 	c.mu.Unlock()
-	closeFDs(p.fds)
+	c.closeReceived(p.fds)
+}
+
+// closeReceived closes descriptors other processes sent, in the background.
+// It waits while too many closes are under way.
+func (c *fdCloser) closeReceived(fds []int) {
+	for _, fd := range fds {
+		c.received.WaitForRoom()
+		c.received.CloseFD(fd)
+	}
 }
 
 var (

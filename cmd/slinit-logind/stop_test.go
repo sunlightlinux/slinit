@@ -138,6 +138,7 @@ func TestStopResetsWhatItHasNotRead(t *testing.T) {
 		s.stop(time.Minute)
 		close(s.release)
 		s.handle(c, &varlinkPeer{conn: c})
+		c.Close()
 		if _, err := v.recv(); !errors.Is(err, unix.ECONNRESET) {
 			t.Errorf("%v, want ECONNRESET", err)
 		}
