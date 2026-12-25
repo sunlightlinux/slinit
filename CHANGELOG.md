@@ -1306,10 +1306,13 @@ does not finish a `u!` account that is not locked yet, whose comment in
 - `slinitctl reload-all` sends its user to the daemon's log for the services
   that failed; they are named there now, each with the reason.
 
-- `slinitctl run --collect` tries for five seconds to unload its unit. It
-  gave up at the first refusal, which another client that was looking at
-  every service just then (`slinitctl graph`) was enough for, and the unit
-  and its description in `/run/slinit.d` stayed behind.
+- `slinitctl unload` asks again for a second, and `run --collect` for five,
+  while another client has the service. The first refusal was final, and
+  another client that was looking at every service just then (`slinitctl
+  graph`, `list-timers`) was enough for one; `run --collect` left its unit
+  loaded then, and its description in `/run/slinit.d`. Compat: an unload
+  that is refused for a client that stays, such as `slinit-monitor`, takes
+  a second. One refused for a dependent is refused at once, as before.
 
 - Reading and closing slinit's sockets no longer depends on how long a
   received descriptor takes to close.

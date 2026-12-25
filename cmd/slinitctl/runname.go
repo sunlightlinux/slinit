@@ -35,7 +35,7 @@ func claimRunName(conn net.Conn, name, path string, searched []string) error {
 				return fmt.Errorf("the transient service '%s' of an earlier run has a timer that is to start it (slinitctl list-timers): unload it first (slinitctl unload %s), or choose another name", name, name)
 			}
 		}
-		return unloadService(conn, name)
+		return unloadService(conn, name, unloadPatience)
 	}
 	if !errors.Is(err, errNotLoaded) {
 		return err
@@ -60,7 +60,7 @@ func claimRunName(conn net.Conn, name, path string, searched []string) error {
 	if listErr == nil {
 		unloadNew(conn, handle, loaded)
 	} else {
-		_ = unloadService(conn, name)
+		_ = unloadService(conn, name, unloadPatience)
 	}
 	return fmt.Errorf("a service '%s' exists (%s): choose another name", name, frag)
 }
@@ -88,7 +88,7 @@ func unloadNew(conn net.Conn, h uint32, before []control.SvcInfoEntry5) {
 	// One that another of them depends on goes after that one.
 	for more := true; more; {
 		n := len(names)
-		names = slices.DeleteFunc(names, func(name string) bool { return unloadService(conn, name) == nil })
+		names = slices.DeleteFunc(names, func(name string) bool { return unloadService(conn, name, unloadPatience) == nil })
 		more = len(names) > 0 && len(names) < n
 	}
 }

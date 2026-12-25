@@ -4996,13 +4996,13 @@ commandStart:
 		case service.StateStopped:
 			if st.Flags&control.StatusFlagStartFailed != 0 {
 				if collect {
-					_ = unloadCollected(conn, unitName, collectPatience)
+					_ = unloadWithin(conn, unitName, collectPatience)
 					cleanupOnErr()
 				}
 				return fmt.Errorf("transient unit '%s' failed to start", unitName)
 			}
 			if collect {
-				if err := unloadCollected(conn, unitName, collectPatience); err != nil {
+				if err := unloadWithin(conn, unitName, collectPatience); err != nil {
 					return fmt.Errorf("run: --collect: unload '%s': %w", unitName, err)
 				}
 				cleanupOnErr()
@@ -6906,74 +6906,61 @@ func cmdListProfiles(conn net.Conn) error {
 	return nil
 }
 
-// collectPatience is how long run --collect tries to unload its unit.
-const collectPatience = 5 * time.Second
-
-// unloadCollected is cmdUnload for a unit that nobody comes back for. The
-// unload is refused while another client has the service, which one that looks
-// at every service (graph, list-timers) does for a moment: ask again.
-func unloadCollected(conn net.Conn, name string, patience time.Duration) error {
-	handle, err := loadServiceHandle(conn, name)
-	if err != nil {
-		return err
-	}
-	for deadline := time.Now().Add(patience); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if err := control.WritePacket(conn, control.CmdUnloadService, control.EncodeHandle(handle)); err != nil {
-			return err
-		}
-		rply, _, err := readReply(conn)
-		if err != nil {
-			return err
-		}
-		if rply == control.RplyACK {
-			info("Service '%s' unloaded.\n", name)
-			return nil
-		}
-		if rply != control.RplyNAK {
-			break
-		}
-	}
-	return cmdUnload(conn, name) // which says why not
-}
+// How long unload, and run --collect for a unit that nobody comes back for,
+// ask again while another client has the service.
+const (
+	unloadPatience  = time.Second
+	collectPatience = 5 * time.Second
+)
 
 func cmdUnload(conn net.Conn, name string) error {
-	if err := unloadService(conn, name); err != nil {
+	return unloadWithin(conn, name, unloadPatience)
+}
+
+func unloadWithin(conn net.Conn, name string, patience time.Duration) error {
+	if err := unloadService(conn, name, patience); err != nil {
 		return err
 	}
 	info("Service '%s' unloaded.\n", name)
 	return nil
 }
 
-func unloadService(conn net.Conn, name string) error {
+func unloadService(conn net.Conn, name string, patience time.Duration) error {
 	handle, err := loadServiceHandle(conn, name)
 	if err != nil {
 		return err
 	}
 
-	if err := control.WritePacket(conn, control.CmdUnloadService, control.EncodeHandle(handle)); err != nil {
-		return err
-	}
-
-	rply, _, err := readReply(conn)
-	if err != nil {
-		return err
-	}
-
-	switch rply {
-	case control.RplyACK:
-	case control.RplyNotStopped:
-		return fmt.Errorf("could not unload service '%s'; service is not stopped", name)
-	case control.RplyNAK:
-		// Refused for a dependent or for another client; the daemon does
-		// not say which, but without any dependent it is a client.
-		if deps, err := queryAllDependents(conn, handle); err == nil && len(deps) == 0 {
-			return fmt.Errorf("could not unload service '%s'; another client, such as slinit-monitor, is using it", name)
+	for giveUp := time.Now().Add(patience); ; time.Sleep(50 * time.Millisecond) {
+		if err := control.WritePacket(conn, control.CmdUnloadService, control.EncodeHandle(handle)); err != nil {
+			return err
 		}
-		return fmt.Errorf("could not unload service '%s'; service is a dependency of another service, or another client is using it", name)
-	default:
-		return fmt.Errorf("unexpected reply: %s", control.ReplyWord(rply))
+
+		rply, _, err := readReply(conn)
+		if err != nil {
+			return err
+		}
+
+		switch rply {
+		case control.RplyACK:
+			return nil
+		case control.RplyNotStopped:
+			return fmt.Errorf("could not unload service '%s'; service is not stopped", name)
+		case control.RplyNAK:
+			// Refused for a dependent or for another client; the daemon does
+			// not say which, but without any dependent it is a client. One
+			// that looks at every service (graph, list-timers) has it for a
+			// moment only: ask again.
+			if deps, err := queryAllDependents(conn, handle); err != nil || len(deps) > 0 {
+				return fmt.Errorf("could not unload service '%s'; service is a dependency of another service, or another client is using it", name)
+			}
+			if !time.Now().Before(giveUp) {
+				return fmt.Errorf("could not unload service '%s'; another client, such as slinit-monitor, is using it", name)
+			}
+		default:
+			return fmt.Errorf("unexpected reply: %s", control.ReplyWord(rply))
+		}
 	}
-	return nil
 }
 
 func cmdCatLog(conn net.Conn, name string, clear bool) error {

@@ -50,9 +50,10 @@ func TestListSkipsPushedEvent(t *testing.T) {
 	}
 }
 
-// Another client may have the unit of run --collect just when it is to be
-// unloaded. One refusal left it loaded, with its description, for good.
-func TestCollectUnloadsAfterARefusal(t *testing.T) {
+// A client that looks at every service (graph) may have one just when it is to
+// be unloaded. One refusal was final, and left the unit of a run --collect
+// loaded, with its description, for good.
+func TestUnloadAsksAgain(t *testing.T) {
 	unloads := 0
 	conn := scripted(t, func(d net.Conn) {
 		for {
@@ -60,6 +61,8 @@ func TestCollectUnloadsAfterARefusal(t *testing.T) {
 			switch {
 			case err != nil:
 				return
+			case cmd == control.CmdQueryDependents:
+				_ = control.WritePacket(d, control.RplyDependents, make([]byte, 4))
 			case cmd != control.CmdUnloadService:
 				rec := make([]byte, 6)
 				binary.LittleEndian.PutUint32(rec[1:5], 9)
@@ -73,7 +76,7 @@ func TestCollectUnloadsAfterARefusal(t *testing.T) {
 			}
 		}
 	})
-	if err := unloadCollected(conn, "run-1", time.Hour); err != nil || unloads != 3 {
+	if err := unloadWithin(conn, "run-1", time.Hour); err != nil || unloads != 3 {
 		t.Fatalf("%v after %d unloads, want done at the third", err, unloads)
 	}
 }

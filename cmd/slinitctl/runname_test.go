@@ -87,7 +87,7 @@ func TestRunUnitNameTaken(t *testing.T) {
 	if err := run("cal", "never"); err == nil || !strings.Contains(err.Error(), "timer") {
 		t.Errorf("over one with a timer: %v", err)
 	}
-	if err := unloadService(conn, "cal"); err != nil {
+	if err := unloadService(conn, "cal", unloadPatience); err != nil {
 		t.Fatal(err)
 	}
 	if err := run("cal", "three"); err != nil {

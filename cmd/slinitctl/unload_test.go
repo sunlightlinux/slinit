@@ -42,7 +42,7 @@ func TestUnloadRefusedNamesTheReason(t *testing.T) {
 				}
 			}
 		})
-		if err := cmdUnload(conn, "x"); err == nil || !strings.Contains(err.Error(), c.want) {
+		if err := unloadWithin(conn, "x", 0); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%d dependents: %v, want %q", c.dependents, err, c.want)
 		}
 	}
