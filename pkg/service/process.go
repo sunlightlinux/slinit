@@ -4372,7 +4372,7 @@ func (s *ProcessService) handleReadyNotification(ready bool) {
 			// otherwise fire on the healthy process, and the watchdog,
 			// which handleChildExit stopped with the old one.
 			s.cancelTimer()
-			s.runIsUp()
+			s.runIsUp(time.Now())
 			if keepPipe {
 				s.keepReadingReadyPipe()
 			}

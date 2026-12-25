@@ -5968,7 +5968,8 @@ func (sr *ServiceRecord) wantNewRun() {
 func (sr *ServiceRecord) Started() {
 	// Before the return below: a smooth recovery of a bgprocess, and the
 	// next process of an on-demand service, come here with the service up.
-	sr.runIsUp()
+	now := time.Now()
+	sr.runIsUp(now)
 	sr.autoStart = false
 	// Idempotent: multiple Started() calls per session (races between
 	// ready-notification / ready-check / immediate-fallback paths, or
@@ -6009,7 +6010,7 @@ func (sr *ServiceRecord) Started() {
 		sr.releaseConsole()
 	}
 
-	sr.startedTime = time.Now()
+	sr.startedTime = now
 
 	// Auto-detect boot service reaching STARTED
 	if sr.services.bootServiceName != "" && sr.serviceName == sr.services.bootServiceName && sr.services.bootReadyTime.IsZero() {

@@ -65,9 +65,9 @@ func (sr *ServiceRecord) stabilityDecides() bool {
 // runIsUp notes that a run of the service has come up: its start is over,
 // or a smooth recovery's process runs (is ready). Not for one that was up
 // already. Caller holds queueMu.
-func (sr *ServiceRecord) runIsUp() {
+func (sr *ServiceRecord) runIsUp(now time.Time) {
 	if sr.upSince.IsZero() {
-		sr.upSince = time.Now()
+		sr.upSince = now
 	}
 }
 
@@ -75,7 +75,7 @@ func (sr *ServiceRecord) runIsUp() {
 // enough. Caller holds queueMu.
 func (sr *ServiceRecord) stableNow() bool {
 	after, ever := sr.stableAfter()
-	return ever && !sr.upSince.IsZero() && time.Since(sr.upSince) >= after
+	return ever && !sr.upSince.IsZero() && (after == 0 || time.Since(sr.upSince) >= after)
 }
 
 // runEnds takes note of the end of a run, before it counts for anything:

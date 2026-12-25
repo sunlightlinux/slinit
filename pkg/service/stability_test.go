@@ -514,3 +514,15 @@ func TestStartDuringStopStartsTheCountOver(t *testing.T) {
 		}
 	}
 }
+
+// The run comes up when the service is STARTED: one look at the clock says
+// both.
+func TestUpSinceIsStartedTime(t *testing.T) {
+	set, _ := newTestSet()
+	s := addTestSvcs(t, set, "app")[0]
+	set.StartService(s)
+	r := s.Record()
+	if r.upSince.IsZero() || !r.upSince.Equal(r.startedTime) {
+		t.Errorf("up since %v, started at %v", r.upSince, r.startedTime)
+	}
+}
