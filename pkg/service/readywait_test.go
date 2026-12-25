@@ -91,3 +91,19 @@ func TestReadyWaitCommandInVain(t *testing.T) {
 		t.Errorf("no warning of it: %q", log.warns)
 	}
 }
+
+// The command runs outside the service's chroot, so a working-dir that is
+// only inside must not keep it from starting.
+func TestReadyWaitCommandWorkingDirInChroot(t *testing.T) {
+	set, _ := newTestSet()
+	s := NewProcessService(set, "jailed")
+	s.SetWorkingDir("/nonexistent/only-in-the-chroot")
+	out := filepath.Join(t.TempDir(), "dir")
+	s.SetReadyWaitCommand([]string{"/bin/sh", "-c", "pwd > " + out}, "the file", nil)
+	if !s.runReadyCheckOnce() {
+		t.Fatal("the command did not run")
+	}
+	if b, _ := os.ReadFile(out); string(b) != "/\n" {
+		t.Errorf("it ran in %q, want /", b)
+	}
+}

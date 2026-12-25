@@ -5422,6 +5422,11 @@ func (s *ProcessService) runReadyCheck(ctx context.Context, left *leftBehind) bo
 	}
 	cmd := newHookCmd(ctx, s.readyCheckCommand)
 	cmd.Dir = s.workingDir
+	if s.readyCheckWaits {
+		// A command of slinit's own, which needs no directory. The
+		// service's may be there only below its chroot.
+		cmd.Dir = "/"
+	}
 	cmd.Env = s.hookCmdEnv()
 	s.applyRunAs(cmd)
 	return left.run(ctx, hookKillGrace.Load(), func() error { return runHookAdhoc(cmd) }) == nil
