@@ -155,7 +155,7 @@ func Begin(w io.Writer, verbose bool, msg string) {
 
 // End prints the status marker right-aligned at column COLUMNS
 // (defaults to 80). code=0 → green `[ ok ]`; non-zero → red `[ !! ]`.
-// When msg is non-empty it is emitted as a warning/error line first,
+// msg says what failed: for a non-zero code it is an error line first,
 // then the marker follows on a fresh line so the operator can see
 // both. Returns the exit code the caller should propagate.
 func End(w io.Writer, verbose bool, code int, msg string) int {
@@ -185,10 +185,8 @@ func EndWarn(w io.Writer, verbose bool, code int, msg string) int {
 // underlying applet.
 func endMarker(w io.Writer, code int, msg string, warnColour bool) int {
 	c := ColorsFor(w)
-	if msg != "" {
-		if code == 0 {
-			Emit(w, LevelInfo, false, true, msg)
-		} else if warnColour {
+	if msg != "" && code != 0 {
+		if warnColour {
 			Emit(w, LevelWarn, false, true, msg)
 		} else {
 			Emit(w, LevelError, false, true, msg)

@@ -1136,6 +1136,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   time. Each waited for the ones before it: four with `--retry TERM/2/KILL/2`
   took 8 seconds, and a boot or shutdown waits that long.
 
+- `eend` and `ewend` (`slinit-einfo`) print their message only for a status that
+  is not 0, and on stderr, as OpenRC does. `eend $? "Failed to load"` said
+  "Failed to load" next to `[ ok ]`, and a real failure was lost with stdout.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

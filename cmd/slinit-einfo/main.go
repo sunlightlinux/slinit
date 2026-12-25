@@ -114,12 +114,17 @@ func runEnd(argv []string, warnColour, verbose bool) int {
 }
 
 func endMarker(code int, msg string, warnColour, verbose bool) int {
-	// eend goes to stdout so it visually overwrites the earlier
-	// ebegin (same stream); ewend does the same.
-	if warnColour {
-		return einfo.EndWarn(os.Stdout, verbose, code, msg)
+	// On stdout, the marker overwrites the end of the earlier ebegin. A
+	// failure with a message is an error: stderr, marker and all, as in
+	// OpenRC.
+	w := os.Stdout
+	if code != 0 && msg != "" {
+		w = os.Stderr
 	}
-	return einfo.End(os.Stdout, verbose, code, msg)
+	if warnColour {
+		return einfo.EndWarn(w, verbose, code, msg)
+	}
+	return einfo.End(w, verbose, code, msg)
 }
 
 // runSyslog implements the `esyslog FACILITY.LEVEL TAG MSG...` and

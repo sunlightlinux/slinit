@@ -133,27 +133,40 @@ func TestDispatchEbeginAndEend(t *testing.T) {
 func TestDispatchEendFailPropagatesCode(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("COLUMNS", "20")
-	stdout, _, rc := captureStreams(t, func() int {
+	stdout, stderr, rc := captureStreams(t, func() int {
 		return dispatch("eend", []string{"7", "died"})
 	})
 	if rc != 7 {
 		t.Errorf("rc=%d, want 7", rc)
 	}
-	if !strings.Contains(stdout, "died") || !strings.Contains(stdout, "[ !! ]") {
-		t.Errorf("expected 'died' and '[ !! ]': %q", stdout)
+	// An error is for stderr: with stdout thrown away it was lost.
+	if !strings.Contains(stderr, "died") || !strings.Contains(stderr, "[ !! ]") || stdout != "" {
+		t.Errorf("expected 'died' and '[ !! ]' on stderr alone: %q, stdout %q", stderr, stdout)
+	}
+}
+
+// The message of eend is what to say on a failure: `eend $? "Failed to
+// load"` printed "Failed to load" on success too.
+func TestDispatchEendMessageOnlyOnFailure(t *testing.T) {
+	clearEnv(t)
+	stdout, stderr, rc := captureStreams(t, func() int {
+		return dispatch("eend", []string{"0", "Failed to load"})
+	})
+	if rc != 0 || strings.Contains(stdout+stderr, "Failed") || !strings.Contains(stdout, "[ ok ]") {
+		t.Errorf("rc=%d stdout=%q stderr=%q; want the marker only", rc, stdout, stderr)
 	}
 }
 
 func TestDispatchEwendUsesWarnPalette(t *testing.T) {
 	clearEnv(t)
-	stdout, _, rc := captureStreams(t, func() int {
+	_, stderr, rc := captureStreams(t, func() int {
 		return dispatch("ewend", []string{"1", "advisory"})
 	})
 	if rc != 1 {
 		t.Errorf("rc=%d, want 1", rc)
 	}
-	if !strings.Contains(stdout, "[ !! ]") || !strings.Contains(stdout, "advisory") {
-		t.Errorf("stdout: %q", stdout)
+	if !strings.Contains(stderr, "[ !! ]") || !strings.Contains(stderr, "advisory") {
+		t.Errorf("stderr: %q", stderr)
 	}
 }
 

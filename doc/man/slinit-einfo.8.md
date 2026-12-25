@@ -53,8 +53,10 @@ TTY-ness and can be forced off with **EINFO_COLOR=no**.
 
 **eend** [*STATUS* [*MSG*]]
 :   Prints "[ ok ]" (green) when *STATUS* is 0 or omitted, "[ !! ]"
-    (red) otherwise. If *MSG* is given it is printed first, as an info
-    line when *STATUS* is 0 and as an error line otherwise. Propagates
+    (red) otherwise. *MSG* says what failed: it is printed first, as an
+    error line, when *STATUS* is not 0, and all of it goes to stderr
+    then, as in OpenRC (since 4.24.0; before, *MSG* was printed for a
+    *STATUS* of 0 too, and always on stdout). Propagates
     *STATUS* as the exit code; a *STATUS* that is not an integer is an
     error (exit 1).
 
