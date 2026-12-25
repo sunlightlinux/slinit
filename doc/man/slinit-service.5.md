@@ -1300,6 +1300,12 @@ error. Repeat the line for several targets.
     cannot run together should not both be dependencies of the boot.
     systemd's **Conflicts=**; by name, like **part-of**.
 
+    Services with no process of their own can stop and start each other
+    without a pause, as one with **always-chain** that conflicts with what
+    it chains to. After 50 starts in a row the next start of that service
+    fails, and the log names it (since 4.24.0; before, slinit did nothing
+    else any more).
+
 **on-failure**: *service* (since 4.1.0)
 :   Start *service* when this one ends failed with no restart to come:
     its **restart** policy declined, or **restart-limit-count** ran out.
@@ -1741,6 +1747,10 @@ error. Repeat the line for several targets.
     default. A shutdown's final kill ends a hook still running, and
     **slinitctl reload** refuses a service while one of these hooks
     runs, naming it; retry once it has finished.
+
+    A hook that the kill does not end, as it is stuck in the kernel on a
+    disk that does not answer, is left behind 5 seconds later and counts as
+    failed (since 4.24.0; before, the service waited for it for good).
 
     A hook killed at the deadline now says so, naming the timeout —
     previously the log read only `signal: killed`, which named the
@@ -2841,8 +2851,8 @@ does when that directory is hidden by the sandbox, and a relative
     for the running service too, or, if that fails (a new entry names
     something that is no device), runs under the one the service has,
     and the reason is logged. A reload that takes it away has it
-    detached at the next start or such command, as far as bpf(2) allows (a filter left behind is only
-    stricter, so its removal failing does not fail the start). It needs
+    detached at the next start or such command, as far as bpf(2) allows
+    (a filter left behind is only stricter, so its removal failing does not fail the start). It needs
     a cgroup of the service's own and of no other service's (**slice**,
     or **cgroup** naming neither the root, a slice, the daemon's
     default cgroup nor one holding a loaded service): a description

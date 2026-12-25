@@ -182,6 +182,15 @@ command was dropped with a warning, as one is still that also has an
 A line systemd refuses (unbalanced quotes after the path, an empty path) makes the
 conversion fail, unless its command has the **-** prefix.
 
+In the other directives a pair of quotes with nothing in it, as in
+**SystemCallFilter=""**, is not an empty value, as in systemd: it takes back
+no earlier line and is ignored with a warning (since 4.24.0). As the first
+line of **SystemCallFilter** or **RestrictAddressFamilies** it makes an
+allow-list with nothing of the unit's own in it. For **User**, **Group**,
+**SupplementaryGroups**, **DynamicUser**, **RootDirectory** and
+**WorkingDirectory** it refuses the unit. To empty a list, write nothing
+after the **=**.
+
 Specifiers (**%n**, **%N**, **%p**, **%t**, **%S** ...) are expanded,
 as systemd expands them when it loads the unit, in the **Exec** lines,
 the paths, the **Listen\*** values, and in
@@ -413,7 +422,9 @@ and **MaxConnectionsPerSource** (with **Accept=yes**)
 **socket-max-connections** and **socket-max-connections-per-source**,
 and an **ExecStartPost=systemctl \--user set-environment** *VAR*=*VALUE*
 (**dbus.socket**'s) **socket-set-environment**; specifiers in
-**Listen\*** values are expanded, and **%n** is the socket unit's name.
+**Listen\*** values are expanded, and those made of a unit's name (**%n**,
+and since 4.24.0 **%N**, **%p**, **%i** and the others) are about the socket
+unit. A masked socket unit is left out, with a note (since 4.24.0).
 Since 4.15.0 **ListenNetlink** becomes a *netlink:* **socket-listen**
 and **ListenSpecial** a *special:* one, *special-rw:* when the unit
 has **Writable=yes**. The paths of **ListenSpecial** and

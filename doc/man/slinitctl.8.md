@@ -1058,8 +1058,8 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
       and *limit*, *limitRestart* and *limitUSec*. A service that runs
       longer before it fails is restarted sooner after its end, or meets
       **restart-limit-count** later; one that gets ready before it fails
-      may be stable (**stability-sec**) and so start over. Only for **type** *process*
-      and *bgprocess*.
+      may be stable (**stability-sec**) and so start over. Only for
+      **type** *process* and *bgprocess*.
     - *verify* — prints a pointer to **slinit-check**(8), the offline
       checker, and exits 2: its checks live in that program and are
       not callable from slinitctl.

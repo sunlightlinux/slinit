@@ -63,7 +63,8 @@ a journal that cannot be read, the whole backlog is written again.
     fallback (an unwritable **-dir** is then fatal). **slinit-journalctl --flush** moves a volatile journal
     to **-dir** once it is writable. In this directory the size cap is
     further limited to 10% of its filesystem (1 MiB to 4 GiB), a file is
-    rotated at an eighth of that (512 KiB at least; since 4.24.0), and the
+    rotated at an eighth of that (512 KiB at least, **-max-size** at most;
+    since 4.24.0), and the
     oldest files are pruned to keep 5% of it free (at most 4 GiB), as
     systemd-journald's RuntimeMaxUse= and RuntimeKeepFree= defaults.
 
@@ -90,6 +91,11 @@ a journal that cannot be read, the whole backlog is written again.
 :   Rotate the current file when it's older than *DURATION*
     (default 24h). 0 means the default too; a negative value disables
     age-based rotation.
+
+A new file is also started when the current one is damaged, or when it was
+removed or another file was put in its place, as **logrotate** does. In the
+binary format an I/O error of the file does so too, at most once a minute
+(since 4.24.0).
 
 The three limits below are applied when the daemon starts (since 4.22.0)
 and after each rotation, and since 4.24.0 also, at most once a second, when
