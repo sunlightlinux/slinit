@@ -3650,8 +3650,10 @@ kernel stacks filters and takes the most restrictive result.
     the parent's alone), so they are available inside
     the service's cgroup, and — when the service runs unprivileged
     (**run-as**) — chowns the cgroup directory, *cgroup.procs*,
-    *cgroup.subtree_control* and *cgroup.threads* to that user. Nothing
-    else is chowned, so the payload can manage its subtree without being
+    *cgroup.subtree_control* and *cgroup.threads* to that user, and with
+    the memory controller *memory.oom.group* and *memory.reclaim* (since
+    4.24.0), as systemd and the kernel's */sys/kernel/cgroup/delegate* have
+    it. Nothing else is chowned, so the payload can manage its subtree without being
     able to rewrite the limits set on it.
 
     What the payload must do: move its own processes into a child cgroup

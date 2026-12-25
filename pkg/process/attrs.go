@@ -420,6 +420,9 @@ func ValidSubgroupName(n string) bool {
 	return true
 }
 
+// chownCgroupFile is a variable so that a test can see what is given away.
+var chownCgroupFile = os.Chown
+
 // DelegateCgroup hands a service's own cgroup subtree over to the service,
 // so a payload that manages cgroups itself — a container runtime, a
 // per-connection worker pool, a nested service manager — can create and
@@ -445,7 +448,7 @@ func ValidSubgroupName(n string) bool {
 //     contract, not something slinit can do on its behalf.
 //
 // Ownership is the other half. An unprivileged payload cannot create a
-// child cgroup in a root-owned directory, so the directory and the three
+// child cgroup in a root-owned directory, so the directory and the few
 // interface files it needs are chowned to the service's user. Everything
 // else in the cgroup stays root-owned, so the payload can manage its own
 // subtree without being able to rewrite the limits slinit set on it —
@@ -475,15 +478,18 @@ func DelegateCgroup(cgroupPath string, controllers []string, uid, gid int, level
 		return nil
 	}
 
-	// Rule 2's consequence: these three are what a delegatee needs, and
-	// they are all it gets.
-	if err := os.Chown(cgroupPath, uid, gid); err != nil {
+	// Rule 2's consequence: these are what a delegatee needs, and they are
+	// all it gets. The two of memory are the kernel's word
+	// (/sys/kernel/cgroup/delegate) and systemd's (cg_set_access): neither
+	// raises a limit.
+	if err := chownCgroupFile(cgroupPath, uid, gid); err != nil {
 		return fmt.Errorf("chown %s: %w", cgroupPath, err)
 	}
-	for _, f := range []string{"cgroup.procs", "cgroup.subtree_control", "cgroup.threads"} {
-		// cgroup.threads is absent on a domain cgroup in some kernels;
-		// a missing file is not a failure to delegate.
-		if err := os.Chown(cgroupPath+"/"+f, uid, gid); err != nil && !os.IsNotExist(err) {
+	for _, f := range []string{"cgroup.procs", "cgroup.subtree_control", "cgroup.threads", "memory.oom.group", "memory.reclaim"} {
+		// cgroup.threads is absent on a domain cgroup in some kernels,
+		// the others without the memory controller; a missing file is
+		// not a failure to delegate.
+		if err := chownCgroupFile(cgroupPath+"/"+f, uid, gid); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("chown %s/%s: %w", cgroupPath, f, err)
 		}
 	}

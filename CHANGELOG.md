@@ -812,6 +812,10 @@ verified with `git tag -v`.
   reload- or stop-command; a `smooth-recovery` or on-demand launch of it
   applies the description again as well.
 
+- A service with `delegate` and `run-as` gets `memory.oom.group` and
+  `memory.reclaim` of its cgroup as well, as from systemd: a container
+  runtime in it was refused them.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
