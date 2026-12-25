@@ -1775,6 +1775,15 @@ error. Repeat the line for several targets.
     the end.) Default *0.2* seconds; *0*
     restarts at once (since 3.20.0; before, an explicit *0* was ignored).
 
+    This holds for `type = process`, and for a `type = bgprocess` with
+    **smooth-recovery**. A `bgprocess` without it, and a service of
+    another type, restarts as soon as it has stopped: this setting and
+    the ones that let the delay grow, **restart-delay-step** and
+    **restart-steps**, do nothing there, but for a restart that failed
+    for want of resources (see **restart**). Such a `bgprocess` whose
+    daemon ends within a second of its start is restarted when that
+    second is over.
+
 **restart-delay-step**=*duration*
 :   If non-zero, delay grows by this step on each consecutive failure.
 
