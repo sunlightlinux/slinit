@@ -375,7 +375,12 @@ without **After** waits for nothing in systemd. On a unit that is itself
 **Requires** and **stop-propagated-from** for a **BindsTo**; if that unit needs
 this one as well, only the latter, with a warning. Unlike in systemd, a
 restart of a unit in **BindsTo** then leaves this one stopped, unless that unit
-**Requires** this one, and it stays up when that unit fails to start. Only **.service** and **.socket** references become
+**Requires** this one, and it stays up when that unit fails to start. Where the
+services this one names lead back to it, **slinit** would refuse the files,
+though it loads the units: since 4.24.0 such a **Wants** becomes **wants**,
+and a **Before**, or else an **After**, that would close the loop is left out
+with a warning. The units are read from the unit directories for that. Only
+**.service** and **.socket** references become
 dependencies, a socket as the service it activates
 (**Requires=dm-event.socket** is **depends-on: dm-event**); a unit's
 reference to itself, such as its own socket, is dropped with a note. A

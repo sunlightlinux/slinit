@@ -1516,6 +1516,13 @@ does not finish a `u!` account that is not locked yet, whose comment in
   `a: after: c`, `c: before: b` and `b: waits-for: a`, loading `a` first ended
   in "cyclic dependency on 'a'", and loading `b` or `c` first did not.
 
+- `slinit-systemd-convert`: a file is not written with an order that makes
+  slinit refuse it, where slinit loads the units themselves.
+  `dracut-pre-mount.service` is `Before=systemd-fsck-root.service`, for which it
+  already waits through the units it names: that `before:` is left out, with a
+  warning. `rpc-statd.service` gets `wants: rpc-statd-notify`. A file that
+  loaded is converted as before.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system
