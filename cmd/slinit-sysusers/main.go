@@ -864,15 +864,19 @@ func resumeUser(e entry) error {
 		return err
 	}
 	// The group was made first, but a power cut can lose the older of two
-	// files too. The account keeps its GID unless that is another's now.
-	if e.gid == "" && !groupExists(e.name) {
-		if idTaken(groupFile, "group", gid) {
-			gid = ""
+	// files too. The account keeps its GID unless that is another's now; a
+	// group of its name may be there since, with another number.
+	if e.gid == "" {
+		if !groupExists(e.name) {
+			n := gid
+			if idTaken(groupFile, "group", n) {
+				n = ""
+			}
+			if err := addGroup(e.name, n); err != nil {
+				return err
+			}
 		}
-		if err := addGroup(e.name, gid); err != nil {
-			return err
-		}
-		if gid == "" {
+		if g := groupNameForGID(gid); g != e.name {
 			if err := runCmd("usermod", "--gid", e.name, e.name); err != nil {
 				return err
 			}

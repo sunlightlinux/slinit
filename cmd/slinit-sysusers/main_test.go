@@ -832,6 +832,22 @@ func TestUnlockedAccountIsFinishedLater(t *testing.T) {
 	}
 }
 
+// Its group may be there with another number, and its GID be another's.
+func TestResumedAccountGetsItsGroup(t *testing.T) {
+	runConfs(t, nil)
+	dir := filepath.Join(filepath.Dir(passwdFile), "sysusers.d")
+	os.WriteFile(filepath.Join(dir, "a.conf"), []byte("u! svc -\n"), 0o644)
+	fs := &fakeShadow{t: t, noExpiry: true}
+	runCmd = fs.run
+	run([]string{dir}, false, io.Discard, io.Discard)
+	os.WriteFile(groupFile, []byte("root:x:0:\nnewer:x:999:\nsvc:x:300:\n"), 0o644)
+	fs.noExpiry, fs.argv = false, nil
+	var errb bytes.Buffer
+	if rc := run([]string{dir}, false, io.Discard, &errb); rc != 0 || !slices.Contains(fs.argv, "usermod --gid svc svc") {
+		t.Errorf("exit %d, commands %q: %s", rc, fs.argv, errb.String())
+	}
+}
+
 // With an empty /etc there is no shadow file: useradd kept the password
 // field in passwd, and usermod refused to set an expiry date.
 func TestShadowFilesAreMade(t *testing.T) {
