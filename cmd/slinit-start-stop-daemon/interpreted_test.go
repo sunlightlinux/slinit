@@ -91,6 +91,7 @@ func TestScriptArg(t *testing.T) {
 		{"sh", []string{"-e", "/usr/sbin/d"}, "/usr/sbin/d"},
 		{"sh", []string{"--", "/usr/sbin/d"}, "/usr/sbin/d"},
 		{"sh", []string{"-ec", "/usr/sbin/d"}, ""},
+		{"sh", []string{"-s", "/usr/sbin/d"}, ""},
 		{"python", []string{"-m", "/usr/sbin/d"}, ""},
 		{"perl", []string{"-we", "/usr/sbin/d"}, ""},
 		{"sh", []string{"-", "/usr/sbin/d"}, ""},
@@ -187,6 +188,51 @@ func TestPidfileOfScriptDaemon(t *testing.T) {
 		}
 		if (len(got) == 1) != tc.want {
 			t.Errorf("%s: matched %v, want a match: %v", tc.what, got, tc.want)
+		}
+	}
+}
+
+// TestMultiCallIsNoInterpreter: /bin/sh and vi are both busybox, so that
+// the program of a "#!/bin/sh" line is the file every applet runs. What it
+// was called as tells whether it interprets the script or shows it.
+func TestMultiCallIsNoInterpreter(t *testing.T) {
+	dir := t.TempDir()
+	multicall := copySelf(t, filepath.Join(dir, "multicall"))
+	interp := filepath.Join(dir, "mysh") // no name that is known
+	if err := os.Symlink(multicall, interp); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "scriptdaemon")
+	if err := os.WriteFile(script, []byte("#!"+interp+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for argv0, want := range map[string]bool{interp: true, "mysh": true, "vi": false, "/usr/bin/tail": false} {
+		pid, pidfile := startAs(t, multicall, argv0, script)
+		if got := found(t, MatchCriteria{Exec: script, PidFile: pidfile}); got != want {
+			t.Errorf("called as %s, by its pidfile: %v, want %v", argv0, got, want)
+		}
+		if got := processMatches(pid, MatchCriteria{Exec: script, Interpreted: true, UID: -1}); got != want {
+			t.Errorf("called as %s, --interpreted: %v, want %v", argv0, got, want)
+		}
+	}
+}
+
+// TestInterpretedWithoutScript: --interpreted asks for a script. An
+// interpreter that runs none is not the daemon, whichever is named.
+func TestInterpretedWithoutScript(t *testing.T) {
+	sh, err := filepath.EvalSymlinks("/bin/sh")
+	if err != nil {
+		t.Skip(err)
+	}
+	pid := startReady(t, sh, "-c", "echo ready; read x; :")
+	name := commOf(pid)
+	for _, m := range []MatchCriteria{{Exec: sh, UID: -1}, {Name: name, UID: -1}} {
+		if !processMatches(pid, m) {
+			t.Errorf("exec=%q name=%q: not matched without --interpreted", m.Exec, m.Name)
+		}
+		m.Interpreted = true
+		if processMatches(pid, m) {
+			t.Errorf("exec=%q name=%q: matched with --interpreted", m.Exec, m.Name)
 		}
 	}
 }

@@ -11,9 +11,9 @@ import (
 )
 
 // startAs runs this test binary, asleep, as argv0 and returns its pidfile.
-func startAs(t *testing.T, binary, argv0 string) (pid int, pidfile string) {
+func startAs(t *testing.T, binary, argv0 string, args ...string) (pid int, pidfile string) {
 	t.Helper()
-	cmd := exec.Command(binary)
+	cmd := exec.Command(binary, args...)
 	cmd.Args[0] = argv0
 	cmd.Env = []string{sleeperEnv + "=1"}
 	if err := cmd.Start(); err != nil {
@@ -21,7 +21,7 @@ func startAs(t *testing.T, binary, argv0 string) (pid int, pidfile string) {
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
 	// Start can return just before the new program's arguments are there.
-	for end := time.Now().Add(10 * time.Second); !slices.Equal(readArgv(cmd.Process.Pid), []string{argv0}); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(10 * time.Second); !slices.Equal(readArgv(cmd.Process.Pid), append([]string{argv0}, args...)); time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("%s does not run as %q", binary, argv0)
 		}

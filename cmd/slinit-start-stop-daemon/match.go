@@ -143,11 +143,11 @@ func processMatches(pid int, m MatchCriteria) bool {
 	exe, exeErr := readExeLink("/proc/" + strconv.Itoa(pid) + "/exe")
 	argv := readArgv(pid)
 	// The kernel runs a script's interpreter: the script is an argument.
-	script := ""
+	script, interpreter := "", false
 	if m.Interpreted || m.PidFile != "" {
-		script = scriptOf(undeleted(exe), argv, m)
+		script, interpreter = scriptOf(undeleted(exe), argv, m)
 	}
-	if m.Exec != "" && !runsExec(pid, exe, exeErr, argv, script, m) {
+	if m.Exec != "" && !runsExec(pid, exe, exeErr, argv, script, interpreter, m) {
 		return false
 	}
 	if m.Name != "" {
@@ -157,6 +157,10 @@ func processMatches(pid int, m MatchCriteria) bool {
 			// of the daemon. It is not a comm: never truncated.
 			byScript := filepath.Base(script) == m.Name
 			match = byScript || match && !m.Interpreted
+		} else if interpreter && m.Interpreted && len(argv) > 1 && argv[1] != "" {
+			// It runs no file ("sh -c"). With no arguments left, a daemon
+			// wrote its title there, and its task name can be the name.
+			match = false
 		}
 		if !match {
 			return false
@@ -194,15 +198,13 @@ var readExeLink = os.Readlink
 //     does not have by default. Then the path it was started by decides
 //     or, if it replaced that with a title, the name the kernel took from
 //     the file, as in OpenRC.
-func runsExec(pid int, exe string, exeErr error, argv []string, script string, m MatchCriteria) bool {
+func runsExec(pid int, exe string, exeErr error, argv []string, script string, interpreter bool, m MatchCriteria) bool {
 	exeLink := "/proc/" + strconv.Itoa(pid) + "/exe"
-	if script != "" {
-		if sameExecutable(m, script, "") {
-			return true
-		}
-		if m.Interpreted {
-			return false
-		}
+	if script != "" && sameExecutable(m, script, "") {
+		return true
+	}
+	if interpreter && m.Interpreted {
+		return false // also with no script, "sh -c": --exec is not run
 	}
 	if exeErr == nil && sameExecutable(m, exe, exeLink) {
 		return true
@@ -350,22 +352,23 @@ func commOf(pid int) string {
 // scriptOf returns the script a process runs, exe being its interpreter: the
 // first argument that is not an option, as execve(2) puts it there for a
 // "#!" line and as `sh /path/to/script` does. Empty when exe is no
-// interpreter, or runs no file ("sh -c", "python3 -m").
+// interpreter, or runs no file ("sh -c", "python3 -m"); interpreter tells
+// which.
 //
 // exe counts as one by its name, or because the "#!" line of --exec names
 // it. An editor or a pager with the script as its argument does not.
-func scriptOf(exe string, argv []string, m MatchCriteria) string {
+func scriptOf(exe string, argv []string, m MatchCriteria) (script string, interpreter bool) {
 	if len(argv) == 0 {
-		return ""
+		return "", false
 	}
 	if exe == "" && m.PidFile != "" { // not ours to read: what it was called as
 		exe = argv[0]
 	}
 	lang := interpreterName(exe, argv[0])
-	if lang == "" && !interpretsExec(exe, m) {
-		return ""
+	if lang == "" && !interpretsExec(exe, argv[0], m) {
+		return "", false
 	}
-	return scriptArg(lang, argv[1:])
+	return scriptArg(lang, argv[1:]), true
 }
 
 // scriptArg is the script among an interpreter's arguments.
@@ -395,7 +398,7 @@ func runsNoFile(lang, opt string) bool {
 	}
 	switch lang {
 	case "sh", "bash", "dash", "ksh", "zsh", "ash":
-		return strings.Contains(opt, "c")
+		return strings.ContainsAny(opt, "cs") // a string, stdin
 	case "python":
 		return opt[1] == 'c' || opt[1] == 'm'
 	case "perl", "ruby", "lua", "node":
@@ -426,10 +429,11 @@ func interpreterName(exe, argv0 string) string {
 }
 
 // interpretsExec reports whether exe is the program the "#!" line of
-// --exec has the kernel run, straight or by way of env(1).
-func interpretsExec(exe string, m MatchCriteria) bool {
+// --exec has the kernel run, straight or by way of env(1), and was called
+// as that: in a multi-call binary (busybox), sh and vi are the same file.
+func interpretsExec(exe, argv0 string, m MatchCriteria) bool {
 	name := shebangProgram(m.Exec)
-	if name == "" || !filepath.IsAbs(exe) {
+	if name == "" || !filepath.IsAbs(exe) || filepath.Base(argv0) != filepath.Base(name) {
 		return false
 	}
 	path, err := exec.LookPath(name)
