@@ -1601,6 +1601,11 @@ does not finish a `u!` account that is not locked yet, whose comment in
   stops the services that are `part-of` it too, as any stop does. They stayed
   up, and the next start of the service restarted them.
 
+- `slinitctl add-dep` to a service that is pinned started pins the new
+  dependency as well, as `start --pin` does those it has. It could be stopped
+  under the pinned service, and with a `stops-last` service in between a
+  shutdown waited for its timeout.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

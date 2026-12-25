@@ -82,7 +82,7 @@ func TestUnpinStartingWithSlowDependencyStopsAtShutdown(t *testing.T) {
 // (c) A start-pinned dependent that is STARTING but still waiting for
 // another dependency counts as stopped to its hard dependencies, which
 // may then stop underneath it while it still holds them. Here the pin
-// cannot keep d up: the edge in -> d is added after the pin was made.
+// does not keep d up: it is taken from d (dropDeptPin).
 // d stops with in still holding it, so it stays counted active.
 func cPinnedStartingSetup(t *testing.T) (*ServiceSet, []*testSvc) {
 	set, _ := newTestSet()
@@ -101,10 +101,17 @@ func cPinnedStartingSetup(t *testing.T) (*ServiceSet, []*testSvc) {
 	if err := set.AddDependency(in, d, DepRegular); err != nil {
 		t.Fatal(err)
 	}
+	dropDeptPin(set, d)
 	if in.State() != StateStarting || !in.IsStartPinned() {
 		t.Fatalf("in=%v pinned=%v, want STARTING and pinned", in.State(), in.IsStartPinned())
 	}
 	return set, sv
+}
+
+// dropDeptPin takes from s the pin it has through a dependent. add-dep did
+// not pass that pin on once, and what follows has to end well without it.
+func dropDeptPin(set *ServiceSet, s *testSvc) {
+	set.WithGraphLock(func() { s.deptPinnedStarted = false })
 }
 
 func completeStart(set *ServiceSet, s *testSvc) {
@@ -189,6 +196,7 @@ func TestUnpinStoppedServiceLeavesActiveCount(t *testing.T) {
 	if err := set.AddDependency(svc, dep, DepRegular); err != nil {
 		t.Fatal(err)
 	}
+	dropDeptPin(set, dep)
 	set.ForceStopService(dep)
 	set.WithGraphLock(func() {
 		svc.Stopped()

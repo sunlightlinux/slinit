@@ -7247,6 +7247,12 @@ func (sr *ServiceRecord) AddDep(to Service, depType DependencyType) *ServiceDep 
 			}
 		}
 	}
+	// A pin reaches the dependency that comes while it is set too, as
+	// PinStart has it reach the others.
+	if dep.IsHard() && sr.IsStartPinned() && !toRec.deptPinnedStarted {
+		toRec.propPinDpt = true
+		sr.services.AddPropQueue(to)
+	}
 
 	return dep
 }

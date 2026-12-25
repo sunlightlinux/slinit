@@ -92,3 +92,45 @@ func TestRmDepWakesDependencyWaitingToStop(t *testing.T) {
 		t.Errorf("%d services still counted active", n)
 	}
 }
+
+// The other way round: a dependency added (add-dep) to a service that is
+// pinned gets the pin too. Without it the shutdown waited until its timeout
+// for a dependency of a stops-last service, and that service for the rest.
+func TestAddDepCarriesPin(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "leaf", "mid", "top")
+	leaf, mid, top := svcs[0], svcs[1], svcs[2]
+	mid.Flags.StopsLast = true
+	if err := set.AddDependency(top, mid, DepRegular); err != nil {
+		t.Fatal(err)
+	}
+	set.StartService(leaf)
+	set.StartServiceUnlessShuttingDown(top, true)
+	if err := set.AddDependency(mid, leaf, DepRegular); err != nil {
+		t.Fatal(err)
+	}
+	if !leaf.IsStartPinned() {
+		t.Error("the pin did not reach the new dependency")
+	}
+	set.StopService(leaf)
+	wantState(t, leaf, StateStarted)
+	set.StopAllServices(ShutdownPoweroff)
+	for _, s := range svcs {
+		wantState(t, s, StateStopped)
+	}
+	wantActive(t, set, 0)
+
+	// An unpin lets go of it as of the others.
+	set2, _ := newTestSet()
+	svcs = addTestSvcs(t, set2, "leaf", "top")
+	leaf, top = svcs[0], svcs[1]
+	set2.StartService(leaf)
+	set2.StartServiceUnlessShuttingDown(top, true)
+	if err := set2.AddDependency(top, leaf, DepRegular); err != nil {
+		t.Fatal(err)
+	}
+	set2.UnpinService(top)
+	if leaf.IsStartPinned() {
+		t.Error("still pinned after the unpin")
+	}
+}
