@@ -1412,6 +1412,9 @@ does not finish a `u!` account that is not locked yet, whose comment in
   could not have its threads. With little room left it now enters the cgroup
   as its last act, right before it runs the command; the limit is as it was.
 
+- `namespace-cgroup` with a `slice` or `cgroup`, where `clone3` is refused,
+  still fails, but says why instead of `function not implemented`.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

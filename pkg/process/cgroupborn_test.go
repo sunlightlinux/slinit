@@ -356,3 +356,21 @@ func TestCgroupWithoutClone3NoRoom(t *testing.T) {
 		t.Error("refused: the command ran")
 	}
 }
+
+// A cgroup namespace's root is the cgroup the process is born in, so without
+// clone3 there can be none; "function not implemented" did not say so.
+func TestCgroupNamespaceWithoutClone3(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	old := clone3Refused
+	clone3Refused = func() bool { return true }
+	defer func() { clone3Refused = old }()
+	_, ch, err := StartProcess(ExecParams{CgroupPath: filepath.Join(root, "apps.slice", "web"),
+		Cloneflags: syscall.CLONE_NEWCGROUP, Command: []string{"/bin/true"}})
+	if err == nil {
+		<-ch
+	}
+	if err == nil || !strings.Contains(err.Error(), "namespace-cgroup") || !strings.Contains(err.Error(), "clone3(2) is refused") {
+		t.Errorf("error %v, want the reason", err)
+	}
+}

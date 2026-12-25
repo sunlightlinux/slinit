@@ -3461,6 +3461,10 @@ kernel stacks filters and takes the most restrictive result.
     alone leaves the host's */proc* in place, so the service still sees
     every process there; **private-pids** does not.
 
+    With a **slice** or **cgroup**, **namespace-cgroup** needs **clone3**(2):
+    where that is refused, as by Docker's default seccomp filter, the
+    service fails to start and the error says so.
+
     In the network namespace of **namespace-net**, **slinit-runner**(8)
     brings the loopback interface *lo* up (with 127.0.0.1 and ::1), as
     systemd does for **PrivateNetwork=**; a failure is logged and the

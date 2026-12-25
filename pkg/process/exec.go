@@ -770,6 +770,12 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		}
 		if fd, written, err := PrepareCgroupForFD(params.CgroupPath, params.CgroupSettings, params.cgroupLevels()); err == nil {
 			cgroupFD, params.cgroupWritten = fd, written
+			if params.Cloneflags&syscall.CLONE_NEWCGROUP != 0 && clone3Refused() {
+				fd.Close()
+				return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: errors.New(
+					"namespace-cgroup needs a process born in the service's cgroup, and clone3(2) is refused here " +
+						"(by a container's seccomp filter, or a kernel before 5.3)")}
+			}
 			cmd.SysProcAttr.UseCgroupFD = true
 			cmd.SysProcAttr.CgroupFD = int(fd.Fd())
 		}
