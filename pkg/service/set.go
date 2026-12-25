@@ -145,7 +145,8 @@ type ServiceSet struct {
 
 	// OnConsoleAcquire fires from ProcessService.BringUp just before a
 	// service that has RunsOnConsole (or StartsOnConsole) opens
-	// /dev/console. Wired by main.go to recovery.Debugger.StopOrDefer so the
+	// /dev/console, and before the pre-start-command of one that has
+	// start-when-idle. Wired by main.go to recovery.Debugger.StopOrDefer so the
 	// boot debugger releases its raw-mode grip on the tty BEFORE the
 	// child inherits it — otherwise interactive shells (bash --login)
 	// capture our raw termios as their "original" and can't ever get
