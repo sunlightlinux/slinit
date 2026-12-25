@@ -149,6 +149,29 @@ func ParseCapabilities(s string) ([]uintptr, error) {
 	return caps, nil
 }
 
+// ParseDaemonCapabilities parses the --capabilities of the
+// start-stop-daemon and supervise-daemon tools. A plain name is raised in
+// the ambient set and the bounding set is cut down to the names given.
+// "^name" is how OpenRC scripts write it (cap_iab(3)): raised in the
+// ambient set, the bounding set left alone, unless a plain name beside it
+// cuts that down. bounding is nil when it is to be left alone.
+func ParseDaemonCapabilities(s string) (ambient, bounding []uintptr, err error) {
+	limit := false
+	for _, word := range strings.Fields(strings.ReplaceAll(s, ",", " ")) {
+		name, iab := strings.CutPrefix(word, "^")
+		caps, err := ParseCapabilities(name)
+		if err != nil || len(caps) == 0 {
+			return nil, nil, fmt.Errorf("unknown capability: %s", word)
+		}
+		ambient = append(ambient, caps...)
+		limit = limit || !iab
+	}
+	if limit {
+		bounding = ambient
+	}
+	return ambient, bounding, nil
+}
+
 // Securebits constants from <linux/securebits.h>.
 const (
 	SecbitNoroot                  uint32 = 1 << 0

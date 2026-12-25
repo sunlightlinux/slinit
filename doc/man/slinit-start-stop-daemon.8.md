@@ -189,6 +189,9 @@ child before **exec**(2) — a peer task cannot set them from outside.
 :   **PR_SET_SECUREBITS** bitmask. Names (**keep_caps**,
     **no_setuid_fixup**, **noroot**, …) are parsed via
     **pkg/process.ParseSecurebits**.
+    **^cap_net_bind_service**, as OpenRC scripts write it
+    (**cap_iab**(3)), raises the capability and leaves the bounding set
+    alone (since 4.24.0).
 
 **--no-new-privs**
 :   Set **PR_SET_NO_NEW_PRIVS**(2) before **exec**(2).

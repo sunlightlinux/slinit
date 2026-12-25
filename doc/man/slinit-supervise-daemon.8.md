@@ -200,7 +200,8 @@ Same shape as **slinit-start-stop-daemon**(8): the following are
 applied inside the child, via **slinit-runner**(8), before **exec**(2).
 
 **--capabilities** *LIST*
-:   Ambient+bounding capability set.
+:   Ambient+bounding capability set. **^name** (**cap_iab**(3)) is
+    raised in the ambient set only (since 4.24.0).
 
 **--secbits** *BITS*
 :   **PR_SET_SECUREBITS** bitmask.

@@ -1040,6 +1040,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   it (`command_user="redis:redis"`); the whole of it was looked up as a user
   name and the start failed.
 
+- `--capabilities` of `slinit-start-stop-daemon` and
+  `slinit-supervise-daemon` takes `^cap_name`, the form OpenRC scripts use:
+  raised in the ambient set, the bounding set left alone.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

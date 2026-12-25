@@ -32,12 +32,14 @@ func runnerWrapArgs(opts Options, binary string, argv []string) (string, []strin
 		runnerArgs = append(runnerArgs, "--no-new-privs")
 	}
 	if opts.Capabilities != "" {
-		caps, err := process.ParseCapabilities(opts.Capabilities)
+		ambient, bounding, err := process.ParseDaemonCapabilities(opts.Capabilities)
 		if err != nil {
 			return "", nil, false, fmt.Errorf("--capabilities: %w", err)
 		}
-		for _, c := range caps {
+		for _, c := range ambient {
 			runnerArgs = append(runnerArgs, "--ambient-cap="+strconv.FormatUint(uint64(c), 10))
+		}
+		for _, c := range bounding {
 			runnerArgs = append(runnerArgs, "--bounding-cap="+strconv.FormatUint(uint64(c), 10))
 		}
 	}
