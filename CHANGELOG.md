@@ -87,7 +87,8 @@ not load them:
 
 A file converted by 4.24.0 may have any of them: convert it again with the old
 converter. So do that with a service that `slinit-openrc-convert` wrapped: it
-runs that program with `--openrc-run`, which 4.23.1's does not have. A `.mount`
+runs that program with `--openrc-run`, which 4.23.1's does not have; and with
+one of `slinit-runit-convert` whose scripts are run `--with-sv`. A `.mount`
 file with `UUID=` and the like in `what =` keeps `slinit-mount` 4.23.1 from
 mounting it. A systemd unit loaded directly is loaded, but without what 4.23.1
 does not know, the limits on its network interfaces included; the log says
