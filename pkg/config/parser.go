@@ -5228,9 +5228,8 @@ func parseNonColonOp(expr string) (varName string, op byte, operand string, ok b
 }
 
 // isValidDBusName does a permissive syntax check for a well-known
-// D-Bus bus name (dot-separated segments; each segment starts with a
-// letter or underscore; subsequent chars are letters, digits,
-// underscore, or dash). Colon-prefixed unique names (":1.42") are
+// D-Bus bus name (dot-separated segments of letters, digits, underscore
+// and dash; none starts with a digit). Colon-prefixed unique names (":1.42") are
 // NOT accepted here — those are runtime-assigned and never appear as
 // a config-side well-known name. Rejects any whitespace or control
 // character (visible early: an operator that typoed "my service"
@@ -5251,9 +5250,9 @@ func isValidDBusName(s string) bool {
 			segStart = true
 			continue
 		}
-		valid := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+		valid := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-'
 		if !segStart {
-			valid = valid || (c >= '0' && c <= '9') || c == '-'
+			valid = valid || (c >= '0' && c <= '9')
 		}
 		if !valid {
 			return false

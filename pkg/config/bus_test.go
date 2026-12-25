@@ -61,6 +61,8 @@ func TestIsValidDBusName(t *testing.T) {
 		"a.b",
 		"_x._y",
 		"org.example.svc-1",
+		"org.example.-x",
+		"-a.b",
 	}
 	for _, s := range good {
 		if !isValidDBusName(s) {
