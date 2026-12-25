@@ -848,7 +848,9 @@ verified with `git tag -v`.
 - `slinit-tmpfiles`: an `f` line whose path is a directory fails and leaves
   it alone, as in systemd. It gave the directory the mode of the file, such
   as 0644, with which nobody but root could enter it, and reported success.
-  An `e` line passes over what is not a directory, with a message.
+  An `e` line passes over what is not a directory, with a message. Compat:
+  an `f` line for a FIFO or a device fails too, where it set owner and
+  mode; use `z`, or `p` for the FIFO.
 
 - `slinit-tmpfiles`: a line of more than 64 KiB no longer makes the whole
   file unread. Lines may be of any length.
@@ -857,12 +859,16 @@ verified with `git tag -v`.
   other columns, and in the argument of `L` and `C`, as in systemd:
   `d /run/a\x20b` makes `a b`, not a directory with a backslash in its name.
   `\uNNNN` and `\UNNNNNNNN` are known too. Compat: a backslash that begins
-  no valid escape fails its line; one that is part of a name is written
-  `\\`.
+  no valid escape fails its line, and `\\` is one backslash, where it was
+  two. An escaped `%` begins a specifier: `\x25m` is the machine ID. **`r`,
+  `R` and `x` lines with an escape act on the path it stands for: they
+  matched nothing and now remove, or keep, what is there.** Look for a
+  backslash in the paths of your own files.
 
 - `slinit-sysusers`: `u NAME 70` where a group of another name has GID 70
-  gets another number, with a message, as in systemd, so that the user and
-  its own group have the same one.
+  gets another number, with a message, as in systemd, when the group of the
+  user is still to be made: both then have the same one. If that group is
+  there already, the user gets 70 as before.
 
 - **A running `bgprocess` service costs slinit nothing.** The end of its
   daemon is told by the kernel (a pidfd); each such service had a timer
