@@ -1512,6 +1512,10 @@ does not finish a `u!` account that is not locked yet, whose comment in
   (as `nfs-server.service` does), where systemd starts it always. It also
   stays up when the other one fails to start, where systemd stops it.
 
+- An `after:` in a slinit file no longer refuses a load that has no loop. With
+  `a: after: c`, `c: before: b` and `b: waits-for: a`, loading `a` first ended
+  in "cyclic dependency on 'a'", and loading `b` or `c` first did not.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

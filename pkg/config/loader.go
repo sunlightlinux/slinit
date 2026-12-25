@@ -2753,10 +2753,13 @@ func (dl *DirLoader) resolveDependencies(svc service.Service, desc *ServiceDescr
 			systemd := dl.systemdLoaded[svc.Name()]
 			unordered := spec.depType == service.DepSoft || systemd &&
 				spec.depType == service.DepWaitsFor && !slices.Contains(desc.After, depName)
-			unmark := unordered || spec.depType == service.DepBefore || spec.depType == service.DepAfter && systemd
+			// A slinit description's after: may lead back here without a
+			// loop, too (a: after: c; c: before: b; b: waits-for: a).
+			fileAfter := spec.depType == service.DepAfter && !systemd
+			unmark := unordered || spec.depType == service.DepBefore || spec.depType == service.DepAfter
 			if unmark && dl.loading[svc.Name()] {
 				delete(dl.loading, svc.Name())
-				dl.openWants[svc.Name()] = unordered
+				dl.openWants[svc.Name()] = unordered || fileAfter
 				depSvc, err = dl.loadServiceLocked(depName)
 				delete(dl.openWants, svc.Name())
 				dl.loading[svc.Name()] = true

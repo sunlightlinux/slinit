@@ -146,3 +146,32 @@ func TestReloadRefusesNewWantsLoop(t *testing.T) {
 		t.Error("the refused reload left something behind")
 	}
 }
+
+// An after: may lead back to the service that has it with no loop: here a
+// waits for c, and b for both. The load was refused from a alone.
+func TestAfterLeadingBackIsNoLoop(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "slinit.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for n, deps := range map[string]string{
+		"a": "after: c\n", "c": "before: b\n", "b": "waits-for: a\n",
+		// A real one, still refused.
+		"x": "after: z\n", "z": "before: y\nwaits-for: x\n", "y": "waits-for: x\n",
+	} {
+		writeServiceFile(t, filepath.Join(root, "slinit.d"), n, "type = internal\n"+deps)
+	}
+	for _, first := range []string{"a", "b", "c", "x", "y", "z"} {
+		ss, dl, _ := cycleLoader(t, root)
+		_, err := dl.LoadService(first)
+		if first < "x" && err != nil {
+			t.Errorf("load %s: %v", first, err)
+		}
+		if first >= "x" && (err == nil || !strings.Contains(err.Error(), "cyclic dependency")) {
+			t.Errorf("load %s: %v, want the loop refused", first, err)
+		}
+		if first >= "x" && ss.FindService(first, false) != nil {
+			t.Errorf("%s stays loaded", first)
+		}
+	}
+}
