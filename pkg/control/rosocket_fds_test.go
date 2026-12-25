@@ -3,11 +3,14 @@ package control
 import (
 	"errors"
 	"net"
+	"os"
+	"os/exec"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/internal/unixsock/unixsocktest"
 )
 
@@ -62,5 +65,42 @@ func TestReopenKeepsTheReadOnlySocket(t *testing.T) {
 	}
 	if _, _, err := ReadPacket(c); err != nil {
 		t.Error(err)
+	}
+}
+
+// A switch-root closes the process's sockets for its exec. When that fails,
+// Reopen has both control sockets answer again. In a child, whose sockets are
+// its own.
+func TestReopenAfterReleaseSockets(t *testing.T) {
+	const child = "SLINIT_TEST_REOPEN_RELEASED"
+	if os.Getenv(child) == "" {
+		cmd := exec.Command("/proc/self/exe", "-test.run=^TestReopenAfterReleaseSockets$", "-test.timeout=60s")
+		cmd.Env = append(os.Environ(), child+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
+	s, _, ro := setupROServer(t)
+	unixsock.ReleaseSockets()
+	if !unixsock.Settle(20 * time.Second) {
+		t.Fatal("closes are still under way")
+	}
+	if c, err := net.Dial("unix", ro); err == nil {
+		c.Close()
+		t.Fatal("setup: the socket is still open")
+	}
+	if err := s.Reopen(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{s.sockPath, ro} {
+		c := connectTest(t, path)
+		if err := WritePacket(c, CmdQueryVersion, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := ReadPacket(c); err != nil {
+			t.Errorf("%s: %v", path, err)
+		}
+		c.Close()
 	}
 }

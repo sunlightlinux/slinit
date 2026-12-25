@@ -2184,6 +2184,11 @@ func main() {
 			logger.Error("%v", err)
 			if stopped {
 				switchRootActive.Store(false)
+				// Closed for the exec (SettleForExec). The shell may ask
+				// for a reboot over it.
+				if err := ctrlServer.Reopen(); err != nil {
+					logger.Error("Failed to reopen control socket: %v", err)
+				}
 				logger.Error("switch-root failed: shell on /dev/console (exit shell to reboot)")
 				runRescueShell("switch-root", logger)
 				shutdownGate.Request(service.ShutdownReboot, 0)

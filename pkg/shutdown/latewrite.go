@@ -84,11 +84,16 @@ var stateWriteTimeout = 5 * time.Second
 // SettleForExec waits, for a limited time, for the writes and closes of this process
 // that are still under way, and returns an error when one does not end: an
 // execve would wait for its thread for good. For the exec of a switch-root;
-// SoftReboot and Execute do the same on their own.
+// SoftReboot and Execute do the same on their own. What SetBeforeExec's
+// function closes may be closed when an error is returned, too.
 func SettleForExec(logger *logging.Logger) error {
 	flushQueuedUtmp(logger)
 	settleUtmpWrites(logger)
 	settleStateWrites(logger)
+	if lateWriteStuck.Load() {
+		return errLateWrite
+	}
+	beforeExec()
 	settleCloses(logger)
 	if lateWriteStuck.Load() {
 		return errLateWrite

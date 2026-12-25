@@ -55,6 +55,10 @@ type Server struct {
 	// Reopen() can wait for the old loop to exit before starting a new one.
 	acceptWg sync.WaitGroup
 
+	// reopening is held by Reopen: SIGUSR1 and a switch-root that failed
+	// may both ask.
+	reopening sync.Mutex
+
 	// stopAccept is closed to signal the current acceptLoop to exit.
 	// Replaced on each Reopen() call.
 	stopAccept chan struct{}
@@ -350,8 +354,11 @@ func (s *Server) removeConnection(c *Connection) {
 
 // Reopen closes and re-opens the control socket. This is called on
 // SIGUSR1 to recover from situations where the socket was unavailable
-// (e.g. filesystem was read-only during early boot).
+// (e.g. filesystem was read-only during early boot), and after a
+// switch-root that failed, which has closed the socket for its exec.
 func (s *Server) Reopen() error {
+	s.reopening.Lock()
+	defer s.reopening.Unlock()
 	// Signal the old acceptLoop to stop. Cleared as Stop does: when the
 	// new socket cannot be bound below (a full /run, no free descriptor),
 	// the next SIGUSR1, or Stop at shutdown, closed the channel a second

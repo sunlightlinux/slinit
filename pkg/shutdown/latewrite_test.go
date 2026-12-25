@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/statefile"
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -242,12 +243,19 @@ func TestSettleForExec(t *testing.T) {
 	t.Cleanup(func() { flushUtmp, stateWriteTimeout, utmpFlushTimeout, utmpLeft = origFlush, origLimit, origUtmp, nil })
 	stateWriteTimeout, utmpFlushTimeout = 10*time.Millisecond, 10*time.Millisecond
 	flushUtmp = nil
-	if err := SettleForExec(testLogger()); err != nil {
-		t.Errorf("with nothing under way: %v", err)
+	origBefore, origClose := beforeExec, closeWait
+	t.Cleanup(func() { beforeExec, closeWait = origBefore, origClose })
+	before := 0
+	beforeExec = func() { before++ }
+	if err := SettleForExec(testLogger()); err != nil || before != 1 {
+		t.Errorf("with nothing under way: %v, %d call(s) of beforeExec", err, before)
 	}
 	end := statefile.Begin()
 	err := SettleForExec(testLogger())
 	end()
+	if before != 1 {
+		t.Error("closed beside a write that does not end")
+	}
 	if err == nil {
 		t.Error("no error beside a write that does not end")
 	}
@@ -259,5 +267,13 @@ func TestSettleForExec(t *testing.T) {
 	flushUtmp = func(time.Duration) bool { return false }
 	if err := SettleForExec(testLogger()); err == nil {
 		t.Error("no error beside a utmp write that does not end")
+	}
+	lateWriteStuck.Store(false)
+	flushUtmp, closeWait = nil, 10*time.Millisecond
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold); unixsock.Settle(20 * time.Second) })
+	beforeExec = func() { unixsock.CloseWithin(closerFunc(func() { <-hold }), nil, 0) }
+	if err := SettleForExec(testLogger()); err == nil {
+		t.Error("no error beside a close that does not end")
 	}
 }
