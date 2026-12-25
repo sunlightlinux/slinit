@@ -401,12 +401,15 @@ func dupFile(f *os.File) (*os.File, error) {
 	return os.NewFile(uintptr(fd), f.Name()), nil
 }
 
-// vtIsFront reports whether a session on vtnr is the one in front. As in
-// sessionIsActive, a session without a VT, or a seat whose foreground is
-// unknown, counts as in front.
-func vtIsFront(vtnr uint32) bool {
+// vtIsFront reports whether session id, on vtnr, is the one in front. As in
+// sessionIsActive, one on a seat whose foreground is unknown counts as in
+// front. (A session without a seat gets no devices.)
+func vtIsFront(id string, vtnr uint32) bool {
+	if vtnr == 0 {
+		return inFront(id)
+	}
 	vt := currentVT.Load()
-	return vtnr == 0 || vt == 0 || vtnr == vt
+	return vt == 0 || vtnr == vt
 }
 
 // syncDevicesToVT pauses the devices of every session that is no longer
@@ -431,12 +434,12 @@ func (m *manager) syncDevicesToVT() {
 		}
 	}
 	for id, sd := range devices {
-		if !vtIsFront(sd.vtnr) {
+		if !vtIsFront(id, sd.vtnr) {
 			queueDevNotesLocked(pauseDevicesLocked(id, sd))
 		}
 	}
 	for id, sd := range devices {
-		if vtIsFront(sd.vtnr) {
+		if vtIsFront(id, sd.vtnr) {
 			queueDevNotesLocked(resumeDevicesLocked(id, sd))
 		}
 	}
@@ -695,7 +698,7 @@ func takeDevice(id, controller string, major, minor uint32) (dbus.UnixFD, bool, 
 		return 0, false, errnoError(unix.ENODEV, path)
 	}
 
-	inactive := !vtIsFront(sd.vtnr)
+	inactive := !vtIsFront(id, sd.vtnr)
 	if inactive {
 		pauseDevice(f)
 	} else if isDRMNode(path) {

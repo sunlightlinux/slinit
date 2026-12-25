@@ -57,16 +57,17 @@ func readActiveVT() (uint32, bool) {
 
 // sessionIsActive reports whether rec is the foreground session.
 //
-// A seat0 session with no VT number is deliberately reported active.
-// elogind would call it inactive, but we have no way to prove such a
-// session is in the background, and marking a live desktop inactive
-// costs it polkit's allow_active and GDM's session lookup.
+// A session on a seat has no VT number only where the seat has no VTs
+// (checkCreateSessionArgs); novt.go says which of those is in front.
 func sessionIsActive(rec SessionRecord) bool {
-	vt := currentVT.Load()
-	if vt == 0 || rec.SeatID == "" || rec.VTNr == 0 {
+	switch vt := currentVT.Load(); {
+	case rec.SeatID == "":
 		return true
+	case rec.VTNr == 0:
+		return inFront(rec.ID)
+	default:
+		return vt == 0 || rec.VTNr == vt
 	}
-	return rec.VTNr == vt
 }
 
 func sessionState(rec SessionRecord) string {
@@ -88,7 +89,11 @@ func activeSessionOnSeat(recs []SessionRecord, seatID string) (SessionRecord, bo
 		if r.SeatID != seatID {
 			continue
 		}
-		if vt == 0 || r.VTNr == vt {
+		front := vt == 0 || r.VTNr == vt
+		if r.VTNr == 0 && seatFront.Load() != nil {
+			front = inFront(r.ID)
+		}
+		if front {
 			found, ok = r, true
 		}
 	}
@@ -311,10 +316,14 @@ func activateVT(vt uint32) error {
 }
 
 // activateSession brings a session to the foreground by switching to
-// its VT. A session without one (no seat, or no VT number) has nothing
-// to switch to, and is already reported active.
-func activateSession(rec SessionRecord) *dbus.Error {
-	if rec.SeatID == "" || rec.VTNr == 0 {
+// its VT, or on a seat without VTs by itself (novt.go). A session without a
+// seat has nowhere to switch to, and is always active.
+func (m *manager) activateSession(rec SessionRecord) *dbus.Error {
+	if rec.SeatID == "" {
+		return nil
+	}
+	if rec.VTNr == 0 {
+		m.bringToFront(rec.ID)
 		return nil
 	}
 	if err := activateVT(rec.VTNr); err != nil {

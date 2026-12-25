@@ -394,7 +394,7 @@ func giveBackDevices(id, controller string) {
 			sd.paused[d.key] = true
 		}
 	}
-	if vtIsFront(sd.vtnr) {
+	if vtIsFront(id, sd.vtnr) {
 		queueDevNotesLocked(resumeDevicesLocked(id, sd))
 	} else {
 		queueDevNotesLocked(pauseDevicesLocked(id, sd))

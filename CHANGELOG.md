@@ -1394,6 +1394,16 @@ does not finish a `u!` account that is not locked yet, whose comment in
   *ReloadConfig*, elogind's name for *Reload*, is accepted, so elogind's
   `loginctl reload` works.
 
+- **slinit-logind: a seat without virtual terminals has one active
+  session.** On a kernel without them, and in a container, every session on
+  *seat0* was *Active* at once, a greeter's or one switched away from as well as
+  the user's; the seat had no *ActiveSession*, in its record under
+  */run/systemd/seats* either, and *ActivateSession* did nothing. As in systemd
+  and elogind, the session that opens is now the active one,
+  *ActivateSession*, *SwitchToNext* and *SwitchToPrevious* bring another to
+  the front, with its devices, and when the active one ends there is none. A
+  machine with virtual terminals is not concerned.
+
 ## [4.23.1] — 2026-12-20
 
 One fix on top of 4.23.0: the kernel's messages were added to the system

@@ -84,6 +84,14 @@ session, and brings it back only when it observes its own session's
 permanently active never produces that transition, and the greeter
 comes back as a blank screen after logout.
 
+Where there are no virtual terminals — a kernel without them, a
+container — the daemon keeps count itself, as systemd and elogind do
+(since 4.24.0): a session that opens on the seat becomes its active
+one, *ActivateSession*, *SwitchToNext* and *SwitchToPrevious* bring
+another to the front, and when the active one ends none is, until then.
+A restarted daemon goes on with the session that was in front. Before,
+every session of such a seat was active at once.
+
 ## Idleness
 
 Since 4.6.0 each session reports whether its user is idle, in the

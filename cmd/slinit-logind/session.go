@@ -580,6 +580,7 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 		return SessionRecord{}, errLeaderExited(pid)
 	}
 
+	m.openedInFront(rec)
 	// Compat: libelogind/libsystemd clients (polkitd, PAM helpers,
 	// sd_pid_get_session, etc.) read state directly from
 	// /run/systemd/sessions/<id> in shell-variable format. Without
@@ -734,6 +735,7 @@ func (m *manager) endSession(id string, stopped bool) *dbus.Error {
 	_ = os.Remove(compatSessionFile(id))
 	_ = os.Remove(sessionFile(id))
 	sessionRecords.forget(sessionFile(id))
+	endedInFront(id)
 	m.removeScope(rec.Scope) // now, or once its last process has gone
 	// Drop the per-Session D-Bus object + fire SessionRemoved.
 	if m.conn != nil {
@@ -1391,10 +1393,11 @@ func errNotOnSeat(id, seat string) *dbus.Error {
 // activateIfAllowed activates rec's session if the caller may switch its
 // seat's VT. The session is read again after that, as polkit may have
 // prompted: only the one asked about, still on that seat, comes to the front.
-// One with no seat or VT has nothing to bring there (activateSession), and
-// nobody is asked for a password for that.
+// One with no seat, or in front already of a seat without VTs, has nothing
+// to bring there (activateSession), and nobody is asked for a password for
+// that.
 func (m *manager) activateIfAllowed(sender dbus.Sender, msg dbus.Message, rec SessionRecord, what string) *dbus.Error {
-	prompt := dbusservice.MayPrompt(msg, false) && rec.SeatID != "" && rec.VTNr != 0
+	prompt := dbusservice.MayPrompt(msg, false) && rec.SeatID != "" && (rec.VTNr != 0 || !inFront(rec.ID))
 	if err := m.mayChvt(sender, rec.SeatID, what, prompt); err != nil {
 		return err
 	}
@@ -1405,7 +1408,7 @@ func (m *manager) activateIfAllowed(sender dbus.Sender, msg dbus.Message, rec Se
 	if now.SeatID != rec.SeatID {
 		return errNotOnSeat(rec.ID, rec.SeatID)
 	}
-	return activateSession(now)
+	return m.activateSession(now)
 }
 
 // LockSession / UnlockSession emit the Lock / Unlock signal on the

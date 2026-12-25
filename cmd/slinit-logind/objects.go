@@ -1019,12 +1019,16 @@ func (s *seatObject) switchStep(sender dbus.Sender, msg dbus.Message, forward bo
 	if err := s.m.mayChvt(sender, s.id, what, dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
-	rec, ok := stepSession(loadSessionRecords(), s.id, currentVT.Load(), forward)
+	recs := loadSessionRecords()
+	rec, ok := stepSession(recs, s.id, currentVT.Load(), forward)
+	if !seatHasVTs(s.id) {
+		rec, ok = stepFront(recs, s.id, forward)
+	}
 	if !ok {
 		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
 			[]any{"No other session on seat " + s.id + " to switch to"})
 	}
-	return activateSession(rec)
+	return s.m.activateSession(rec)
 }
 
 // stepSession picks the session on seat whose VT follows (or precedes)

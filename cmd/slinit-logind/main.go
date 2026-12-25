@@ -1295,6 +1295,7 @@ func main() {
 	if vt, ok := readActiveVT(); ok {
 		currentVT.Store(vt)
 	}
+	loadSeatFront()
 	// Re-register per-object exports for any sessions that persisted
 	// across a slinit-logind restart. Without this loginctl show-session
 	// would 404 on the object path for sessions that PAM created before

@@ -602,7 +602,7 @@ func (m *manager) callerActiveLocalSession(sender dbus.Sender, uid uint32) (stri
 	// sessionIsActive calls a session with no VT active, which is right
 	// for what a desktop is shown and wrong for granting power: here the
 	// foreground has to be known, and this has to be the session in it.
-	if currentVT.Load() == 0 {
+	if currentVT.Load() == 0 || rec.VTNr == 0 {
 		return "", "foreground VT unknown"
 	}
 	active, ok := activeSessionOnSeat(loadSessionRecords(), rec.SeatID)
