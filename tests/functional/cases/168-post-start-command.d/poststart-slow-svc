@@ -1,8 +1,7 @@
 type = process
 depends-on: system-init
-# The post-hook sleeps 4s before touching its marker. Since post-start
-# runs asynchronously, the service must reach STARTED almost immediately
-# — NOT block waiting for the hook. That's the key contract: a slow
-# post-hook cannot delay the parent's promotion to STARTED.
-post-start-command = /bin/sh -c "sleep 4; echo late > /tmp/168-slow-marker"
+# The post-hook waits for a file that the test makes once it has seen the
+# service STARTED: a slow hook must not delay that.
+hook-timeout = 120
+post-start-command = /bin/sh -c "while [ ! -e /tmp/168-go ]; do sleep 0.2; done; echo late > /tmp/168-slow-marker"
 command = /bin/sh -c "exec sleep 600"

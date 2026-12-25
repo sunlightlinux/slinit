@@ -3,8 +3,8 @@
 # Validates:
 #   1. post-start-command fires shortly after the service reaches STARTED.
 #   2. post-start-command is asynchronous — it does NOT block the
-#      service from promoting to STARTED. A hook that sleeps for
-#      several seconds must not delay STARTED.
+#      service from promoting to STARTED: one that has not ended yet
+#      must not delay STARTED.
 #
 # Semantics under test (pkg/service/process.go runOneShotUp): after
 # startProcess() succeeds, the hook is launched in a goroutine; the
@@ -24,14 +24,10 @@ else
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
 fi
 
-# Slow-hook service: STARTED must happen fast (well under the 4s the
-# hook sleeps), and the marker must NOT yet be there when we check.
+# Slow-hook service: STARTED while its hook still waits for /tmp/168-go.
 wait_for_service "poststart-slow-svc" "STARTED" 10
 assert_service_state "poststart-slow-svc" "STARTED" "poststart-slow-svc reaches STARTED without waiting for hook"
 
-# Confirm the hook is still sleeping — its marker cannot exist yet.
-# There's some race between when we get here and when the hook writes,
-# so allow a small window: check within 1 second of STARTED.
 _TESTS_RUN=$((_TESTS_RUN + 1))
 if [ ! -f /tmp/168-slow-marker ]; then
     echo "OK: slow post-hook has not yet fired (STARTED promoted without waiting)"
@@ -40,8 +36,9 @@ else
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
 fi
 
-# After the sleep completes, the marker should appear. Give ample slack.
-sleep 6
+touch /tmp/168-go
+i=0
+while [ ! -f /tmp/168-slow-marker ] && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
 _TESTS_RUN=$((_TESTS_RUN + 1))
 if [ -f /tmp/168-slow-marker ]; then
     echo "OK: slow post-hook eventually completed and wrote its marker"
