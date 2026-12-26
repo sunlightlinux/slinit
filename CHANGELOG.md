@@ -280,6 +280,11 @@ verified with `git tag -v`.
   82 ms of CPU time to boot, was 152 ms. With 5000 services slinit also has
   12 % less memory afterwards.
 
+- **`slinitctl status` of a service without a cgroup of its own no longer
+  looks at every process on the machine** to find the service's children:
+  it asks the kernel for them. With 3000 processes running, 6 ms instead of
+  23 ms. A kernel without `CONFIG_PROC_CHILDREN` is served as before.
+
 ## [4.24.2] — 2026-12-26
 
 No change to slinit or to any of its programs: one test fix on top of

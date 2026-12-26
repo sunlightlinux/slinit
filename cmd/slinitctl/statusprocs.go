@@ -78,30 +78,24 @@ func procLabel(procRoot, pid string) string {
 }
 
 // descendants returns pid and every process below it, pid first, then
-// in ascending order, from the parent links in procRoot/*/stat. A pid
-// that is gone gives nothing.
+// in ascending order. A pid that is gone gives nothing. The kernel lists the
+// children of a process where it is built with CONFIG_PROC_CHILDREN; without
+// that, they are found by the parent links in procRoot/*/stat, a look at
+// every process there is.
 func descendants(pid int, procRoot string) []int {
 	if _, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid))); err != nil {
 		return nil
 	}
-	entries, err := os.ReadDir(procRoot)
-	if err != nil {
-		return []int{pid}
-	}
-	children := map[int][]int{}
-	for _, e := range entries {
-		p, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		if pp, ok := statPPid(filepath.Join(procRoot, e.Name(), "stat")); ok {
-			children[pp] = append(children[pp], p)
-		}
+	children := func(p int) []int { return listedChildren(p, procRoot) }
+	self := strconv.Itoa(pid)
+	if _, err := os.Stat(filepath.Join(procRoot, self, "task", self, "children")); err != nil {
+		byParent := childrenByParent(procRoot)
+		children = func(p int) []int { return byParent[p] }
 	}
 	out := []int{pid}
 	seen := map[int]bool{pid: true}
 	for queue := []int{pid}; len(queue) > 0; queue = queue[1:] {
-		for _, c := range children[queue[0]] {
+		for _, c := range children(queue[0]) {
 			if !seen[c] {
 				seen[c] = true
 				out = append(out, c)
@@ -111,6 +105,36 @@ func descendants(pid int, procRoot string) []int {
 	}
 	sort.Ints(out[1:])
 	return out
+}
+
+// listedChildren reads the children of each thread of pid.
+func listedChildren(pid int, procRoot string) (pids []int) {
+	files, _ := filepath.Glob(filepath.Join(procRoot, strconv.Itoa(pid), "task", "*", "children"))
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		for _, w := range strings.Fields(string(b)) {
+			if p, err := strconv.Atoi(w); err == nil {
+				pids = append(pids, p)
+			}
+		}
+	}
+	return pids
+}
+
+// childrenByParent finds the children of every process in procRoot.
+func childrenByParent(procRoot string) map[int][]int {
+	children := map[int][]int{}
+	entries, _ := os.ReadDir(procRoot)
+	for _, e := range entries {
+		p, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		if pp, ok := statPPid(filepath.Join(procRoot, e.Name(), "stat")); ok {
+			children[pp] = append(children[pp], p)
+		}
+	}
+	return children
 }
 
 // statPPid reads the parent pid from a /proc/PID/stat line. The comm

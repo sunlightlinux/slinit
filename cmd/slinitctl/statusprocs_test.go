@@ -2,10 +2,14 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -65,6 +69,62 @@ func TestPrintProcessesOwnCgroup(t *testing.T) {
 func TestDescendantsOfAGoneProcess(t *testing.T) {
 	if got := descendants(999, fakeProc(t, map[int]int{100: 1})); got != nil {
 		t.Errorf("got %v for a pid that is gone", got)
+	}
+}
+
+// Where the kernel lists the children of a process, those of all its threads
+// are taken, and theirs; no other process is looked at.
+func TestDescendantsAsTheKernelListsThem(t *testing.T) {
+	proc := t.TempDir()
+	for file, list := range map[string]string{
+		"100/task/100/children": "104 101 ", "100/task/110/children": "103 ",
+		"101/task/101/children": "102 ", "102/task/102/children": "",
+		"103/task/103/children": "", "200/task/200/children": "201 ",
+	} {
+		f := filepath.Join(proc, file)
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(list), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := descendants(100, proc); !slices.Equal(got, []int{100, 101, 102, 103, 104}) {
+		t.Errorf("got %v", got)
+	}
+}
+
+// The two ways agree on real processes.
+func TestDescendantsOfARealProcess(t *testing.T) {
+	cmd := exec.Command("/bin/sh", "-c", "sleep 1000 & (sleep 1000; true) & echo; wait")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait()
+	defer syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	if _, err := out.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	// The shell, its two children and the subshell's sleep.
+	var got []int
+	for end := time.Now().Add(20 * time.Second); len(got) != 4; time.Sleep(5 * time.Millisecond) {
+		if got = descendants(cmd.Process.Pid, "/proc"); time.Now().After(end) {
+			t.Fatalf("got %v, want 4 processes", got)
+		}
+	}
+	byParent := childrenByParent("/proc")
+	want := []int{cmd.Process.Pid}
+	for i := 0; i < len(want); i++ {
+		want = append(want, byParent[want[i]]...)
+	}
+	slices.Sort(want[1:])
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, by the parent links %v", got, want)
 	}
 }
 
