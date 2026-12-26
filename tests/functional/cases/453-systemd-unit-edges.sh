@@ -10,7 +10,7 @@
 #     socket unit costs only itself;
 #   - RuntimeDirectory=./a///./b/. is a/b, as path_simplify makes it: the
 #     converted file was refused by the loader;
-#   - a system call filter slinit cannot read (uname:EILSEQ), and
+#   - a system call filter slinit cannot read (uname:EWHAT), and
 #     RootDirectory= beside Type=oneshot, refuse the unit at conversion
 #     instead of leaving a file that does not load;
 #   - SystemCallArchitectures=native s390x keeps native and says s390x is
@@ -40,9 +40,9 @@ printf '[Service]\nExecStart=/bin/true\nRuntimeDirectory=./a///./b/.\n' > "$WORK
 _out=$(slinit-systemd-convert "$WORK/rd.service" 2>/dev/null)
 assert_contains "$_out" "runtime-directory = a/b" "RuntimeDirectory=./a///./b/. is a/b"
 
-printf '[Service]\nExecStart=/bin/true\nSystemCallFilter=~uname:EILSEQ\n' > "$WORK/sc.service"
+printf '[Service]\nExecStart=/bin/true\nSystemCallFilter=~uname:EWHAT\n' > "$WORK/sc.service"
 _err=$(slinit-systemd-convert "$WORK/sc.service" 2>&1 >/dev/null)
-assert_contains "$_err" "SystemCallFilter" "a per-syscall errno refuses the unit"
+assert_contains "$_err" "SystemCallFilter" "an errno that does not exist refuses the unit"
 
 printf '[Service]\nType=oneshot\nExecStart=/bin/true\nRootDirectory=/srv/jail\n' > "$WORK/ch.service"
 _err=$(slinit-systemd-convert "$WORK/ch.service" 2>&1 >/dev/null)

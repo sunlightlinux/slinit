@@ -1789,10 +1789,14 @@ func splitRunnerRlimits(limits []Rlimit) (runner, outside []Rlimit) {
 // the system call. A filter that does not build is slinit-runner's to
 // report.
 func filterDenies(p ExecParams, name string) bool {
-	if len(p.SeccompFilter) == 0 || p.SeccompErrorAction == "log" {
+	if len(p.SeccompFilter) == 0 {
 		return false
 	}
-	f, err := seccomp.Build(p.SeccompFilter, seccomp.ModeAllow, p.SeccompArchitectures, seccomp.ErrnoAction(unix.EPERM), nil)
+	def, err := seccomp.ParseAction(p.SeccompErrorAction)
+	if err != nil {
+		return false
+	}
+	f, err := seccomp.Build(p.SeccompFilter, seccomp.ModeAllow, p.SeccompArchitectures, def, nil)
 	return err == nil && f.Denies(name)
 }
 

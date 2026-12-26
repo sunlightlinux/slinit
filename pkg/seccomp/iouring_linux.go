@@ -282,8 +282,11 @@ func RestrictIOUringSUIDSGID() error {
 }
 
 // Denies reports whether f refuses the named syscall. A log-only filter
-// refuses nothing.
+// refuses only what it names with an action of its own.
 func (f *Filter) Denies(name string) bool {
+	if _, ok := f.Refusals[name]; ok {
+		return true
+	}
 	if f.DefaultAction == ActionLog {
 		return false
 	}

@@ -19,8 +19,9 @@ assert_eq "$(cat /run/t468/binds.out 2>&1 | tr '\n' ' ')" "t468 content file rw 
 assert_eq "$(cat /run/t468/env.out 2>&1 | sed 's/ *$//' | tr '\n' ';')" \
     "arg /var/lib/t468a/x:/var/lib/t468b;run /run/t468-rt;groups 4242;" \
     "a bare command is found in the service's PATH, with its directories and groups"
-assert_eq "$([ -e /run/t468/filter.out ] && echo ran || echo refused)" "refused" \
-    "a filter that takes a call away with an errno of its own does not let it through"
+assert_contains "$(cat /run/t468/filter.out 2>&1)" "Illegal byte sequence" \
+    "a filter that takes a call away with an errno of its own answers it with that errno"
+assert_eq "$([ -d /run/t468/made ] && echo made)" "" "and does not let the call through"
 [ -s /run/t468/binds.out ] || cat /run/t468/*.ctl
 
 for s in late binds env maker; do

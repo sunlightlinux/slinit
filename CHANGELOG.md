@@ -54,6 +54,12 @@ verified with `git tag -v`.
   program through `nice`, `env`, `chpst` and the like with options or
   assignments between (`nice -n 5 sv t x`). Nothing answers that `sv`
   under slinit.
+- **`system-call-filter` takes an action per system call**
+  (`uname:EPERM`, `@clock:ENOSYS`, `ptrace:kill`), as systemd's
+  `SystemCallFilter=` does. A unit with one was refused, so its service
+  did not run at all; now the call is refused with the errno the unit
+  gives. An allow-list from which a later `~` line takes part of
+  `@default` was refused too, and is now converted.
 
 ## [4.24.2] — 2026-12-26
 

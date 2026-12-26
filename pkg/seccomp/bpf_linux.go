@@ -73,7 +73,8 @@ func x32Reject() []unix.SockFilter {
 //  3. RET KILL_PROCESS (the unconditional arch-reject).
 //  4. Load nr (offset 0).
 //  5. For each filtered syscall: if nr==N → RET ALLOW (allow mode) or
-//     RET <default> (deny mode).
+//     RET <default> (deny mode). A syscall in f.Refusals returns its
+//     own action in both.
 //  6. RET <default-action> (everything else): KILL in allow mode,
 //     ALLOW in deny mode.
 //
@@ -95,7 +96,13 @@ func Compile(f *Filter) ([]unix.SockFilter, error) {
 			return nil, fmt.Errorf("seccomp: syscall %q unknown on %s, refusing to filter without it", name, NativeArch())
 		}
 	}
+	for name := range f.Refusals {
+		if !KnownSyscall(name) {
+			return nil, fmt.Errorf("seccomp: syscall %q unknown on %s, refusing to filter without it", name, NativeArch())
+		}
+	}
 	syscalls := f.SortedSyscallNumbers()
+	unfiltered := len(f.Syscalls) == 0 && len(f.Refusals) == 0
 
 	// Compute the default action for the "non-allowed" side and the
 	// per-entry hit action.
@@ -116,8 +123,8 @@ func Compile(f *Filter) ([]unix.SockFilter, error) {
 		// system-call-architectures=native killed the service at its
 		// first call.
 		// f.Syscalls, not syscalls: a list naming only calls this arch
-		// lacks is still a list.
-		if len(f.Syscalls) == 0 {
+		// lacks is still a list. So is one with nothing but refusals.
+		if unfiltered {
 			defaultAction = ActionAllow
 		}
 	case ModeDeny:
@@ -186,7 +193,7 @@ func Compile(f *Filter) ([]unix.SockFilter, error) {
 		// With no filter list nothing is being refused, natively or
 		// otherwise: system-call-architectures alone only limits which
 		// arches may call at all, as systemd installs it.
-		if len(f.Syscalls) == 0 {
+		if unfiltered {
 			refuseAction = ActionAllow
 		}
 		prog = append(prog, retInsn(refuseAction))
@@ -201,7 +208,14 @@ func Compile(f *Filter) ([]unix.SockFilter, error) {
 		prog = append(prog, x32Reject()...)
 	}
 
-	// 4. Per-syscall branches for the main filter.
+	// 4. Per-syscall branches for the main filter, the refusals with an
+	// action of their own first.
+	for _, r := range f.sortedRefusals() {
+		prog = append(prog, unix.SockFilter{
+			Code: bpfJMP | bpfJEQ | bpfK, K: uint32(r.nr), Jt: 0, Jf: 1,
+		})
+		prog = append(prog, retInsn(r.act))
+	}
 	for _, n := range syscalls {
 		prog = append(prog, unix.SockFilter{
 			Code: bpfJMP | bpfJEQ | bpfK, K: uint32(n), Jt: 0, Jf: 1,

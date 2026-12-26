@@ -1597,7 +1597,8 @@ const mountOnRootRefused = "a mount on the root directory is not supported " +
 // validateSeccompItems checks that every system-call-filter /
 // system-call-log entry is one of: a syscall name (of any architecture
 // slinit has a table for), a recognised @group, or — only as the very first item across the
-// merged list — the '~' deny-mode prefix. Errors here surface at parse
+// merged list — the '~' deny-mode prefix. A system-call-filter entry may
+// have an action of its own (uname:EPERM). Errors here surface at parse
 // time so a typo can never produce a silently-empty filter at boot.
 func validateSeccompItems(setting string, items []string) error {
 	for i, it := range items {
@@ -1613,6 +1614,13 @@ func validateSeccompItems(setting string, items []string) error {
 			if it == "" {
 				continue
 			}
+		}
+		if setting == "system-call-filter" {
+			name, _, _, err := seccomp.SplitItemAction(it)
+			if err != nil {
+				return fmt.Errorf("%s: %w", setting, err)
+			}
+			it = name
 		}
 		if strings.HasPrefix(it, "@") {
 			if _, ok := seccomp.ExpandGroup(it); !ok {

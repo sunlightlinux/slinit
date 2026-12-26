@@ -1,12 +1,11 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/seccomp"
+	"golang.org/x/sys/unix"
 )
 
 // Repeated SystemCallFilter= lines were emitted one per line and the
@@ -61,11 +60,28 @@ func TestSystemdSyscallFilterLinesMerge(t *testing.T) {
 		t.Errorf("reset then @basic-io: %q", desc.SystemCallFilter)
 	}
 
-	// Taking part of @default out of an allow-list cannot be written:
-	// slinit's allow-list always admits @default.
-	path := filepath.Join(t.TempDir(), "u.service")
-	os.WriteFile(path, []byte("[Service]\nExecStart=/bin/true\nSystemCallFilter=@system-service\nSystemCallFilter=~@sandbox\n"), 0o644)
-	if _, _, err := ConvertSystemdUnit(path); err == nil {
-		t.Error("~@sandbox (seccomp is in @default) after an allow-list converted; want an error")
+	// What a later line takes out of @default, which slinit's allow-list
+	// always admits, is refused too: with the action the rest gets.
+	f = build("SystemCallFilter=@system-service\nSystemCallFilter=~@sandbox\nSystemCallErrorNumber=EACCES")
+	if act := f.Refusals["seccomp"]; !f.Denies("seccomp") || act != seccomp.ErrnoAction(unix.EACCES) || f.Denies("execve") {
+		t.Errorf("@system-service ~@sandbox: seccomp denied %v with %#x, execve denied %v", f.Denies("seccomp"), act, f.Denies("execve"))
+	}
+
+	// A call taken away with an errno of its own, as in systemd's
+	// test-execute units; the last item naming it counts.
+	for unit, want := range map[string]seccomp.Action{
+		"SystemCallFilter=~uname:EILSEQ":                                   seccomp.ErrnoAction(unix.EILSEQ),
+		"SystemCallFilter=~uname:255":                                      seccomp.ErrnoAction(255),
+		"SystemCallFilter=~uname:kill":                                     seccomp.ActionKill,
+		"SystemCallFilter=~uname:ENOENT uname:EILSEQ":                      seccomp.ErrnoAction(unix.EILSEQ),
+		"SystemCallFilter=@system-service\nSystemCallFilter=~uname:EILSEQ": seccomp.ErrnoAction(unix.EILSEQ),
+		"SystemCallFilter=@system-service\nSystemCallFilter=~uname:EILSEQ\nSystemCallFilter=~@known:EPERM": seccomp.ErrnoAction(unix.EPERM),
+		"SystemCallFilter=@system-service\nSystemCallFilter=~uname:EILSEQ\nSystemCallFilter=uname":         0,
+		"SystemCallFilter=~uname:EILSEQ\nSystemCallFilter=uname read":                                      0,
+	} {
+		f := build(unit)
+		if got := f.Refusals["uname"]; got != want || f.Denies("uname") != (want != 0) {
+			t.Errorf("%q: uname denied %v with %#x, want %#x", unit, f.Denies("uname"), got, want)
+		}
 	}
 }

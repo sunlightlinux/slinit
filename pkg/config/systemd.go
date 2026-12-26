@@ -1135,20 +1135,19 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 		}
 	}
 	if len(cfg.syscallLines) > 0 {
-		v, note, err := mergeSyscallFilter(cfg.syscallLines)
+		refusal, _ := cfg.hasMapped("system-call-error-number")
+		v, notes, err := mergeSyscallFilter(cfg.syscallLines, refusal)
 		if err != nil {
 			cfg.errs = append(cfg.errs, err.Error())
 		} else {
 			if verr := validateSlinitSetting("system-call-filter", v); verr != nil {
-				// A name slinit has no system call for, or one with an
-				// errno of its own (uname:EPERM): the file would not
-				// load. Said here, where the unit is converted.
+				// A name slinit has no system call for, or no errno: the
+				// file would not load. Said here, where the unit is
+				// converted.
 				secRefuse(cfg, "SystemCallFilter", v, verr)
 			} else {
 				cfg.mapped = append(cfg.mapped, kvPair{"system-call-filter", v})
-				if note != "" {
-					warns = append(warns, SystemdWarning{"NOTE", note})
-				}
+				warns = append(warns, notes...)
 			}
 		}
 	}
@@ -3579,70 +3578,92 @@ type syscallLine struct {
 //
 // — have no slinit form with groups (slinit takes ~ on the first item
 // only), so the groups are expanded and the resulting set listed by
-// name. An allow-list always admits @default in both; one that takes
-// some of @default away cannot be written, and is an error.
-func mergeSyscallFilter(lines []syscallLine) (value, note string, err error) {
+// name. uname:EPERM, a call taken away with an errno of its own, is the
+// same item in slinit; on a line that allows, systemd ignores it, and so
+// it is left out. An allow-list always admits @default in slinit, so what
+// a later line takes out of that is listed with refusal, the action of
+// every other refused call (SystemCallErrorNumber=).
+func mergeSyscallFilter(lines []syscallLine, refusal string) (value string, warns []SystemdWarning, err error) {
 	allow := !lines[0].invert
 	mixed := false
 	var all []string
-	for _, l := range lines {
+	for i, l := range lines {
 		mixed = mixed || l.invert == allow
+		if !l.invert {
+			var kept []string
+			for _, item := range l.items {
+				if strings.Contains(item, ":") {
+					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+						"SystemCallFilter=%s: a call that is allowed takes no error number — ignored, as systemd does", item)})
+					continue
+				}
+				kept = append(kept, item)
+			}
+			lines[i].items = kept
+			l.items = kept
+		}
 		all = append(all, l.items...)
 	}
 	if !mixed {
-		if allow {
-			return strings.Join(all, " "), "", nil
+		switch {
+		case !allow:
+			return "~" + strings.Join(all, " "), warns, nil
+		case len(all) == 0:
+			return "@default", warns, nil // the list is there, and names nothing
 		}
-		return "~" + strings.Join(all, " "), "", nil
+		return strings.Join(all, " "), warns, nil
 	}
-	expand := func(item string) []string {
-		if names, ok := seccomp.ExpandGroup(item); ok {
+	expand := func(name string) []string {
+		if names, ok := seccomp.ExpandGroup(name); ok {
 			return names
 		}
-		return []string{item}
+		return []string{name}
 	}
-	for _, item := range all {
-		// uname:EPERM, an errno of its own: slinit has none per system
-		// call. Looked up as it stands it names nothing, so a line taking
-		// it away took away nothing and the service kept the call.
-		if strings.Contains(item, ":") {
-			return "", "", fmt.Errorf("SystemCallFilter=%s gives a system call an errno of its own, "+
-				"which slinit cannot: the service would not be confined as the unit asks", item)
-		}
+	if refusal == "" {
+		refusal = "kill"
 	}
-	set := map[string]bool{}
+	set := map[string]string{} // syscall -> its item in the list
+	inDefault := map[string]bool{}
 	if allow {
 		for _, n := range expand("@default") {
-			set[n] = true
+			set[n], inDefault[n] = n, true
 		}
 	}
 	for _, l := range lines {
 		for _, item := range l.items {
-			for _, n := range expand(item) {
-				set[n] = l.invert != allow
+			name, _, own, err := seccomp.SplitItemAction(item)
+			if err != nil {
+				return "", nil, fmt.Errorf("SystemCallFilter=%s %s (%v)", item, sdRefused, err)
+			}
+			_, action, _ := strings.Cut(item, ":")
+			for _, n := range expand(name) {
+				switch {
+				case own:
+					if allow && !seccomp.KnownSyscall(n) {
+						continue // not allowed as it is
+					}
+					set[n] = n + ":" + action
+				case l.invert != allow:
+					set[n] = n
+				case inDefault[n]:
+					set[n] = n + ":" + refusal
+				default:
+					delete(set, n)
+				}
 			}
 		}
 	}
-	if allow {
-		for _, n := range expand("@default") {
-			if !set[n] {
-				return "", "", fmt.Errorf("SystemCallFilter= takes %s out of an allow-list, which always admits "+
-					"@default in slinit; the service would be allowed it", n)
-			}
-		}
-	}
-	var names []string
-	for n, in := range set {
-		if in {
-			names = append(names, n)
-		}
+	names := make([]string, 0, len(set))
+	for _, item := range set {
+		names = append(names, item)
 	}
 	sort.Strings(names)
 	value = strings.Join(names, " ")
 	if !allow {
 		value = "~" + value
 	}
-	return value, "SystemCallFilter= lines that add and take away are merged into one list of syscall names", nil
+	return value, append(warns, SystemdWarning{"NOTE",
+		"SystemCallFilter= lines that add and take away are merged into one list of syscall names"}), nil
 }
 
 // afFold is a systemd RestrictAddressFamilies= set built up over its

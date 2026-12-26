@@ -86,8 +86,8 @@ as **no**; the same holds for **ProtectSystem**, **ProtectHome**,
 boolean may be spelt in any of systemd's ways), **SystemCallFilter** (several lines
 merge as in systemd; when an allow-list is followed by a **~** line,
 or the other way round, the groups are expanded into one list of
-syscall names; a call with an errno of its own, *uname:EPERM*, refuses the
-unit),
+syscall names; a call taken away with an errno of its own,
+*uname:EPERM*, keeps it since 4.25.0, where it refused the unit before),
 **RestrictAddressFamilies** (a **~** deny-list becomes the allow-list
 of every other family, by number), **RestrictNamespaces** (a list of
 namespace types, or **~** and a list, is carried as such, its lines

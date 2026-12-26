@@ -104,8 +104,10 @@ func TestSystemdWhatConvertsLoads(t *testing.T) {
 		{name: "directory dots", service: "RuntimeDirectory=./a///./b/.\n", want: []string{"runtime-directory = a/b"}},
 		{name: "directory dots with alias", service: "StateDirectory=./x/./y:z\n", want: []string{"state-directory = x/y:z"}, warn: "alias"},
 		{name: "directory dotdot", service: "RuntimeDirectory=a/../b\n", absent: []string{"runtime-directory"}, warn: "normalized"},
-		{name: "errno per syscall", service: "SystemCallFilter=~uname:EILSEQ\n", refused: "SystemCallFilter"},
-		{name: "errno per syscall, allow", service: "SystemCallFilter=@system-service\nSystemCallFilter=uname:EPERM\n", refused: "SystemCallFilter"},
+		{name: "errno per syscall", service: "SystemCallFilter=~uname:EILSEQ\n", want: []string{"system-call-filter = ~uname:EILSEQ"}, quiet: true},
+		{name: "no errno per syscall", service: "SystemCallFilter=~uname:EWHAT\n", refused: "SystemCallFilter"},
+		{name: "errno per syscall, allow", service: "SystemCallFilter=@system-service\nSystemCallFilter=uname:EPERM\n",
+			want: []string{"system-call-filter = @system-service"}, warn: "takes no error number"},
 		{name: "chroot oneshot", service: "Type=oneshot\nRootDirectory=/srv/jail\n", refused: "RootDirectory=/srv/jail confines the service"},
 		{name: "chroot forking", service: "Type=forking\nRootDirectory=/srv/jail\n", refused: "RootDirectory=/srv/jail confines the service"},
 		{name: "chroot relative", service: "RootDirectory=srv/jail\n", refused: "RootDirectory=srv/jail: the path must be absolute"},
@@ -115,11 +117,9 @@ func TestSystemdWhatConvertsLoads(t *testing.T) {
 			want: []string{"system-call-architectures = native"}, warn: "s390x is no architecture slinit filters"},
 		{name: "arch none known", service: "SystemCallArchitectures=s390x ppc64-le\n", refused: "SystemCallArchitectures=s390x ppc64-le confines"},
 		{name: "arch none known, reset", service: "SystemCallArchitectures=s390x\nSystemCallArchitectures=\n", absent: []string{"system-call-architectures"}},
-		// Taken away with an errno, it was not taken away at all.
-		{name: "errno in a taken away line", service: "SystemCallFilter=@system-service\nSystemCallFilter=~uname:EILSEQ\n",
-			refused: "SystemCallFilter=uname:EILSEQ gives a system call an errno of its own"},
-		{name: "errno in an added line", service: "SystemCallFilter=~@mount @swap\nSystemCallFilter=swapon:EPERM\n",
-			refused: "SystemCallFilter=swapon:EPERM gives a system call an errno of its own"},
+		{name: "errno in an added line", service: "SystemCallFilter=~mount swapon\nSystemCallFilter=swapon:EPERM\n",
+			want: []string{"system-call-filter = ~mount swapon"}, warn: "swapon:EPERM: a call that is allowed takes no error number"},
+		{name: "no errno in a taken away line", service: "SystemCallFilter=@system-service\nSystemCallFilter=~uname:EWHAT\n", refused: "SystemCallFilter"},
 		{name: "filter is fine", service: "SystemCallFilter=@system-service\nSystemCallFilter=~@mount\n"},
 	})
 }

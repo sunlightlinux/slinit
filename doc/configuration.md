@@ -475,7 +475,7 @@ Also enforced by `slinit-runner`; every setting fails closed.
 
 | Directive | Value | Description |
 |---|---|---|
-| `system-call-filter` | item… | seccomp allow list; `@group` names a curated set, a leading `~` makes it a deny list |
+| `system-call-filter` | item… | seccomp allow list; `@group` names a curated set, a leading `~` makes it a deny list; `name:EPERM` refuses a call with an errno of its own |
 | `system-call-architectures` | name… | Architectures allowed to make system calls |
 | `system-call-error-number` | errno \| `kill` \| `log` \| `trap` | Result of a filtered call (default `EPERM`) |
 | `protect-kernel-tunables` | bool | Read-only `/proc/sys` and `/sys` |

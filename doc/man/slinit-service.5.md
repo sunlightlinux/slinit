@@ -3196,6 +3196,15 @@ without it.
     rejected at parse time. Equivalent to systemd's
     **SystemCallFilter=**.
 
+    An item written *name*:*action* (*uname:EPERM*, *@clock:ENOSYS*) is
+    refused with that action instead of the one of
+    **system-call-error-number** (since 4.25.0). *action* is an errno name,
+    a number from 0 to 4095, or *kill*. In a denylist it is one more
+    refused item; in an allowlist it takes the call out of what the other
+    items allow. Of several items naming the same call the last one
+    counts. An errno of 0 makes the call do nothing and report success.
+    slinit before 4.25.0 refuses to load a service with such an item.
+
     A name that one of those architectures has and the running one has not
     (*open*, *fork*, *stat* and *poll* on arm64 and riscv64,
     *riscv_hwprobe* elsewhere) is accepted, alone or in a group, and does

@@ -2,5 +2,5 @@
 Type=oneshot
 RemainAfterExit=yes
 SystemCallFilter=@system-service
-SystemCallFilter=~uname:EILSEQ
-ExecStart=/bin/sh -c 'uname >/run/t468/filter.out'
+SystemCallFilter=~mkdir:EILSEQ mkdirat:EILSEQ
+ExecStart=/bin/sh -c 'mkdir /run/t468/made 2>/run/t468/filter.out; true'

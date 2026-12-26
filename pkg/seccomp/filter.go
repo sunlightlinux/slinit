@@ -2,6 +2,7 @@ package seccomp
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,6 +92,9 @@ func ParseAction(s string) (Action, error) {
 // all; a unit asking for EAFNOSUPPORT must not fail to load here.
 func errnoByName(s string) (int, bool) {
 	name := strings.ToUpper(strings.TrimSpace(s))
+	if name == "" { // what ErrnoName says of a number that has no name
+		return 0, false
+	}
 	// Names that share a number with another: ErrnoName returns only one
 	// of each pair.
 	switch name {
@@ -119,6 +123,34 @@ type Filter struct {
 	Archs         []string // canonical arch names; empty means "current arch only"
 	DefaultAction Action   // action for the non-allowed side
 	LogSyscalls   []string // syscalls logged with SECCOMP_RET_LOG by CompileLog's filter (orthogonal to Mode)
+
+	// Refusals are the syscalls refused with an action of their own
+	// (uname:EPERM) instead of DefaultAction. In ModeDeny they are in
+	// Syscalls too; in ModeAllow they are not, so Syscalls stays the
+	// list of what is allowed.
+	Refusals map[string]Action
+}
+
+// SplitItemAction splits a filter item written NAME:ACTION, the action
+// being an errno name, a number from 0 to 4095, or kill, as systemd's
+// SystemCallFilter= has it. has is false for a plain NAME. An errno of 0
+// makes the call do nothing and look like it succeeded.
+func SplitItemAction(item string) (name string, act Action, has bool, err error) {
+	name, word, has := strings.Cut(item, ":")
+	if !has {
+		return item, 0, false, nil
+	}
+	if word == "kill" {
+		return name, ActionKill, true, nil
+	}
+	if n, ok := errnoByName(word); ok {
+		return name, ErrnoAction(unix.Errno(n)), true, nil
+	}
+	n, err := strconv.ParseUint(word, 10, 16)
+	if err != nil || n > 4095 {
+		return "", 0, true, fmt.Errorf("seccomp: %q: want NAME:kill, NAME:ERRNO or NAME:0..4095", item)
+	}
+	return name, ErrnoAction(unix.Errno(n)), true, nil
 }
 
 // Build converts a user-facing spec into a validated Filter. items is
@@ -129,6 +161,9 @@ type Filter struct {
 // Recognised item forms:
 //   - "name"      — syscall name
 //   - "@group"    — predefined group (see groups.go)
+//   - "name:ERRNO", "@group:ERRNO", ":kill" — refused with that action
+//     instead of def, in an allow-list too, which it takes the call out
+//     of; of several items naming one syscall the last counts
 //   - "~..."      — only legal as the very first item; flips Mode
 //   - "" or " "   — silently skipped (config helpers may emit them)
 //
@@ -137,6 +172,13 @@ type Filter struct {
 func Build(items []string, mode Mode, archs []string, def Action, logList []string) (*Filter, error) {
 	seen := make(map[string]struct{})
 	var out []string
+	type item struct {
+		name string
+		act  Action
+		has  bool
+	}
+	var own []item // every item, for the ones with an action of their own
+	refusals := false
 	for i, it := range items {
 		it = strings.TrimSpace(it)
 		if it == "" {
@@ -152,7 +194,13 @@ func Build(items []string, mode Mode, archs []string, def Action, logList []stri
 				continue
 			}
 		}
-		if err := appendItem(it, seen, &out); err != nil {
+		name, act, has, err := SplitItemAction(it)
+		if err != nil {
+			return nil, err
+		}
+		own = append(own, item{name, act, has})
+		refusals = refusals || has
+		if err := appendItem(name, seen, &out); err != nil {
 			return nil, err
 		}
 	}
@@ -164,6 +212,26 @@ func Build(items []string, mode Mode, archs []string, def Action, logList []stri
 	if mode == ModeAllow && len(out) > 0 {
 		if err := appendItem("@default", seen, &out); err != nil {
 			return nil, err
+		}
+	}
+	var refused map[string]Action
+	if refusals {
+		refused = map[string]Action{}
+		for _, o := range own {
+			names := []string{o.name}
+			if strings.HasPrefix(o.name, "@") {
+				names = syscallGroups[o.name]
+			}
+			for _, n := range names {
+				if o.has {
+					refused[n] = o.act
+				} else {
+					delete(refused, n)
+				}
+			}
+		}
+		if mode == ModeAllow {
+			out = slices.DeleteFunc(out, func(n string) bool { _, no := refused[n]; return no })
 		}
 	}
 	for _, it := range logList {
@@ -206,6 +274,7 @@ func Build(items []string, mode Mode, archs []string, def Action, logList []stri
 		Archs:         canonArchs,
 		DefaultAction: def,
 		LogSyscalls:   logOut,
+		Refusals:      refused,
 	}, nil
 }
 
@@ -290,6 +359,24 @@ func (f *Filter) SortedSyscallNumbers() []int {
 		out = append(out, n)
 	}
 	sort.Ints(out)
+	return out
+}
+
+type refusal struct {
+	nr  int
+	act Action
+}
+
+// sortedRefusals returns f.Refusals by syscall number, without the calls
+// this arch lacks.
+func (f *Filter) sortedRefusals() []refusal {
+	var out []refusal
+	for name, act := range f.Refusals {
+		if n, ok := SyscallNumber(name); ok {
+			out = append(out, refusal{n, act})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].nr < out[j].nr })
 	return out
 }
 
