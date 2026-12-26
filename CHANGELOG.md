@@ -203,6 +203,12 @@ verified with `git tag -v`.
   and release and was given its code. It now asks the kernel, as
   systemd-logind and elogind do (`EVIOCSMASK`, Linux 4.4), for the keys
   and switches that have an action only.
+### Performance
+
+- **slinit uses 3.8 MB less memory.** At its start it looks into the
+  `slinit-runner` file for what that version can do, and it read the whole
+  file (3 MB) into memory at once for that. It now reads it in parts of
+  64 kB. An idle slinit with one service: 12.1 MB resident, was 15.9 MB.
 
 ## [4.24.2] — 2026-12-26
 

@@ -99,8 +99,40 @@ type runnerID struct {
 
 var runnerSeen atomic.Pointer[runnerFile]
 
-// readRunner is os.ReadFile; a variable for tests.
-var readRunner = os.ReadFile
+// openRunner is os.Open; a variable for tests.
+var openRunner = func(path string) (io.ReadCloser, error) { return os.Open(path) }
+
+// runnerKnows reads the file at path and reports which of words are in it.
+// It keeps a small part of it in memory at a time: the runner is some
+// megabytes, which PID 1 would hold on to for a look at its first start.
+func runnerKnows(path string, words ...string) ([]bool, error) {
+	f, err := openRunner(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	longest := 0
+	for _, w := range words {
+		longest = max(longest, len(w))
+	}
+	found := make([]bool, len(words))
+	buf := make([]byte, 64<<10)
+	kept := 0 // the end of the last part: a word may go on in the next
+	for {
+		n, err := f.Read(buf[kept:])
+		part := buf[:kept+n]
+		for i, w := range words {
+			found[i] = found[i] || bytes.Contains(part, []byte(w))
+		}
+		if err == io.EOF {
+			return found, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		kept = copy(buf, part[max(0, len(part)-(longest-1)):])
+	}
+}
 
 // lookAtRunner reads the file once, and again when it is another one. What
 // a failed read says (no descriptors left, say) holds for this start only.
@@ -117,13 +149,12 @@ func lookAtRunner(path string) *runnerFile {
 	}
 	r := &runnerFile{id: id}
 	if id.mode != 0 {
-		b, err := readRunner(path)
+		knows, err := runnerKnows(path, ExecStatusEnv, CgroupProcsEnv)
 		if err != nil {
 			r.unread = err
 			return r
 		}
-		r.reports = bytes.Contains(b, []byte(ExecStatusEnv))
-		r.enters = bytes.Contains(b, []byte(CgroupProcsEnv))
+		r.reports, r.enters = knows[0], knows[1]
 	}
 	runnerSeen.Store(r)
 	return r

@@ -2,6 +2,7 @@ package process
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -420,13 +422,48 @@ func TestRunAsWithAnotherRunner(t *testing.T) {
 // A read of the runner that fails once does not count for the next start.
 func TestRunnerUnreadableOnce(t *testing.T) {
 	path := fakeRunner(t, filepath.Join(t.TempDir(), "slinit-runner"), true)
-	defer func(f func(string) ([]byte, error)) { readRunner = f }(readRunner)
-	readRunner = func(string) ([]byte, error) { return nil, syscall.EMFILE }
+	defer func(f func(string) (io.ReadCloser, error)) { openRunner = f }(openRunner)
+	open := openRunner
+	openRunner = func(string) (io.ReadCloser, error) { return nil, syscall.EMFILE }
 	if r := lookAtRunner(path); r.reports || r.unread == nil {
 		t.Fatalf("read failed: reports %v, unread %v", r.reports, r.unread)
 	}
-	readRunner = os.ReadFile
+	openRunner = open
 	if r := lookAtRunner(path); !r.reports {
 		t.Error("the runner can be read again and is still not used")
+	}
+}
+
+// The runner is read in parts: a word is found wherever it lies, across two
+// of them too, and one that is not there is not.
+func TestRunnerKnows(t *testing.T) {
+	defer func(f func(string) (io.ReadCloser, error)) { openRunner = f }(openRunner)
+	const part = 64 << 10
+	word := "SLINIT_A_WORD"
+	for _, size := range []int{0, 5, part - 1, part, part + 1, 3*part + 7} {
+		for _, at := range []int{0, 1, part - len(word), part - len(word) + 1, part - 1, part, part + 1, 2*part - 5, size - len(word)} {
+			if at < 0 || at+len(word) > size {
+				continue
+			}
+			b := bytes.Repeat([]byte("S"), size)
+			copy(b[at:], word)
+			for name, r := range map[string]io.Reader{"whole": bytes.NewReader(b), "one byte": iotest.OneByteReader(bytes.NewReader(b))} {
+				openRunner = func(string) (io.ReadCloser, error) { return io.NopCloser(r), nil }
+				got, err := runnerKnows("x", "SLINIT_NOT_THERE", word)
+				if err != nil || got[0] || !got[1] {
+					t.Errorf("size %d, word at %d, %s: %v, %v", size, at, name, got, err)
+				}
+			}
+		}
+		openRunner = func(string) (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(bytes.Repeat([]byte("S"), size))), nil
+		}
+		if got, err := runnerKnows("x", word); err != nil || got[0] {
+			t.Errorf("size %d, without the word: %v, %v", size, got, err)
+		}
+	}
+	openRunner = func(string) (io.ReadCloser, error) { return io.NopCloser(iotest.ErrReader(syscall.EIO)), nil }
+	if _, err := runnerKnows("x", word); err != syscall.EIO {
+		t.Errorf("a read that fails: %v", err)
 	}
 }
