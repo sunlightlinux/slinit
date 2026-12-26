@@ -317,6 +317,7 @@ var BuiltinDirectives = []string{
 	"reload-post-command",
 	"reload-propagated-from",
 	"reload-signal",
+	"remain-after-exit",
 	"remove-ipc",
 	"required-dirs",
 	"required-files",

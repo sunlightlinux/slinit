@@ -154,6 +154,10 @@ type BGProcessService struct {
 	// stop has to end.
 	forkedPoll bool
 
+	// exited is set while the service stays started without a daemon
+	// (remainafterexit.go).
+	exited bool
+
 	// lastDaemonPID is the daemon that last died while tracked. A smooth
 	// recovery that reads it back from the pid file is reading the file
 	// that daemon left behind, not one the new daemon has written.
@@ -425,8 +429,8 @@ func (s *BGProcessService) BringUp() bool {
 	// cgroup.procs after the launcher exits and pick the first non-
 	// init pid. If neither pid-file nor guess-main-pid is set, we
 	// still refuse (a bgprocess without either has no way to track
-	// its lifecycle).
-	if s.pidFile == "" && s.followPID == "" && !s.Record().GuessMainPID() {
+	// its lifecycle), but for remain-after-exit, whose end is a stop's.
+	if s.pidFile == "" && s.followPID == "" && !s.Record().GuessMainPID() && !s.remainAfterExit {
 		s.services.logger.Error("Service '%s': no pid-file specified for bgprocess (or set guess-main-pid = yes)", s.serviceName)
 		return false
 	}
@@ -439,6 +443,13 @@ func (s *BGProcessService) BringUp() bool {
 		s.services.logger.Info("Service '%s': stop cancelled, keeping process %d",
 			s.serviceName, s.daemonPID)
 		s.Started()
+		return true
+	}
+
+	if s.exited {
+		s.services.logger.Info("Service '%s': stop cancelled, it stays started", s.serviceName)
+		s.Started()
+		s.cancelRuntimeMaxTimer()
 		return true
 	}
 
@@ -683,6 +694,10 @@ func (s *BGProcessService) BringDown() {
 	}
 	if pid <= 0 {
 		s.cancelTimer()
+		if s.exited {
+			s.stopExitedLocked()
+			return
+		}
 		s.Stopped()
 		return
 	}
@@ -869,7 +884,9 @@ func (s *BGProcessService) execStopCommand() bool {
 			// The daemon died while this command ran, so its death
 			// could not finish the stop: finish it here.
 			s.daemonGoneDuringStop = false
-			if s.state.Load() == StateStopping {
+			if s.exited {
+				s.endExitedLocked()
+			} else if s.state.Load() == StateStopping {
 				s.stopIssued = false
 				s.Stopped()
 				s.services.processQueuesLocked()
@@ -1250,6 +1267,8 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 			s.pollForPIDFile("", err)
 			return
 		}
+	} else {
+		result, err = process.PIDResultFailed, errors.New("neither pid-file nor guess-main-pid is set")
 	}
 	if result == process.PIDResultFailed {
 		s.failPIDDiscoveryLocked(fmt.Errorf("failed to discover daemon pid: %w", err))
@@ -1360,6 +1379,10 @@ func (s *BGProcessService) finishPIDDiscoveryLocked(pid int) {
 // established. Caller holds queueMu.
 func (s *BGProcessService) failPIDDiscoveryLocked(err error) {
 	s.recoveryPoll = false
+	if s.remainAfterExit && s.pidFile == "" && s.followPID == "" {
+		s.startedWithoutDaemonLocked()
+		return
+	}
 	s.services.logger.Error("Service '%s': %v", s.serviceName, err)
 	if s.state.Load() == StateStarted {
 		s.failSmoothRecoveryLocked()
@@ -1954,7 +1977,11 @@ func (s *BGProcessService) handleDaemonTermination() {
 	// case — operators should not see ERROR during a clean shutdown.
 	// Anything else is a genuine surprise (crash, OOM, kernel kill).
 	state := s.state.Load()
-	if state == StateStopping {
+	remains := s.remainsAfterDaemonLocked()
+	if remains {
+		s.services.logger.Info("Service '%s': daemon process %d ended, the service stays started (remain-after-exit)",
+			s.serviceName, s.daemonPID)
+	} else if state == StateStopping {
 		s.services.logger.Info("Service '%s': daemon process %d terminated",
 			s.serviceName, s.daemonPID)
 	} else {
@@ -2010,6 +2037,11 @@ func (s *BGProcessService) handleDaemonTermination() {
 
 	case StateStarted:
 		s.runEnds()
+		if remains {
+			s.exited = true
+			s.cancelRuntimeMaxTimer()
+			return
+		}
 		s.daemonDiedLocked()
 	}
 }

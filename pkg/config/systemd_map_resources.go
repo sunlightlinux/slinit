@@ -308,6 +308,11 @@ func lifetimeSlice(cfg *SystemdConfig) []SystemdWarning {
 		what = "the main process of a Type=forking unit without PIDFile= is looked for in"
 	} else if v, _ := cfg.hasMapped("exit-type"); v == "cgroup" {
 		what = "ExitType=cgroup waits for"
+	} else if v, _ := cfg.hasMapped("remain-after-exit"); v == "yes" {
+		if m, _ := cfg.hasMapped("kill-mode"); m == "process" || m == "none" {
+			return nil // the stop leaves them alone
+		}
+		what = "RemainAfterExit=yes: the stop ends what the service's command left running in"
 	} else {
 		return nil
 	}

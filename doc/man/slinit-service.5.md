@@ -2071,6 +2071,27 @@ error. Repeat the line for several targets.
     The **finish-command** runs once the cgroup is empty (since 4.22.0;
     before, when the main process had ended).
 
+**remain-after-exit**=*yes*|*no*
+:   With *yes* a **process** or **bgprocess** service stays STARTED once
+    its process has ended with a clean exit status (0, or one that
+    **success-exit-status** lists), whatever **restart** says, and so do
+    its dependents (since 4.25.0). An end that failed is handled as
+    without the setting. The processes the main one left in the service's
+    own cgroup go on; without a cgroup of its own, a **process** service's
+    process group is killed at the end of the main process as ever. The
+    stop runs the **stop-command**, sends the stop signal to what is left
+    in the cgroup, and the final kill after **stop-timeout** (not with
+    **kill-mode** = *process* or *none*, or **signal-process-only**), and
+    then runs the **finish-command**. **runtime-max-sec** counts no
+    further once the process has ended.
+
+    A **bgprocess** service may then have neither **pid-file** nor
+    **guess-main-pid**: it is started when its launcher has succeeded.
+    slinit cannot tell how a daemon ended, so one that ends is restarted
+    if **restart** is set, and leaves the service started if not. A
+    **scripted** service stays started in any case and does not need the
+    setting. systemd's **RemainAfterExit=**. Default *no*.
+
 ## SYSTEM ACTIONS (appliance basics)
 
 When a service reaches STOPPED, slinit can optionally trigger a

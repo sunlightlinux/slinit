@@ -968,6 +968,9 @@ type ServiceDescription struct {
 	// services that don't provide a pid-file. Reads cgroup.procs and
 	// picks the first non-init pid.
 	GuessMainPID bool
+	// RemainAfterExit keeps a process or bgprocess service started once
+	// its process has ended without a failure.
+	RemainAfterExit bool
 
 	// SELinux domain transition applied at runner side via
 	// /proc/self/attr/exec (mirror of apparmor-switch's write path).
@@ -4014,6 +4017,12 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("guess-main-pid: %w", err)
 		}
 		desc.GuessMainPID = b
+	case "remain-after-exit":
+		b, err := parseBool(value)
+		if err != nil {
+			return fmt.Errorf("remain-after-exit: %w", err)
+		}
+		desc.RemainAfterExit = b
 	case "utmp-mode":
 		v := strings.ToLower(strings.TrimSpace(value))
 		switch v {

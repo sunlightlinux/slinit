@@ -3506,6 +3506,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetStartOnMore(desc.StartOnBootMore, desc.StartOnActiveMore)
 	rec.SetStartOnUnitInactiveSec(desc.StartOnUnitInactiveSec)
 	rec.SetGuessMainPID(desc.GuessMainPID)
+	rec.SetRemainAfterExit(desc.RemainAfterExit)
 	rec.SetSELinuxContext(desc.SELinuxContext)
 	rec.SetSMACKProcessLabel(desc.SMACKProcessLabel)
 	rec.SetTTYPath(desc.TTYPath)

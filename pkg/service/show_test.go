@@ -72,7 +72,7 @@ var showAlwaysKeys = []string{
 	"ProtectClock", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs",
 	"ProtectControlGroups", "ProtectHostname", "LockPersonality", "RestrictRealtime",
 	"RestrictNamespaces", "RestrictSUIDSGID", "RestrictFileSystems", "MemoryDenyWriteExecute",
-	"GuessMainPID", "DynamicUser", "RemoveIPC",
+	"GuessMainPID", "RemainAfterExit", "DynamicUser", "RemoveIPC",
 	"CacheDirectoryAccounting", "LogsDirectoryAccounting", "StateDirectoryAccounting",
 }
 

@@ -309,6 +309,7 @@ accepted. List-valued settings accept `+=` to append.
 | `restart-limit-interval` | seconds | Window over which restarts are counted (default 10) |
 | `restart-max-consecutive` | integer or `infinity` | Maximum automatic restarts in a row without a stable run between them (default `infinity`; since 4.24.0) |
 | `stability-sec` | duration or `infinity` | How long a run must be up to be stable (since 4.24.0) |
+| `remain-after-exit` | bool | Stay *started* once the process of a `process` or `bgprocess` service has ended cleanly; the stop runs the `stop-command`, ends what is left in the service's cgroup and runs the `finish-command` (systemd `RemainAfterExit=`; since 4.25.0) |
 | `start-timeout` | seconds | Time allowed to reach *started* (default 60; 0 waits forever) |
 | `stop-timeout` | seconds | Time between `term-signal` and SIGKILL (default 10; 0 waits forever) |
 | `term-signal` | signal | Signal used for a graceful stop |

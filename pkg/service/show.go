@@ -422,6 +422,7 @@ func RenderShow(s Service) string {
 		p("NotifyAccess", access.String()) // NOTIFYACCESS= included
 	}
 	pb("GuessMainPID", sr.guessMainPID)
+	pb("RemainAfterExit", sr.remainAfterExit)
 
 	// --- Actions on lifecycle transitions ---
 	if sr.failureAction != ActionNone {

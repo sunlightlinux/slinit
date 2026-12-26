@@ -1,0 +1,7 @@
+[Service]
+# As rc-local.service: nothing to take for the main process.
+Type=forking
+GuessMainPID=no
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo run >> /tmp/627-f; setsid sleep 2222 & exit 0'
+ExecStop=/bin/sh -c 'echo stop >> /tmp/627-f'

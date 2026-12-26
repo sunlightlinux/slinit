@@ -102,6 +102,16 @@ verified with `git tag -v`.
   other types already did. The file is emptied only once it has passed
   the checks.
 
+- **`remain-after-exit = yes`** keeps a `process` or `bgprocess` service
+  started once its process has ended cleanly, as systemd's
+  `RemainAfterExit=` does; its stop runs the `stop-command`, ends what is
+  left in the service's cgroup and runs the `finish-command`. A converted
+  unit with `RemainAfterExit=yes` that is no oneshot stopped as soon as its
+  command had ended, and one like `rc-local.service` (`Type=forking`,
+  `GuessMainPID=no`, no `PIDFile=`) did not start at all. Compatibility:
+  such a converted unit now stays started until it is stopped, and is
+  given `slice = system.slice` for its own cgroup, as in systemd.
+
 ### Changed
 
 - `slinit-journalctl --output-fields=` keeps what journalctl keeps

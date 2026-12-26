@@ -349,7 +349,7 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 		switch v, ok := cfg.hasMapped("guess-main-pid"); {
 		case !ok:
 			cfg.setMapped("guess-main-pid", "yes")
-		case v == "no":
+		case v == "no" && !cfg.remainAfterExit:
 			warns = append(warns, SystemdWarning{"WARN", "GuessMainPID=no with no PIDFile= on a Type=forking service: " +
 				"slinit does not start it, not knowing which process to follow. Add a PIDFile="})
 		}
@@ -371,6 +371,7 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 			" service is stopped as without it"})
 	}
 
+	warns = append(warns, lcFinishRemain(cfg)...)
 	warns = append(warns, lcFinishRuntimeMax(cfg, st)...)
 	warns = append(warns, lcFinishBusName(cfg, st)...)
 	warns = append(warns, lcFinishRestartSteps(cfg, st)...)
@@ -909,23 +910,28 @@ func lcRebootArgument(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	}})...)
 }
 
-// lcRemainAfterExit: systemd keeps a unit with RemainAfterExit=yes
-// active after its processes exit. That is what slinit's scripted type,
-// Type=oneshot's mapping, does anyway; a process or bgprocess service
-// stops when its process exits, and slinit has nothing to keep it
-// started. Type= may come later in the unit, so the note says both.
+// lcRemainAfterExit: Type=oneshot's mapping, slinit's scripted type, stays
+// started after its command anyway; the other two have remain-after-exit
+// for it. Type= may come later in the unit, so lcFinishRemain decides.
 func lcRemainAfterExit(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	b, err := systemdBool(strings.TrimSpace(trimQuotes(val)))
 	if err != nil {
 		return []SystemdWarning{{"WARN", fmt.Sprintf("[Service] %s=%s ignored: %v", key, val, err)}}
 	}
-	cfg.remainAfterExit = b // for a timer unit's warning, read after the service
-	if !b {
+	cfg.remainAfterExit = b
+	return nil
+}
+
+func lcFinishRemain(cfg *SystemdConfig) []SystemdWarning {
+	if !cfg.remainAfterExit || cfg.svcType != "process" && cfg.svcType != "bgprocess" {
 		return nil
 	}
-	return []SystemdWarning{{"NOTE", "RemainAfterExit=" + val + ": with Type=oneshot slinit's scripted service stays " +
-		"started after its command exits, as asked; with any other Type= slinit has no equivalent, and the service " +
-		"stops when its process exits"}}
+	cfg.setMapped("remain-after-exit", "yes")
+	if cfg.svcType == "bgprocess" && cfg.restart != "" && cfg.restart != "no" {
+		return []SystemdWarning{{"NOTE", "RemainAfterExit=yes with Restart= on Type=forking: slinit cannot tell how a daemon " +
+			"ended, and restarts the service, where systemd keeps it active after a clean end"}}
+	}
+	return nil
 }
 
 // lcLoneRef is a word that is one $VAR reference, which systemd splits

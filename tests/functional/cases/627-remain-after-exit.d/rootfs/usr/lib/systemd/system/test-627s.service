@@ -1,0 +1,7 @@
+[Service]
+# Its command ends at once and leaves a process behind.
+ExecStart=/bin/sh -c 'echo run >> /tmp/627-s; setsid sleep 1111 & exit 0'
+ExecStop=/bin/sh -c 'echo stop >> /tmp/627-s'
+ExecStopPost=/bin/sh -c 'echo post >> /tmp/627-s'
+Restart=on-failure
+RemainAfterExit=yes

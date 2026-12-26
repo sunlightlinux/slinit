@@ -353,7 +353,15 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 			want: []string{`exec-condition = set -f; '/bin/test' $$A || :`}},
 
 		// RemainAfterExit= and WatchdogSec=.
-		{name: "remain", unit: "RemainAfterExit=yes", warn: []string{"NOTE", "Type=oneshot"}},
+		{name: "remain", unit: "RemainAfterExit=yes", want: []string{"remain-after-exit = yes", "slice = system.slice"}},
+		{name: "remain, kill mode", unit: "RemainAfterExit=yes\nKillMode=process",
+			want: []string{"remain-after-exit = yes"}, none: []string{"slice"}},
+		{name: "remain oneshot", unit: "RemainAfterExit=yes\nType=oneshot", none: []string{"remain-after-exit", "slice"}},
+		// rc-local.service, which slinit did not start.
+		{name: "remain forking, no main process", unit: "Type=forking\nGuessMainPID=no\nRemainAfterExit=yes",
+			want: []string{"remain-after-exit = yes", "guess-main-pid = no", "slice = system.slice"}},
+		{name: "remain forking, restart", unit: "Type=forking\nPIDFile=/run/x.pid\nRemainAfterExit=yes\nRestart=on-failure",
+			want: []string{"remain-after-exit = yes"}, warn: []string{"NOTE", "cannot tell how a daemon ended"}},
 		{name: "remain bad", unit: "RemainAfterExit=perhaps", warn: []string{"WARN", "RemainAfterExit=perhaps ignored"}},
 		{name: "watchdog", unit: "WatchdogSec=30s", none: []string{"watchdog-timeout"}, warn: []string{"NOTE", "WATCHDOG=1"}},
 

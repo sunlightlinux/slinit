@@ -245,6 +245,9 @@ type ProcessService struct {
 	exitType ExitType
 	// drain is that wait, while it lasts (cgroupdrain.go). Under queueMu.
 	drain *cgroupDrain
+	// exited is how the main process ended, while the service stays
+	// started without it (remainafterexit.go). Under queueMu.
+	exited *process.ChildExit
 
 	// Progressive restart backoff (OpenRC-compatible, linear additive)
 	restartDelayStep    time.Duration // increment added per successive restart (0 = disabled)
@@ -1527,12 +1530,15 @@ func (s *ProcessService) fireHealthCheckStop(pid int) {
 	s.services.queueMu.Lock()
 	defer s.services.queueMu.Unlock()
 
-	// With exit-type = cgroup the service may go on with no main process.
-	if s.pid != pid || pid <= 0 && s.drain == nil || s.state.Load() != StateStarted {
+	// With exit-type = cgroup or remain-after-exit the service may go on
+	// with no main process.
+	if s.pid != pid || pid <= 0 && s.drain == nil && s.exited == nil || s.state.Load() != StateStarted {
 		return
 	}
 	if pid > 0 {
 		s.services.logger.Error("Service '%s': unhealthy, stopping process %d", s.serviceName, pid)
+	} else if s.exited != nil {
+		s.services.logger.Error("Service '%s': unhealthy, stopping it", s.serviceName)
 	} else {
 		s.services.logger.Error("Service '%s': unhealthy, stopping what is in its cgroup", s.serviceName)
 	}
@@ -2419,6 +2425,15 @@ func (s *ProcessService) BringUp() bool {
 		return true
 	}
 
+	// The same with remain-after-exit, the process gone.
+	if s.exited != nil {
+		s.services.logger.Info("Service '%s': stop cancelled, it stays started", s.serviceName)
+		s.Started()
+		s.cancelRuntimeMaxTimer()
+		s.startHealthCheckIfConfigured()
+		return true
+	}
+
 	// How the last run ended says nothing of this start, should it fail
 	// before it has a process (an assertion, a socket it cannot bind).
 	s.exitStatus = ExitStatus{}
@@ -2928,6 +2943,10 @@ func (s *ProcessService) BringDown() {
 	if s.pid <= 0 {
 		// Process already dead
 		s.cancelTimer()
+		if s.exited != nil {
+			s.stopExitedLocked()
+			return
+		}
 		if s.stopDrainLocked() {
 			return
 		}
@@ -3133,10 +3152,10 @@ func (s *ProcessService) execStopCommand() bool {
 	params := process.ExecParams{
 		Command:    s.stopCommand,
 		WorkingDir: s.workingDir,
-		// systemd's ExecStop= gets the result so far; the main process
-		// is still running, so not how it ended.
+		// systemd's ExecStop= gets the result so far, and how the main
+		// process ended if it has (remain-after-exit).
 		Env: append(slices.Clip(s.hookEnv()),
-			serviceResultEnv(s.failedBySlinitResult, s.failedBySlinit, nil, s.successExit,
+			serviceResultEnv(s.failedBySlinitResult, s.failedBySlinit, s.exited, s.successExit,
 				s.failureConditions.Primary)...),
 		RunAsUID:          s.effectiveRunAsUID(),
 		RunAsGID:          s.effectiveRunAsGID(),
@@ -3225,8 +3244,12 @@ func (s *ProcessService) execStopCommand() bool {
 			// here instead — this is the transition dinit 4da302f /
 			// 798e037 guard for.
 			s.mainGoneDuringStop = false
-			s.stopIssued = false
-			s.Stopped()
+			if s.exited != nil {
+				s.endExitedLocked()
+			} else {
+				s.stopIssued = false
+				s.Stopped()
+			}
 			s.services.processQueuesLocked()
 		}
 		s.services.queueMu.Unlock()
@@ -4631,7 +4654,8 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	// With exit-type = cgroup the rest of the group is the service now,
 	// and its exit waits for them (dispatchExitLocked).
 	outlived := false
-	if s.outlivesMainLocked() {
+	remains := s.remainsAfterLocked(exit)
+	if remains || s.outlivesMainLocked() {
 		outlived, _ = cgroupProcesses(s.OwnCgroupPath())
 	}
 	inittabID, inittabLine := s.inittabID, s.inittabLine
@@ -4660,8 +4684,9 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 		}
 	}
 
-	// Kill entire cgroup tree to clean up any orphaned processes
-	if flags.KillAllOnStop {
+	// Kill entire cgroup tree to clean up any orphaned processes, but for
+	// those of a service that stays started: its stop ends them.
+	if flags.KillAllOnStop && !remains {
 		s.killCgroupTree(syscall.SIGKILL)
 	}
 
@@ -4769,6 +4794,10 @@ func (s *ProcessService) afterExitLocked(exit process.ChildExit) {
 func (s *ProcessService) finishExitLocked(exit process.ChildExit) {
 	if !s.onDemandListening() {
 		s.runEnds() // before the finish-command, whose time is not the run's
+	}
+	if s.remainsAfterLocked(exit) {
+		s.remainLocked(exit)
+		return
 	}
 	if len(s.finishCommand) > 0 && exit.ExecErr == nil {
 		s.startStateHookLocked(hookFinish,

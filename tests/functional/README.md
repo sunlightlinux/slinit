@@ -617,6 +617,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 656 | automount-unit | a `.automount` unit (4.25.0): nothing is mounted until the first access, which mounts what the `.mount` unit says; an idle one is unmounted after `TimeoutIdleSec=` and mounted again; nothing is left after the stop; skips without `autofs4.ko` |
 | 659 | system-credentials | SMBIOS OEM strings and `systemd.set_credential=` on the kernel command line reach services through `load-credential = NAME`, `import-credential` and `condition-credential` (4.25.0); a `set-credential` is the default; `/run/credentials/@system` is root's alone and read-only |
 | 660 | first-boot | `condition-first-boot` keeps the answer the boot began with although a service writes `/etc/machine-id` in the middle of it; after the boot the file counts (4.25.0) |
+| 627 | remain-after-exit | `remain-after-exit` from converted units with `RemainAfterExit=yes`, one `Type=simple` and one like `rc-local.service`: started without a main process, the process left in the cgroup alive until the stop, which ends it and runs `ExecStop=`/`ExecStopPost=`; a failing command is not kept (4.25.0) |
 
 ## How It Works
 
