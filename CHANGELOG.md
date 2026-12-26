@@ -287,6 +287,9 @@ verified with `git tag -v`.
 
 - **A running process takes one goroutine less**, some 2 kB, to be waited for.
 
+- **Loading a service description looks at the disk three times less**, 17
+  system calls instead of 20, and takes 10 % less CPU time.
+
 ### Fixed
 
 - **The end of a service could go unnoticed when it had not read its

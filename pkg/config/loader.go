@@ -2299,10 +2299,11 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 			// A mask made under the other name (`slinitctl mask
 			// foo.service`, as systemctl users type it, wrote the link
 			// foo.service) masks foo all the same.
-			if !strings.HasSuffix(sn, ".service") {
-				src.file(path + ".service")
+			alt := ""
+			if !strings.HasSuffix(sn, ".service") && src.file(path+".service") {
+				alt = dl.suffixMask(dir, sn)
 			}
-			if alt := dl.suffixMask(dir, sn); alt != "" {
+			if alt != "" {
 				return nil, "", &ServiceLoadError{
 					ServiceName: name,
 					Message:     fmt.Sprintf("service is masked (%s links to /dev/null)", alt),
@@ -2544,10 +2545,10 @@ func openConfigFile(path string) (*os.File, error) {
 		f.Close()
 		return nil, err
 	}
-	if null, nerr := os.Stat(os.DevNull); nerr == nil && os.SameFile(fi, null) {
-		return f, nil
-	}
 	if !fi.Mode().IsRegular() {
+		if null, nerr := os.Stat(os.DevNull); nerr == nil && os.SameFile(fi, null) {
+			return f, nil
+		}
 		f.Close()
 		return nil, fmt.Errorf("%s: not a regular file (%s)", path, fi.Mode().Type())
 	}
@@ -4381,12 +4382,17 @@ func (dl *DirLoader) maskedOnDisk(name string) bool {
 	for _, dir := range dl.dirs {
 		for _, n := range names {
 			p := filepath.Join(dir, n)
+			fi, err := os.Lstat(p)
+			link := err == nil && fi.Mode()&os.ModeSymlink != 0
 			// The mask under the other name, as in findAndParse.
-			if IsMaskFile(p) || dl.suffixMask(dir, n) != "" {
+			if link && IsMaskFile(p) || dl.suffixMask(dir, n) != "" {
 				return true
 			}
 			// What findAndParse would open (a dangling link it skips).
-			if _, err := os.Stat(p); err == nil {
+			if link {
+				_, err = os.Stat(p)
+			}
+			if err == nil {
 				return false
 			}
 		}
