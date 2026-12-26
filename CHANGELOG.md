@@ -274,59 +274,6 @@ verified with `git tag -v`.
   to end.
   session. The next slinit-logind now stops them again, and ends the
   session if the last one had not come that far.
-
-### Performance
-
-- **slinit uses 3.8 MB less memory.** At its start it looks into the
-  `slinit-runner` file for what that version can do, and it read the whole
-  file (3 MB) into memory at once for that. It now reads it in parts of
-  64 kB. An idle slinit with one service: 12.1 MB resident, was 15.9 MB.
-
-- **A loaded service takes less memory**: 6.9 kB for the record of a process
-  service, was 8 kB; 5.4 kB for a scripted one, was 6 kB. The settings new
-  in 4.24 had taken the records past the next size the allocator has. slinit
-  with 5000 services: 131 MB resident, was 140 MB (125 MB with 4.23.1).
-
-- **Starting services costs less where many file systems are mounted.** For
-  each service with a log file, an environment file, a working directory or
-  another path outside `/usr`, slinit read the whole mount table, twice if
-  it has a condition on a path, to see whether the path may be on a server
-  that does not answer. It keeps what it read now, and asks the kernel
-  whether the table has changed. 500 services on a machine with 300 mounts:
-  82 ms of CPU time to boot, was 152 ms. With 5000 services slinit also has
-  12 % less memory afterwards.
-
-- **`slinitctl status` of a service without a cgroup of its own no longer
-  looks at every process on the machine** to find the service's children:
-  it asks the kernel for them. With 3000 processes running, 6 ms instead of
-  23 ms. A kernel without `CONFIG_PROC_CHILDREN` is served as before.
-
-- **A running process takes one goroutine less**, some 2 kB, to be waited for.
-
-- **Loading a service description looks at the disk three times less**, 17
-  system calls instead of 20, and takes 10 % less CPU time.
-
-- **The buffer of `log-type = buffer` grows with what is written to it.**
-  Each service had all of its `log-buffer-size` (8 kB) from the start. slinit
-  with 2000 such services that write nothing: 76.7 MB, was 79.7 MB.
-- **slinit-logind: one user can no longer hold every inhibitor lock.**
-  Anyone may take a delay lock, and once all of `InhibitorsMax=` were
-  taken the next user's screen locker got none. While a quarter or less
-  is left, a user other than root who holds half of all there may be, or
-  more, is refused with `LimitsExceeded`. systemd-logind has only the
-  common limit; nothing changes for a user below half of it, or for
-  root.
-- **`slinit-loginctl enable-linger` and `disable-linger` with no user, run
-  through sudo, act on the user of the session.** They acted on root,
-  who then lingered in the user's place; loginctl leaves the choice to
-  the login manager, and so does this now. Name the user to be sure of
-  another one (`enable-linger root`). The same goes for `su bob` inside
-  alice's session: it is alice who is meant now, as with loginctl, and
-  bob needs an administrator's authorization for that, where before it
-  was bob's own linger. From outside any login it is still the user the
-  command runs as.
-### Fixed
-
 - **A service whose end both stops and starts another one no longer leaves
   that one STOPPING.** Where a service has `propagates-stop-to` and
   `chain-to` with `always-chain` for the same service, its end is a
@@ -388,6 +335,57 @@ verified with `git tag -v`.
   everything had let go of a service pinned started, and something required
   it once more, the unpin still carried out the stop that the pin had put
   off, and the new dependent went down with it.
+
+### Performance
+
+- **slinit uses 3.8 MB less memory.** At its start it looks into the
+  `slinit-runner` file for what that version can do, and it read the whole
+  file (3 MB) into memory at once for that. It now reads it in parts of
+  64 kB. An idle slinit with one service: 12.1 MB resident, was 15.9 MB.
+
+- **A loaded service takes less memory**: 6.9 kB for the record of a process
+  service, was 8 kB; 5.4 kB for a scripted one, was 6 kB. The settings new
+  in 4.24 had taken the records past the next size the allocator has. slinit
+  with 5000 services: 131 MB resident, was 140 MB (125 MB with 4.23.1).
+
+- **Starting services costs less where many file systems are mounted.** For
+  each service with a log file, an environment file, a working directory or
+  another path outside `/usr`, slinit read the whole mount table, twice if
+  it has a condition on a path, to see whether the path may be on a server
+  that does not answer. It keeps what it read now, and asks the kernel
+  whether the table has changed. 500 services on a machine with 300 mounts:
+  82 ms of CPU time to boot, was 152 ms. With 5000 services slinit also has
+  12 % less memory afterwards.
+
+- **`slinitctl status` of a service without a cgroup of its own no longer
+  looks at every process on the machine** to find the service's children:
+  it asks the kernel for them. With 3000 processes running, 6 ms instead of
+  23 ms. A kernel without `CONFIG_PROC_CHILDREN` is served as before.
+
+- **A running process takes one goroutine less**, some 2 kB, to be waited for.
+
+- **Loading a service description looks at the disk three times less**, 17
+  system calls instead of 20, and takes 10 % less CPU time.
+
+- **The buffer of `log-type = buffer` grows with what is written to it.**
+  Each service had all of its `log-buffer-size` (8 kB) from the start. slinit
+  with 2000 such services that write nothing: 76.7 MB, was 79.7 MB.
+- **slinit-logind: one user can no longer hold every inhibitor lock.**
+  Anyone may take a delay lock, and once all of `InhibitorsMax=` were
+  taken the next user's screen locker got none. While a quarter or less
+  is left, a user other than root who holds half of all there may be, or
+  more, is refused with `LimitsExceeded`. systemd-logind has only the
+  common limit; nothing changes for a user below half of it, or for
+  root.
+- **`slinit-loginctl enable-linger` and `disable-linger` with no user, run
+  through sudo, act on the user of the session.** They acted on root,
+  who then lingered in the user's place; loginctl leaves the choice to
+  the login manager, and so does this now. Name the user to be sure of
+  another one (`enable-linger root`). The same goes for `su bob` inside
+  alice's session: it is alice who is meant now, as with loginctl, and
+  bob needs an administrator's authorization for that, where before it
+  was bob's own linger. From outside any login it is still the user the
+  command runs as.
 
 ## [4.24.2] — 2026-12-26
 
