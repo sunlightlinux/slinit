@@ -344,6 +344,8 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 		return warns
 	}
 	warns = append(warns, sdNoteSharedOpts(read)...)
+	device, w := sdBindToDevice(read)
+	opts.device, warns = device, append(warns, w...)
 	if cfg.svcType != "process" {
 		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("the sockets of %s are not opened: slinit hands sockets to a "+
 			"service of type = process, and Type=%s is type = %s here; the service starts without them",
@@ -493,6 +495,9 @@ func sdNoteSharedOpts(units []sdReadSocket) []SystemdWarning {
 	}
 	var notes []SystemdWarning
 	for _, key := range slices.Sorted(maps.Keys(sdSocketOptKeys)) {
+		if key == "BindToDevice" {
+			continue // sdBindToDevice
+		}
 		k := sdSocketOptKeys[key]
 		var without []string
 		for _, u := range units {
@@ -513,6 +518,39 @@ func sdNoteSharedOpts(units []sdReadSocket) []SystemdWarning {
 		}
 	}
 	return notes
+}
+
+// sdBindToDevice is the interface the service's TCP and UDP listeners are
+// bound to, the only ones BindToDevice= matters to. slinit has one for all
+// of them, so where the socket units do not agree none is written: a port
+// left on every interface, with a warning, as before 4.25.0, rather than
+// one moved to an interface its unit does not name.
+func sdBindToDevice(units []sdReadSocket) (string, []SystemdWarning) {
+	var inet []sdReadSocket
+	for _, u := range units {
+		if slices.ContainsFunc(u.listens, func(l string) bool {
+			proto, _, _ := strings.Cut(l, ":")
+			return slices.Contains([]string{"tcp", "tcp4", "tcp6", "udp", "udp4", "udp6"}, proto)
+		}) {
+			inet = append(inet, u)
+		}
+	}
+	if len(inet) == 0 {
+		return "", nil
+	}
+	device := inet[0].opts.device
+	if !slices.ContainsFunc(inet, func(u sdReadSocket) bool { return u.opts.device != device }) {
+		return device, nil
+	}
+	var warns []SystemdWarning
+	for _, u := range inet {
+		if u.opts.device != "" {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: BindToDevice=%s not carried: slinit binds all the network "+
+				"listeners of a service to one interface, and its socket units do not name the same; the port is open on every interface",
+				u.name, u.opts.device)})
+		}
+	}
+	return "", warns
 }
 
 // mapPerListener writes a setting each socket unit has for its own
@@ -830,6 +868,9 @@ func (o *sdSocketOpts) merge(n sdSocketOpts, unit string, warns *[]SystemdWarnin
 	pick("MaxConnections", &o.maxConn, n.maxConn)
 	pick("MaxConnectionsPerSource", &o.maxPerSource, n.maxPerSource)
 	for _, key := range slices.Sorted(maps.Keys(sdSocketOptKeys)) {
+		if key == "BindToDevice" {
+			continue // sdBindToDevice
+		}
 		k := sdSocketOptKeys[key]
 		pick(key, k.field(o), *k.field(&n))
 	}

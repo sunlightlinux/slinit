@@ -838,3 +838,37 @@ func TestSystemdNonBlocking(t *testing.T) {
 		t.Errorf("Accept=yes: socket-non-blocking %q, warnings %v", v, warns)
 	}
 }
+
+// One interface is for all the listeners of a service: a second socket
+// unit's port was bound to the first one's, or to an interface it did not
+// name.
+func TestSystemdSocketBindToDeviceOfSeveralUnits(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second string
+		device              string
+		warn                bool
+	}{
+		{"the second has none", "ListenStream=10.0.0.1:8080\nBindToDevice=eth0\n", "ListenStream=22\n", "", true},
+		{"the first has none", "ListenDatagram=53\n", "ListenStream=22\nBindToDevice=eth0\n", "", true},
+		{"another", "ListenStream=8080\nBindToDevice=eth0\n", "ListenStream=22\nBindToDevice=eth1\n", "", true},
+		{"the same", "ListenStream=8080\nBindToDevice=eth0\n", "ListenStream=22\nBindToDevice=eth0\n", "eth0", false},
+		{"a Unix socket has no say", "ListenStream=8080\nBindToDevice=eth0\n", "ListenStream=/run/x\nListenFIFO=/run/f\n", "eth0", false},
+		{"nor has its interface", "ListenStream=/run/x\nBindToDevice=eth1\n", "ListenStream=[::1]:80\nBindToDevice=eth0\n", "eth0", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeUnit(t, dir, "foo.socket", "[Socket]\n"+tc.first)
+			writeUnit(t, dir, "bar.socket", "[Socket]\nService=foo.service\n"+tc.second)
+			desc, warns := sockConvert(t, dir, "[Service]\nExecStart=/bin/true\nSockets=foo.socket bar.socket\n")
+			if desc.SocketOpts.BindToDevice != tc.device || len(desc.SocketPaths) < 2 {
+				t.Errorf("device %q for %v, want %q", desc.SocketOpts.BindToDevice, desc.SocketPaths, tc.device)
+			}
+			if got := sockWarned(warns, "the port is open on every interface"); got != tc.warn {
+				t.Errorf("warned %v, want %v: %v", got, tc.warn, warns)
+			}
+			if sockWarned(warns, "BindToDevice=eth0 applies to every listener") {
+				t.Errorf("a note says otherwise: %v", warns)
+			}
+		})
+	}
+}

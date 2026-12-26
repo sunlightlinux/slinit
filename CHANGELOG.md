@@ -250,7 +250,10 @@ verified with `git tag -v`.
   the service starts does not start now (`socket-bind-to-device eth1:
   no such device`), where it listened everywhere; systemd waits for the
   interface and then does not open the socket either. To have it back,
-  give the unit a drop-in with `BindToDevice=*`.
+  give the unit a drop-in with `BindToDevice=*`. slinit has one interface
+  for all the TCP and UDP listeners of a service: where several socket
+  units of it do not name the same one, none is bound and the warning
+  stays.
 - **The limits of `.slice` units are applied.** `Slice=db.slice` gave the
   service its place in the slice, but nothing read `db.slice` or
   `system.slice.d/*.conf`: a `MemoryMax=` or `TasksMax=` there limited
