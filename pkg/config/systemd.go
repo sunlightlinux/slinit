@@ -209,6 +209,7 @@ type SystemdConfig struct {
 	before      []string          // before: X (ordering only)
 	aliases     []string          // [Install] Alias= .service names, bare
 	installed   bool              // [Install] WantedBy=/RequiredBy=: started at boot in systemd
+	installedBy map[string]bool   // which of its three lists is not empty
 	conditions  []condDir
 	comments    []string
 
@@ -2156,9 +2157,19 @@ func setRlimit(dst *string, key, val, setting string, parse rlimitParse) []Syste
 // worth surfacing so the operator knows the systemd enable target.
 func applyInstallKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	switch key {
-	case "WantedBy", "RequiredBy":
-		if strings.TrimSpace(val) != "" {
-			cfg.installed = true
+	case "WantedBy", "RequiredBy", "UpheldBy":
+		// An empty one, in a drop-in say, empties its list alone.
+		if cfg.installedBy == nil {
+			cfg.installedBy = make(map[string]bool)
+		}
+		cfg.installedBy[key] = val != ""
+		cfg.installed = cfg.installedBy["WantedBy"] || cfg.installedBy["RequiredBy"] || cfg.installedBy["UpheldBy"]
+		if val == "" {
+			return nil
+		}
+		if key == "UpheldBy" {
+			return []SystemdWarning{{"NOTE", fmt.Sprintf("[Install] UpheldBy=%s — on slinit, `slinitctl enable` has the service started "+
+				"at boot; restart = yes keeps it up, where systemd starts it again whenever it is found stopped", val)}}
 		}
 		if cfg.scope.IsUser() {
 			// default.target is the user manager's boot target, as
@@ -2167,6 +2178,22 @@ func applyInstallKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 			return []SystemdWarning{{"NOTE", fmt.Sprintf("[Install] %s=%s — on slinit, add to the user instance's boot service graph or run `slinitctl --user enable %s`", key, val, cfg.svcName)}}
 		}
 		return []SystemdWarning{{"NOTE", fmt.Sprintf("[Install] %s=%s — on slinit, add to your boot service graph or run `slinitctl enable`", key, val)}}
+	case "Also":
+		var also []string
+		for _, u := range strings.Fields(val) {
+			// The service's own socket, timer and path unit are read
+			// with it.
+			switch base, suffix, _ := cutLast(u, "."); {
+			case base == cfg.svcName && (suffix == "service" || suffix == "socket" || suffix == "timer" || suffix == "path"):
+			default:
+				also = append(also, u)
+			}
+		}
+		if len(also) == 0 {
+			return nil
+		}
+		return []SystemdWarning{{"NOTE", fmt.Sprintf("[Install] Also=%s — systemctl enable enables these with the service; "+
+			"`slinitctl enable` enables the service alone", strings.Join(also, " "))}}
 	case "Alias":
 		for _, a := range strings.Fields(val) {
 			if n, ok := strings.CutSuffix(a, ".service"); ok {

@@ -155,6 +155,12 @@ verified with `git tag -v`.
   `/run/systemd/system` and `/usr/lib/systemd/system`, as systemd has it.
   Software installed under `/usr/local` puts them there, and its services
   did not exist for slinit; a user instance had the directory already.
+- **A systemd unit's `[Install]` section is read as systemd reads it.** An
+  empty `WantedBy=` in a drop-in takes the unit's own back, and
+  `UpheldBy=` counts as being started at boot: a service with a timer got
+  `manual = yes`, or did not, by the wrong one. `Also=` names the units
+  `systemctl enable` would enable with this one, and a note says that
+  `slinitctl enable` does not.
 
 ## [4.24.2] — 2026-12-26
 
