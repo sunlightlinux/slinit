@@ -1554,7 +1554,11 @@ func (ss *ServiceSet) dirInUse(path string, except *ServiceRecord) bool {
 			return true
 		}
 	}
-	for _, svc := range ss.ListServices() {
+	x := &ss.svcDirs
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.refresh(ss, [2]string{}, (*ServiceRecord).serviceDirPaths)
+	for svc := range x.under[filepath.Clean(path)] {
 		rec := svc.Record()
 		if rec == except || svc.State() == StateStopped {
 			continue
@@ -1706,6 +1710,9 @@ func (sr *ServiceRecord) noteServiceDirID(path string, id process.DirID) {
 		sr.dirIDs = make(map[string]process.DirID, len(sr.serviceDirs))
 	}
 	sr.dirIDs[path] = id
+	if !sr.namesServiceDir(path) {
+		sr.serviceDirsChanged()
+	}
 }
 
 // otherServiceDirIDs lists the directories other services hold
@@ -4132,6 +4139,7 @@ func (sr *ServiceRecord) Debug() bool { return sr.debug }
 // runtime-directory preservation policy (0=no, 1=yes, 2=restart).
 func (sr *ServiceRecord) SetServiceDirs(dirs []process.ServiceDir, runtimePreserve int) {
 	sr.serviceDirs = dirs
+	sr.serviceDirsChanged()
 	sr.runtimeDirPreserve = runtimePreserve
 }
 

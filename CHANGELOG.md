@@ -367,6 +367,13 @@ verified with `git tag -v`.
 - **Loading a service description looks at the disk three times less**, 17
   system calls instead of 20, and takes 10 % less CPU time.
 
+- **Stopping many `dynamic-user` services with a `state-directory` (or a
+  cache, logs or runtime one) no longer takes the square of their number.**
+  Before each closes its directory slinit asks whether another service uses
+  it, and looked at every loaded service for that. It keeps an index of the
+  directories now. That question at the stop of 2000 such services: 7 ms in
+  all, was 194 ms; of 8000: 26 ms, was 7.4 s.
+
 - **The buffer of `log-type = buffer` grows with what is written to it.**
   Each service had all of its `log-buffer-size` (8 kB) from the start. slinit
   with 2000 such services that write nothing: 76.7 MB, was 79.7 MB.

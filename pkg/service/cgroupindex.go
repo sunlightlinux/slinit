@@ -6,32 +6,33 @@ import (
 	"sync"
 )
 
-// cgroupIndex finds the services by their cgroups, for the questions a load
-// or a start asks of all others: is anyone's cgroup this one or under it, who
-// puts processes into this one. Going through every service for each cost the
-// square of their number.
+// pathIndex finds the services by paths of theirs, for the questions a load,
+// a start or a stop asks of all others: is anyone's cgroup this one or under
+// it, who puts processes into this one, is anyone's directory this one or
+// inside it. Going through every service for each cost the square of their
+// number.
 //
 // It only names candidates: an answer is made from what a service says now.
-// A service whose cgroup may have changed is marked (note), and looked at
+// A service whose paths may have changed is marked (note), and looked at
 // again before the next question. A run needs no mark: it begins in the
 // cgroup configured, which is in the index, and once it is over it is only a
 // candidate too many. The index is not kept until a question is asked.
-type cgroupIndex struct {
+type pathIndex struct {
 	noteMu sync.Mutex
 	on     bool
 	noted  map[Service]struct{}
 	most   int // noted may grow to this
 
-	mu            sync.Mutex // before noteMu and ServiceSet.mu
-	shared, slice string     // what the paths were made with
-	at, under     map[string]map[Service]struct{}
-	in            map[Service][]string // the paths it is in at under
+	mu        sync.Mutex // before noteMu and ServiceSet.mu
+	with      [2]string  // what the paths were made with
+	at, under map[string]map[Service]struct{}
+	in        map[Service][]string // the paths it is in at under
 }
 
-// note marks svc: its cgroup, or its place in the set, has changed. After
+// note marks svc: its paths, or its place in the set, have changed. After
 // the change, not before. With no question asked for long the index is given
 // up instead: the marks would keep each record replaced or unloaded.
-func (x *cgroupIndex) note(svc Service) {
+func (x *pathIndex) note(svc Service) {
 	x.noteMu.Lock()
 	if x.on {
 		x.noted[svc] = struct{}{}
@@ -56,16 +57,16 @@ func unsetIn(m map[string]map[Service]struct{}, p string, svc Service) {
 	}
 }
 
-// refresh brings the index up to date. Caller holds x.mu.
-func (x *cgroupIndex) refresh(ss *ServiceSet) {
-	shared := ss.DefaultCgroupPath()
-	slice, _ := ss.SliceRoot() // "" is off
+// refresh brings the index up to date. paths are a service's; they are all
+// looked at again when with, what they are made with, is another than last
+// time. Caller holds x.mu.
+func (x *pathIndex) refresh(ss *ServiceSet, with [2]string, paths func(*ServiceRecord) []string) {
 	x.noteMu.Lock()
-	noted, all := x.noted, !x.on || shared != x.shared || slice != x.slice
+	noted, all := x.noted, !x.on || with != x.with
 	x.on, x.noted, x.most = true, map[Service]struct{}{}, max(x.most, 1024)
 	x.noteMu.Unlock()
 	if all {
-		x.shared, x.slice = shared, slice
+		x.with = with
 		x.at, x.under = map[string]map[Service]struct{}{}, map[string]map[Service]struct{}{}
 		x.in = map[Service][]string{}
 		noted = map[Service]struct{}{}
@@ -93,7 +94,7 @@ func (x *cgroupIndex) refresh(ss *ServiceSet) {
 		if !inSet {
 			continue
 		}
-		for _, p := range svc.Record().CgroupPaths() {
+		for _, p := range paths(svc.Record()) {
 			if p == "" {
 				continue
 			}
@@ -110,6 +111,23 @@ func (x *cgroupIndex) refresh(ss *ServiceSet) {
 	}
 }
 
+// notePaths marks svc, which has come into the set or left it, for both
+// indexes.
+func (ss *ServiceSet) notePaths(svc Service) {
+	ss.cgroups.note(svc)
+	ss.svcDirs.note(svc)
+}
+
+// lockCgroups returns the index of the services' cgroups, up to date, with
+// its mu held.
+func (ss *ServiceSet) lockCgroups() *pathIndex {
+	x := &ss.cgroups
+	x.mu.Lock()
+	slice, _ := ss.SliceRoot() // "" is off
+	x.refresh(ss, [2]string{ss.DefaultCgroupPath(), slice}, (*ServiceRecord).CgroupPaths)
+	return x
+}
+
 // CgroupClaimedBy returns a service, not the one named except, whose cgroup
 // is dir or under it, and that cgroup; nil if there is none. It is the
 // cgroup of the next start or, where a reload has set that since, of the run.
@@ -119,10 +137,8 @@ func (ss *ServiceSet) CgroupClaimedBy(dir, except string) (Service, string) {
 
 // cgroupClaimed is CgroupClaimedBy for the paths given, of CgroupPaths.
 func (ss *ServiceSet) cgroupClaimed(dir, except string, paths func(*ServiceRecord) []string) (Service, string) {
-	x := &ss.cgroups
-	x.mu.Lock()
+	x := ss.lockCgroups()
 	defer x.mu.Unlock()
-	x.refresh(ss)
 	dir = filepath.Clean(dir)
 	for svc := range x.under[dir] {
 		if svc.Name() == except {
@@ -140,10 +156,8 @@ func (ss *ServiceSet) cgroupClaimed(dir, except string, paths func(*ServiceRecor
 // cgroupSpawner returns a service other than except that puts processes
 // directly into dir (spawnCgroups), or nil.
 func (ss *ServiceSet) cgroupSpawner(dir string, except *ServiceRecord) *ServiceRecord {
-	x := &ss.cgroups
-	x.mu.Lock()
+	x := ss.lockCgroups()
 	defer x.mu.Unlock()
-	x.refresh(ss)
 	// A service's processes are in its cgroup, or in a child of it.
 	for _, p := range []string{dir, filepath.Dir(dir)} {
 		for svc := range x.at[p] {
@@ -176,5 +190,27 @@ func cgroupCovers(dir, other string) bool {
 func (sr *ServiceRecord) cgroupChanged() {
 	if sr.services != nil && sr.self != nil {
 		sr.services.cgroups.note(sr.self)
+	}
+}
+
+// serviceDirPaths are the directories the service names, and those its start
+// opened: a reload may have changed what it names since.
+func (sr *ServiceRecord) serviceDirPaths() []string {
+	var out []string
+	for _, d := range sr.serviceDirs {
+		out = append(out, d.Path)
+	}
+	for p := range sr.dirIDs {
+		if !sr.namesServiceDir(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// serviceDirsChanged marks the service for the index of directories.
+func (sr *ServiceRecord) serviceDirsChanged() {
+	if sr.services != nil && sr.self != nil {
+		sr.services.svcDirs.note(sr.self)
 	}
 }
