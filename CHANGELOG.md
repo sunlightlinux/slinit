@@ -212,6 +212,13 @@ verified with `git tag -v`.
 - **slinit-logind: `ReleaseSession` takes `""`, `self` and `auto`** for
   the caller's own session, as systemd-logind and elogind do and as the
   other calls that name a session already did. It answered AccessDenied.
+- **slinit-logind: a session or user record that cannot be used is
+  dropped at the start.** A record under `/run/slinit-logind` edited by
+  hand, or written by another version with a field of another type, left
+  a session nobody could end: in no list, but found by `GetSession`, and
+  still seen by polkit and the desktops through sd-login. The daemon now
+  logs it and removes it; programs still in the session run on. A user
+  whose own record is missing or unusable gets one from their session.
 
 ### Performance
 

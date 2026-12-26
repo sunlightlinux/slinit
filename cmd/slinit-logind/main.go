@@ -1316,6 +1316,7 @@ func main() {
 	if vtHandling {
 		m.startVTSignals()
 	}
+	mendRecords()
 	m.rehydrateObjects()
 
 	// The lid/power-key watcher and the idle loop (reload.go): each a
