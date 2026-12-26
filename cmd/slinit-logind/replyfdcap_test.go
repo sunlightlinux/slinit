@@ -23,19 +23,17 @@ func fillUnsent(t *testing.T) {
 			dbusservice.CloseUnsent(fd)
 		}
 	})
-	for {
+	// All of them this test's own, whatever others wait: one of an earlier
+	// test's makes room again as soon as its time is up.
+	for range replyFDMax {
 		fd, err := unix.Open("/dev/null", unix.O_RDWR|unix.O_CLOEXEC, 0)
 		if err != nil {
 			t.Skipf("no /dev/null: %v", err)
 		}
-		if dbusservice.CloseWhenSent(fd, time.Minute, replyFDMax) != nil {
-			unix.Close(fd)
-			return
+		if err := dbusservice.CloseWhenSent(fd, time.Minute, 0); err != nil {
+			t.Fatal(err)
 		}
 		held = append(held, fd)
-		if len(held) > 1024 {
-			t.Fatal("no bound on the descriptors waiting to be sent")
-		}
 	}
 }
 

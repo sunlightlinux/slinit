@@ -52,8 +52,9 @@ func TestReceivedPidfdsAreClosed(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		call()
 	}
-	if after := openFDCount(t); after > before {
-		t.Errorf("%d descriptors left open after 50 rounds", after-before)
+	// One may be another goroutine's, open for the moment.
+	if !settle(func() bool { return openFDCount(t) <= before }) {
+		t.Errorf("%d descriptors left open after 50 rounds", openFDCount(t)-before)
 	}
 }
 
