@@ -2360,16 +2360,24 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		}
 	case "load-credential":
 		// load-credential = NAME:PATH — copy a file from disk into
-		// /run/credentials/<svc>/NAME. NAME : PATH form is the only
-		// one we accept (v1 — no parent inheritance, no encrypted).
+		// /run/credentials/<svc>/NAME. NAME alone, or NAME:CRED with a
+		// CRED without a '/', is a credential slinit received itself or
+		// one of a credential store, as in systemd.
 		name, src, ok := splitNameValue(value)
 		if !ok {
-			return fmt.Errorf("load-credential: expected NAME:PATH, got %q", value)
+			name = strings.TrimSpace(value)
+			src = name
+			if strings.Contains(value, ":") || !exCredNameValid(name) {
+				return fmt.Errorf("load-credential: expected NAME:PATH, NAME:CREDENTIAL or NAME, got %q", value)
+			}
+		} else {
+			src = expandEnvVars(src, serviceArg)
 		}
-		desc.Credentials = append(desc.Credentials, process.CredentialSource{
-			Name: name,
-			Path: expandEnvVars(src, serviceArg),
-		})
+		cred := process.CredentialSource{Name: name, Path: src}
+		if exCredNameValid(src) {
+			cred.Path, cred.Inherit = "", src
+		}
+		desc.Credentials = append(desc.Credentials, cred)
 	case "set-credential":
 		// set-credential = NAME:VALUE — write literal VALUE as
 		// /run/credentials/<svc>/NAME. Value is passed verbatim; no

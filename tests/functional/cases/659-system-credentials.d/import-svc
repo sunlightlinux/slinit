@@ -1,0 +1,9 @@
+type = process
+depends-on: system-init
+import-credential = from-*
+import-credential += bin
+script
+ls $$CREDENTIALS_DIRECTORY > /tmp/659-import
+od -An -tx1 $$CREDENTIALS_DIRECTORY/bin > /tmp/659-bin
+exec sleep 600
+end script

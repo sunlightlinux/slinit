@@ -1,0 +1,7 @@
+type = internal
+depends-on: system-init
+depends-on: test-runner
+waits-for: byname-svc
+waits-for: import-svc
+waits-for: cond-yes
+waits-for: cond-no

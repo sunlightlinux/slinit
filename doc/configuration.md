@@ -406,7 +406,7 @@ accepted. List-valued settings accept `+=` to append.
 | `capability-bounding-set` | cap… \| `none` | Capabilities the service may hold at all; `none` drops every one (since 4.15.0) |
 | `securebits` | bit… | Securebits flags, e.g. `noroot keep-caps`; set by `slinit-runner` before exec |
 | `dynamic-user` | bool | Allocate a transient UID/GID for each start; released when the service stops |
-| `load-credential` | `NAME:PATH` | Copy a file into `/run/credentials/<svc>/` |
+| `load-credential` | `NAME:PATH` \| `NAME[:CRED]` | Copy a file, or a credential of slinit's own or of a credential store (since 4.25.0), into `/run/credentials/<svc>/` |
 | `set-credential` | `NAME:VALUE` | Write an inline value as a credential |
 | `import-credential` | `GLOB[:NEWNAME]` | Import the host's credentials matching the glob, optionally renamed (since 4.15.0) |
 | `runtime-directory` | name… | Managed `/run/<name>`, owned by `run-as` |

@@ -611,6 +611,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 654 | socket-unit-bind | `FreeBind=` and `BindToDevice=` of a socket unit (4.25.0): a listener on an address the machine does not have opens with `FreeBind=yes` and fails without; `BindToDevice=lo` starts, an interface that does not exist fails the start and leaves the port closed |
 | 655 | mount-swap-units | `.mount` and `.swap` units (4.25.0): a tmpfs is mounted with its `Options=` on start, remounted on reload and unmounted on stop; a service with `RequiresMountsFor=` brings it up, and when that stops it stays mounted, one mounted by hand before too; a packaged mount unit is not started for a path, but comes before a service on it when something else starts it; a unit whose name is not its `Where=` is refused; a loop image is mounted and a swap file on it used and given back (that part needs `loop.ko` and `msdos.ko`) |
 | 656 | automount-unit | a `.automount` unit (4.25.0): nothing is mounted until the first access, which mounts what the `.mount` unit says; an idle one is unmounted after `TimeoutIdleSec=` and mounted again; nothing is left after the stop; skips without `autofs4.ko` |
+| 659 | system-credentials | SMBIOS OEM strings and `systemd.set_credential=` on the kernel command line reach services through `load-credential = NAME`, `import-credential` and `condition-credential` (4.25.0); a `set-credential` is the default; `/run/credentials/@system` is root's alone and read-only |
 
 ## How It Works
 

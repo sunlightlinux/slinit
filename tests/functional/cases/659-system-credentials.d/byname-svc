@@ -1,0 +1,17 @@
+type = process
+depends-on: system-init
+# By name: from SMBIOS, from the kernel command line under another name,
+# with a default the machine overrides, with one it does not, and one that
+# is nowhere, which does not keep the service from starting.
+set-credential  = with-default:default
+set-credential  = own-default:default
+load-credential = from-smbios
+load-credential = renamed:from-cmdline
+load-credential = with-default
+load-credential = own-default
+load-credential = nowhere
+script
+cd $$CREDENTIALS_DIRECTORY
+for f in *; do echo "$$f=$$(cat $$f)"; done > /tmp/659-byname
+exec sleep 600
+end script

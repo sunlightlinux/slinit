@@ -3,6 +3,8 @@ package config
 import (
 	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 func TestParseLoadCredential(t *testing.T) {
@@ -56,7 +58,7 @@ set-credential = secret:s3cr3t
 
 func TestParseCredentialRejectsMissingColon(t *testing.T) {
 	for _, line := range []string{
-		"load-credential = noseparator\n",
+		"load-credential = no/separator\n",
 		"set-credential = noseparator\n",
 	} {
 		input := "type = process\ncommand = /bin/true\n" + line
@@ -98,6 +100,25 @@ func TestSplitNameValue(t *testing.T) {
 		}
 		if n != c.name || v != c.val {
 			t.Errorf("%q: got (%q,%q) want (%q,%q)", c.in, n, v, c.name, c.val)
+		}
+	}
+}
+
+// load-credential takes a credential by name, as systemd's LoadCredential=
+// does; a value with a '/' is still a file.
+func TestParseLoadCredentialByName(t *testing.T) {
+	for in, want := range map[string]process.CredentialSource{
+		"token":           {Name: "token", Inherit: "token"},
+		"token:api.token": {Name: "token", Inherit: "api.token"},
+		"token: api":      {Name: "token", Inherit: "api"},
+		"token:etc/x":     {Name: "token", Path: "etc/x"},
+		"token:/etc/x":    {Name: "token", Path: "/etc/x"},
+	} {
+		desc, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nload-credential = "+in+"\n"), "svc", "test")
+		if err != nil {
+			t.Errorf("%q: %v", in, err)
+		} else if len(desc.Credentials) != 1 || desc.Credentials[0] != want {
+			t.Errorf("%q: %+v, want %+v", in, desc.Credentials, want)
 		}
 	}
 }

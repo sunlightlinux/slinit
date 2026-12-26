@@ -1,0 +1,2 @@
+# OEM strings, as a cloud host passes them; the binary one is two bytes, 0 and 1.
+-smbios type=11,value=io.systemd.credential:from-smbios=smbios=secret,value=io.systemd.credential.binary:bin=AAE=,value=vendor-string

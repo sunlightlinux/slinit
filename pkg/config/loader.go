@@ -4135,11 +4135,7 @@ func importCredentials(explicit []process.CredentialSource, globs []string, unre
 	for _, c := range creds {
 		taken[c.Name] = true
 	}
-	var dirs []string
-	if d := os.Getenv("CREDENTIALS_DIRECTORY"); d != "" {
-		dirs = append(dirs, d)
-	}
-	dirs = append(dirs, process.CredentialStoreDirs()...)
+	dirs := process.InheritedCredentialDirs()
 	told := map[string]bool{}
 	for _, pat := range globs {
 		pat, rename, renamed := strings.Cut(pat, ":")

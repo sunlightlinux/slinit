@@ -558,6 +558,28 @@ verified with `git tag -v`.
   command runs as.
 - **`slinit-journalctl --no-full` could cut a message inside a character**,
   which was then shown as `\xc3...`.
+### Added
+
+- **PID 1 takes the credentials the machine was started with**, from
+  `systemd.set_credential=` / `systemd.set_credential_binary=` on the
+  kernel command line, SMBIOS OEM strings `io.systemd.credential:` and
+  QEMU's fw_cfg, as systemd does. A cloud or VM host passes a token or a
+  key that way, and `import-credential` and `condition-credential` never
+  found it: slinit's own credentials were only those of a container
+  manager. They are in `/run/credentials/@system`, read-only and root's
+  alone. In a confidential VM nothing the host writes is taken.
+- **`load-credential = NAME` and `NAME:CREDENTIAL`** take a credential by
+  name, slinit's own or one of a credential store, as systemd's
+  `LoadCredential=` does. One that is missing leaves the service with the
+  `set-credential` of that name, or without. The converter dropped such a
+  `LoadCredential=` with a warning, and now writes it.
+
+### Changed
+
+- **`load-credential = NAME:VALUE` with a value without a `/` names a
+  credential.** It was read as a file in the root directory
+  (`load-credential = key:secret` read `/secret`). If you have one, write
+  the path in full.
 
 ## [4.24.2] — 2026-12-26
 

@@ -1291,6 +1291,34 @@ Recognised **slinit.**-prefixed selectors:
   testing **slinit.crash-shell**. Only honoured by builds made with the
   *paniconce* build tag (the demo image); ignored otherwise.
 
+### System credentials
+
+Since 4.25.0 slinit as the machine's PID 1 takes the credentials the
+machine was started with, from the places systemd does, so a host image
+configured for one works with the other:
+
+* **systemd.set_credential=**\<name\>:\<value\> and
+  **systemd.set_credential_binary=**\<name\>:\<base64\> on the kernel
+  command line, which every user can read: not a place for a secret;
+* SMBIOS OEM strings (type 11) *io.systemd.credential:NAME=VALUE* and
+  *io.systemd.credential.binary:NAME=BASE64*, as QEMU's
+  *-smbios type=11,value=...* passes;
+* QEMU's *-fw_cfg name=opt/io.systemd.credentials/NAME,...*, when the
+  *qemu_fw_cfg* driver is there before slinit starts: built in, or loaded
+  by the initramfs. slinit loads no module for it.
+
+When two have the same name, fw_cfg goes before SMBIOS, and both before
+the command line. **systemd.import_credentials_filter=** takes globs,
+separated by commas; from fw_cfg and SMBIOS only what matches one is then
+taken. In a confidential VM, where the host is not trusted, nothing is
+taken from either. All of them together may have 1 MiB, counted in pages.
+
+They are kept in */run/credentials/@system*, a read-only tmpfs only root
+can read, through a soft reboot too. Services get them with
+**load-credential**, **import-credential** and **condition-credential**
+(see **slinit-service**(5)). A slinit that was given a
+*$CREDENTIALS_DIRECTORY*, as a container manager does, has those instead.
+
 ## SIGNALS
 
 | Signal | PID 1 | Container mode | Otherwise |

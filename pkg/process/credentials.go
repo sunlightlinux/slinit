@@ -16,12 +16,16 @@ import (
 const credentialsRoot = "/run/credentials"
 
 // CredentialSource is one credential the daemon should make available
-// inside the service's $CREDENTIALS_DIRECTORY. Exactly one of Path or
-// Value is set: Path = copy a file from disk, Value = inline literal.
+// inside the service's $CREDENTIALS_DIRECTORY. Exactly one of Path,
+// Value or Inherit is set: Path = copy a file from disk, Value = inline
+// literal, Inherit = a credential slinit received or a store holds.
 type CredentialSource struct {
 	Name  string // file name created under $CREDENTIALS_DIRECTORY
 	Path  string // load-credential = NAME:PATH source
 	Value string // set-credential = NAME:VALUE literal
+	// Inherit is the credential name of load-credential = NAME[:CRED],
+	// looked up in InheritedCredentialDirs at every start.
+	Inherit string
 }
 
 // CredentialStores are the system credential stores, in systemd's
@@ -40,6 +44,94 @@ func CredentialStoreDirs() []string {
 		return []string{v}
 	}
 	return CredentialStores
+}
+
+// InheritedCredentialDirs returns where a credential known by name only is
+// looked for: slinit's own credentials, then the stores.
+func InheritedCredentialDirs() []string {
+	var dirs []string
+	if d := ReceivedCredentialsDir(); d != "" {
+		dirs = append(dirs, d)
+	}
+	return append(dirs, CredentialStoreDirs()...)
+}
+
+// systemCredentialsDir is where ImportSystemCredentials put what PID 1 was
+// started with; "" when there is nothing. Set before any service loads.
+var systemCredentialsDir string
+
+// ReceivedCredentialsDir is the directory of slinit's own credentials:
+// $CREDENTIALS_DIRECTORY, from whoever started slinit (a container manager,
+// a service manager above it), or the system credentials PID 1 took from
+// the firmware and the kernel command line. "" when there are none.
+func ReceivedCredentialsDir() string {
+	if d := os.Getenv("CREDENTIALS_DIRECTORY"); d != "" {
+		return d
+	}
+	return systemCredentialsDir
+}
+
+// ImportSystemCredentials puts the credentials collect returns in
+// /run/credentials/@system, as systemd does, readable by root only and
+// read-only, and makes them slinit's own. It is not put in slinit's
+// environment, which services inherit.
+//
+// Nothing is collected when slinit was given a $CREDENTIALS_DIRECTORY, or
+// when the directory is there already: a soft reboot keeps it.
+func ImportSystemCredentials(collect func() []CredentialSource) error {
+	if os.Getenv("CREDENTIALS_DIRECTORY") != "" {
+		return nil
+	}
+	dir := CredentialsDir(systemCredentialsName)
+	if credentialsMounted(systemCredentialsName) {
+		systemCredentialsDir = dir
+		return nil
+	}
+	creds := collect()
+	if len(creds) == 0 {
+		return nil
+	}
+	if _, err := SetupCredentials(systemCredentialsName, creds, 0, 0); err != nil {
+		return err
+	}
+	systemCredentialsDir = dir
+	return nil
+}
+
+// systemCredentialsName cannot be a service: names do not start with '@'.
+const systemCredentialsName = "@system"
+
+// resolveInherited replaces each Inherit source by the Path of the file it
+// names, from the first directory that has one. One found nowhere keeps its
+// Inherit, which SetupCredentials skips, and is given to absent: as in
+// systemd the service starts without it, or with the set-credential of the
+// same name. sources is not changed.
+func resolveInherited(sources []CredentialSource, absent func(CredentialSource)) []CredentialSource {
+	out := sources
+	for i, s := range sources {
+		if s.Inherit == "" {
+			continue
+		}
+		if &out[0] == &sources[0] {
+			out = append([]CredentialSource(nil), sources...)
+		}
+		found := false
+		if validateCredentialName(s.Inherit) == nil {
+			for _, d := range InheritedCredentialDirs() {
+				p := filepath.Join(d, s.Inherit)
+				if _, err := os.Stat(p); os.IsNotExist(err) || os.Geteuid() != 0 && os.IsPermission(err) {
+					continue
+				}
+				// There, or not to be read: the start then says why.
+				out[i], found = CredentialSource{Name: s.Name, Path: p}, true
+				break
+			}
+		}
+		if !found {
+			absent(s)
+		}
+	}
+	return out
 }
 
 // CredentialsDir returns the per-service credentials directory path
@@ -102,6 +194,9 @@ func SetupCredentials(serviceName string, sources []CredentialSource, uid, gid u
 		if err := validateCredentialName(s.Name); err != nil {
 			teardown()
 			return "", err
+		}
+		if s.Inherit != "" {
+			continue // found nowhere (resolveInherited)
 		}
 		dst := filepath.Join(dir, s.Name)
 		var data []byte

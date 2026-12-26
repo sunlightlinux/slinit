@@ -113,7 +113,12 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	if len(params.Credentials) > 0 && params.ReuseCredentials && credentialsMounted(params.ServiceName) {
 		credDir = CredentialsDir(params.ServiceName)
 	} else {
-		credDir, err = SetupCredentials(params.ServiceName, params.Credentials, ids.uid, ids.gid)
+		sources := resolveInherited(params.Credentials, func(s CredentialSource) {
+			if params.Info != nil {
+				params.Info(fmt.Sprintf("load-credential: %q is neither among slinit's own credentials nor in a credential store; the service starts without it", s.Inherit))
+			}
+		})
+		credDir, err = SetupCredentials(params.ServiceName, sources, ids.uid, ids.gid)
 		if err != nil {
 			return 0, nil, &ExecError{Stage: StageDoExec, Err: err}
 		}

@@ -6004,7 +6004,8 @@ form):
 :   Credential *name* exists in the slinit daemon's own credentials
     (`$CREDENTIALS_DIRECTORY`, then `$ENCRYPTED_CREDENTIALS_DIRECTORY`,
     set only when slinit itself was handed credentials — not the
-    service's), or in a system credential store: *credstore* and then
+    service's; for PID 1 also the *System credentials* of **slinit**(8),
+    since 4.25.0), or in a system credential store: *credstore* and then
     *credstore.encrypted* under */etc*, */run*, */usr/local/lib* and
     */usr/lib*. Only existence is checked; a symlink counts without
     being followed, and a store the caller cannot read counts as not
@@ -6287,16 +6288,27 @@ Credentials are made available inside the service as read-only
 files under *$CREDENTIALS_DIRECTORY* (a fresh per-service tmpfs
 mounted at `/run/credentials/<name>/`).
 
-**load-credential**=*NAME*:*PATH*
+**load-credential**=*NAME*:*PATH*, **load-credential**=*NAME*[:*CREDENTIAL*]
 :   Copy the file at *PATH* into the credentials directory as
     *NAME*. Repeatable via *+=*.
+
+    Without a */* it is not a file but the name of a credential (since
+    4.25.0), as in systemd's **LoadCredential=**: *CREDENTIAL*, or *NAME*
+    when there is none, is looked up at every start in the places
+    **import-credential** searches. One that is nowhere does not keep the
+    service from starting: it goes without, or with a **set-credential**
+    of the same name written before it, which so gives a default. Before
+    4.25.0 *NAME* alone was an error, and a *PATH* without a */* was a
+    file in the root directory; write */file* for that.
 
 **set-credential**=*NAME*:*VALUE*
 :   Write the literal *VALUE* as *NAME*. No shell escape
     interpretation — use **load-credential** for binary data.
 
 **import-credential**=*GLOB*[:*NEWNAME*]
-:   Glob pattern matched in slinit's own `$CREDENTIALS_DIRECTORY`,
+:   Glob pattern matched in slinit's own credentials
+    (`$CREDENTIALS_DIRECTORY`, or for PID 1 the ones the machine was
+    started with, see *System credentials* in **slinit**(8)),
     then in the credential stores */etc/credstore*,
     */run/credstore*, */usr/local/lib/credstore* and
     */usr/lib/credstore*, in that order — the stores

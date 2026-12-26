@@ -1183,10 +1183,10 @@ func exPutCred(list []exCred, c exCred) []exCred {
 }
 
 // mapLoadCredential: LoadCredential=ID:PATH → load-credential, for an
-// absolute PATH to a file. systemd also reads every file under a
-// directory, connects to an AF_UNIX socket, and takes a relative name
-// (or ID alone) as a credential slinit itself received or one in a
-// credential store; slinit's load-credential reads one regular file.
+// absolute PATH to a file, and LoadCredential=ID[:NAME] for a credential
+// slinit itself received or one in a credential store. systemd also reads
+// every file under a directory and connects to an AF_UNIX socket;
+// slinit's load-credential reads one regular file.
 func mapLoadCredential(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	st := exStateOf(cfg)
 	v := strings.TrimSpace(val)
@@ -1209,13 +1209,8 @@ func mapLoadCredential(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		if !exCredNameValid(src) {
 			return append(warns, exIgnored(key, val, fmt.Errorf("%q is neither an absolute path nor a credential name", src)))
 		}
-		hint := ""
-		if src == name {
-			hint = fmt.Sprintf("; use import-credential = %s", name)
-		}
-		return append(warns, exWarn(key, val, fmt.Sprintf(
-			"dropped: it takes credential %q from the credentials slinit itself received or a credential store, "+
-				"and slinit's load-credential reads only a file%s", src, hint)))
+		st.load = exPutCred(st.load, exCred{name, src, v})
+		return warns
 	}
 	if filepath.Clean(src) != src || strings.Contains(src, "/./") || strings.HasSuffix(src, "/.") {
 		return append(warns, exIgnored(key, val, fmt.Errorf("%q is not a normalized path", src)))
@@ -1278,8 +1273,8 @@ func exFinishCreds(cfg *SystemdConfig, st *exState) []SystemdWarning {
 	drop := map[string]bool{}
 	for _, s := range st.set {
 		for _, l := range st.load {
-			if l.name != s.name {
-				continue
+			if l.name != s.name || !strings.HasPrefix(l.value, "/") {
+				continue // a credential by name: a missing one is skipped
 			}
 			if fi, err := os.Stat(l.value); err == nil && fi.Mode().IsRegular() {
 				warns = append(warns, exNote("LoadCredential", l.raw, "with SetCredential="+s.name+":… as its fallback: "+

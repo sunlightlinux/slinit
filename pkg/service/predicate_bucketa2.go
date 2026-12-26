@@ -195,8 +195,8 @@ func checkCredential(param string) (bool, string) {
 		return false, "credential: name must not contain '/' or NUL"
 	}
 	var dirs []string
-	for _, env := range []string{"CREDENTIALS_DIRECTORY", "ENCRYPTED_CREDENTIALS_DIRECTORY"} {
-		if d := os.Getenv(env); d != "" {
+	for _, d := range []string{process.ReceivedCredentialsDir(), os.Getenv("ENCRYPTED_CREDENTIALS_DIRECTORY")} {
+		if d != "" {
 			dirs = append(dirs, d)
 		}
 	}

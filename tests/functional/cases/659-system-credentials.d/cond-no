@@ -1,0 +1,4 @@
+type = process
+depends-on: system-init
+condition-credential = nowhere
+command = /bin/sh -c "touch /tmp/659-cond-no; exec sleep 600"

@@ -361,7 +361,22 @@ func TestSystemdCredentials(t *testing.T) {
 				}
 			}},
 		{name: "a name from the stores", body: "LoadCredential=key\n",
-			lines: map[string][]string{"load-credential": nil}, warn: []string{"WARN", "import-credential = key"}},
+			lines: map[string][]string{"load-credential": {"key:key"}},
+			desc: func(t *testing.T, d *ServiceDescription) {
+				want := []process.CredentialSource{{Name: "key", Inherit: "key"}}
+				if !reflect.DeepEqual(d.Credentials, want) {
+					t.Errorf("Credentials = %+v", d.Credentials)
+				}
+			}},
+		{name: "a name with its default", body: "LoadCredential=key:other\nSetCredential=key:v\n",
+			lines: map[string][]string{"load-credential": {"key:other"}, "set-credential": {"key:v"}},
+			desc: func(t *testing.T, d *ServiceDescription) {
+				// The default goes first: what is found is written over it.
+				want := []process.CredentialSource{{Name: "key", Value: "v"}, {Name: "key", Inherit: "other"}}
+				if !reflect.DeepEqual(d.Credentials, want) {
+					t.Errorf("Credentials = %+v", d.Credentials)
+				}
+			}},
 		{name: "a directory", body: "LoadCredential=key:" + dir + "\n",
 			lines: map[string][]string{"load-credential": nil}, warn: []string{"WARN", "no regular file"}},
 		{name: "a bad name", body: "LoadCredential=a/b:/etc/hostname\n", warn: []string{"WARN", "not a valid credential name"}},

@@ -975,6 +975,9 @@ func main() {
 					kOpts.RebootDelaySec)
 			}
 		}
+		if hostPID1 {
+			importSystemCredentials(logger)
+		}
 		// Print the boot banner now that /proc/cmdline has been
 		// parsed and we know whether the operator wants a
 		// cinematic boot. Skipped under Quiet so plymouth's
