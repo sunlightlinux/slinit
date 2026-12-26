@@ -28,6 +28,9 @@ verified with `git tag -v`.
 
 - `slinitctl mask --now` masks a service and then stops it, as
   `systemctl mask --now` does (since 4.25.0). It was refused.
+- `slinitctl` takes `--no-reload`, `--no-warn` and `--no-wall` and does
+  nothing with them (since 4.25.0), as systemd's package macros pass them:
+  `--no-reload disable --now --no-warn x` was `Unknown command`.
 
 ### Fixed
 

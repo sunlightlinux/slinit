@@ -61,7 +61,9 @@ them (`status -- -l`). A lone **-** is an argument, not an option.
 systemctl's options that only shape its output are accepted after any
 command but **run** (since 4.15.0) and before any command (since
 4.21.0), and do nothing: **\--no-pager**, **\--no-legend**,
-**\--plain**, **\--no-ask-password**, **-l** and **\--full** (where the
+**\--plain**, **\--no-ask-password**, **\--no-reload**, **\--no-warn**,
+**\--no-wall** (the last three since 4.25.0; the wall message is PID 1's,
+and **slinit \--no-wall** turns it off), **-l** and **\--full** (where the
 command has no option of that name); and, after the command only, **-a** and
 **\--all** after the listing commands (**list**, **list-timers**,
 **list-sockets**, **list-paths**, **list-unit-files**, **list5**), which

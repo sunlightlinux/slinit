@@ -61,6 +61,9 @@ func TestCheckOptions(t *testing.T) {
 		// systemctl's presentation options: accepted, taken out.
 		{"list", []string{"--no-pager", "--no-legend", "--plain", "-a", "--all", "--full", "-l"}, "", []string{}, nil},
 		{"reload-all", []string{"--system", "--no-ask-password"}, "", []string{}, nil},
+		// systemd-update-helper: systemctl --no-reload disable --now --no-warn.
+		{"disable", []string{"--no-reload", "--now", "--no-warn", "a"}, "", []string{"--now", "a"}, nil},
+		{"reboot", []string{"--no-wall"}, "", []string{}, nil},
 		{"start", []string{"--no-pager", "a"}, "", []string{"a"}, nil},
 		{"status", []string{"--no-pager", "-l", "a"}, "", []string{"-l", "a"}, nil}, // -l is status's own
 		{"edit", []string{"--full", "a"}, "", nil, nil},                             // --full is edit's own
@@ -222,7 +225,7 @@ func TestNoOpsInHelpNotInCompletions(t *testing.T) {
 	}
 	buf.Reset()
 	printCommandHelp(&buf, "status")
-	if strings.Contains(buf.String(), "no effect: --no-pager, --no-legend, --plain, --no-ask-password, -l") {
+	if strings.Contains(buf.String(), "--no-warn, --no-wall, -l") {
 		t.Errorf("status --help lists its own -l as a no-op:\n%s", buf.String())
 	}
 	for _, sh := range []string{"bash", "zsh", "fish"} {

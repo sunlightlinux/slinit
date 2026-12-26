@@ -80,6 +80,11 @@ var systemctlNoOps = []cmdOpt{
 	{names: "--no-legend", help: "accepted"},
 	{names: "--plain", help: "accepted"},
 	{names: "--no-ask-password", help: "slinitctl never asks for one"},
+	// What systemd's package macros and helpers pass along with enable,
+	// disable, preset and shutdown.
+	{names: "--no-reload", help: "enable and disable reload nothing anyway"},
+	{names: "--no-warn", help: "accepted"},
+	{names: "--no-wall", help: "accepted; the wall is PID 1's own (slinit --no-wall)"},
 	{names: "-l, --full", help: "slinitctl does not shorten lines"},
 	{names: "-a, --all", help: "the list shows every loaded service already"},
 	{names: "--system", help: "when the instance spoken to is the system one"},
