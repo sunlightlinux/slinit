@@ -284,3 +284,30 @@ func TestSvUnderSlinit(t *testing.T) {
 		}
 	}
 }
+
+// Void's keyd exits until udevd's supervise/pid matches, and postgresql's
+// control/t reads /run/runit/supervise.NAME/pid: files slinit does not
+// keep, which went unsaid in a run script and under that path.
+func TestScriptsThatReadSuperviseAreWarned(t *testing.T) {
+	for name, script := range map[string]string{
+		"run":   "#!/bin/sh\n[ \"$(cat /var/service/udevd/supervise/pid)\" ] || exit 1\nexec /bin/true\n",
+		"check": "#!/bin/sh\nkill -0 $(cat /run/runit/supervise.x/pid)\n",
+	} {
+		if w := superviseWarnings(name, script); len(w) != 1 || w[0].level != "WARN" {
+			t.Errorf("%s: %v", name, w)
+		}
+		dir := t.TempDir()
+		for f, body := range map[string]string{"run": "#!/bin/sh\nexec /bin/true\n", name: script} {
+			if err := os.WriteFile(filepath.Join(dir, f), []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, warns, err := convertService(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(warns, func(w warning) bool { return strings.HasPrefix(w.msg, name+" reads supervise/") }) {
+			t.Errorf("%s: %v", name, warns)
+		}
+	}
+}

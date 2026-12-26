@@ -98,6 +98,9 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- `slinit-runit-convert` warns about a *run*, *finish* or *check* script
+  that reads runsv's `supervise/` files (Void's `keyd` never started), and
+  about `/run/runit/supervise.NAME` in a control script.
 - `slinit-runit-convert` wrote `waits-for:` for an `sv check` of the
   service itself: Void's frr runs one script for all its daemons, so
   `zebra` waited for itself and none of the 18 frr services loaded. None

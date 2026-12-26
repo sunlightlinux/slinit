@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 )
@@ -80,6 +81,21 @@ func svWarnings(name, script string) []warning {
 	return nil
 }
 
+// stateRe is a path of the state files runsv keeps: supervise/pid, or
+// the /run/runit/supervise.NAME the directory links to.
+var stateRe = regexp.MustCompile(`supervise/|runit/supervise\.`)
+
+// superviseWarnings says when a script reads them.
+func superviseWarnings(name, script string) []warning {
+	for _, line := range strings.Split(script, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "#") && stateRe.MatchString(line) {
+			return []warning{{"WARN", name +
+				" reads supervise/, which runsv keeps and slinit does not — edit the script"}}
+		}
+	}
+	return nil
+}
+
 // control is a control-command-SIGNAL setting.
 type control struct{ signal, command string }
 
@@ -110,10 +126,7 @@ func controlScripts(dir string) (out []control, warns []warning) {
 			continue
 		}
 		b, _ := os.ReadFile(path)
-		if strings.Contains(string(b), "supervise/") {
-			warns = append(warns, warning{"WARN", fmt.Sprintf(
-				"control/%s reads supervise/, which runsv keeps and slinit does not — edit the script", name)})
-		}
+		warns = append(warns, superviseWarnings("control/"+name, string(b))...)
 		warns = append(warns, svWarnings("control/"+name, string(b))...)
 		run := `"$0"`
 		if callsSV(string(b)) && isShell(string(b)) {

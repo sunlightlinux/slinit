@@ -278,6 +278,7 @@ func convertService(dir string) (*slinitConfig, []warning, error) {
 
 	var warns []warning
 	warns = append(warns, analyzeRunScript(cfg, string(runBytes))...)
+	warns = append(warns, superviseWarnings("run", string(runBytes))...)
 	// runsv runs these itself, as root; chpst -u is for the daemon.
 	asRoot := ""
 	if cfg.runAs != "" {
@@ -299,6 +300,7 @@ func convertService(dir string) (*slinitConfig, []warning, error) {
 	for _, name := range []string{"finish", "check"} {
 		if b, err := os.ReadFile(filepath.Join(absDir, name)); err == nil {
 			warns = append(warns, svWarnings(name, string(b))...)
+			warns = append(warns, superviseWarnings(name, string(b))...)
 		}
 	}
 
