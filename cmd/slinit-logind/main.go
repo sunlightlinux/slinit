@@ -1347,12 +1347,14 @@ func main() {
 func (m *manager) adoptSessions() {
 	mendRecords() // first, so that nothing is exported for a bad record
 	m.rehydrateObjects()
+	// The scopes of the sessions that had already gone. Before the
+	// sessions are looked at: one ended there stops its own scope, and
+	// would have it stopped a second time here.
+	m.sweepOrphanScopes()
 	// Drop whatever belongs to a leader that is already gone, and watch
 	// the leaders that are still alive.
 	m.reapDeadSessions()
 	refuseOrphanDevices()
-	// And the scopes of sessions that are already gone.
-	m.sweepOrphanScopes()
 }
 
 // takeNames is the end of the start: the bus names, and what needs them.

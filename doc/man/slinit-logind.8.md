@@ -451,7 +451,9 @@ its pid: the record keeps the leader's pidfd inode (*LeaderPIDFDId*,
 on Linux 6.9 and later), and a session whose leader exited while no daemon ran, its pid since
 taken by another process, is ended too. Before, it stayed open,
 watching the other process. The scopes of sessions that no longer exist
-are removed at the start, or once they empty.
+are removed at the start, or once they empty. A session that was being
+terminated (below) when the daemon ended is terminated by the next, with
+the whole five seconds (since 4.25.0).
 
 *TerminateSession*, *TerminateUser*, *TerminateSeat* and the user and
 seat objects' *Terminate* end the session's processes as well as the

@@ -217,6 +217,33 @@ func TestRestartFinishesStoppingAScope(t *testing.T) {
 	}
 }
 
+// A daemon that ended before it had removed the terminated session's
+// record. The leader may take its time, or never go.
+func TestRestartFinishesTerminatingASession(t *testing.T) {
+	if !inMountNS(t) {
+		return
+	}
+	nsLogind(t)
+	orig := terminateGrace
+	t.Cleanup(func() { terminateGrace = orig })
+	c1, done := stubbornSession(t, "c1")
+	rec := SessionRecord{ID: "c1", Scope: sessionScopePath("c1"),
+		LeaderPID: uint32(c1.Process.Pid), LeaderPIDFDID: pidfdID(uint32(c1.Process.Pid))}
+	if err := writeJSONAtomic(sessionFile("c1"), rec); err != nil {
+		t.Fatal(err)
+	}
+	terminateGrace = time.Hour
+	(&manager{scopes: testReaper(t, &fakeCgroup{})}).stopScope(rec) // and no further
+
+	terminateGrace = 50 * time.Millisecond
+	next := &manager{scopes: testReaper(t, &fakeCgroup{})}
+	next.adoptSessions()
+	if fileExists(sessionFile("c1")) {
+		t.Error("the session that was being terminated is back")
+	}
+	wasKilled(t, c1, done)
+}
+
 // The note that a scope is being stopped does not outlive the scope, nor
 // reach another session of that name.
 func TestStoppingNoteGoesWithItsScope(t *testing.T) {

@@ -265,6 +265,8 @@ verified with `git tag -v`.
   `standard-input-data`** and had left a process behind that still has its
   standard input open: slinit waited for that process to read the rest, or
   to end.
+  session. The next slinit-logind now stops them again, and ends the
+  session if the last one had not come that far.
 
 ### Performance
 

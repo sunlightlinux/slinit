@@ -989,8 +989,18 @@ func (m *manager) stopLeaderWatch(id string) {
 // arms a watcher on the rest. Called at startup so records that
 // outlived a daemon restart (or a crash that skipped ReleaseSession)
 // don't linger — the state lives in /run, so it survives us.
+//
+// A session with a stoppingNote was being ended when the last daemon did,
+// which had not removed the record yet. It is ended now: left to its
+// leader, it would stay for as long as that ignores SIGTERM, and what
+// outlives the leader would be left running.
 func (m *manager) reapDeadSessions() {
 	for _, rec := range loadSessionRecords() {
+		if scopeUnderCgroupFS(rec.Scope) && fileExists(stoppingNote(rec.Scope)) {
+			m.dbgf("session %s: was being terminated, terminating it again", rec.ID)
+			_ = m.terminateSession(rec.ID)
+			continue
+		}
 		// A runtime limit counts on from where it was; releasing the
 		// session below disarms it again.
 		if rec.Limits != nil && rec.Limits.RuntimeDeadline != 0 {
@@ -1595,7 +1605,8 @@ func (m *manager) stopScope(rec SessionRecord) {
 // The session's record has gone by then, so to a daemon started within
 // terminateGrace the scope looked like that of any session that ended with
 // something left in it, which may stay: a program that takes SIGTERM and
-// goes on outlived loginctl terminate-session (sweepOrphanScopes).
+// goes on outlived loginctl terminate-session (sweepOrphanScopes). A daemon
+// that ended before the record went is finished by reapDeadSessions.
 func stoppingNote(scope string) string {
 	return filepath.Join(stateRoot, "stopping", filepath.Base(scope))
 }
