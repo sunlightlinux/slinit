@@ -101,21 +101,39 @@ func (s *FDStore) Add(e FDStoreEntry) error {
 	return nil
 }
 
+// pollFunc is poll(2). For tests.
+var pollFunc = unix.Poll
+
+// isSocketOrPipe asks nobody but the kernel; an fstat(2) can wait for the
+// server of a FUSE mount as well.
+func isSocketOrPipe(fd int) bool {
+	if _, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_TYPE); err == nil {
+		return true
+	}
+	_, err := unix.FcntlInt(uintptr(fd), unix.F_GETPIPE_SZ, 0)
+	return err == nil
+}
+
 // dropEnded drops the entries whose other end is gone, a connection that
 // was closed or a pipe nobody reads: poll(2) says POLLHUP or POLLERR of
 // them, and systemd drops one as soon as it does. Here they only make room
 // in a full store. Not those stored with FDPOLL=0. Called with mu held.
+//
+// Only sockets and pipes are asked. Even with no time to wait, poll(2) calls
+// the file's own handler, and that of a file on a FUSE mount waits for its
+// server: with mu held, a service that sends such a file would hold up its
+// own start and stop, and PID 1 with them.
 func (s *FDStore) dropEnded() {
 	pfds := make([]unix.PollFd, len(s.entries))
 	for i, e := range s.entries {
 		pfds[i].Fd = -1 // poll skips it
-		if e.File != nil && !e.NoPoll {
+		if e.File != nil && !e.NoPoll && isSocketOrPipe(int(e.File.Fd())) {
 			pfds[i].Fd = int32(e.File.Fd())
 		}
 	}
-	n, err := unix.Poll(pfds, 0)
+	n, err := pollFunc(pfds, 0)
 	for err == unix.EINTR {
-		n, err = unix.Poll(pfds, 0)
+		n, err = pollFunc(pfds, 0)
 	}
 	if n <= 0 {
 		return

@@ -3,6 +3,7 @@ package process
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -419,5 +420,52 @@ func TestFDStoreMakesRoomFromEnded(t *testing.T) {
 	}
 	if m := ParseNotifyMessage([]byte("FDSTORE=1\nFDPOLL=1")); m.FDNoPoll {
 		t.Error("FDPOLL=1 read as 0")
+	}
+}
+
+// Only a socket or a pipe is polled: the poll handler of another file, one
+// on a FUSE mount, may wait for its server, with the store locked.
+func TestFDStorePollsOnlySocketsAndPipes(t *testing.T) {
+	orig := pollFunc
+	t.Cleanup(func() { pollFunc = orig })
+	var polled []int32
+	pollFunc = func(fds []unix.PollFd, timeout int) (int, error) {
+		for _, p := range fds {
+			polled = append(polled, p.Fd)
+		}
+		return orig(fds, timeout)
+	}
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	sp, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock, sockPeer := os.NewFile(uintptr(sp[0]), "sock"), os.NewFile(uintptr(sp[1]), "peer")
+	defer sock.Close()
+	defer sockPeer.Close()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+
+	s := NewFDStore(4)
+	for _, f := range []*os.File{makeTempFile(t, "f"), null, sock, w} {
+		if err := s.Add(FDStoreEntry{Name: "x", File: f}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sockFD, wFD := int32(sock.Fd()), int32(w.Fd())
+	r.Close() // the pipe has nobody to read it any more
+	if err := s.Add(FDStoreEntry{Name: "new", File: makeTempFile(t, "g")}); err != nil {
+		t.Errorf("no room made from the pipe: %v", err)
+	}
+	if want := []int32{-1, -1, sockFD, wFD}; !slices.Equal(polled, want) {
+		t.Errorf("polled %v, want %v", polled, want)
 	}
 }
