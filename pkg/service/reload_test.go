@@ -146,3 +146,48 @@ func restartAsked(set *ServiceSet, s Service) bool {
 	set.processQueuesLocked()
 	return ok
 }
+
+// The command that a stop ends dies of the stop's SIGTERM: that is no failure
+// of the service, whose stop was asked for (systemd 52ea5c8527), and what
+// on-failure names does not start.
+func TestStopDuringReloadIsNoFailure(t *testing.T) {
+	for _, kind := range []string{"process", "scripted"} {
+		t.Run(kind, func(t *testing.T) {
+			set, _ := newTestSet()
+			dir := t.TempDir()
+			reload := []string{"/bin/sh", "-c", ": > " + dir + "/running; while [ -d " + dir + " ]; do sleep 0.02; done"}
+			var s Service
+			if kind == "process" {
+				p := NewProcessService(set, "d")
+				p.SetCommand([]string{"/bin/sleep", "100"})
+				p.SetReloadCommand(reload)
+				s = p
+			} else {
+				p := NewScriptedService(set, "d")
+				p.SetStartCommand([]string{"/bin/true"})
+				p.SetReloadCommand(reload)
+				s = p
+			}
+			set.AddService(s)
+			alarm := NewInternalService(set, "alarm")
+			set.AddService(alarm)
+			s.Record().SetOnFailure([]string{"alarm"})
+			set.StartService(s)
+			mustState(t, s, StateStarted, 3*time.Second)
+			res := make(chan error, 1)
+			go func() {
+				_, err := set.RunReloadCommand(s)
+				res <- err
+			}()
+			waitFile(t, dir+"/running")
+			set.StopService(s)
+			if err := <-res; err == nil {
+				t.Error("the reload succeeded")
+			}
+			mustState(t, s, StateStopped, 3*time.Second)
+			if s.Record().IsFailed() || alarm.State() != StateStopped {
+				t.Errorf("failed %v, on-failure service %v", s.Record().IsFailed(), alarm.State())
+			}
+		})
+	}
+}
