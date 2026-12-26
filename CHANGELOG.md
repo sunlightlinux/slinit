@@ -24,6 +24,11 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- `slinitctl mask --now` masks a service and then stops it, as
+  `systemctl mask --now` does (since 4.25.0). It was refused.
+
 ### Fixed
 
 - The test of the generated seccomp files no longer fails beside an old

@@ -199,3 +199,40 @@ func TestEnableLinkOfADistinctSuffixService(t *testing.T) {
 		t.Errorf("disable ey: %v, link ey.service left %v", err, exists(old))
 	}
 }
+
+// mask --now stops what runs, as systemctl mask --now; it was refused, so
+// a package's removal hook masked nothing. A service that is not loaded
+// is masked all the same.
+func TestMaskNowStopsE2E(t *testing.T) {
+	const sleeper = "type = process\ncommand = /bin/sleep 1000\n"
+	ctl0, sd := e2eDaemon(t, map[string]string{
+		"boot": "type = internal\n", "idle": sleeper,
+	})
+	ctl := func(args ...string) (int, string, string) { return ctl0(append([]string{"-d", sd}, args...)...) }
+	// Loaded and running, and its description gone from the directory
+	// the mask goes in, as with a package being removed.
+	if rc, _, stderr := ctl("start", "idle"); rc != 0 {
+		t.Fatalf("start idle: exit %d: %s", rc, stderr)
+	}
+	if err := os.Remove(filepath.Join(sd, "idle")); err != nil {
+		t.Fatal(err)
+	}
+	if rc, _, stderr := ctl("mask", "--now", "idle"); rc != 0 {
+		t.Fatalf("mask --now idle: exit %d: %s", rc, stderr)
+	}
+	if rc, out, _ := ctl("is-active", "idle"); rc != 3 {
+		t.Errorf("idle after mask --now: %s (exit %d), want inactive", strings.TrimSpace(out), rc)
+	}
+	if rc, _, stderr := ctl("mask", "--now", "ghost"); rc != 0 {
+		t.Fatalf("mask --now ghost: exit %d: %s", rc, stderr)
+	}
+	if rc, out, _ := ctl("is-enabled", "ghost"); rc != 1 || strings.TrimSpace(out) != "masked" {
+		t.Errorf("is-enabled ghost: %q (exit %d), want masked", out, rc)
+	}
+	if rc, _, _ := ctl("unmask", "--now", "ghost"); rc == 0 {
+		t.Error("unmask --now: exit 0, want a refusal")
+	}
+	if rc, _, _ := ctl("-o", "mask", "--now", "other"); rc != 2 {
+		t.Errorf("offline mask --now: exit %d, want 2", rc)
+	}
+}

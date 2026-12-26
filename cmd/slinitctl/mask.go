@@ -12,6 +12,7 @@ import (
 
 	"github.com/sunlightlinux/slinit/internal/statefile"
 	"github.com/sunlightlinux/slinit/pkg/config"
+	"github.com/sunlightlinux/slinit/pkg/control"
 )
 
 // mask and unmask, systemctl's: a masked service is refused for every
@@ -190,6 +191,35 @@ func cmdUnmask(dir, name string) error {
 	statefile.SyncDir(dir)
 	info("Service '%s' unmasked.\n", name)
 	return nil
+}
+
+// stopMasked stops those of names the daemon at sockPath has loaded. One
+// it has not loaded has nothing running, and masked it cannot be loaded.
+func stopMasked(sockPath string, names []string, noWait bool) error {
+	conn, err := connectSocket(sockPath)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if conn, err = versionHandshake(conn); err != nil {
+		return err
+	}
+	return eachServiceArg(names, func(name string) error {
+		name = serviceName(maskSearchDirs, name)
+		if err := control.WritePacket(conn, control.CmdFindService, control.EncodeServiceName(name)); err != nil {
+			return err
+		}
+		rply, _, err := readReply(conn)
+		switch {
+		case err != nil:
+			return err
+		case rply == control.RplyNoService:
+			return nil
+		case rply != control.RplyServiceRecord:
+			return fmt.Errorf("unexpected reply: %s", control.ReplyWord(rply))
+		}
+		return cmdStop(conn, name, false, false, true, noWait)
+	})
 }
 
 func checkMaskName(name string) error {

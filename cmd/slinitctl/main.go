@@ -390,16 +390,21 @@ doneFlags:
 	}
 
 	if command == "mask" || command == "unmask" {
-		for _, a := range cmdArgs {
-			if a == "--now" {
-				fatal("%s --now is not supported: stop the service with slinitctl stop", command)
-			}
+		// mask --now, systemctl's: mask, then stop what is running.
+		now := slices.Contains(cmdArgs, "--now")
+		if now && command == "unmask" {
+			fatal("unmask --now is not supported: start the service with slinitctl start")
 		}
+		if now && offlineMode {
+			usageFatal("mask --now needs the daemon: offline, mask only makes the link")
+		}
+		cmdArgs = slices.DeleteFunc(cmdArgs, func(a string) bool { return a == "--now" })
 		if len(cmdArgs) == 0 {
 			usageFatal("Usage: slinitctl %s <service>...", command)
 		}
 		dir := offlineServicesDir(servicesDir, systemMode || (!userMode && os.Getuid() == 0))
 		rc := 0
+		var masked []string
 		for _, name := range cmdArgs {
 			var err error
 			if command == "mask" {
@@ -409,6 +414,16 @@ doneFlags:
 			}
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "slinitctl: %v\n", err)
+				rc = 1
+			} else {
+				masked = append(masked, name)
+			}
+		}
+		if now && len(masked) > 0 {
+			// Masked first: nothing can start them again in between.
+			err := stopMasked(resolveSocketPath(socketPath, systemMode, userMode), masked, noWait)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "slinitctl: masked, but not stopped: %v\n", err)
 				rc = 1
 			}
 		}
@@ -1111,7 +1126,9 @@ Commands:
                            Tree of what a service needs (--reverse: what needs it)
   list-unit-files [--state=STATE] [--no-legend] [PATTERN...]
                            The service descriptions on disk and whether each is enabled
-  mask <service>...        Refuse every start of a service until unmasked (no daemon needed)
+  mask [--now] <service>...
+                           Refuse every start of a service until unmasked (no
+                           daemon needed, but for --now, which also stops it)
   unmask <service>...      Remove a mask
   set-property <service> PROP=VAL...
                            Change a running service's resource limits now (MemoryMax=1G, ...)
@@ -1233,8 +1250,10 @@ var enableArg = cmdArity{min: 1, max: -1, usage: "Service name required", opts: 
 	{names: "--now", help: "Also start the service (disable: stop it) if it is not already"},
 }}
 
-// maskOpts: mask --now is refused with a word on what to do instead.
-var maskOpts = []cmdOpt{{names: "--now", help: "Not supported: stop the service with slinitctl stop"}}
+// maskOpts and unmaskOpts: mask --now also stops; unmask --now is refused
+// with a word on what to do instead.
+var maskOpts = []cmdOpt{{names: "--now", help: "Also stop the service"}}
+var unmaskOpts = []cmdOpt{{names: "--now", help: "Not supported: start the service with slinitctl start"}}
 
 // runOpts are run's options, given before the command; what follows the
 // command is the command's.
@@ -1492,7 +1511,7 @@ var commands = map[string]cmdArity{
 		opts: []cmdOpt{{names: "--runtime", help: "Accepted for systemctl; every change is until the next restart"}}},
 	"mask":            {min: 1, max: -1, usage: "Usage: slinitctl mask <service>...", opts: maskOpts},
 	"list-unit-files": {max: -1, opts: listUnitFilesOpts},
-	"unmask":          {min: 1, max: -1, usage: "Usage: slinitctl unmask <service>...", opts: maskOpts},
+	"unmask":          {min: 1, max: -1, usage: "Usage: slinitctl unmask <service>...", opts: unmaskOpts},
 }
 
 // arityError returns the usage message if args has the wrong number of

@@ -875,7 +875,7 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     and the count, so each line is a file (it used to be accepted and
     change nothing); **\--legend**=*yes* keeps them.
 
-**mask** *service*..., **unmask** *service*...
+**mask** [**\--now**] *service*..., **unmask** *service*...
 :   Refuse every start of a service — by hand, as a dependency, at boot —
     until it is unmasked, as **systemctl mask** does (since 4.6.0). The
     mask is a link to */dev/null* under the service's name in the first
@@ -884,7 +884,10 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     removes it, and nothing else. A real description in that directory
     is not masked over: in slinit it is the service itself (set
     **manual** and **refuse-manual-start** in it instead). No daemon is
-    needed. **is-enabled** reports *masked*; **\--now** is not taken.
+    needed. **is-enabled** reports *masked*. **mask \--now** (since
+    4.25.0) masks and then stops the service if the daemon has it loaded,
+    as **systemctl mask \--now** does; it needs the daemon. **unmask**
+    takes no **\--now**.
     A **waits-for**, **after** or **before** naming a masked service is
     left out, as systemd ignores *Wants=*, *After=* and *Before=* of a
     masked unit; a **depends-on** on one fails. The mask acts when the

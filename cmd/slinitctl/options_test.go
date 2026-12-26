@@ -47,7 +47,7 @@ func TestCheckOptions(t *testing.T) {
 		{"signal", []string{"-l"}, "", nil, nil},
 		{"catlog", []string{"--clear", "a"}, "", nil, nil},
 		{"edit", []string{"--overlay", "a"}, "", nil, nil},
-		{"mask", []string{"--now", "a"}, "", nil, nil}, // refused later, with its own message
+		{"mask", []string{"--now", "a"}, "", nil, nil},
 		{"reset-failed", []string{"--all"}, "", nil, nil},
 		{"set-property", []string{"--runtime", "a", "MemoryMax=1G"}, "", nil, nil},
 

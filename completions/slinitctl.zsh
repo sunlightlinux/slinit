@@ -79,7 +79,7 @@ _slinitctl() {
         'load-mech:Query loader mechanism info'
         'log-level:Print or set the daemons log level (debug, info, notice, warn, error)'
         'ls:ls'
-        'mask:Refuse every start of a service until unmasked (no daemon needed)'
+        'mask:Refuse every start of a service until unmasked (no daemon needed, but for --now, which also stops it)'
         'once:Start service but dont restart on exit'
         'pause:Pause (SIGSTOP) a running service'
         'platform:Detect and display virtualization/container platform'
@@ -209,7 +209,7 @@ _slinitctl() {
                 list-dependencies) opts=('-r:What needs the service, not what it needs' '--reverse:What needs the service, not what it needs' '--depth:Stop N levels down (0\: no limit)' '--level:Stop N levels down (0\: no limit)') ;;
                 list-unit-files) opts=('-t:service lists every one, any other unit type none' '--type:service lists every one, any other unit type none' '--state:Only the files in one of these states (enabled, disabled, masked, bad)' '--no-legend:Leave out the header and the count' '--legend:Print the header and the count (yes, the default) or not') ;;
                 ls) opts=('--failed:Only the services that failed' '-t:service lists every one, any other unit type none' '--type:service lists every one, any other unit type none' '--state:Only services in one of these states (as shows ActiveState, SubState, LoadState)' '--json:Print JSON\: pretty, short or off' '-j:--json=pretty on a terminal, short otherwise') ;;
-                mask) opts=('--now:Not supported\: stop the service with slinitctl stop') ;;
+                mask) opts=('--now:Also stop the service') ;;
                 poweroff) opts=('-c:Cancel a scheduled shutdown' '--cancel:Cancel a scheduled shutdown' '--status:Show the pending shutdown' '--fast:No teardown at all\: sync and the syscall' '--superfast:The syscall alone, no sync (unwritten data is lost)' '-i:Ask for the host name first' '--interactive:Ask for the host name first' '-k:Only send the wall message; schedule nothing' '--warn:Only send the wall message; schedule nothing' '-m:The wall message' '--message:The wall message' '--firmware-setup:Reboot into the firmwares setup' '--boot-loader-menu=:Show the boot loader menu for SEC seconds' '--boot-loader-entry=:Boot entry NAME next (help lists them)' '--reboot-argument=:Pass ARG to the reboot syscall') ;;
                 reboot) opts=('-c:Cancel a scheduled shutdown' '--cancel:Cancel a scheduled shutdown' '--status:Show the pending shutdown' '--fast:No teardown at all\: sync and the syscall' '--superfast:The syscall alone, no sync (unwritten data is lost)' '-i:Ask for the host name first' '--interactive:Ask for the host name first' '-k:Only send the wall message; schedule nothing' '--warn:Only send the wall message; schedule nothing' '-m:The wall message' '--message:The wall message' '--firmware-setup:Reboot into the firmwares setup' '--boot-loader-menu=:Show the boot loader menu for SEC seconds' '--boot-loader-entry=:Boot entry NAME next (help lists them)' '--reboot-argument=:Pass ARG to the reboot syscall') ;;
                 release) opts=('--no-wait:Do not wait for the outcome' '--pin:Pin the service in the state reached' '-f:Stop even when other services depend on it' '--force:Stop even when other services depend on it' '--ignore-unstarted:Exit 0 when the service is already stopped' '-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)') ;;
@@ -230,7 +230,7 @@ _slinitctl() {
                 suspend) opts=('-i:Sleep even when a program inhibits it' '--ignore-inhibitors:Sleep even when a program inhibits it' '--no-coordination:Ask PID 1 directly, not slinit-logind' '--using=:Run PROGRAM instead of the kernel write (repeatable)') ;;
                 try-reload-or-restart) opts=('-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)' '--no-wait:Do not wait for the outcome' '--pin:Pin the service in the state reached' '-f:Stop even when other services depend on it' '--force:Stop even when other services depend on it') ;;
                 try-restart) opts=('-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)' '--no-wait:Do not wait for the outcome' '--pin:Pin the service in the state reached' '-f:Stop even when other services depend on it' '--force:Stop even when other services depend on it') ;;
-                unmask) opts=('--now:Not supported\: stop the service with slinitctl stop') ;;
+                unmask) opts=('--now:Not supported\: start the service with slinitctl start') ;;
                 wake) opts=('--no-wait:Do not wait for the outcome' '--pin:Pin the service in the state reached' '-f:Stop even when other services depend on it' '--force:Stop even when other services depend on it' '--ignore-unstarted:Exit 0 when the service is already stopped' '-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)') ;;
                 esac
                 opts+=('--help:Show the command help')
