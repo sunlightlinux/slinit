@@ -24,6 +24,19 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Tests
+
+- **`pkg/control`: `TestUnloadAfterAnotherClientHasEnded` failed once on
+  the GitHub runner** (round 221 of 300, on the v4.24.1 cut). Its client
+  is in the test's own process, and it ended by closing its socket; a
+  child that another goroutine forked at that moment holds a copy of
+  the socket until its exec, so the server did not see the end and
+  refused the unload. With a goroutine that runs a process in a loop
+  beside it the test failed every time. The client now ends as the exit
+  of a process does, for every copy of the socket (a shutdown, then the
+  close); `TestWaitForEndedClients` ends its client the same way. A
+  real client is a process of its own, so the daemon is unchanged.
+
 ## [4.24.1] — 2026-12-26
 
 **`slinit-supervise-daemon` follows OpenRC's new default respawn period,
