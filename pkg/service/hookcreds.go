@@ -168,11 +168,11 @@ func prepareHookCmdFor(ctx context.Context, svc Service, cmd *exec.Cmd) error {
 // parser strips the "+" from the command and sets the flag here.
 //
 // pre-start-command, post-start-command, finish-command, pre-stop-hook
-// and control-command-* never had the service's sandbox, so for them
-// "+" means exactly that: no run-as. A stop-command is started like the
-// main process, sandbox included; with "+" it also goes without the
-// sandbox, the capability and securebits limits and the seccomp filter,
-// as systemd's ExecStop=+ does (see process.ExecParams.FullyPrivileged).
+// and control-command-* have the service's sandbox with sandbox-hooks
+// alone; without it "+" means exactly that: no run-as. A stop-command is
+// started like the main process, sandbox included. With "+" none has it, nor
+// the capability and securebits limits and the seccomp filter, as systemd's
+// ExecStop=+ does (see process.ExecParams.FullyPrivileged).
 // An exec-condition carries its own flag (Predicate.Privileged).
 type PrivilegedHooks struct {
 	PreStart, PostStart, Stop, Finish, PreStop, Reload bool

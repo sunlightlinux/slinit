@@ -68,7 +68,7 @@ var showAlwaysKeys = []string{
 	"RefuseManualStart", "RefuseManualStop", "StopWhenUnneeded", "ManualStart",
 	"OOMPolicy",
 	"KillMode", "KillSignal", "SurviveFinalKillSignal", "TimeoutStopFailureMode",
-	"NoNewPrivileges", "MemoryKSM",
+	"SandboxHooks", "NoNewPrivileges", "MemoryKSM",
 	"ProtectClock", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs",
 	"ProtectControlGroups", "ProtectHostname", "LockPersonality", "RestrictRealtime",
 	"RestrictNamespaces", "RestrictSUIDSGID", "RestrictFileSystems", "MemoryDenyWriteExecute",

@@ -971,6 +971,8 @@ type ServiceDescription struct {
 	// RemainAfterExit keeps a process or bgprocess service started once
 	// its process has ended without a failure.
 	RemainAfterExit bool
+	// SandboxHooks runs the hooks inside the service's sandbox.
+	SandboxHooks bool
 
 	// SELinux domain transition applied at runner side via
 	// /proc/self/attr/exec (mirror of apparmor-switch's write path).
@@ -4017,6 +4019,12 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("guess-main-pid: %w", err)
 		}
 		desc.GuessMainPID = b
+	case "sandbox-hooks":
+		b, err := parseBool(value)
+		if err != nil {
+			return fmt.Errorf("sandbox-hooks: %w", err)
+		}
+		desc.SandboxHooks = b
 	case "remain-after-exit":
 		b, err := parseBool(value)
 		if err != nil {

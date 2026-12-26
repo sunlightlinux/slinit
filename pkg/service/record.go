@@ -705,6 +705,7 @@ type ServiceRecord struct {
 	notifyAccessSet   bool
 	guessMainPID      bool
 	remainAfterExit   bool // remainafterexit.go
+	sandboxHooks      bool // hooksandbox.go
 	// Bucket E partial — LSM domain transition mirrors of AppArmor.
 	selinuxContext    string
 	smackProcessLabel string

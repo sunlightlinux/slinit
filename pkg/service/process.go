@@ -2682,6 +2682,7 @@ func (s *ProcessService) bringUpSocketsLocked(paths []string, group string) bool
 		argv := s.preStartCommand
 		cred := s.hookCredential(s.privHooks.PreStart)
 		success := s.SuccessExit()
+		sandbox := s.hookSandboxLocked(s.privHooks.PreStart, true)
 		s.startStateHookLocked(hookPreStart,
 			func(ctx context.Context) func() error {
 				return func() error {
@@ -2689,7 +2690,7 @@ func (s *ProcessService) bringUpSocketsLocked(paths []string, group string) bool
 					if len(argv) == 0 || ctx.Err() != nil {
 						return ctx.Err()
 					}
-					return s.runHookCommandCtx(ctx, argv, "pre-start-command", cred, success)
+					return s.runHookCommandCtx(ctx, argv, "pre-start-command", cred, success, sandbox)
 				}
 			},
 			s.preStartDoneLocked)
@@ -2800,6 +2801,7 @@ func (s *ProcessService) launchPostStartCommand() {
 	argv := s.postStartCommand
 	cred := s.hookCredential(s.privHooks.PostStart)
 	success := s.SuccessExit()
+	sandbox := s.hookSandboxLocked(s.privHooks.PostStart, false)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	s.postStartMu.Lock()
@@ -2811,7 +2813,7 @@ func (s *ProcessService) launchPostStartCommand() {
 		if previous != nil {
 			<-previous
 		}
-		err := s.runHookCommandCtx(ctx, argv, "post-start-command", cred, success)
+		err := s.runHookCommandCtx(ctx, argv, "post-start-command", cred, success, sandbox)
 		switch {
 		case err == nil:
 		case ctx.Err() != nil:
@@ -2848,13 +2850,14 @@ func (s *ProcessService) cancelPostStart() <-chan struct{} {
 // root (a "+" command, or no run-as). Until 4.0.3 both hooks always ran
 // as root.
 func (s *ProcessService) runHookCommand(cmd []string, label string, cred *syscall.Credential) error {
-	return s.runHookCommandCtx(context.Background(), cmd, label, cred, s.SuccessExit())
+	return s.runHookCommandCtx(context.Background(), cmd, label, cred, s.SuccessExit(), nil)
 }
 
 // runHookCommandCtx is runHookCommand ended early by parent. success is
-// the service's success-exit-status, read by the caller under queueMu.
+// the service's success-exit-status and sandbox what hookSandboxLocked
+// gave, both read by the caller under queueMu.
 func (s *ProcessService) runHookCommandCtx(parent context.Context, cmd []string, label string,
-	cred *syscall.Credential, success SuccessExitStatus) error {
+	cred *syscall.Credential, success SuccessExitStatus, sandbox *process.ExecParams) error {
 	if len(cmd) == 0 {
 		return nil
 	}
@@ -2866,7 +2869,7 @@ func (s *ProcessService) runHookCommandCtx(parent context.Context, cmd []string,
 	c.Dir = s.workingDir
 	c.Env = s.hookCmdEnv()
 	s.services.logger.Info("Service '%s': running %s", s.serviceName, label)
-	err := annotateHookTimeout(runHook(ctx, s.leftHook(label, cmd...), c), ctx, timeout)
+	err := annotateHookTimeout(s.runHookIn(ctx, s.leftHook(label, cmd...), c, sandbox), ctx, timeout)
 	if err != nil && success.CleanRun(ctx, err) {
 		s.services.logger.Info("Service '%s': %s: %v (success-exit-status)", s.serviceName, label, err)
 		return nil
@@ -5585,11 +5588,12 @@ func (s *ProcessService) preparePreStopHook(parent context.Context) func() error
 	}
 
 	left := s.leftHook("pre-stop-hook", s.preStopHook...)
+	sandbox := s.hookSandboxLocked(s.privHooks.PreStop, false)
 
 	return func() error {
 		defer cancel()
 		s.services.logger.Info("Service '%s': running pre-stop-hook", s.serviceName)
-		err := annotateHookTimeout(runHook(ctx, left, cmd), ctx, timeout)
+		err := annotateHookTimeout(s.runHookIn(ctx, left, cmd, sandbox), ctx, timeout)
 		if err != nil {
 			s.services.logger.Error("Service '%s': pre-stop-hook failed: %v",
 				s.serviceName, err)
@@ -5634,11 +5638,12 @@ func (s *ProcessService) prepareControlCommandCtx(parent context.Context, sigNam
 	}
 
 	left := s.leftHook("control-command-"+sigName, command...)
+	sandbox := s.hookSandboxLocked(s.privHooks.Control[sigName], false)
 
 	return func() error {
 		defer cancel()
 		s.services.logger.Info("Service '%s': running control-command-%s", s.serviceName, sigName)
-		err := annotateHookTimeout(runHook(ctx, left, cmd), ctx, timeout)
+		err := annotateHookTimeout(s.runHookIn(ctx, left, cmd, sandbox), ctx, timeout)
 		if err != nil {
 			s.services.logger.Error("Service '%s': control-command-%s failed: %v",
 				s.serviceName, sigName, err)

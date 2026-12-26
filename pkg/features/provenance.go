@@ -133,6 +133,7 @@ var provenanceTable = []Feature{
 	{Name: "stability-sec", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "how long the service must be up before its consecutive restarts are forgotten (StabilitySec=)"},
 	{Name: "restart-max-consecutive", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "automatic restarts in a row, with the service never stable in between, before it is left stopped (RestartMaxConsecutive=)"},
 	{Name: "remain-after-exit", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "RemainAfterExit= for a process or bgprocess service: started until it is stopped, though its process has ended cleanly"},
+	{Name: "sandbox-hooks", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "confine the start, stop and finish hooks as the service's process, as systemd confines every Exec*= line"},
 	{Name: "io-uring-filter", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "IOUringFilter=: allow or deny list of io_uring operations; refuses io_uring_setup where the kernel cannot filter (before 7.0)"},
 	{Name: "start-when-idle", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd Type=idle: wait for the other services to finish starting, at most 5s"},
 	{Name: "restart-delay-step", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "linear backoff: the delay grows by this much per consecutive restart, up to restart-delay-cap"},

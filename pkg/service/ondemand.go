@@ -282,6 +282,7 @@ func (s *ProcessService) activateOnDemandLocked() {
 		argv := s.preStartCommand
 		cred := s.hookCredential(s.privHooks.PreStart)
 		success := s.SuccessExit()
+		sandbox := s.hookSandboxLocked(s.privHooks.PreStart, true)
 		gen := s.demandGen
 		s.startStateHookLocked(hookPreStart,
 			func(ctx context.Context) func() error {
@@ -290,7 +291,7 @@ func (s *ProcessService) activateOnDemandLocked() {
 					if len(argv) == 0 || ctx.Err() != nil {
 						return ctx.Err()
 					}
-					return s.runHookCommandCtx(ctx, argv, "pre-start-command", cred, success)
+					return s.runHookCommandCtx(ctx, argv, "pre-start-command", cred, success, sandbox)
 				}
 			},
 			func(err error, cancelled bool) {

@@ -455,6 +455,7 @@ var KnownSettings = map[string]OperatorType{
 	"notify-access":       OpEquals,
 	"guess-main-pid":      OpEquals,
 	"remain-after-exit":   OpEquals,
+	"sandbox-hooks":       OpEquals,
 
 	// Bucket E (partial, "Bucket A+"): SELinux + SMACK LSM domain
 	// setters. Complement apparmor-switch — a service that opted into

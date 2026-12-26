@@ -1,0 +1,15 @@
+#!/bin/sh
+# look NAME: what this command of the unit is confined by, in the unit's
+# state directory (writable in the sandbox).
+out=/var/lib/628$2/$1
+{
+    if touch /etc/628-touch 2> /dev/null; then echo etc-writable; rm -f /etc/628-touch; else echo etc-read-only; fi
+    while read -r key val; do
+        case "$key" in
+            NoNewPrivs:) echo "nnp-$val" ;;
+            Seccomp:) echo "seccomp-$val" ;;
+            CapBnd:) echo "bnd-$val" ;;
+        esac
+    done < /proc/self/status
+    if mkdir "/var/lib/628$2/dir-$1" 2> /dev/null; then echo mkdir; else echo no-mkdir; fi
+} > "$out"

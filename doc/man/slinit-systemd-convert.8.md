@@ -270,8 +270,8 @@ lines becomes slinit's own **+** prefix (see **slinit-service**(5)), so
 the command runs as root: **ExecStartPre=+/bin/mkdir -p /run/foo**
 becomes **pre-start-command = +/bin/mkdir -p /run/foo**. **!** (run as
 root, inside the sandbox) on **ExecStartPre** and **ExecStartPost**
-becomes **+** too: slinit gives a start hook no sandbox either way, so
-root is what is kept. **!** on **ExecStop**, and **+** and **!** on
+becomes **+** too, with a warning if the unit has a sandbox: root is
+what is kept. **!** on **ExecStop**, and **+** and **!** on
 **ExecStart**, stay warnings: slinit would drop the stop command's
 sandbox, and its main **command** takes no prefix. A program whose own
 path starts with **+** (systemd's **!+path**) cannot be written without
@@ -285,11 +285,15 @@ reported as having no equivalent, and such a unit (lvm2-lvmpolld,
 mariadb, multipathd) ran its pre-start commands as the unprivileged
 user.
 
-A start or finish hook does not run in the service's sandbox, where
-systemd confines **ExecStartPre**, **ExecStartPost** and **ExecStopPost**
-as it does **ExecStart**: since 4.24.0 a warning names them for a unit
-that confines the service. The steps of a **Type=oneshot** or *forking*
-unit run from its command, and are confined.
+systemd confines **ExecStartPre**, **ExecStartPost** and
+**ExecStopPost** as it does **ExecStart**: a unit that confines the
+service and has one of them without **+** gets **sandbox-hooks = yes**
+(since 4.25.0; before, slinit's hooks ran outside the sandbox, and since
+4.24.0 a warning said so). A warning is left for a line with **!**, which
+runs outside the sandbox, and for the device, IP address, socket bind and
+network interface filters, which do not reach a hook. The steps of a
+**Type=oneshot** or *forking* unit run from its command, and are
+confined.
 
 **TimeoutStartSec** becomes **start-timeout** and **TimeoutStopSec**
 **stop-timeout**; **TimeoutSec** sets both. **infinity** and **0** both

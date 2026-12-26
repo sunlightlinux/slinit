@@ -1240,33 +1240,61 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	warns = append(warns, finishUnorderedPull(cfg)...)
 	warns = append(warns, finishPulledInBefore(cfg)...)
 	defaultToJournal(cfg)
-	return append(warns, warnHooksUnconfined(cfg)...)
+	return append(warns, confineHooks(cfg)...)
 }
 
-// warnHooksUnconfined says which steps of a confined unit slinit runs
-// outside the sandbox. systemd confines each of them as it does
-// ExecStart=, but for a "+" one ("!" lifts User= alone); slinit gives its hooks the user, the
-// environment and the working directory of the service alone.
-func warnHooksUnconfined(cfg *SystemdConfig) []SystemdWarning {
-	var steps []string
-	confined := func(all []foldCmd) bool {
-		return slices.ContainsFunc(all, func(c foldCmd) bool { return !c.plus && c.priv == all[0].priv }) // the others are dropped
+// confineHooks gives the start and finish hooks of a confined unit
+// sandbox-hooks: systemd confines each such step as it does ExecStart=, but
+// for a "+" one. A "!" one, which lifts User= alone, is slinit's "+", with
+// no sandbox either; and the filters of the service's cgroup are not the
+// hooks'. Both are said.
+func confineHooks(cfg *SystemdConfig) []SystemdWarning {
+	var steps, bang []string
+	look := func(key string, all []foldCmd, kept bool) {
+		if !kept || len(all) == 0 {
+			return
+		}
+		root := all[0].priv // the lines that differ in it are dropped
+		switch {
+		case !root:
+			steps = append(steps, key)
+		case slices.ContainsFunc(all, func(c foldCmd) bool { return c.priv && !c.plus }):
+			bang = append(bang, key)
+		}
 	}
-	if cfg.preStart != "" && confined(cfg.preStartAll) {
-		steps = append(steps, "ExecStartPre=")
-	}
-	if cfg.postStart != "" && confined(cfg.postStartAll) {
-		steps = append(steps, "ExecStartPost=")
-	}
-	if _, ok := cfg.hasMapped("finish-command"); ok && confined(cfg.stopPostAll) {
-		steps = append(steps, "ExecStopPost=")
-	}
-	if len(steps) == 0 || !cfg.sandboxed() {
+	look("ExecStartPre=", cfg.preStartAll, cfg.preStart != "")
+	look("ExecStartPost=", cfg.postStartAll, cfg.postStart != "")
+	_, finish := cfg.hasMapped("finish-command")
+	look("ExecStopPost=", cfg.stopPostAll, finish)
+	if len(steps)+len(bang) == 0 || !cfg.sandboxed() {
 		return nil
 	}
-	return []SystemdWarning{{"WARN", fmt.Sprintf("%s not confined: slinit runs a start or finish hook as the service's user, but without "+
-		"the unit's sandbox, capability and system call limits, which systemd applies to it too; a step that needs them can be a "+
-		"type = scripted service of its own, with the same settings, that this one depends on", strings.Join(steps, " and "))}}
+	var warns []SystemdWarning
+	if len(bang) > 0 {
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s not confined: \"!\" becomes slinit's \"+\", which runs the "+
+			"command as root without the unit's sandbox, capability and system call limits, where systemd lifts User= and Group= "+
+			"alone", strings.Join(bang, " and "))})
+	}
+	if len(steps) > 0 {
+		cfg.setMapped("sandbox-hooks", "yes")
+		if f := cfg.cgroupFilters(); len(f) > 0 {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s not applied to it: slinit filters the service's cgroup, "+
+				"and runs a start or finish hook outside it, where systemd runs it inside", strings.Join(steps, " and "),
+				strings.Join(f, ", "))})
+		}
+	}
+	return warns
+}
+
+// cgroupFilters are the unit's settings that filter what its cgroup does.
+func (cfg *SystemdConfig) cgroupFilters() []string {
+	var found []string
+	for _, k := range []string{"device-policy", "device-allow", "ip-address-deny", "socket-bind-deny", "restrict-network-interfaces"} {
+		if v, ok := cfg.hasMapped(k); ok && v != "auto" {
+			found = append(found, k)
+		}
+	}
+	return found
 }
 
 // sdDefaultTimeout is systemd's DefaultTimeoutStartSec= and

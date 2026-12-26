@@ -319,6 +319,7 @@ accepted. List-valued settings accept `+=` to append.
 | `finish-command` | [+]program [args…] | Runs after the process exits, before any restart. Runs as `run-as`, or as root with `+`. A scripted or bgprocess service runs it once it has stopped or its start has failed (since 4.21.0) |
 | `success-exit-status` | status or signal… | Exit codes and signals that count as a clean exit wherever slinit asks (restart, `failure-action`/`success-action`, `chain-to`, `is-failed`), as systemd's `SuccessExitStatus=`; `normal-exit` only keeps the service from restarting (since 4.15.0) |
 | `kill-mode` | `process` \| `control-group` \| `mixed` \| `none` | Which processes a stop signals; `process` and `mixed` send the stop signal to the main process alone — see [slinit-service(5)](man/slinit-service.5.md) for the final kill |
+| `sandbox-hooks` | bool | Run `pre-start-command`, `post-start-command`, `pre-stop-hook`, `control-command-SIG` and `finish-command` inside the service's sandbox, as `stop-command` always is; not with a leading `+` (default `no`; since 4.25.0) |
 | `pre-stop-hook` | [+]program [args…] | Runs before SIGTERM; receives the PID as an argument. Runs as `run-as`, or as root with `+` |
 | `control-command-SIG` | [+]program [args…] | Run in place of sending SIG — by `slinitctl signal`, a stop (`TERM`) or pause/continue (`STOP`/`CONT`), e.g. `control-command-HUP` |
 | `oom-policy` | `continue` \| `stop` \| `kill` | Reaction to a cgroup v2 OOM kill |

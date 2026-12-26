@@ -618,6 +618,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 659 | system-credentials | SMBIOS OEM strings and `systemd.set_credential=` on the kernel command line reach services through `load-credential = NAME`, `import-credential` and `condition-credential` (4.25.0); a `set-credential` is the default; `/run/credentials/@system` is root's alone and read-only |
 | 660 | first-boot | `condition-first-boot` keeps the answer the boot began with although a service writes `/etc/machine-id` in the middle of it; after the boot the file counts (4.25.0) |
 | 627 | remain-after-exit | `remain-after-exit` from converted units with `RemainAfterExit=yes`, one `Type=simple` and one like `rc-local.service`: started without a main process, the process left in the cgroup alive until the stop, which ends it and runs `ExecStop=`/`ExecStopPost=`; a failing command is not kept (4.25.0) |
+| 628 | sandbox-hooks | `sandbox-hooks` from a converted unit: `ExecStartPre=`, `ExecStartPost=` and `ExecStopPost=` have the read-only `/etc`, the bounding set, no-new-privs and the system call filter of `ExecStart=`; a `+` line has none of them (4.25.0) |
 
 ## How It Works
 

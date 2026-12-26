@@ -112,6 +112,13 @@ verified with `git tag -v`.
   such a converted unit now stays started until it is stopped, and is
   given `slice = system.slice` for its own cgroup, as in systemd.
 
+- **`sandbox-hooks = yes`** runs `pre-start-command`,
+  `post-start-command`, `pre-stop-hook`, `control-command-*` and
+  `finish-command` inside the service's sandbox (filesystem, namespaces,
+  capabilities, seccomp, `protect-*` and `restrict-*`), as systemd does
+  every `Exec*=` line and slinit does the `stop-command`. A command with
+  `+` stays outside. The default is `no`, as before.
+
 ### Changed
 
 - `slinit-journalctl --output-fields=` keeps what journalctl keeps
@@ -720,6 +727,15 @@ verified with `git tag -v`.
   command runs as.
 - **`slinit-journalctl --no-full` could cut a message inside a character**,
   which was then shown as `\xc3...`.
+
+- **A converted unit's `ExecStartPre=`, `ExecStartPost=` and
+  `ExecStopPost=` are confined as its `ExecStart=`**, through
+  `sandbox-hooks = yes`; they ran with the unit's user and outside its
+  sandbox, which a warning said. Compatibility: a step that writes where
+  the unit's `ProtectSystem=` or `ReadOnlyPaths=` forbids it, or needs a
+  capability or a system call the unit gives up, fails now as it does
+  under systemd; `ExecStartPre=+` runs it outside. A file converted
+  earlier is not affected.
 
 ## [4.24.2] — 2026-12-26
 

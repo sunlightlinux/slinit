@@ -364,6 +364,7 @@ var BuiltinDirectives = []string{
 	"runtime-directory-preserve",
 	"runtime-max-sec",
 	"runtime-randomized-extra",
+	"sandbox-hooks",
 	"sched-deadline",
 	"sched-period",
 	"sched-policy",

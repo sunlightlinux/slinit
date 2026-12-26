@@ -1,0 +1,11 @@
+[Service]
+ExecStartPre=/usr/lib/628/look pre
+ExecStart=/bin/sh -c '/usr/lib/628/look main; exec sleep 1000'
+ExecStartPost=/usr/lib/628/look post
+ExecStopPost=/usr/lib/628/look stoppost
+StateDirectory=628
+ProtectSystem=strict
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_KILL
+SystemCallFilter=~mkdir mkdirat
+SystemCallErrorNumber=EPERM

@@ -1,0 +1,7 @@
+[Service]
+ExecStartPre=+/usr/lib/628/look pre p
+ExecStart=/bin/sleep 1001
+StateDirectory=628p
+ProtectSystem=strict
+SystemCallFilter=~mkdir mkdirat
+SystemCallErrorNumber=EPERM

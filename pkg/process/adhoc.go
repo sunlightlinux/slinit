@@ -63,6 +63,15 @@ func (e *adhocExitError) ExitCode() int {
 	return e.status.ExitStatus()
 }
 
+// ExitStatusError is the error RunAdhoc gives for a command that ended with
+// ws: nil for exit code 0.
+func ExitStatusError(ws syscall.WaitStatus) error {
+	if ws.Exited() && ws.ExitStatus() == 0 {
+		return nil
+	}
+	return &adhocExitError{status: ws}
+}
+
 // ExitCodeOf extracts an exit code from an error returned by RunAdhoc or
 // OutputAdhoc, covering both the os/exec error and the reconstructed
 // one. It returns ok=false when err does not carry an exit status at

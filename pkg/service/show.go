@@ -236,6 +236,7 @@ func RenderShow(s Service) string {
 	if sr.umask != nil {
 		p("UMask", fmt.Sprintf("%04o", *sr.umask))
 	}
+	pb("SandboxHooks", sr.sandboxHooks)
 	pb("NoNewPrivileges", sr.noNewPrivs)
 	if sr.ioPrioClass != 0 || sr.ioPrioLevel != 0 {
 		p("IOSchedulingClass", strconv.Itoa(sr.ioPrioClass))

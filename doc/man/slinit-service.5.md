@@ -1032,7 +1032,10 @@ service's **run-as** user.
 **reload-command** and **reload-post-command** are started through
 **slinit-runner**(8), inside the service's sandbox; with the **+**
 prefix a **stop-command**, **reload-command** or
-**reload-post-command** runs as root outside it, as said above. Every
+**reload-post-command** runs as root outside it, as said above.
+With **sandbox-hooks** = *yes* so are **pre-start-command**,
+**post-start-command**, **pre-stop-hook**, **control-command-**\* and
+**finish-command**. Every
 other command of the service (**pre-start-command**,
 **post-start-command**, **finish-command**, **pre-stop-hook**,
 **control-command-**\*, **exec-condition**, **ready-check-command**,
@@ -1050,9 +1053,9 @@ it may still run set-user-ID programs. An **extra-command** or
 itself, with its own credentials (root, under PID 1), working directory
 and environment, when asked to over its control socket, which only
 root can open (the read-only socket does not take the request).
-systemd applies a unit's sandbox to every *Exec\*=* line, so a unit
-converted from systemd is less confined here in these commands than
-there. **slinitctl analyze security** scores the main command's
+systemd applies a unit's sandbox to every *Exec\*=* line; a unit
+converted from systemd gets **sandbox-hooks** = *yes* for it, which
+leaves its **exec-condition** less confined here than there. **slinitctl analyze security** scores the main command's
 confinement only.
 
 ## ENVIRONMENT
@@ -1741,6 +1744,28 @@ error. Repeat the line for several targets.
     as a **triggered** service, holds it back for the whole five seconds.
     The wait is a timer in *STARTING*, as for **start-delay**, and comes
     before it; a stop arriving during it cancels the start.
+
+**sandbox-hooks**=*yes*|*no*
+:   With *yes* **pre-start-command**, **post-start-command**,
+    **pre-stop-hook**, **control-command-**\* and **finish-command** run
+    inside the service's sandbox, as **stop-command** always does
+    (since 4.25.0): the filesystem sandbox, the namespaces,
+    **no-new-privs**, the capability limits and **securebits**, the
+    seccomp filters, the **protect-**\* and **restrict-**\* hardening, the
+    LSM contexts and the resource limits and scheduling of the process.
+    A command with the **+** prefix still runs outside it. The service's
+    directories (**state-directory** and the like) are made before the
+    **pre-start-command** then.
+
+    Each command gets namespaces of its own: with **private-tmp** it does
+    not see the */tmp* of the service's process. What works on the
+    service's cgroup - its limits, **device-policy**, **ip-address-deny**,
+    **socket-bind-deny**, **restrict-network-interfaces** - does not
+    reach a hook, which runs outside that cgroup, nor is it given the
+    service's credentials. Default *no*: such a command has the
+    **run-as** user and nothing else of the confinement (see *What the
+    sandbox covers*). A unit converted from systemd gets *yes* where it
+    has both.
 
 **hook-timeout**=*duration*
 :   (since 3.0.5) How long each hook of a `type = process`
