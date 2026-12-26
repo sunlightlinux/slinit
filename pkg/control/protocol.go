@@ -1021,7 +1021,7 @@ func DecodeSvcLog(data []byte) (flags uint8, logData []byte, err error) {
 	}
 	flags = data[0]
 	bufLen := binary.LittleEndian.Uint32(data[1:])
-	if uint32(len(data)) < 5+bufLen {
+	if uint64(len(data)-5) < uint64(bufLen) {
 		return 0, nil, fmt.Errorf("data too short for log buffer")
 	}
 	return flags, data[5 : 5+bufLen], nil

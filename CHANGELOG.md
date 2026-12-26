@@ -26,6 +26,9 @@ verified with `git tag -v`.
 
 ### Security
 
+- **`slinitctl`: a log reply with an impossible length is an error.** A
+  length close to 4 GiB passed the check and ended `slinitctl` with a
+  panic.
 - **`slinit-mount`: control characters in a name are escaped in the log.**
   The name under an indirect mount point comes from whoever looks it up,
   and a line break in it started a new line in the log.
