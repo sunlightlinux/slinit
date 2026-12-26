@@ -381,6 +381,10 @@ verified with `git tag -v`.
   counter that cannot be read refuses the login, one that is lost or of
   no use goes on after the highest id in use, and an id with a session,
   a scope or such a note is always skipped.
+- **slinit-logind: a Varlink peer that has exited is no longer looked for
+  by its pid.** A connection can outlive the process that made it. The
+  kernel then names no process for it, and the number was used instead,
+  which may be another process's by that time. Such a call is refused.
 
 - **slinit no longer uses a whole CPU while a debugger holds a service's
   dead process.** The kernel gives the exit status to the tracer first, and

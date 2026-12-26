@@ -164,11 +164,14 @@ func (p *varlinkPeer) pidfd() (int, error) {
 		}); cerr != nil {
 			return -1, cerr
 		}
-		if serr == nil && fd >= 0 {
+		if serr == nil {
 			unix.CloseOnExec(fd)
 			return fd, nil
 		}
-		if serr != nil && !errors.Is(serr, unix.ENOPROTOOPT) && !errors.Is(serr, unix.EINVAL) {
+		// ENOPROTOOPT is a kernel without it. EINVAL (ESRCH in later ones)
+		// is a peer that has exited and been reaped: its number may be
+		// another process's now.
+		if !errors.Is(serr, unix.ENOPROTOOPT) {
 			return -1, serr
 		}
 	}

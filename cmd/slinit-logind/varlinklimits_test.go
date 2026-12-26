@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -418,6 +419,73 @@ func TestVarlinkListenPathChecks(t *testing.T) {
 	t.Cleanup(func() { varlinkDirOwner = origOwner })
 	if err := listen(filepath.Join(rdir, "io.systemd.Login")); err == nil {
 		t.Error("listened in a directory of another owner")
+	}
+}
+
+// A connection can outlive the process that made it, in a child that was
+// handed it. The process is not then looked for by its number, which may be
+// another's by now: whoever has it would be the peer, and be made a
+// session's leader, or have their session released.
+func TestVarlinkPeerGoneIsNotLookedUpByNumber(t *testing.T) {
+	const env = "SLINIT_LOGIND_TEST_CONNECT"
+	if path := os.Getenv(env); path != "" {
+		if err := unix.Connect(3, &unix.SockaddrUnix{Name: path}); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	dir, err := os.MkdirTemp("", "vl") // t.TempDir can be too long for a socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "s")
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := os.NewFile(uintptr(fd), "socket")
+	defer sock.Close()
+	child := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	child.Env = append(os.Environ(), env+"="+path)
+	child.ExtraFiles = []*os.File{sock}
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("the child that connects: %v\n%s", err, out)
+	}
+	if err := l.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	c, err := l.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	peer, err := peerCred(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if peer.pid != int32(child.Process.Pid) {
+		t.Fatalf("peer %d, want the child %d", peer.pid, child.Process.Pid)
+	}
+	raw, err := c.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = raw.Control(func(s uintptr) { _, err = unix.GetsockoptInt(int(s), unix.SOL_SOCKET, soPeerPidfd) })
+	if errors.Is(err, unix.ENOPROTOOPT) {
+		t.Skip("no SO_PEERPIDFD")
+	}
+	// The child has been reaped, and its number is this process's, say.
+	peer.pid = int32(os.Getpid())
+	if got, err := peer.pidfd(); err == nil {
+		pid, _ := pidFromPidfd(got)
+		unix.Close(got)
+		t.Errorf("a peer that has gone is process %d", pid)
 	}
 }
 
