@@ -21,6 +21,9 @@ type Credential struct {
 	From string // for the log: "kernel command line", "SMBIOS", "fw_cfg"
 }
 
+// pageSize is a var for tests: 64 KiB on some arm64 and ppc64 kernels.
+var pageSize = os.Getpagesize()
+
 // CredentialSources says where SystemCredentials looks. An empty path
 // leaves that source out.
 type CredentialSources struct {
@@ -148,7 +151,7 @@ func (c *credCollector) add(name string, data []byte, from string) {
 	}
 	// Counted in pages, as the tmpfs of that size they go to does: one too
 	// many must not make the others fail with it.
-	size := (len(data) + 4095) &^ 4095
+	size := (len(data) + pageSize - 1) / pageSize * pageSize
 	if size > systemCredentialsMax-c.sum {
 		c.warn(fmt.Sprintf("credential %q from %s: over the %d bytes all credentials together may have, left out", name, from, systemCredentialsMax))
 		return

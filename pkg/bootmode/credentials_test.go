@@ -146,7 +146,12 @@ func TestSystemCredentialsLimits(t *testing.T) {
 	for i := range 300 {
 		many["c"+strconv.Itoa(i)] = "v"
 	}
-	if n := len(SystemCredentials(CredentialSources{FwCfgDir: fwCfg(t, many)}, func(string) {})); n != 256 {
-		t.Errorf("%d one-byte credentials taken, want 256 (1 MiB of pages)", n)
+	orig := pageSize
+	t.Cleanup(func() { pageSize = orig })
+	for _, pageSize = range []int{4 << 10, 64 << 10} {
+		n := len(SystemCredentials(CredentialSources{FwCfgDir: fwCfg(t, many)}, func(string) {}))
+		if want := systemCredentialsMax / pageSize; n != want {
+			t.Errorf("%d one-byte credentials taken, want %d (1 MiB of %d-byte pages)", n, want, pageSize)
+		}
 	}
 }
