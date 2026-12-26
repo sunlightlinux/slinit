@@ -228,3 +228,68 @@ func TestStopsLastSoftDependencyStopsBefore(t *testing.T) {
 		}
 	}
 }
+
+// A service held softly by one kept until last, and pinned until then by
+// another, loses that pin when the other's start fails in the shutdown.
+// Nothing let go of it, and the shutdown waited out its timeout.
+func TestStopsLastFailingLeavesASoftHold(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "base", "last", "failing", "other")
+	base, last, failing, other := sv[0], sv[1], sv[2], sv[3]
+	failing.autoStart, other.autoStop = false, false
+	last.Flags.StopsLast, failing.Flags.StopsLast = true, true
+	last.AddDep(base, DepWaitsFor)
+	failing.AddDep(base, DepRegular)
+	for _, s := range sv[1:] {
+		set.StartService(s)
+	}
+	set.StopAllServices(ShutdownHalt)
+	wantState(t, base, StateStarted)
+	wantState(t, last, StateStarted)
+	wantState(t, failing, StateStarting)
+
+	set.WithGraphLock(func() { failing.failedToStart(false, true); set.processQueuesLocked() })
+	stoppedNow(set, other)
+	for _, s := range sv {
+		wantState(t, s, StateStopped)
+	}
+	wantActive(t, set, 0)
+}
+
+// The same for one started in the shutdown, where a dependency of a service
+// kept until last comes back from its restart delay and starts what it needs.
+func TestStopsLastStartingBringsUpASoftDependency(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "soft", "mid", "last", "other")
+	soft, mid, last, other := sv[0], sv[1], sv[2], sv[3]
+	other.autoStop = false
+	dep := &settleSvc{cfg: settleCfg{delay: true, slowDown: true}}
+	dep.ServiceRecord = *NewServiceRecord(dep, set, "dep", TypeProcess)
+	set.AddService(dep)
+	last.Flags.StopsLast = true
+	last.AddDep(dep, DepRegular)
+	dep.AddDep(mid, DepRegular)
+	mid.AddDep(soft, DepWaitsFor)
+	set.StartService(other)
+	set.StartService(dep)
+	set.StopService(dep)
+	set.StartService(last) // wants dep once it has stopped
+	set.WithGraphLock(func() { dep.end(0); set.processQueuesLocked() })
+	wantState(t, last, StateStarting)
+	wantState(t, soft, StateStopped)
+	if !dep.delayed {
+		t.Fatal("dep has no restart delay")
+	}
+
+	set.StopAllServices(ShutdownHalt)
+	set.WithGraphLock(func() { dep.step() }) // the delay runs out
+	wantState(t, mid, StateStarted)
+	stoppedNow(set, other)
+	set.WithGraphLock(func() { dep.step() }) // it is told to stop, and does
+	for _, s := range []Service{soft, mid, last, other, dep} {
+		if s.State() != StateStopped {
+			t.Errorf("%s: %v after the shutdown", s.Name(), s.State())
+		}
+	}
+	wantActive(t, set, 0)
+}

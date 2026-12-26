@@ -336,6 +336,12 @@ verified with `git tag -v`.
   `waits-for` held, or that was still starting, lost the start and stayed
   down unless its own `restart` setting brought it back. Now the service
   restarts in every case, and its hard dependents with it.
+- **A shutdown could wait out its emergency timeout for a service held only
+  by one that `stops-last` keeps.** Such a hold (a `waits-for`) was let go of
+  once, when the shutdown began. One that came to be the last hold after that
+  was not: another `stops-last` service had required the same one and its
+  start failed in the shutdown, or a dependency came back from its
+  `restart-delay` then and started what it waits for.
 
 ## [4.24.2] — 2026-12-26
 

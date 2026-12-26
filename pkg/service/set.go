@@ -1085,9 +1085,30 @@ func (ss *ServiceSet) dropSoftHoldsOfPinned(svcs []Service) {
 	}
 }
 
+// dropSoftHoldsOn is dropSoftHoldsOfPinned for svc, which came to be held so
+// only after the shutdown began: another service kept until last pinned it,
+// and has failed since, or it was started for one that was still starting.
+// Reports whether it let go of anything. Caller holds queueMu.
+func (ss *ServiceSet) dropSoftHoldsOn(svc Service) bool {
+	rec := svc.Record()
+	if rec.desired.Load() == StateStopped {
+		return false // on its way down
+	}
+	dropped := false
+	for _, dept := range rec.dependents {
+		if !dept.IsHard() && dept.HoldingAcq && dept.From.Record().IsStartPinned() {
+			dept.HoldingAcq = false
+			rec.Release(true)
+			dropped = true
+		}
+	}
+	return dropped
+}
+
 // releaseStopsLastLocked unpins the stops-last services once every
 // other service has stopped, so they and their dependencies stop in
-// turn. It reports whether it released anything. Caller holds queueMu.
+// turn. It reports whether it released anything (or let go of one it waits
+// for: dropSoftHoldsOn). Caller holds queueMu.
 //
 // It runs on every queue pass of a shutdown, and the scan of every
 // record made that O(N^2) over the shutdown. So the service the last
@@ -1107,7 +1128,7 @@ func (ss *ServiceSet) releaseStopsLastLocked() bool {
 			inSet := ss.records[b.Name()] == b
 			ss.mu.RUnlock()
 			if inSet {
-				return false
+				return ss.dropSoftHoldsOn(b)
 			}
 		}
 	}
@@ -1124,7 +1145,7 @@ func (ss *ServiceSet) releaseStopsLastLocked() bool {
 		if rec.state.Load() != StateStopped {
 			ss.mu.RUnlock()
 			ss.stopsLastBlocker = svc
-			return false
+			return ss.dropSoftHoldsOn(svc)
 		}
 	}
 	ss.mu.RUnlock()
