@@ -8,7 +8,7 @@ script inside the guest via a virtio-serial channel, and validates the output.
 ## Usage
 
 ```bash
-# Run all tests (467 cases)
+# Run all tests (469 cases)
 ./tests/functional/run-tests.sh
 
 # Run a single test
@@ -37,7 +37,8 @@ TIMEOUT=120 ./tests/functional/run-tests.sh
 - `sha256sum` (coreutils): optional downloads are pinned by checksum
 - `unsquashfs` or `7z`, optional: extracts `autofs4.ko` and `efivarfs.ko`
   from the netboot modloop for 277-slinit-mount-bind-flags and
-  222-nosystemd-efivarfs-ro, which skip without them
+  222-nosystemd-efivarfs-ro, which skip without them, and the modules
+  655-mount-swap-units and 656-automount-unit use in part
 - a musl build of `libslinit-mlock.so`, optional, for 125-mlockall. Any
   one of: `musl-gcc` (Debian/Ubuntu `musl-tools`), `zig`, or just the
   host's `cc` — with none of the first two, `build-vm.sh` fetches Alpine's
@@ -608,6 +609,8 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 652 | path-unit-glob | A `.path` unit's `PathExistsGlob=/run/test-652/*.{req,job}` (4.25.0): names that do not match start nothing, each file that does starts the service once with `TRIGGER_PATH` naming it, and `list-paths` shows the pattern |
 | 653 | slice-unit-limits | the limits of `.slice` units (4.25.0): `MemoryMax=`, a drop-in's `TasksMax=` and a nested slice's `MemoryHigh=` are in the slices' cgroups once a service of theirs runs, and a value written there by hand stays when another service of the slice starts; a `MemoryMax=` taken out of the slice unit is lifted by the next start |
 | 654 | socket-unit-bind | `FreeBind=` and `BindToDevice=` of a socket unit (4.25.0): a listener on an address the machine does not have opens with `FreeBind=yes` and fails without; `BindToDevice=lo` starts, an interface that does not exist fails the start and leaves the port closed |
+| 655 | mount-swap-units | `.mount` and `.swap` units (4.25.0): a tmpfs is mounted with its `Options=` on start, remounted on reload and unmounted on stop; a service with `RequiresMountsFor=` brings it up; a unit whose name is not its `Where=` is refused; a loop image is mounted and a swap file on it used and given back (that part needs `loop.ko` and `msdos.ko`) |
+| 656 | automount-unit | a `.automount` unit (4.25.0): nothing is mounted until the first access, which mounts what the `.mount` unit says; an idle one is unmounted after `TimeoutIdleSec=` and mounted again; nothing is left after the stop; skips without `autofs4.ko` |
 
 ## How It Works
 

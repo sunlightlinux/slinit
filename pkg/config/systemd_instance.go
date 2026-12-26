@@ -34,9 +34,14 @@ func systemdTemplate(name string) string {
 
 // SystemdUnitFileNames are the unit files the service name may be read
 // from, in the order the loader looks for each in every unit directory:
-// its own, and for an instance its template.
+// its own, and for an instance its template. A name like srv-data.mount is
+// the unit's whole one (systemd_mount.go), and srv-data.mount.service after it.
 func SystemdUnitFileNames(name string) []string {
-	names := []string{strings.TrimSuffix(name, ".service") + ".service"}
+	var names []string
+	if mountUnitSuffix(name) != "" {
+		names = append(names, name)
+	}
+	names = append(names, strings.TrimSuffix(name, ".service")+".service")
 	if tmpl := systemdTemplate(name); tmpl != "" {
 		names = append(names, tmpl)
 	}

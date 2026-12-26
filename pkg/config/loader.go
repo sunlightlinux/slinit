@@ -2438,6 +2438,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 					}
 				}
 				dl.dropMissingSystemdRefs(desc, name, path)
+				dl.orderMountUnit(desc, name)
 				return desc, path, nil
 			}
 		}

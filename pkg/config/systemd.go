@@ -13,7 +13,8 @@
 // means — the worst possible outcome for a compatibility layer. It
 // also means the live path inherits every default Parse applies.
 //
-// Only .service is handled. Timer, path, mount and target units are
+// Only .service is handled here, and .mount, .automount and .swap in
+// systemd_mount.go. Timer, path and target units are
 // systemd abstractions that land on different slinit facilities
 // (cron=, path activation directives, the boot graph), and mechanical
 // translation would produce something that looks right and behaves
@@ -240,6 +241,12 @@ type SystemdConfig struct {
 	// state is the per-unit state of the other mapping files, read by
 	// their finishers (sdState, registerFinisher).
 	state map[string]any
+
+	// mount is the unit's own section when it is a .mount, .automount or
+	// .swap unit, and mountOrder what it is ordered after by default
+	// (systemd_mount.go); nil for a service.
+	mount      *sdMount
+	mountOrder *mountOrder
 }
 
 // kvPair is one emitted "key = value" line, kept ordered so the output
@@ -546,13 +553,16 @@ func convertServiceUnit(cfg *SystemdConfig, path string, unitDirs []string) (*Sy
 		return nil, nil, err
 	}
 	base := filepath.Base(abs)
-	// Guard: only .service. Also accept the .service.in template
+	if unit := strings.TrimSuffix(base, ".in"); mountUnitSuffix(unit) != "" {
+		return convertMountUnit(cfg, abs, unit, unitDirs)
+	}
+	// Guard: only .service and the three above. Also accept the .service.in template
 	// form (systemd source ships units with a trailing .in that
 	// meson expands at install time — real-world convert targets
 	// might live in either form).
 	if !strings.Contains(base, ".service") {
 		suffix := filepath.Ext(base)
-		return nil, nil, fmt.Errorf("unsupported unit type %q — only .service is handled", suffix)
+		return nil, nil, fmt.Errorf("unsupported unit type %q — only .service, .mount, .automount and .swap are handled", suffix)
 	}
 	// Strip .service or .service.in — leave a bare svc name for slinit.
 	name := strings.TrimSuffix(base, ".in")
@@ -638,6 +648,12 @@ func convertSystemdUnit(cfg *SystemdConfig, abs, name string, unitDirs []string)
 		warns = append(warns, SystemdWarning{"NOTE", "drop-ins applied: " + strings.Join(applied, " ")})
 		cfg.comments = append(cfg.comments, "With drop-ins: "+strings.Join(applied, " "))
 	}
+	return finishConversion(cfg, abs, warns)
+}
+
+// finishConversion is the end of every conversion of the unit at abs: what
+// refuses it, and the text it reads as.
+func finishConversion(cfg *SystemdConfig, abs string, warns []SystemdWarning) (*SystemdConfig, []SystemdWarning, error) {
 	if len(cfg.errs) > 0 {
 		return nil, nil, fmt.Errorf("%s", strings.Join(cfg.errs, "; "))
 	}
@@ -999,6 +1015,10 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 		}
 		key := m[1]
 		val := strings.TrimSpace(m[2])
+		if cfg.mount != nil && section != "Unit" && section != "Install" {
+			warns = append(warns, cfg.mount.apply(cfg, section, key, val)...)
+			continue
+		}
 		written := ""
 		if (section == "Unit" || section == "Service") && quotedEmpty(val) {
 			if w, done := cfg.applyQuotedEmpty(section, key, val); done {
@@ -1044,6 +1064,16 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 
 		switch section {
 		case "Unit":
+			if cfg.mount != nil {
+				if key == "DefaultDependencies" {
+					warns = append(warns, setBool(&cfg.mount.defaultDeps, cfg.svcName, key, val)...)
+				}
+				if rest := cfg.mount.refs(cfg, key, val); rest == "" && val != "" {
+					continue
+				} else {
+					val = rest
+				}
+			}
 			noteSocketPulls(cfg, key, val)
 			warns = append(warns, applyUnitKey(cfg, key, val)...)
 		case "Service":
@@ -4082,17 +4112,43 @@ var DefaultSystemdDirs = []string{
 // OnDeprecatedDirective.
 var OnSystemdUnitWarning func(service, unitPath, level, message string)
 
-// IsSystemdUnit reports whether path looks like a .service unit slinit
-// can load. Only regular files ending in .service qualify: the other
+// IsSystemdUnit reports whether path looks like a unit slinit can load as
+// a service of its own: a regular file ending in .service, or in .mount,
+// .automount or .swap (systemd_mount.go). The other
 // unit types are systemd abstractions with no mechanical translation,
 // and quietly treating a .timer as a service would produce something
 // that starts but never does what the operator asked.
 func IsSystemdUnit(path string) bool {
-	if !strings.HasSuffix(path, ".service") {
+	if !SystemdUnitTypeLoads(filepath.Base(path)) {
 		return false
 	}
 	fi, err := os.Stat(path)
 	return err == nil && fi.Mode().IsRegular()
+}
+
+// SystemdUnitTypeLoads reports whether a unit of that name is one slinit
+// loads as a service of its own.
+func SystemdUnitTypeLoads(unit string) bool {
+	return strings.HasSuffix(unit, ".service") || mountUnitSuffix(unit) != ""
+}
+
+// SystemdUnitFile reports whether the description at path is a systemd unit
+// and not slinit's own: a .service, or a .mount, .automount or .swap that
+// has a [Section], as a slinit description of that name has not.
+func SystemdUnitFile(path string) bool {
+	if mountUnitSuffix(filepath.Base(path)) == "" {
+		return strings.HasSuffix(path, ".service")
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(text), "\n") {
+		if sectionRe().MatchString(strings.TrimSpace(line)) {
+			return true
+		}
+	}
+	return false
 }
 
 // SystemdUnitMasked is systemdUnitMasked, for slinitctl is-enabled.
@@ -4175,7 +4231,7 @@ func systemdToDescription(cfg *SystemdConfig, warns []SystemdWarning, err error,
 		desc.sliceImplied = true
 	}
 	if err == nil {
-		desc.sources, desc.socketOwner = cfg.sources, cfg.socketOwner
+		desc.sources, desc.socketOwner, desc.mountOrder = cfg.sources, cfg.socketOwner, cfg.mountOrder
 	}
 	if err != nil {
 		// The converter produced something slinit cannot load. That is a

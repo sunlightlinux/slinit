@@ -1,0 +1,3 @@
+[Swap]
+What=/srv/t655/swapfile
+Priority=7

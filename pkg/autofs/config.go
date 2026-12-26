@@ -25,6 +25,11 @@ type MountUnit struct {
 	DirMode     os.FileMode   // permissions for auto-created directories (default 0755)
 	After       []string      // slinit services that must be running first
 	File        string        // the file LoadMountUnits read it from
+
+	// Command, when set, is run for a request in place of mount(2), in
+	// the daemon's process group; CommandTimeout bounds it (0 = no limit).
+	Command        []string
+	CommandTimeout time.Duration
 }
 
 // ParseMountUnit parses a .mount configuration file.

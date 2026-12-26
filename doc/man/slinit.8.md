@@ -712,8 +712,34 @@ The unit is read and translated in memory; nothing is written to
 disk. Name resolution takes both spellings: *foo* and *foo.service*
 find */etc/systemd/system/foo.service*.
 
-Only *.service* units load; a service's own timer, socket and path
-units are read with it, below. *.timer*, *.socket*, *.path*, *.mount*
+A *.mount*, *.automount* or *.swap* unit loads too (since 4.25.0), as a
+service with the unit's whole name: **slinitctl start srv-data.mount**.
+A mount unit mounts on start, unmounts on stop and remounts on
+**slinitctl reload-signal**, with its **What=**, **Where=**, **Type=**,
+**Options=**, **SloppyOptions=**, **LazyUnmount=**, **ForceUnmount=**,
+**ReadWriteOnly=**, **DirectoryMode=** and **TimeoutSec=**; a swap unit
+runs **swapon**(8) and **swapoff**(8) with its **Priority=** and
+**Options=**. An automount unit is a daemon, **slinit-mount**(8), that
+mounts what the *.mount* unit of its name says at the first access and
+unmounts it after **TimeoutIdleSec=**; the service of the *.mount* unit
+stays stopped then. As in systemd the unit's name has to be its path
+(**systemd-escape -p \--suffix=mount** */srv/my-data* is
+*srv-my\x2ddata.mount*), or the unit is refused, and so is one for */* or
+an API filesystem such as */dev/shm*. The mount units on the way to
+**Where=**, and to a **What=** that is a path, are dependencies, and so are
+those on the way to a **RequiresMountsFor=** (**depends-on**) or
+**WantsMountsFor=** (**waits-for**) path of any unit; a packaged unit for a
+mount point */etc/fstab* has as well is not. A device is waited for, 90
+seconds. Unless **DefaultDependencies=no** a unit is ordered after the
+services *root-rw*, *system-mounts*, *filesystems*, *local-fs* and
+*localmount*, and with a network filesystem or **_netdev** it waits for the
+first of *network-online*, *network*, *net-online* and *net*, where there
+are such. A *.mount* or *.swap* named by **After=** or **Requires=** in a
+*.service* is still dropped. No unit is started because a file for it is
+there: name it in the boot graph.
+
+A service's own timer, socket and path
+units are read with it, below. *.timer*, *.socket*, *.path*
 and *.target* on their own are systemd abstractions that map onto different slinit
 facilities — **cron=**, path-activation directives, the boot service
 graph — and translating them mechanically would produce a service

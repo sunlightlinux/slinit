@@ -186,6 +186,8 @@ type ServiceDescription struct {
 	// fromSystemd marks a description read from a systemd unit; the
 	// loader commits it to DirLoader.systemdLoaded when it installs it.
 	fromSystemd bool
+	// mountOrder is a .mount or .swap unit's default order (orderMountUnit).
+	mountOrder *mountOrder
 	// sliceImplied marks a slice the systemd mapping added on its own
 	// (resource directives without Slice=): the cgroup is best-effort.
 	sliceImplied bool

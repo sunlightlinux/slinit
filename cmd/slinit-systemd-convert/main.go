@@ -1,8 +1,9 @@
 // slinit-systemd-convert converts a systemd .service unit file
 // into a slinit service file (dinit-compatible text format).
 //
-// Handles the .service surface only — .timer / .socket / .path /
-// .mount / .swap / .target units have their own semantics that
+// Handles .service, .mount, .automount and .swap units; the last three
+// become a service of the unit's whole name (srv-data.mount). .timer /
+// .socket / .path / .target units have their own semantics that
 // need slinit-native equivalents (path activation directives,
 // cron= for timers, boot service graph for targets) rather than
 // mechanical translation. Warn and skip if pointed at one of those,
@@ -75,13 +76,13 @@ func main() {
 	flag.BoolVar(&userUnits, "user", false, "convert for the calling user's instance (slinit -u), as systemd --user reads the unit:\nthe user unit directories, the user's specifiers (%t %h %u ...) and *-directory roots")
 	flag.Var(&unitDirs, "unit-dir", "a unit directory to search for drop-ins, highest priority first; repeatable\n(default: the unit's own directory, then "+strings.Join(config.DefaultSystemdDirs, ", ")+",\nor with --user the user unit directories)")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, `slinit-systemd-convert — port a systemd .service unit to a slinit service file
+		fmt.Fprintf(os.Stderr, `slinit-systemd-convert — port a systemd unit to a slinit service file
 
 Usage:
   slinit-systemd-convert [flags] <unit-file> [unit-file ...]
 
-Only .service units are supported. Timer/socket/path/mount/target
-units are systemd-specific abstractions that map onto different
+.service, .mount, .automount and .swap units are supported.
+Timer/socket/path/target units are systemd-specific abstractions that map onto different
 slinit facilities (directives, boot graph) — convert those by hand.
 The exception is a foo.socket with Accept=yes and its template
 foo@.service: either converts the pair to the service foo

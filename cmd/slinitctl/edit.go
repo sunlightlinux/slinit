@@ -68,7 +68,7 @@ func cmdEdit(conn net.Conn, args []string) error {
 		svcPath = real
 	}
 	target, validate := svcPath, descriptionValidator(name, svcPath)
-	if overlay && strings.HasSuffix(svcPath, ".service") {
+	if overlay && config.SystemdUnitFile(svcPath) {
 		// The loader applies /etc/slinit.conf.d overlays to slinit
 		// descriptions only; one for a systemd unit would be installed
 		// and change nothing.
@@ -202,7 +202,7 @@ func editUntilValid(editor, base string, content []byte, validate func([]byte) e
 // translation, not as a slinit description.
 func descriptionValidator(name, path string) func([]byte) error {
 	return func(b []byte) error {
-		if strings.HasSuffix(path, ".service") {
+		if config.SystemdUnitFile(path) {
 			_, err := parseSystemdUnitCopy(name, path, b)
 			return err
 		}
@@ -231,7 +231,7 @@ func overlayValidator(name, descPath string) func([]byte) error {
 			argp = &arg
 		}
 		switch {
-		case strings.HasSuffix(descPath, ".service"):
+		case config.SystemdUnitFile(descPath):
 			var b []byte
 			if b, err = os.ReadFile(descPath); err == nil {
 				desc, err = parseSystemdUnitCopy(name, descPath, b)

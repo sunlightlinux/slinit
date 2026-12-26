@@ -400,11 +400,13 @@ fi
 # "efivarfs is not mounted read-write" would hold only because it could
 # not be mounted at all.
 #
-# And dummy.ko, vrf.ko and af_packet.ko, for 591-interface-leaving.
+# And dummy.ko, vrf.ko and af_packet.ko, for 591-interface-leaving; loop.ko
+# and FAT, the one filesystem busybox can make, for 655-mount-swap-units.
 mkdir -p "${ROOTFS_DIR}/lib/slinit-test-modules"
 if [ -f "${MODLOOP}" ]; then
     for _mod in fs/autofs/autofs4.ko fs/efivarfs/efivarfs.ko fs/fuse/fuse.ko \
-            drivers/net/dummy.ko drivers/net/vrf.ko net/packet/af_packet.ko; do
+            drivers/net/dummy.ko drivers/net/vrf.ko net/packet/af_packet.ko \
+            drivers/block/loop.ko fs/fat/fat.ko fs/fat/msdos.ko fs/nls/nls_cp437.ko; do
         _ko="${ROOTFS_DIR}/lib/slinit-test-modules/${_mod##*/}"
         if command -v unsquashfs >/dev/null 2>&1; then
             _ml="${BUILD_DIR}/modloop"

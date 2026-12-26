@@ -42,6 +42,7 @@ func sdRegisterDevices() {
 	registerService("RestrictNetworkInterfaces", sdRule{custom: mapRestrictInterfaces})
 	registerService("BindNetworkInterface", sdRule{custom: mapBindInterface})
 	registerFinisher(finishDeviceFilter)
+	registerFinisher(finishMountsFor)
 	registerUnit("RequiresMountsFor", sdRule{custom: mapRequiresMountsFor})
 	registerUnit("WantsMountsFor", sdRule{custom: mapWantsMountsFor})
 }

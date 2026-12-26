@@ -19,6 +19,25 @@ var (
 	lookupHost = net.DefaultResolver.LookupHost
 )
 
+// ResolveSource is resolveSource for the one-shot commands of slinit-mount.
+func ResolveSource(source string) (string, error) { return resolveSource(source) }
+
+// UdevNode is the link in /dev/disk that a source like UUID=... stands for,
+// whether it is there or not, and any other source as it is: the name
+// systemd gives the source of a mount or swap unit (fstab_node_to_udev_node).
+func UdevNode(source string) string {
+	tag, value, _ := strings.Cut(source, "=")
+	switch tag {
+	case "UUID", "LABEL", "PARTUUID", "PARTLABEL":
+	default:
+		return source
+	}
+	if n := len(value); n >= 2 && (value[0] == '"' || value[0] == '\'') && value[n-1] == value[0] {
+		value = value[1 : n-1]
+	}
+	return "/dev/disk/by-" + strings.ToLower(tag) + "/" + udevName(value)
+}
+
 // lookupTimeout bounds the search for a server's address.
 const lookupTimeout = 30 * time.Second
 

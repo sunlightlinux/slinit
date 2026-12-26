@@ -1,0 +1,3 @@
+[Automount]
+Where=/srv/t656
+TimeoutIdleSec=2

@@ -401,7 +401,26 @@ func main() {
 		fmt.Printf("slinit-mount version %s\n", version)
 		return
 	}
-	cfg := parseArgs()
+	if err, ok := oneshot(os.Args[1:]); ok {
+		if err != nil {
+			fatal("%v", err)
+		}
+		return
+	}
+	var cfg daemonConfig
+	var single *automountOptions // slinit-mount automount
+	if len(os.Args) > 1 && os.Args[1] == "automount" {
+		var err error
+		if single, err = parseAutomount(os.Args[2:]); err == nil {
+			err = single.claimMountPoint()
+		}
+		if err != nil {
+			fatal("%v", err)
+		}
+		cfg.expireInterval = single.expire
+	} else {
+		cfg = parseArgs()
+	}
 
 	if len(cfg.mountDirs) == 0 {
 		cfg.mountDirs = []string{defaultSystemMountDir}
@@ -411,9 +430,15 @@ func main() {
 	logger := log.New(os.Stderr, "slinit-mount: ", log.LstdFlags)
 
 	// Load mount units
-	units, bad, err := loadUnits(cfg.mountDirs, nil, logger)
-	if err != nil {
-		fatal("load mount units: %v", err)
+	var units []*autofs.MountUnit
+	bad := 0
+	if single != nil {
+		units = []*autofs.MountUnit{single.unit}
+	} else {
+		var err error
+		if units, bad, err = loadUnits(cfg.mountDirs, nil, logger); err != nil {
+			fatal("load mount units: %v", err)
+		}
 	}
 	if len(units) == 0 && bad > 0 {
 		fatal("none of the mount units can be used")
@@ -534,6 +559,12 @@ func main() {
 		}
 	}()
 
+	if single != nil {
+		if err := single.ready(); err != nil {
+			logger.Printf("tell slinit that the mount point is ready: %v", err)
+		}
+	}
+
 	// Main event loop
 	logger.Println("daemon ready, entering event loop")
 	buf := make([]byte, autofs.V5PacketSize)
@@ -589,7 +620,9 @@ func main() {
 		for running {
 			select {
 			case sig := <-sigCh:
-				if sig == syscall.SIGHUP {
+				if sig == syscall.SIGHUP && single != nil {
+					logger.Println("SIGHUP ignored: the mount point is from the command line")
+				} else if sig == syscall.SIGHUP {
 					d.reloadConfig()
 				} else {
 					logger.Printf("signal %v received, shutting down", sig)
@@ -610,7 +643,15 @@ func main() {
 	for key := range d.pending {
 		d.cancelPending(key)
 	}
-	d.closeAll()
+	if single != nil && shuttingDown() {
+		// Services may still use what is mounted there: slinit unmounts
+		// it once they are gone (cmdUmount).
+		for _, mi := range d.fdMap {
+			d.abandon(mi.am)
+		}
+	} else {
+		d.closeAll()
+	}
 	logger.Println("shutdown complete")
 }
 
@@ -671,6 +712,16 @@ Options:
                             /run/slinit.socket as root, else the user socket)
       --expire-interval N  Seconds between expiry sweeps (default: %d)
   -h, --help               Show this help
+
+Commands (what a service read from a
+systemd .mount, .automount or .swap unit runs):
+  mount [-t TYPE] [-o OPTIONS] [-s] [-w] [-m MODE] [--device-timeout SEC]
+        [--remount] WHAT WHERE
+  umount [-l] [-f] WHERE
+  swapon [-o OPTIONS] [--device-timeout SEC] WHAT
+  swapoff WHAT
+  automount [-t TYPE] [-o OPTIONS] [-m MODE] [--idle SEC] WHAT WHERE
+                            The daemon, for this one mount point
 
 Mount unit files (*.mount) use key=value format:
   what = /dev/sda1          Source device or path

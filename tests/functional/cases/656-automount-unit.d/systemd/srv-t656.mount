@@ -1,0 +1,5 @@
+[Mount]
+What=tmpfs
+Where=/srv/t656
+Type=tmpfs
+Options=size=1m

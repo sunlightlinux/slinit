@@ -58,8 +58,20 @@ func ValidateServiceName(name string) error {
 			i++
 			continue
 		}
+		if ch == '\\' && isUnitEscape(name[i:]) && mountUnitSuffix(name) != "" {
+			// mnt-my\x2ddisk.mount: a systemd unit's name for a path
+			// with a character of its own, "-" for one.
+			i += 4
+			continue
+		}
 		return fmt.Errorf("service name contains invalid character: %q", string(ch))
 	}
 
 	return nil
+}
+
+// isUnitEscape reports a \xHH at the start of s, as systemd-escape writes.
+func isUnitEscape(s string) bool {
+	hex := func(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' }
+	return len(s) >= 4 && s[1] == 'x' && hex(s[2]) && hex(s[3])
 }

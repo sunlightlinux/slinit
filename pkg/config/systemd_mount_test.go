@@ -1,0 +1,284 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/service"
+)
+
+// mountLoader loads from the units given, in a unit directory of the test's,
+// and the slinit descriptions given, with no fstab.
+func mountLoader(t *testing.T, units, native map[string]string) (*DirLoader, string) {
+	t.Helper()
+	unitDir, svcDir := t.TempDir(), t.TempDir()
+	for dir, files := range map[string]map[string]string{unitDir: units, svcDir: native} {
+		for name, text := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	oldPath, oldTab := slinitMountPath, sdFstabPath
+	slinitMountPath, sdFstabPath = func() string { return "/usr/bin/slinit-mount" }, filepath.Join(unitDir, "fstab")
+	t.Cleanup(func() { slinitMountPath, sdFstabPath = oldPath, oldTab })
+	dl := NewDirLoader(service.NewServiceSet(&testConsumerLogger{}), []string{svcDir})
+	dl.SetSystemdDirs([]string{unitDir})
+	return dl, unitDir
+}
+
+func mountDesc(t *testing.T, dl *DirLoader, name string) *ServiceDescription {
+	t.Helper()
+	desc, _, err := dl.Description(name)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return desc
+}
+
+func TestMountUnit(t *testing.T) {
+	dl, _ := mountLoader(t, map[string]string{
+		`srv-my\x2ddata.mount`: "[Unit]\nDescription=Data\n[Mount]\nWhat=/dev/disk/by-label/data\nWhere=/srv/my-data/\n" +
+			"Type=ext4\nOptions=noatime,x=$a\nSloppyOptions=yes\nReadWriteOnly=yes\nLazyUnmount=yes\nForceUnmount=1\n" +
+			"DirectoryMode=0700\nTimeoutSec=2min\n[Install]\nWantedBy=local-fs.target\n",
+		"tmp.mount": "[Mount]\nWhat=tmpfs\nType=tmpfs\nOptions=mode=1777,size=50%%\n",
+	}, nil)
+
+	d := mountDesc(t, dl, `srv-my\x2ddata.mount`)
+	if d.Type != service.TypeScripted || d.Description != "Data" {
+		t.Errorf("type %v, description %q", d.Type, d.Description)
+	}
+	args := []string{"-s", "-w", "-t", "ext4", "-o", "noatime,x=$a", "-m", "0700", "--device-timeout", "90",
+		"--", "/dev/disk/by-label/data", "/srv/my-data"}
+	if want := append([]string{"/usr/bin/slinit-mount", "mount"}, args...); !slices.Equal(d.Command, want) {
+		t.Errorf("command\n %q, want\n %q", d.Command, want)
+	}
+	if want := append([]string{"/usr/bin/slinit-mount", "mount", "--remount"}, args...); !slices.Equal(d.ReloadCommand, want) {
+		t.Errorf("reload-command\n %q, want\n %q", d.ReloadCommand, want)
+	}
+	if want := []string{"/usr/bin/slinit-mount", "umount", "-l", "-f", "--", "/srv/my-data"}; !slices.Equal(d.StopCommand, want) {
+		t.Errorf("stop-command %q, want %q", d.StopCommand, want)
+	}
+	// The device has its 90 s, and mount(8) its TimeoutSec= after them.
+	if d.StartTimeout.Seconds() != 210 || d.StopTimeout.Seconds() != 120 {
+		t.Errorf("start-timeout %v, stop-timeout %v", d.StartTimeout, d.StopTimeout)
+	}
+
+	// Where= comes from the name; %% is %; there is no device to wait for.
+	d = mountDesc(t, dl, "tmp.mount")
+	if want := []string{"/usr/bin/slinit-mount", "mount", "-t", "tmpfs", "-o", "mode=1777,size=50%", "--", "tmpfs", "/tmp"}; !slices.Equal(d.Command, want) {
+		t.Errorf("command %q, want %q", d.Command, want)
+	}
+	if d.Description != "/tmp" || d.StartTimeout.Seconds() != 90 || d.StopTimeout.Seconds() != 60 {
+		t.Errorf("description %q, start-timeout %v, stop-timeout %v", d.Description, d.StartTimeout, d.StopTimeout)
+	}
+	if _, err := dl.LoadService(`srv-my\x2ddata.mount`); err != nil {
+		t.Error(err)
+	}
+}
+
+// What systemd refuses is refused, with the reason.
+func TestMountUnitRefused(t *testing.T) {
+	units := map[string]string{
+		"srv-data.mount":        "[Mount]\nWhat=tmpfs\nWhere=/srv/other\n",
+		"srv-my-data.mount":     "[Mount]\nWhat=tmpfs\nWhere=/srv/my-data\n",
+		"srv-nowhat.mount":      "[Mount]\nType=tmpfs\n",
+		"dev-shm.mount":         "[Mount]\nWhat=tmpfs\nWhere=/dev/shm\n",
+		"-.mount":               "[Mount]\nWhat=/dev/sda1\nWhere=/\n",
+		"dev-sdb2.swap":         "[Swap]\nWhat=/dev/sdb3\n",
+		"srv-lonely.automount":  "[Automount]\nWhere=/srv/lonely\n",
+		"srv-data.automount":    "[Automount]\nWhere=/srv/data\n",
+		"srv-options.automount": "[Automount]\nExtraOptions=direct\n",
+		"srv-options.mount":     "[Mount]\nWhat=tmpfs\n",
+	}
+	dl, _ := mountLoader(t, units, nil)
+	for name, want := range map[string]string{
+		"srv-data.mount":        "would be srv-other.mount",
+		"srv-my-data.mount":     `would be srv-my\x2ddata.mount`,
+		"srv-nowhat.mount":      "What= is missing",
+		"dev-shm.mount":         "API filesystem",
+		"-.mount":               "root filesystem",
+		"dev-sdb2.swap":         "would be dev-sdb3.swap",
+		"srv-lonely.automount":  "no srv-lonely.mount",
+		"srv-data.automount":    "srv-data.mount: Where=/srv/other",
+		"srv-options.automount": "may not contain direct",
+	} {
+		if _, _, err := dl.Description(name); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", name, err, want)
+		}
+	}
+}
+
+func TestSwapUnit(t *testing.T) {
+	dl, _ := mountLoader(t, map[string]string{
+		`dev-disk-by\x2duuid-12ab.swap`: "[Swap]\nWhat=UUID=12ab\nPriority=5\nOptions=discard\n",
+		"var-swapfile.swap":             "[Swap]\nWhat=/var/swapfile\nOptions=pri=7\nPriority=5\nTimeoutSec=10\n",
+	}, map[string]string{"local-fs": "type = internal\n"})
+	d := mountDesc(t, dl, `dev-disk-by\x2duuid-12ab.swap`)
+	if want := []string{"/usr/bin/slinit-mount", "swapon", "-o", "discard,pri=5", "--device-timeout", "90", "--", "UUID=12ab"}; !slices.Equal(d.Command, want) {
+		t.Errorf("command %q, want %q", d.Command, want)
+	}
+	if want := []string{"/usr/bin/slinit-mount", "swapoff", "--", "UUID=12ab"}; !slices.Equal(d.StopCommand, want) {
+		t.Errorf("stop-command %q, want %q", d.StopCommand, want)
+	}
+	if len(d.After) != 0 {
+		t.Errorf("a swap on a device is after %q", d.After)
+	}
+	// The priority in Options= is the one that counts; a swap file needs
+	// its filesystem writable.
+	d = mountDesc(t, dl, "var-swapfile.swap")
+	if want := []string{"/usr/bin/slinit-mount", "swapon", "-o", "pri=7", "--", "/var/swapfile"}; !slices.Equal(d.Command, want) {
+		t.Errorf("command %q, want %q", d.Command, want)
+	}
+	if !slices.Equal(d.After, []string{"local-fs"}) || d.StartTimeout.Seconds() != 10 {
+		t.Errorf("after %q, start-timeout %v", d.After, d.StartTimeout)
+	}
+}
+
+func TestAutomountUnit(t *testing.T) {
+	dl, _ := mountLoader(t, map[string]string{
+		"srv-nfs.automount": "[Automount]\nWhere=/srv/nfs\nTimeoutIdleSec=5min\nDirectoryMode=0750\n",
+		"srv-nfs.mount":     "[Mount]\nWhat=server:/x\nWhere=/srv/nfs\nType=nfs\nOptions=ro\n",
+	}, map[string]string{"network": "type = internal\n", "filesystems": "type = internal\n"})
+	d := mountDesc(t, dl, "srv-nfs.automount")
+	want := []string{"/usr/bin/slinit-mount", "automount", "-t", "nfs", "-o", "ro", "-m", "0750", "--idle", "300",
+		"--mount-timeout", "90", "--ready-fd", "3", "--", "server:/x", "/srv/nfs"}
+	if !slices.Equal(d.Command, want) {
+		t.Errorf("command\n %q, want\n %q", d.Command, want)
+	}
+	if d.Type != service.TypeProcess || d.ReadyNotifyFD != 3 {
+		t.Errorf("type %v, ready fd %d", d.Type, d.ReadyNotifyFD)
+	}
+	if !slices.Equal(d.WaitsFor, []string{"network"}) || !slices.Equal(d.After, []string{"filesystems", "network"}) {
+		t.Errorf("waits-for %q, after %q", d.WaitsFor, d.After)
+	}
+}
+
+// The order systemd gives a mount by itself, by the names of the services
+// there are; DefaultDependencies=no gives none.
+func TestMountUnitOrder(t *testing.T) {
+	const share = "[Mount]\nWhat=//s/x\nType=cifs\n"
+	units := map[string]string{
+		"srv-local.mount": "[Unit]\nAfter=other.service absent.service srv-net.mount\n[Mount]\nWhat=tmpfs\n",
+		"srv-net.mount":   share,
+		"srv-bare.mount":  "[Unit]\nDefaultDependencies=no\n" + share,
+		"srv-late.mount":  "[Mount]\nWhat=/dev/nbd0\nOptions=_netdev\n",
+	}
+	dl, _ := mountLoader(t, units, map[string]string{
+		"system-mounts": "type = internal\n", "network": "type = internal\n", "other": "type = internal\n",
+		"network-online": "type = internal\n",
+	})
+	for name, want := range map[string][2][]string{
+		"srv-local.mount": {nil, {"srv-net.mount", "other", "system-mounts"}},
+		"srv-net.mount":   {{"network-online"}, {"system-mounts", "network-online"}},
+		"srv-bare.mount":  {nil, nil},
+		"srv-late.mount":  {{"network-online"}, {"system-mounts", "network-online"}},
+	} {
+		d := mountDesc(t, dl, name)
+		if !slices.Equal(d.WaitsFor, want[0]) || !slices.Equal(d.After, want[1]) {
+			t.Errorf("%s: waits-for %q, after %q, want %q", name, d.WaitsFor, d.After, want)
+		}
+	}
+}
+
+// RequiresMountsFor= and WantsMountsFor= of any unit, and what a mount unit
+// is on, pull in the mount units on the way.
+func TestMountUnitsOnTheWay(t *testing.T) {
+	units := map[string]string{
+		"srv.mount":          "[Mount]\nWhat=tmpfs\n",
+		"srv-a-b.mount":      "[Mount]\nWhat=/img/x\nOptions=bind\n",
+		"img.mount":          "[Mount]\nWhat=tmpfs\n",
+		"broken.mount":       "[Mount]\nWhat=tmpfs\nWhere=/elsewhere\n",
+		"masked.mount":       "",
+		"in\\x2dfstab.mount": "[Mount]\nWhat=tmpfs\nWhere=/in-fstab\n",
+		"native.mount":       "[Mount]\nWhat=tmpfs\n",
+		"fstab":              "/dev/sda3 /in-fstab ext4 defaults 0 0\n",
+		"needs.service":      "[Unit]\nRequiresMountsFor=/srv/a/b/c /broken/x /masked /in-fstab /native/x\n[Service]\nExecStart=/bin/true\n",
+		"wants.service":      "[Unit]\nWantsMountsFor=/srv/a\n[Service]\nExecStart=/bin/true\n",
+		"reset.service":      "[Unit]\nRequiresMountsFor=/srv\nRequiresMountsFor=\n[Service]\nExecStart=/bin/true\n",
+	}
+	dl, _ := mountLoader(t, units, map[string]string{"native.mount": "type = internal\n"})
+	for name, want := range map[string]struct{ depends, waits []string }{
+		"needs":         {depends: []string{"srv-a-b.mount", "srv.mount"}},
+		"wants":         {waits: []string{"srv.mount"}},
+		"reset":         {},
+		"srv-a-b.mount": {depends: []string{"srv.mount", "img.mount"}},
+		"srv.mount":     {},
+	} {
+		d := mountDesc(t, dl, name)
+		if !slices.Equal(d.DependsOn, want.depends) || !slices.Equal(d.WaitsFor, want.waits) {
+			t.Errorf("%s: depends-on %q, waits-for %q, want %+v", name, d.DependsOn, d.WaitsFor, want)
+		}
+	}
+	svc, err := dl.LoadService("needs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(svc.Record().Dependencies()); n != 2 {
+		t.Errorf("%d dependencies loaded", n)
+	}
+}
+
+// A slinit description, a mask and a .service of the very name keep
+// their places.
+func TestMountUnitNames(t *testing.T) {
+	dl, dir := mountLoader(t, map[string]string{
+		"srv-a.mount": "[Mount]\nWhat=tmpfs\n", "srv-b.mount": "[Mount]\nWhat=tmpfs\n", "srv-c.mount.service": "[Service]\nExecStart=/bin/true\n",
+	}, map[string]string{"srv-a.mount": "type = internal\n"})
+	if d := mountDesc(t, dl, "srv-a.mount"); d.Type != service.TypeInternal {
+		t.Errorf("the unit was read for the slinit description: %v", d.Type)
+	}
+	if d := mountDesc(t, dl, "srv-c.mount"); d.Type != service.TypeProcess {
+		t.Errorf("srv-c.mount.service is type %v", d.Type)
+	}
+	if err := os.Remove(filepath.Join(dir, "srv-b.mount")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/null", filepath.Join(dir, "srv-b.mount")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := dl.Description("srv-b.mount"); err == nil || !strings.Contains(err.Error(), "masked") {
+		t.Errorf("a masked unit: %v", err)
+	}
+	for name, ok := range map[string]bool{
+		`a\x2db.mount`: true, `a\x2db.swap`: true, `a\x2db.automount`: true,
+		`a\x2db`: false, `a\x2.mount`: false, `a\b.mount`: false, `a\X2D.mount`: false,
+	} {
+		if err := ValidateServiceName(name); (err == nil) != ok {
+			t.Errorf("ValidateServiceName(%q) = %v", name, err)
+		}
+	}
+}
+
+// Drop-ins, a [Mount] key slinit has nothing for, a foreign section and the
+// empty value.
+func TestMountUnitSettings(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "srv-x.mount", "[Mount]\nWhat=tmpfs\nType=tmpfs\nOptions=ro\nLimitNOFILE=5\nDirectoryMode=9\n[Service]\nExecStart=/bin/false\n")
+	if err := os.Mkdir(filepath.Join(dir, "srv-x.mount.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeUnit(t, dir, "srv-x.mount.d/a.conf", "[Mount]\nOptions=\nTimeoutSec=0\n")
+	cfg, warns, err := ConvertSystemdUnitIn(filepath.Join(dir, "srv-x.mount"), []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	EmitSlinitFile(&b, cfg)
+	for _, want := range []string{"mount -t tmpfs -- tmpfs /srv/x\n", "start-timeout = 0\n", "stop-timeout = 0\n"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("no %q in\n%s", want, b.String())
+		}
+	}
+	for _, want := range []string{"LimitNOFILE=5 not carried", "DirectoryMode=9 ignored", "[Service] ExecStart= ignored", "add `after:`"} {
+		if !slices.ContainsFunc(warns, func(w SystemdWarning) bool { return strings.Contains(w.Msg, want) }) {
+			t.Errorf("no %q in %v", want, warns)
+		}
+	}
+	if _, err := Parse(strings.NewReader(b.String()), "srv-x.mount", "srv-x.mount"); err != nil {
+		t.Error(err)
+	}
+}

@@ -1,10 +1,12 @@
 package autofs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -45,6 +47,16 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 	if unit.AutofsType == TypeIndirect {
 		// Indirect: kernel sends the subdirectory name
 		source = unit.What + "/" + name
+	}
+
+	if len(unit.Command) > 0 {
+		if err := runMountCommand(unit); err != nil {
+			mh.logger.Printf("[%s] mount %s → %s (%s) failed: %v", unit.Name, source, target, unit.Type, err)
+			am.Fail(pkt.WaitQueueToken)
+			return
+		}
+		mh.mounted(am, pkt, source, target)
+		return
 	}
 
 	// What takes time comes first, a server's address for one. The mount
@@ -97,6 +109,30 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 		return
 	}
 
+	mh.mounted(am, pkt, source, target)
+}
+
+// runMountCommand runs the unit's Command. It is no session or process
+// group of its own: the kernel serves the group the autofs was mounted from
+// and holds every other one until the request is answered.
+var runMountCommand = func(unit *MountUnit) error {
+	ctx, cancel := context.Background(), context.CancelFunc(func() {})
+	if unit.CommandTimeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, unit.CommandTimeout)
+	}
+	defer cancel()
+	cmd := exec.CommandContext(ctx, unit.Command[0], unit.Command[1:]...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return fmt.Errorf("no end after %v", unit.CommandTimeout)
+	}
+	return err
+}
+
+// mounted notes the mount made for pkt and answers the kernel.
+func (mh *MountHandler) mounted(am *AutofsMount, pkt *V5Packet, source, target string) {
+	name, unit := pkt.NameString(), am.Unit()
 	if !am.TrackMount(name) {
 		// Closed meanwhile: what was mounted went with the mount point,
 		// and the kernel has given up on the request.

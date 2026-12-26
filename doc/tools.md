@@ -391,11 +391,13 @@ unit type — `.target`, `.mount`, `.device`, `.path`, `.timer` — are
 dropped with a note. A service's own `.socket`, `.timer` and `.path`
 units are read beside it and become its `socket-listen`,
 `start-on-calendar` and `start-on-path-*` lines. Given on their own,
-timer, path, mount and target unit files are rejected, and so is a
+timer, path and target unit files are rejected, and so is a
 socket, with one exception: a `.socket` with `Accept=yes` and its
 `foo@.service` template, in the unit directories or among the inputs,
 convert together to the service `foo` with `socket-accept`, unless a
-`foo.service` exists (since 4.15.0). What a conversion still warns about is in
+`foo.service` exists (since 4.15.0). A `.mount`, `.automount` or
+`.swap` unit becomes a service of its whole name that runs
+`slinit-mount` (since 4.25.0). What a conversion still warns about is in
 [slinit-systemd-convert(8)](man/slinit-systemd-convert.8.md); `-verbose`
 adds the notes about mappings that did happen.
 

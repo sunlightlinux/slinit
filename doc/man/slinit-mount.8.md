@@ -10,6 +10,8 @@ slinit-mount - autofs lazy mount daemon for slinit
 
 **slinit-mount** **-d** */etc/slinit.d/mount.d* **--foreground**
 
+**slinit-mount** **mount**|**umount**|**swapon**|**swapoff**|**automount** [*options*] ...
+
 # DESCRIPTION
 
 **slinit-mount** is a small daemon that sets up autofs mount points so
@@ -24,9 +26,41 @@ skipped); **slinit-mount** scans those directories,
 sets up an autofs trigger for each entry, and reconciles the live state
 on **SIGHUP**.
 
-For one-shot mounting at boot, use a regular scripted service that
-runs **mount**(8) directly — **slinit-mount** is for the lazy-mount
+For one-shot mounting at boot, write a systemd **.mount** unit, which
+**slinit**(8) loads as a service (since 4.25.0), or a scripted service
+that runs **mount**(8) — the daemon is for the lazy-mount
 case where the operator prefers paying the mount cost on first access.
+
+# COMMANDS
+
+Since 4.25.0. With one of these as its first argument **slinit-mount** is
+no daemon of a directory but does what one systemd **.mount**, **.swap** or
+**.automount** unit asks for: the services slinit makes of those units run
+them. They call **mount**(8), **umount**(8), **swapon**(8) and
+**swapoff**(8), util-linux's or busybox's.
+
+**slinit-mount mount** [**-s**] [**-w**] [**-t** *TYPE*] [**-o** *OPTIONS*] [**-m** *MODE*] [**\--device-timeout** *SECONDS*] [**\--remount**] *WHAT* *WHERE*
+:   Mounts *WHAT* (also *UUID=*, *LABEL=*, *PARTUUID=* and *PARTLABEL=*)
+    on *WHERE*, which is made if it is missing, with *MODE* (0755). A
+    device is waited for, *SECONDS* at the most. Something mounted there
+    already is taken as the mount. **-s** has unknown options ignored
+    (**SloppyOptions=**), **-w** fails rather than mount read-only
+    (**ReadWriteOnly=**), and **\--remount** applies the options to the
+    mount that is there.
+
+**slinit-mount umount** [**-l**] [**-f**] *WHERE*
+:   Unmounts every mount stacked on *WHERE*. During a shutdown a local
+    one is left to slinit, which unmounts what is left when all processes
+    are gone.
+
+**slinit-mount swapon** [**-o** *OPTIONS*] [**\--device-timeout** *SECONDS*] *WHAT*, **slinit-mount swapoff** *WHAT*
+:   Start and stop swapping on a device or a file.
+
+**slinit-mount automount** [**-t** *TYPE*] [**-o** *OPTIONS*] [**-s**] [**-w**] [**-m** *MODE*] [**\--mount-mode** *MODE*] [**\--idle** *SECONDS*] [**\--mount-timeout** *SECONDS*] [**\--device-timeout** *SECONDS*] [**\--ready-fd** *N*] *WHAT* *WHERE*
+:   Runs in the foreground with an autofs trigger on *WHERE*, mounts *WHAT*
+    there at the first access, and unmounts it when nothing used it for
+    **\--idle** seconds. **\--ready-fd** is written a newline once the
+    trigger is there.
 
 # OPTIONS
 

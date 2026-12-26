@@ -5574,7 +5574,7 @@ func cmdCat(conn net.Conn, args []string, w io.Writer) error {
 	if err := show(path); err != nil {
 		return err
 	}
-	if !strings.HasSuffix(path, ".service") {
+	if !config.SystemdUnitFile(path) {
 		cands := []string{path + ".override"}
 		if overlayDir != "" { // none for a user instance without a home
 			cands = append(cands, filepath.Join(overlayDir, name))

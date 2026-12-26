@@ -1,0 +1,77 @@
+#!/bin/sh
+# Test: .mount and .swap units (4.25.0).
+#
+# Neither was read: a service with RequiresMountsFor= started without the
+# mount, and starting the unit by name found no such service. Each is a
+# service now, under the unit's whole name.
+
+T='srv-t655\x2dtmp.mount' # /srv/t655-tmp
+mnt() { awk -v t="$1" '$2 == t' /proc/mounts; }
+
+assert_eq "$(mnt /srv/t655-tmp)" "" "nothing mounts it before the start"
+
+# The service's RequiresMountsFor= brings the mount up first.
+timeout 20 slinitctl --system start test-655 2>&1
+assert_service_state test-655 STARTED "the service on the mount started"
+assert_service_state "$T" STARTED "its mount unit was started for it"
+_m=$(mnt /srv/t655-tmp)
+assert_contains "$_m" "tmpfs /srv/t655-tmp tmpfs" "a tmpfs is mounted there"
+assert_contains "$_m" "size=1024k" "with its Options="
+assert_exit_code "test -d /srv/t655-tmp/data" 0 "the service's directory is on it"
+
+# The reload remounts with the unit's options.
+mount -o remount,size=3m /srv/t655-tmp
+timeout 20 slinitctl --system reload-signal "$T" 2>&1
+assert_contains "$(mnt /srv/t655-tmp)" "size=1024k" "a reload remounts with the unit's Options="
+
+timeout 20 slinitctl --system stop test-655 2>&1
+timeout 20 slinitctl --system stop "$T" 2>&1
+wait_for_service "$T" STOPPED 10
+assert_eq "$(mnt /srv/t655-tmp)" "" "the stop unmounted it"
+sed -i 's/size=1m/size=2m/' "/etc/systemd/system/$T"
+timeout 20 slinitctl --system reload "$T" 2>&1
+timeout 20 slinitctl --system start "$T" 2>&1
+assert_contains "$(mnt /srv/t655-tmp)" "size=2048k" "the changed unit mounts with the new Options="
+timeout 20 slinitctl --system stop "$T" 2>&1
+
+out=$(timeout 20 slinitctl --system start srv-t655wrong.mount 2>&1); rc=$?
+assert_eq "$([ "$rc" -ne 0 ] && echo refused)" "refused" "a unit whose name is not its Where= is refused"
+echo "$out"
+assert_eq "$(mnt /srv/elsewhere)$(mnt /srv/t655wrong)" "" "and nothing is mounted"
+
+# A swap file on a loop image: the swap unit needs the mount unit.
+_have=yes
+for m in loop nls_cp437 fat msdos; do
+    grep -qE "^$m " /proc/modules && continue
+    insmod "/lib/slinit-test-modules/$m.ko" 2>/tmp/655.insmod || _have="$m.ko: $(cat /tmp/655.insmod)"
+done
+if grep -qw msdos /proc/filesystems && [ -e /dev/loop-control ]; then
+    dd if=/dev/zero of=/var/t655.img bs=1M count=16 2>/dev/null
+    mkfs.vfat /var/t655.img >/dev/null
+    timeout 20 slinitctl --system start srv-t655.mount 2>&1
+    assert_contains "$(mnt /srv/t655)" "/srv/t655 msdos" "the loop image is mounted"
+    dd if=/dev/zero of=/srv/t655/swapfile bs=1M count=4 2>/dev/null
+    mkswap /srv/t655/swapfile >/dev/null
+    chmod 600 /srv/t655/swapfile 2>/dev/null
+    timeout 20 slinitctl --system stop srv-t655.mount 2>&1
+    wait_for_service srv-t655.mount STOPPED 10
+    assert_eq "$(mnt /srv/t655)" "" "and unmounted"
+
+    timeout 20 slinitctl --system start srv-t655-swapfile.swap 2>&1
+    assert_service_state srv-t655-swapfile.swap STARTED "the swap unit started"
+    assert_service_state srv-t655.mount STARTED "with the mount its file is on"
+    _s=$(grep '^/srv/t655/swapfile' /proc/swaps)
+    assert_contains "$_s" "file" "the file is in use as swap"
+    assert_eq "$(echo "$_s" | awk '{ print $5 }')" "7" "with its Priority="
+
+    # Stopping the mount takes the swap down first; it is busy otherwise.
+    timeout 20 slinitctl --system stop --force srv-t655.mount 2>&1
+    wait_for_service srv-t655.mount STOPPED 10
+    assert_eq "$(grep '^/srv/t655/swapfile' /proc/swaps)" "" "the swap was given back"
+    assert_eq "$(mnt /srv/t655)" "" "and the image unmounted after it"
+else
+    echo "the loop image part is left out: $_have"
+fi
+
+rm -f /var/t655.img
+test_summary

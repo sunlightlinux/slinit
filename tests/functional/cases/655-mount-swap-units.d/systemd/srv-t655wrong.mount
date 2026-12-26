@@ -1,0 +1,4 @@
+[Mount]
+What=tmpfs
+Where=/srv/elsewhere
+Type=tmpfs

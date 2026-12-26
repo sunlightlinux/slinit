@@ -198,6 +198,12 @@ the paths, the **Listen\*** values, and in
 and **WantsMountsFor** (before, these kept them literally, and a
 **\*MountsFor** path holding one was left out with a warning).
 
+A **.mount**, **.automount** or **.swap** unit (since 4.25.0) becomes a
+service with the unit's whole name, *srv-data.mount*, that runs
+**slinit-mount**(8); see **slinit**(8). What systemd orders such a unit
+after by itself, the services that mount */etc/fstab* and have the network
+up, goes by other names on each system: a note says to add them.
+
 The prefixes of an **Exec** command: **@** gives **command-argv0**
 (main command only); an argv[0] that a **command-argv0** line cannot
 carry as it is (empty, holding a control character such as a newline,
@@ -418,7 +424,9 @@ since 4.7.0, **OnSuccess** **on-success**, **PropagatesReloadTo** and
 equivalent and is reported with what to use instead;
 **RequiresMountsFor** becomes **assert-mounts-for** and
 **WantsMountsFor** (since 4.14.0) **wants-mounts-for**, which warns at
-the start about a missing mount and starts the service anyway;
+the start about a missing mount and starts the service anyway; the
+**.mount** units on the way to the path become **depends-on:** and
+**waits-for:** (since 4.25.0);
 **WantedBy** / **RequiredBy** produce a note suggesting **slinitctl
 enable**. **Alias** is not written as a second name: as in systemd it
 takes effect where its symlink exists, which **slinit**(8) follows

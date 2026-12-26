@@ -1,0 +1,7 @@
+[Unit]
+RequiresMountsFor=/srv/t655-tmp/data
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c "mkdir -p /srv/t655-tmp/data"

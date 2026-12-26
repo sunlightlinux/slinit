@@ -278,3 +278,31 @@ func TestFailedMountLeavesNoDirectory(t *testing.T) {
 		t.Errorf("a directory that was there before went: %v", err)
 	}
 }
+
+// A unit with a Command has it do the mount: mount(2) is not called, and
+// its failure, or its time running out, is the request's.
+func TestMountByCommand(t *testing.T) {
+	k := newFakeKernel(t)
+	k.mount = func(string) error {
+		t.Error("mount(2) was called")
+		return nil
+	}
+	for i, tc := range []struct {
+		command []string
+		limit   time.Duration
+		want    string
+	}{
+		{[]string{"/bin/sh", "-c", "exit 0"}, time.Minute, "ready"},
+		{[]string{"/bin/sh", "-c", "exit 0"}, 0, "ready"},
+		{[]string{"/bin/sh", "-c", "exit 32"}, 0, "fail"},
+		{[]string{"/bin/sh", "-c", "exec sleep 600"}, 50 * time.Millisecond, "fail"},
+	} {
+		am := testMount(t, TypeDirect)
+		am.Unit().Command, am.Unit().CommandTimeout = tc.command, tc.limit
+		token := uint32(100 + i)
+		quiet.HandleMissing(am, packet(PktTypeMissingDirect, token, "x"))
+		if got := k.answer(token); !slices.Equal(got, []string{tc.want}) {
+			t.Errorf("%q: answered %q, want %q", tc.command, got, tc.want)
+		}
+	}
+}

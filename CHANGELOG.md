@@ -241,8 +241,24 @@ verified with `git tag -v`.
   There were only `--on-calendar` and `--on-active`, and the others were
   taken for the command to run.
 
+- **`.mount`, `.automount` and `.swap` units load**, each as a service
+  with the unit's whole name (`slinitctl start srv-data.mount`), and
+  `slinit-systemd-convert` takes them. They were not read at all. A mount
+  unit mounts, unmounts and remounts; a swap unit runs swapon and swapoff;
+  an automount unit mounts at the first access and unmounts after
+  `TimeoutIdleSec=`. The name has to be the escaped path, as in systemd.
+  `slinit-mount` has the commands they run (`mount`, `umount`, `swapon`,
+  `swapoff`, `automount`).
+
+
 ### Changed
 
+- **`RequiresMountsFor=` and `WantsMountsFor=` start the mount units on
+  the way** (`depends-on:`, `waits-for:`); only `/etc/fstab`'s mount
+  points were looked at. Compat: a service whose path is on a mount that a
+  `.mount` unit in a unit directory describes now starts that unit first,
+  and does not start when it fails. A mask on the mount unit, or a slinit
+  description of its name, keeps it out.
 - **A `.socket` unit's `BindToDevice=` is followed**
   (`socket-bind-to-device`). It was left out with a warning, and the
   port was open on every interface instead of the one named. Compat: a

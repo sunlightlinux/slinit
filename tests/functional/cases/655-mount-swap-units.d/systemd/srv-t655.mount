@@ -1,0 +1,5 @@
+[Mount]
+What=/var/t655.img
+Where=/srv/t655
+Type=msdos
+Options=loop

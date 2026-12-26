@@ -1,0 +1,7 @@
+[Unit]
+Description=A tmpfs for case 655
+
+[Mount]
+What=tmpfs
+Type=tmpfs
+Options=size=1m,mode=0750
