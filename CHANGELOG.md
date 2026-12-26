@@ -35,6 +35,10 @@ verified with `git tag -v`.
   Durations with a unit (`respawn_period=2min`), which made the converted
   file fail to load, are written in seconds, and `respawn_period=0` as
   `infinity`. Files converted earlier are unchanged.
+- `slinit-runit-convert`: no warning for an `sv` that a script starts as a
+  program through `nice`, `env`, `chpst` and the like with options or
+  assignments between (`nice -n 5 sv t x`). Nothing answers that `sv`
+  under slinit.
 
 ## [4.24.2] — 2026-12-26
 

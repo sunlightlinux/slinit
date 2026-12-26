@@ -703,8 +703,13 @@ var (
 	svNameRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@+-]*$`)
 	// confRe is how Void's scripts read a conf file that may not be there.
 	confRe = regexp.MustCompile(`^\[ -[efr] (?:\./)?conf \] && (?:\.|source) \./conf$`)
-	// svProgramRe is an sv that the shell starts as a program.
-	svProgramRe = regexp.MustCompile(`(?:/|(?:^|[\s;&|(])(?:exec|command|env|nice|xargs|timeout\s+\S+)\s+)sv\s+[-a-z]`)
+	// svProgramRe is an sv that the shell starts as a program: by its
+	// path, or named to a program that runs another, with that program's
+	// options, assignments and time between.
+	svProgramRe = regexp.MustCompile(`(?:/|(?:^|[\s;&|(/])` +
+		`(?:exec|command|env|nice|ionice|nohup|setsid|stdbuf|softlimit|chpst|xargs|timeout)\s+` +
+		`(?:(?:-[^\s;&|]*(?:\s+[^-\s;&|<>][^\s;&|<>]*)?|[A-Za-z_]\w*=[^\s;&|]*|\d+(?:\.\d+)?[smhd]?)\s+)*)` +
+		`sv\s+[-a-z]`)
 	svWordRe    = regexp.MustCompile(`(?:^|[\s;&|(!{` + "`" + `/])sv\s`)
 )
 

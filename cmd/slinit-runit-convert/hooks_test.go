@@ -142,7 +142,10 @@ func TestShellWithAnOptionEnd(t *testing.T) {
 // An sv started as a program is not the function: that is said.
 func TestSvAsAProgramIsWarnedAbout(t *testing.T) {
 	const plain = "#!/bin/sh\nexec sleep 1\n"
-	for _, line := range []string{"/usr/bin/sv check a", "exec sv t a"} {
+	for _, line := range []string{"/usr/bin/sv check a", "exec sv t a",
+		"nice -n 5 sv t a", "env LC_ALL=C sv check a", "env -i A=1 B= sv check a",
+		"chpst -u nobody:nogroup sv t a", "chpst -e ./env -n 5 sv t a", "exec chpst -P sv -v t a",
+		"ionice -c 3 sv t a", "timeout -k 5 10 sv t a", "/usr/bin/nice sv t a", "setsid -w sv t a"} {
 		for _, files := range []map[string]string{
 			{"run": "#!/bin/sh\nif true; then " + line + "; fi\nexec sleep 1\n"},
 			{"run": plain, "finish": "#!/bin/sh\n" + line + "\n"},
@@ -151,6 +154,12 @@ func TestSvAsAProgramIsWarnedAbout(t *testing.T) {
 			if _, _, _, warns := convertDir(t, files); !warned(warns) {
 				t.Errorf("%v: no warning: %v", files, warns)
 			}
+		}
+	}
+	// sv run by the shell itself, after one of those programs or beside it.
+	for _, line := range []string{"nice -n 5 true && sv t a", "env; sv t a", "chpst -u nobody true || sv t a"} {
+		if svProgramRe.MatchString(line) {
+			t.Errorf("%q: taken for an sv started as a program", line)
 		}
 	}
 	_, desc, _, warns := convertDir(t, map[string]string{"run": plain, "finish": "#!/bin/sh\ncd /etc/sv && sv check a\n"})
