@@ -5107,6 +5107,10 @@ func (sr *ServiceRecord) restartStarting() {
 func (sr *ServiceRecord) ForcedStop() {
 	if sr.state.Load() != StateStopped {
 		sr.forceStop = true
+		if sr.state.Load() == StateStarted {
+			// A stop of its own, not the one that the start put off.
+			sr.putOffRestart = false
+		}
 		if !sr.IsStartPinned() {
 			sr.propStop = true
 			sr.services.AddPropQueue(sr.self)
@@ -5169,7 +5173,7 @@ func (sr *ServiceRecord) Unpin() {
 				}
 			}
 			if sr.desired.Load() == StateStopped || sr.forceStop {
-				sr.doStop(false)
+				sr.doPutOffStop()
 				// Note: caller is responsible for draining queues
 				// (e.g. StopAllServices calls processQueuesLocked,
 				// handleUnpinService calls ProcessQueues).
@@ -5571,7 +5575,7 @@ func (sr *ServiceRecord) DoPropagation() {
 				// STARTING too, as in Unpin.
 				if st := sr.state.Load(); (sr.desired.Load() == StateStopped || sr.forceStop) &&
 					(st == StateStarted || st == StateStarting) {
-					sr.doStop(false)
+					sr.doPutOffStop()
 				} else if !sr.followStoppingDependency() {
 					sr.settleUnpinnedStopped()
 				}
@@ -6363,7 +6367,7 @@ func (sr *ServiceRecord) Started() {
 	sr.armPSIWatcher()
 
 	if sr.forceStop || sr.desired.Load() == StateStopped {
-		sr.doStop(sr.putOffRestart && sr.desired.Load() == StateStarted)
+		sr.doPutOffStop()
 		if !sr.IsStartPinned() {
 			return
 		}
@@ -7232,6 +7236,12 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 	if allDepsStopped {
 		sr.services.AddTransitionQueue(sr.self)
 	}
+}
+
+// doPutOffStop makes the stop that a start which could not be interrupted, or
+// a start pin, has put off. Caller holds queueMu.
+func (sr *ServiceRecord) doPutOffStop() {
+	sr.doStop(sr.putOffRestart && sr.desired.Load() == StateStarted)
 }
 
 // dropStartSlot gives back what the start limiter holds for this

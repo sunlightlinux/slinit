@@ -525,3 +525,37 @@ func TestDependencyRestartKeepsTheWaiting(t *testing.T) {
 		})
 	}
 }
+
+// Nor does a start pin that comes after the dependency's restart turn it into
+// a stop: the unpin makes the restart that is owed.
+func TestUnpinMakesTheRestartPutOff(t *testing.T) {
+	for _, up := range []bool{false, true} {
+		t.Run(fmt.Sprint("up ", up), func(t *testing.T) {
+			set, _ := newTestSet()
+			svcs := addTestSvcs(t, set, "db", "app")
+			db, app := svcs[0], svcs[1]
+			app.autoStart = false
+			if err := set.AddDependency(app, db, DepRegular); err != nil {
+				t.Fatal(err)
+			}
+			set.StartService(app)
+			set.RestartService(db)
+			set.StartServiceUnlessShuttingDown(app, true)
+			if !up {
+				set.UnpinService(app)
+			}
+			app.autoStart = true
+			startedNow(set, app)
+			if up {
+				wantState(t, app, StateStarted)
+				set.UnpinService(app)
+			}
+			wantState(t, db, StateStarted)
+			wantState(t, app, StateStarted)
+			wantCounts(t, app, 2, 1)
+			wantCounts(t, db, 2, 1)
+			set.StopAllServices(ShutdownPoweroff)
+			wantActive(t, set, 0)
+		})
+	}
+}
