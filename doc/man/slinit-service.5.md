@@ -1343,7 +1343,8 @@ error. Repeat the line for several targets.
     *.timer* or *.path*, whether or not there is a unit file of that name;
     **TRIGGER_TIMER_REALTIME_USEC** and **TRIGGER_TIMER_MONOTONIC_USEC**
     are when the timer elapsed, in microseconds on either clock;
-    **TRIGGER_PATH** is the path as the setting names it. They are there
+    **TRIGGER_PATH** is the path as the setting names it, or the one that
+    matched **start-on-path-exists-glob**. They are there
     under the same conditions as the **MONITOR_** ones.
 
 **on-success**: *service* (since 4.7.0)
@@ -5013,10 +5014,10 @@ mlockall       = current+future
 ## PATH-BASED ACTIVATION
 
 slinit can start a service when a filesystem condition is met, in the
-spirit of systemd path units. Each of the four stanzas is a list (since
+spirit of systemd path units. Each of the stanzas is a list (since
 4.14.0; before, a service could have one stanza with one path): **+=**
 adds a path, **=** replaces the paths that stanza named earlier
-(another stanza's are kept), and the four may be mixed. Any one path
+(another stanza's are kept), and they may be mixed. Any one path
 meeting its condition starts the service, as any path of a systemd path
 unit starts its service:
 
@@ -5025,7 +5026,7 @@ unit starts its service:
     start-on-path-changed += /etc/pki/trust/anchors
 
 Each path must be absolute. **slinitctl show** reports them as
-*StartOnPathExists*, *StartOnPathChanged*, *StartOnPathModified* and
+*StartOnPathExists*, *StartOnPathExistsGlob*, *StartOnPathChanged*, *StartOnPathModified* and
 *StartOnDirectoryNotEmpty* (the paths of each stanza, space-separated),
 and the first stanza as *StartOnPath* and *StartOnPathTrigger*, as
 before. Activation is one-shot: after the trigger fires the watch is
@@ -5287,6 +5288,14 @@ a second service naming a path another one watched got no watch).
     service starts immediately; otherwise slinit waits for it to appear
     (**IN_CREATE** / **IN_MOVED_TO** on the nearest existing directory
     on the way to it).
+
+**start-on-path-exists-glob**=*pattern* (since 4.25.0)
+:   Fire when something matches *pattern*, read as **glob**(3) does, with
+    braces (*/run/jobs/\*.req*, */srv/{a,b}/ready*); at once if it does at
+    load time. **TRIGGER_PATH** is the first match. As with systemd's
+    **PathExistsGlob=**, what is watched is the directory of the first
+    part with a wildcard: with */srv/\*/ready*, a new directory in */srv*
+    is noticed and one that is there but gets its *ready* later is not.
 
 **start-on-path-changed**=*path*
 :   Fire when *path* is written and closed (file) or has entries

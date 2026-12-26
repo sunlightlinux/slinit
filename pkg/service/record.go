@@ -4132,11 +4132,14 @@ func (sr *ServiceRecord) cleanupServiceDirs(willRestart bool) {
 
 // StartOnPathSpec is one start-on-path-* stanza. Trigger matches the
 // pathwatch.Trigger constants (1=exists, 2=changed, 3=modified,
-// 4=dir-not-empty).
+// 4=dir-not-empty, 5=exists-glob, whose Path is a pattern).
 type StartOnPathSpec struct {
 	Path    string
 	Trigger int
 }
+
+// pathTriggerGlob is pathwatch.TriggerExistsGlob.
+const pathTriggerGlob = 5
 
 // SetStartOnPath records a single path-activation stanza. Calling with
 // trigger=0 or an empty path clears the configuration.

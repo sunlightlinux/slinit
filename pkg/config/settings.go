@@ -298,6 +298,7 @@ var KnownSettings = map[string]OperatorType{
 	"start-on-path-make-directory":         OpEquals,
 	"start-on-path-rerun":                  OpEquals,
 	"start-on-path-exists":                 OpEquals | OpPlusEqual,
+	"start-on-path-exists-glob":            OpEquals | OpPlusEqual,
 	"start-on-path-changed":                OpEquals | OpPlusEqual,
 	"start-on-path-modified":               OpEquals | OpPlusEqual,
 	"start-on-directory-not-empty":         OpEquals | OpPlusEqual,

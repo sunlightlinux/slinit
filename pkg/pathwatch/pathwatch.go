@@ -35,6 +35,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/safepath"
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 )
 
 // Trigger selects the filesystem condition that activates the service.
@@ -57,6 +58,12 @@ const (
 	// TriggerDirNotEmpty fires when the directory contains at least one
 	// entry, at once if it already does when armed.
 	TriggerDirNotEmpty Trigger = 4
+	// TriggerExistsGlob fires when something matches the path, a glob(3)
+	// pattern with braces, at once if it already does when armed. As in
+	// systemd only the directory of the first component with a wildcard is
+	// watched: under /srv/*/ready a new directory in /srv is seen, with
+	// what is in it by then, and a ready made in one that was there is not.
+	TriggerExistsGlob Trigger = 5
 )
 
 // String returns the stanza name for a Trigger.
@@ -70,12 +77,16 @@ func (t Trigger) String() string {
 		return "start-on-path-modified"
 	case TriggerDirNotEmpty:
 		return "start-on-directory-not-empty"
+	case TriggerExistsGlob:
+		return "start-on-path-exists-glob"
 	default:
 		return "none"
 	}
 }
 
-// Spec is one path a registration watches and the condition on it.
+// Spec is one path a registration watches and the condition on it. For a
+// TriggerExistsGlob one Path is the pattern, and in the callback the path
+// that matched it.
 type Spec struct {
 	Path    string
 	Trigger Trigger
@@ -84,8 +95,8 @@ type Spec struct {
 // MakeDirectories creates the paths of specs, parents included, with the
 // Unix permission bits mode (less the umask), as systemd's MakeDirectory=
 // does for the paths of a path unit before it watches them (path.c
-// path_spec_mkdir, mkdir_p_label): every one but a TriggerExists path,
-// which systemd leaves alone. Every directory it makes, a parent as well,
+// path_spec_mkdir, mkdir_p_label): every one but a TriggerExists or
+// TriggerExistsGlob path, which systemd leaves alone. Every directory it makes, a parent as well,
 // has that mode, as in systemd, and as there the kernel keeps the sticky
 // bit and drops setuid and setgid on mkdir. A path that cannot be made is
 // reported and the rest still are.
@@ -93,7 +104,7 @@ func MakeDirectories(specs []Spec, unixMode uint32) []error {
 	perm := unixMode & 0o1777 // mkdirat(2) takes the sticky bit as is
 	var errs []error
 	for _, s := range specs {
-		if s.Trigger == TriggerExists {
+		if s.Trigger == TriggerExists || s.Trigger == TriggerExistsGlob {
 			continue
 		}
 		// Made one component at a time under safepath's rule: a
@@ -140,6 +151,9 @@ type spec struct {
 	parent  string
 	base    string
 	trigger Trigger
+	// TriggerExistsGlob: path is the directory to watch, glob the whole
+	// pattern and first its component below path.
+	glob, first string
 
 	// armMu serializes building this spec's watches (Register, Rearm,
 	// Run's re-watch after an event). It is taken before Watcher.mu and
@@ -165,6 +179,15 @@ type spec struct {
 	mounted bool   // lost for a Recheck: a mount is not a change
 	failing bool   // the last watch attempt failed (logged once)
 	notDir  bool   // directory-not-empty on a non-directory (logged once)
+	match   string // TriggerExistsGlob: what the last check found
+}
+
+// name is the path as configured, for the logs and Specs.
+func (s *spec) name() string {
+	if s.trigger == TriggerExistsGlob {
+		return s.glob
+	}
+	return s.path
 }
 
 // The trigger rate limit, systemd's defaults for a path unit
@@ -270,7 +293,7 @@ func (w *Watcher) Register(name string, specs []Spec, fn func(Spec)) (*Registrat
 		if !filepath.IsAbs(sp.Path) {
 			return nil, fmt.Errorf("path must be absolute: %q", sp.Path)
 		}
-		if sp.Trigger < TriggerExists || sp.Trigger > TriggerDirNotEmpty {
+		if sp.Trigger < TriggerExists || sp.Trigger > TriggerExistsGlob {
 			return nil, fmt.Errorf("invalid trigger %d for %q", sp.Trigger, sp.Path)
 		}
 		sp.Path = filepath.Clean(sp.Path)
@@ -278,11 +301,18 @@ func (w *Watcher) Register(name string, specs []Spec, fn func(Spec)) (*Registrat
 			continue
 		}
 		seen[sp] = true
+		path, first, glob := sp.Path, "", ""
+		if sp.Trigger == TriggerExistsGlob {
+			glob = sp.Path
+			path, first = posixglob.Base(glob)
+		}
 		s := &spec{
 			reg:      r,
-			path:     sp.Path,
-			parent:   filepath.Dir(sp.Path),
-			base:     filepath.Base(sp.Path),
+			path:     path,
+			glob:     glob,
+			first:    first,
+			parent:   filepath.Dir(path),
+			base:     filepath.Base(path),
 			trigger:  sp.Trigger,
 			targetWd: -1,
 			dirWd:    -1,
@@ -308,7 +338,7 @@ func (w *Watcher) Register(name string, specs []Spec, fn func(Spec)) (*Registrat
 func (r *Registration) Specs() []Spec {
 	out := make([]Spec, len(r.specs))
 	for i, s := range r.specs {
-		out[i] = Spec{Path: s.path, Trigger: s.trigger}
+		out[i] = Spec{Path: s.name(), Trigger: s.trigger}
 	}
 	return out
 }
@@ -583,7 +613,7 @@ func (w *Watcher) watchSpec(s *spec, initial, rearm bool) bool {
 		}
 		w.mu.Unlock()
 		if recovered {
-			w.logger.Info("pathwatch: %s %q is watched again", s.trigger, s.path)
+			w.logger.Info("pathwatch: %s %q is watched again", s.trigger, s.name())
 		}
 		return good
 	}
@@ -607,7 +637,7 @@ func (w *Watcher) watchSpec(s *spec, initial, rearm bool) bool {
 	w.mu.Unlock()
 	if logIt {
 		w.logger.Warn("pathwatch: %s %q: cannot watch: %v; retrying every %v",
-			s.trigger, s.path, err, rearmInterval)
+			s.trigger, s.name(), err, rearmInterval)
 	}
 	return false
 }
@@ -700,6 +730,25 @@ func (w *Watcher) watchStep(s *spec, initial, rearm bool) (good, again bool, err
 		w.mu.Unlock()
 		exists = true
 
+	case TriggerExistsGlob:
+		err := w.addWatch(s, &s.targetWd, s.path, ancMask)
+		if err != nil {
+			// watchAncestor waits for a directory to come, or for one in
+			// the place of a file.
+			if !missing(err) {
+				return false, false, err
+			}
+			break
+		}
+		// After the watch, as for a directory's entries below.
+		if m := posixglob.GlobBrace(s.glob); len(m) > 0 {
+			w.mu.Lock()
+			s.match = m[0]
+			w.mu.Unlock()
+			return true, false, nil
+		}
+		return false, false, nil
+
 	case TriggerDirNotEmpty:
 		err := w.addWatch(s, &s.targetWd, s.path, appearing|selfGone|unix.IN_ONLYDIR)
 		if errors.Is(err, unix.ENOTDIR) {
@@ -712,7 +761,7 @@ func (w *Watcher) watchStep(s *spec, initial, rearm bool) (good, again bool, err
 				w.mu.Unlock()
 				if logIt {
 					w.logger.Warn("pathwatch: %s %q is not a directory; waiting for it to become one",
-						s.trigger, s.path)
+						s.trigger, s.name())
 				}
 				return false, false, w.watchParent(s)
 			}
@@ -837,14 +886,17 @@ func (w *Watcher) fire(s *spec) {
 		r.limited = true
 		w.mu.Unlock()
 		w.logger.Warn("pathwatch: %s: %s %q: trigger limit hit (%d in %v), refusing further activation until the service is started or reloaded",
-			r.name, s.trigger, s.path, triggerLimitBurst, triggerLimitInterval)
+			r.name, s.trigger, s.name(), triggerLimitBurst, triggerLimitInterval)
 		return
 	}
 	r.limitCount++
-	fn := r.fn
+	fn, path := r.fn, s.path
+	if s.trigger == TriggerExistsGlob {
+		path = filepath.Clean(s.match)
+	}
 	w.mu.Unlock()
 	if fn != nil {
-		fn(Spec{Path: s.path, Trigger: s.trigger})
+		fn(Spec{Path: path, Trigger: s.trigger})
 	}
 }
 
@@ -1103,6 +1155,12 @@ func specEvent(s *spec, wd int32, mask uint32, name string) int {
 		case TriggerDirNotEmpty:
 			if mask&appearing != 0 {
 				act |= actFire
+			}
+		case TriggerExistsGlob:
+			// Only a name the pattern can go through is worth a look
+			// for a match: the directory may be /run or /tmp.
+			if mask&appearing != 0 && posixglob.MatchBrace(s.first, name) {
+				act |= actRewatch
 			}
 		}
 	}

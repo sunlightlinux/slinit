@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 )
 
 // Path activation of a service that is STARTED with nothing running.
@@ -157,7 +158,15 @@ func (ss *ServiceSet) holdPathRunLocked(svc Service, path string, wait time.Dura
 // startsOnPath: path, as the watch has it, is still one of the service's. A
 // reload that changed the paths has made new watches for them.
 func (sr *ServiceRecord) startsOnPath(path string) bool {
-	return slices.ContainsFunc(sr.startOnPaths, func(s StartOnPathSpec) bool { return filepath.Clean(s.Path) == path })
+	return slices.ContainsFunc(sr.startOnPaths, func(s StartOnPathSpec) bool {
+		if s.Trigger == pathTriggerGlob {
+			return slices.ContainsFunc(posixglob.ExpandBraces(filepath.Clean(s.Path)), func(p string) bool {
+				ok, err := filepath.Match(posixglob.Pattern(filepath.Clean(p)), path)
+				return ok && err == nil
+			})
+		}
+		return filepath.Clean(s.Path) == path
+	})
 }
 
 // activationRefusedLocked reports, and logs, that svc is not to be started

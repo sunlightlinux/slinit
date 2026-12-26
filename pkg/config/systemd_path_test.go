@@ -103,11 +103,13 @@ func TestSystemdPathRead(t *testing.T) {
 		},
 		{
 			name: "glob", path: "[Path]\nPathExistsGlob=/run/foo/*.req\n",
-			warn: []string{"not a pattern"},
+			trigger: 5, watch: "/run/foo/*.req", manual: true, noWarn: []string{"not carried"},
 		},
 		{
-			name: "glob skipped, the next kept", path: "[Path]\nPathExistsGlob=/run/foo/*.req\nPathExists=/run/bar\n",
-			trigger: 1, watch: "/run/bar", manual: true, warn: []string{"not a pattern"},
+			name: "globs with a path, and no directory made", path: "[Path]\nPathExistsGlob=%t/foo/{a,b}\nPathExists=/run/bar\n" +
+				"PathExistsGlob=/run/foo/[!.]*\nMakeDirectory=yes\n",
+			trigger: 5, watch: "/run/foo/{a,b}", manual: true,
+			more: []service.StartOnPathSpec{{Path: "/run/bar", Trigger: 1}, {Path: "/run/foo/[!.]*", Trigger: 5}},
 		},
 		{
 			name: "relative path", path: "[Path]\nPathExists=run/foo\n",

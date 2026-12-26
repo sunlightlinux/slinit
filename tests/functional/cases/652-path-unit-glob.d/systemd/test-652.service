@@ -1,0 +1,6 @@
+[Unit]
+Description=one job per request file
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'echo "$TRIGGER_PATH" >> /run/test-652.log; rm -f "$TRIGGER_PATH"'

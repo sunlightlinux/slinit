@@ -1,0 +1,2 @@
+[Path]
+PathExistsGlob=/run/test-652/*.{req,job}

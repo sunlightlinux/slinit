@@ -23,8 +23,8 @@ import (
 // service stops, so a PathExists= whose file is still there starts it
 // again, under the same trigger limit (2 s / 200, systemd's default).
 // What differs is reported where it applies, and documented in
-// slinit.8: slinit has no globs, and counts hidden files in
-// DirectoryNotEmpty=. MakeDirectory= and DirectoryMode= are
+// slinit.8: slinit counts hidden files in DirectoryNotEmpty=.
+// PathExistsGlob= is start-on-path-exists-glob. MakeDirectory= and DirectoryMode= are
 // start-on-path-make-directory. A oneshot without RemainAfterExit=yes whose
 // paths are all PathChanged= or PathModified= gets start-on-path-rerun, or
 // it would run for the first change alone. Every path the unit names is carried, any one starting the service, and a
@@ -32,11 +32,11 @@ import (
 // (pkg/pathwatch).
 
 // sdPathSpecs are the [Path] keys that name a path to watch, with the
-// slinit directive each becomes ("" for PathExistsGlob=, which becomes
-// start-on-path-exists only when its pattern holds no glob).
+// slinit directive each becomes (PathExistsGlob= becomes
+// start-on-path-exists when its pattern holds no wildcard).
 var sdPathSpecs = map[string]string{
 	"PathExists":        "start-on-path-exists",
-	"PathExistsGlob":    "",
+	"PathExistsGlob":    "start-on-path-exists-glob",
 	"PathChanged":       "start-on-path-changed",
 	"PathModified":      "start-on-path-modified",
 	"DirectoryNotEmpty": "start-on-directory-not-empty",
@@ -81,12 +81,7 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 			if p == "" {
 				continue
 			}
-			if key == "PathExistsGlob" {
-				if strings.ContainsAny(p, "*?[") {
-					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-						"%s: PathExistsGlob=%s not carried: slinit watches a path, not a pattern", name, val)})
-					continue
-				}
+			if key == "PathExistsGlob" && !strings.ContainsAny(p, `*?[{\`) {
 				key = "PathExists"
 			}
 			specs = append(specs, sdPathSpec{key, p})
@@ -146,9 +141,11 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 			cfg.mapped = append(cfg.mapped, kvPair{key, s.path})
 		}
 		what = append(what, s.key+"="+s.path)
-		// systemd's MakeDirectory= creates every path but a PathExists='s.
-		creates = creates || s.key != "PathExists"
-		levels = levels || s.key == "PathExists" || s.key == "DirectoryNotEmpty"
+		// systemd's MakeDirectory= creates every path but a PathExists='s
+		// or PathExistsGlob='s.
+		exists := s.key == "PathExists" || s.key == "PathExistsGlob"
+		creates = creates || !exists
+		levels = levels || exists || s.key == "DirectoryNotEmpty"
 	}
 	switch {
 	case makeDir && creates && dirMode == 0:

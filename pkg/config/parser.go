@@ -23,6 +23,7 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/bpfip"
 	"github.com/sunlightlinux/slinit/pkg/features"
 	"github.com/sunlightlinux/slinit/pkg/journal"
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/seccomp"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -4071,13 +4072,16 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 				desc.WantsMountsFor = append(desc.WantsMountsFor, p)
 			}
 		}
-	case "start-on-path-exists", "start-on-path-changed",
+	case "start-on-path-exists", "start-on-path-exists-glob", "start-on-path-changed",
 		"start-on-path-modified", "start-on-directory-not-empty":
 		if !filepath.IsAbs(value) {
 			return fmt.Errorf("%s: path must be absolute: %q", setting, value)
 		}
+		if setting == "start-on-path-exists-glob" && len(posixglob.ExpandBraces(value)) > posixglob.MaxBraceExpansions {
+			return fmt.Errorf("%s: the braces of %q make more than %d patterns", setting, value, posixglob.MaxBraceExpansions)
+		}
 		trigger := map[string]int{"start-on-path-exists": 1, "start-on-path-changed": 2,
-			"start-on-path-modified": 3, "start-on-directory-not-empty": 4}[setting]
+			"start-on-path-modified": 3, "start-on-directory-not-empty": 4, "start-on-path-exists-glob": 5}[setting]
 		if op != OpPlusEqual {
 			kept := desc.StartOnPaths[:0:0]
 			for _, s := range desc.StartOnPaths {

@@ -25,6 +25,7 @@ type pathRow struct {
 // is (list-paths prints the condition as systemctl does).
 var pathShowKeys = []struct{ key, condition string }{
 	{"StartOnPathExists", "PathExists"},
+	{"StartOnPathExistsGlob", "PathExistsGlob"},
 	{"StartOnPathChanged", "PathChanged"},
 	{"StartOnPathModified", "PathModified"},
 	{"StartOnDirectoryNotEmpty", "DirectoryNotEmpty"},

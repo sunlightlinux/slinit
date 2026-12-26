@@ -416,3 +416,18 @@ func TestMountActivationInAShutdown(t *testing.T) {
 		t.Errorf("started in a shutdown: %v", s.State())
 	}
 }
+
+// A held run is for the path that matched a pattern, which is not how the
+// setting names it.
+func TestStartsOnPathGlob(t *testing.T) {
+	s := NewScriptedService(NewServiceSet(&testLogger{}), "g")
+	s.SetStartOnPaths([]StartOnPathSpec{{Path: "/run//q/{*.req,sub/ready}", Trigger: pathTriggerGlob}, {Path: "/p/*", Trigger: 1}})
+	for path, want := range map[string]bool{
+		"/run/q/a.req": true, "/run/q/sub/ready": true, "/run/q/a.tmp": false, "/run/q/x/a.req": false,
+		"/p/*": true, "/p/x": false,
+	} {
+		if got := s.startsOnPath(path); got != want {
+			t.Errorf("startsOnPath(%s) = %v, want %v", path, got, want)
+		}
+	}
+}

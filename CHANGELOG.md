@@ -114,6 +114,24 @@ verified with `git tag -v`.
   become them, where a note said "not carried". The one that hurt was
   `FreeBind=yes`: a unit that listens on an address the network brings up
   later failed to start at boot.
+- **`start-on-path-exists-glob`**, and a `.path` unit's
+  `PathExistsGlob=` with a wildcard becomes it (`/run/jobs/*.req`,
+  braces too). It was left out with a warning, so the service was never
+  started by it. `TRIGGER_PATH` is the file that matched.
+
+### Changed
+
+- **A `.socket` unit's `BindToDevice=` is followed**
+  (`socket-bind-to-device`). It was left out with a warning, and the
+  port was open on every interface instead of the one named. Compat: a
+  service whose socket unit names an interface that does not exist when
+  the service starts does not start now (`socket-bind-to-device eth1:
+  no such device`), where it listened everywhere; systemd waits for the
+  interface and then does not open the socket either. To have it back,
+  give the unit a drop-in with `BindToDevice=*`.
+
+### Fixed
+
 - **`socket-accept`: a connection has the keepalive of its listener.**
   slinit-inetd gave every TCP connection Go's own keepalive, a probe
   after 15 seconds, also where `socket-keepalive = yes` asks for the

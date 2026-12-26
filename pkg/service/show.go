@@ -601,7 +601,7 @@ func RenderShow(s Service) string {
 		for _, k := range []struct {
 			trigger int
 			key     string
-		}{{1, "StartOnPathExists"}, {2, "StartOnPathChanged"}, {3, "StartOnPathModified"}, {4, "StartOnDirectoryNotEmpty"}} {
+		}{{1, "StartOnPathExists"}, {pathTriggerGlob, "StartOnPathExistsGlob"}, {2, "StartOnPathChanged"}, {3, "StartOnPathModified"}, {4, "StartOnDirectoryNotEmpty"}} {
 			if paths := byKind[k.trigger]; len(paths) > 0 {
 				p(k.key, strings.Join(paths, " "))
 			}

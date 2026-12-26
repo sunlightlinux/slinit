@@ -69,3 +69,36 @@ func TestPathActivationOfAStartedService(t *testing.T) {
 		t.Errorf("the skipped service was not started by a later change\nslinit log:\n%s", log())
 	}
 }
+
+// start-on-path-exists-glob starts the service for each file that matches,
+// named in TRIGGER_PATH.
+func TestPathGlobActivation(t *testing.T) {
+	dir := t.TempDir()
+	spool := filepath.Join(dir, "spool")
+	job := filepath.Join(dir, "job.sh")
+	if err := os.WriteFile(job, []byte("#!/bin/sh\nrm -f \"$TRIGGER_PATH\"\necho \"$TRIGGER_PATH\" >> "+dir+"/runs\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeService(t, dir, "boot", "type = internal\nwaits-for: job\n")
+	writeService(t, dir, "job", "type = process\nrestart = no\nmanual = yes\ncommand = "+job+
+		"\nstart-on-path-exists-glob = "+spool+"/{*.req,*.job}\n")
+	startNS(t, dir, `exec "$B/slinit" -u -d "$D/sd" -p "$D/sock" >"$D/log" 2>&1`)
+	if err := os.Mkdir(spool, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := ""
+	for _, f := range []string{"no.tmp", "one.req", ".no.req", "two.job", "three.req"} {
+		p := filepath.Join(spool, f)
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(f, "no") {
+			continue
+		}
+		want += p + "\n"
+		if got := waitLines(filepath.Join(dir, "runs"), strings.Count(want, "\n")); got != want {
+			log, _ := os.ReadFile(filepath.Join(dir, "log"))
+			t.Fatalf("after %q the job ran for %q, want %q\nslinit log:\n%s", f, got, want, log)
+		}
+	}
+}

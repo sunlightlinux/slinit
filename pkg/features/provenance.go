@@ -175,6 +175,7 @@ var provenanceTable = []Feature{
 	{Name: "private-devices", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "a /dev of pseudo devices only, CAP_MKNOD and CAP_SYS_RAWIO dropped (PrivateDevices=)"},
 	{Name: "start-on-boot-sec", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "start once that long after the kernel booted (a timer's OnBootSec=)"},
 	{Name: "start-on-unit-active-sec", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "start that long after the service last started, repeatedly (a timer's OnUnitActiveSec=)"},
+	{Name: "start-on-path-exists-glob", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "start when something matches a pattern (a path unit's PathExistsGlob=)"},
 	{Name: "start-on-path-make-directory", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "create the watched directories first, with a mode (a path unit's MakeDirectory= and DirectoryMode=)"},
 	{Name: "start-on-path-rerun", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "a watched path runs a scripted service's finished job again (a path unit's oneshot)"},
 	{Name: "start-on-active-sec", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "start once that long after the timer was armed, the service loaded (a timer's OnActiveSec=)"},

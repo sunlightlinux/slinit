@@ -764,8 +764,8 @@ service is not read). **PathExists=**, **PathChanged=**,
 **PathModified=** and **DirectoryNotEmpty=** become
 **start-on-path-exists**, **start-on-path-changed**,
 **start-on-path-modified** and **start-on-directory-not-empty**;
-**PathExistsGlob=** becomes **start-on-path-exists** when its pattern
-holds no wildcard and is reported otherwise. **manual**, the path
+**PathExistsGlob=** becomes **start-on-path-exists-glob** (since 4.25.0;
+before, a pattern with a wildcard was reported and left out). **manual**, the path
 unit's **Condition\*=** and **Assert\*=**, and a service its
 **[Install]** has wanted by a target are handled as for a timer unit
 (*lvm-devices-import.path*'s *ConditionPathExists=!...* gates the

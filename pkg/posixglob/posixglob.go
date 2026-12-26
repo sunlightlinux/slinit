@@ -296,3 +296,54 @@ func splitTopCommas(s string) []string {
 	}
 	return append(parts, s[start:])
 }
+
+// Base splits an absolute pattern at its first component with a wildcard,
+// or its last one when it has none: the directory that component is looked
+// for in, and the component as the pattern has it. A brace counts as a
+// wildcard, and one that spans a slash ({a/b,c}) ends the component with
+// everything after it.
+func Base(pattern string) (dir, first string) {
+	dir = "/"
+	rest := strings.Trim(pattern, "/")
+	for {
+		c, after, more := strings.Cut(rest, "/")
+		if strings.Contains(c, "{") {
+			// Up to a slash outside the braces.
+			depth, end := 0, len(rest)
+			for i := 0; i < len(rest) && end == len(rest); i++ {
+				switch rest[i] {
+				case '\\':
+					i++
+				case '{':
+					depth++
+				case '}':
+					depth--
+				case '/':
+					if depth <= 0 {
+						end = i
+					}
+				}
+			}
+			return dir, rest[:end]
+		}
+		if !more || strings.ContainsAny(c, "*?[") {
+			return dir, c
+		}
+		if c != "" {
+			dir = strings.TrimSuffix(dir, "/") + "/" + unquote(c)
+		}
+		rest = after
+	}
+}
+
+// MatchBrace is MatchName for a component as Base gives it: name matches
+// one of its alternatives, or the part of it before a slash.
+func MatchBrace(c, name string) bool {
+	for _, p := range ExpandBraces(c) {
+		p, _, _ = strings.Cut(strings.TrimLeft(p, "/"), "/")
+		if MatchName(p, name) {
+			return true
+		}
+	}
+	return false
+}

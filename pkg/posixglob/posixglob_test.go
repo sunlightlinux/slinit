@@ -129,3 +129,36 @@ func TestGlobBrace(t *testing.T) {
 		}
 	}
 }
+
+func TestBase(t *testing.T) {
+	for _, c := range []struct{ pattern, dir, first string }{
+		{"/run/foo/*.req", "/run/foo", "*.req"},
+		{"/srv/*/ready", "/srv", "*"},
+		{"/*", "/", "*"},
+		{"/run/ready", "/run", "ready"},
+		{`/run/a\b/x?`, "/run/ab", "x?"},
+		{`/run/a\*b/x?`, "/run", `a\*b`}, // one level early: Glob lists it too
+		{"/run/{a,b}/c", "/run", "{a,b}"},
+		{"/run/{a/b,c}x/d", "/run", "{a/b,c}x"},
+		{"/run/{a/b", "/run", "{a/b"},
+		{"/", "/", ""},
+	} {
+		if dir, first := Base(c.pattern); dir != c.dir || first != c.first {
+			t.Errorf("Base(%q) = %q, %q; want %q, %q", c.pattern, dir, first, c.dir, c.first)
+		}
+	}
+}
+
+func TestMatchBrace(t *testing.T) {
+	for _, c := range []struct {
+		c, name string
+		want    bool
+	}{
+		{"*.req", "a.req", true}, {"*.req", ".a.req", false}, {"{a/b,c}x", "a", true},
+		{"{a/b,c}x", "cx", true}, {"{a/b,c}x", "c", false}, {"{,s/}q*", "q1", true}, {"{,s/}q*", "s", true},
+	} {
+		if got := MatchBrace(c.c, c.name); got != c.want {
+			t.Errorf("MatchBrace(%q, %q) = %v", c.c, c.name, got)
+		}
+	}
+}
