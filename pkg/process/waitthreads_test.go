@@ -53,6 +53,7 @@ func TestRunningChildrenDoNotHoldThreads(t *testing.T) {
 	const n = 300
 	before := osThreads(t)
 	fdsBefore := openFDs(t)
+	goBefore := runtime.NumGoroutine()
 
 	type child struct {
 		pid int
@@ -93,6 +94,11 @@ func TestRunningChildrenDoNotHoldThreads(t *testing.T) {
 	if fds := openFDs(t); fds-fdsBefore > n+20 {
 		t.Errorf("%d descriptors with %d children running (%d before): more than one per child",
 			fds, n, fdsBefore)
+	}
+
+	// One goroutine waits for a child, not one more for the router.
+	if g := runtime.NumGoroutine(); g-goBefore > n+20 {
+		t.Errorf("%d goroutines with %d children running (%d before): more than one per child", g, n, goBefore)
 	}
 
 	// And the children still report their real end once they go.
@@ -156,6 +162,30 @@ func TestExitWatchKeepsRealStatus(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// What a child does not read of its standard input is still being written
+// when it is gone, for as long as something it left behind has the pipe. The
+// status PID 1's reaper collected does not wait for that.
+func TestExitDoesNotWaitForStdin(t *testing.T) {
+	defer reaperLoop()()
+	pid, ch, err := StartProcess(ExecParams{
+		ServiceName: "stdin-left",
+		Command:     []string{"/bin/sh", "-c", "exec 3<&0; sleep 1000 & exit 7"},
+		StdinBytes:  make([]byte, 1<<20),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Kill(-pid, syscall.SIGKILL)
+	select {
+	case ex := <-ch:
+		if !ex.Status.Exited() || ex.Status.ExitStatus() != 7 {
+			t.Errorf("status %#x, want exit 7", uint32(ex.Status))
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the exit waits for what reads the standard input")
 	}
 }
 

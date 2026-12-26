@@ -1050,10 +1050,6 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			defer lockFD.Close()
 		}
 
-		// Run cmd.Wait() in a sub-goroutine so we can race it against
-		// the router. Buffered cap 1 so the sub-goroutine's send never
-		// blocks if the router wins.
-		//
 		// `known` is the whole point. cmd.Wait() has three outcomes, not
 		// two: a clean exit (status 0, real), an ExitError (status from
 		// it, real), or a failure with no status at all — ECHILD, which
@@ -1069,47 +1065,53 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			status syscall.WaitStatus
 			known  bool
 		}
-		waitDone := make(chan waitResult, 1)
-		crashguard.Go("process.StartProcess", func() {
+		wait := func() waitResult {
 			if watch != nil {
 				status, known := watch.wait()
-				// The child is gone, so this returns once the output
-				// copying is done; the process was released, so it has
-				// no status to give and its error says only that.
-				_ = cmd.Wait()
-				waitDone <- waitResult{status: status, known: known}
-				return
+				// The process was released, so cmd.Wait has no status to
+				// give and its error says only that. It returns once the
+				// copying to the child's stdin is done, which something
+				// the child left behind may hold up.
+				if copiesStdio(cmd) {
+					crashguard.Go("process.StartProcess", func() { _ = cmd.Wait() })
+				} else {
+					_ = cmd.Wait()
+				}
+				return waitResult{status: status, known: known}
 			}
 			err := cmd.Wait()
-			switch {
-			case err == nil:
-				waitDone <- waitResult{known: true}
-			default:
-				var exitErr *exec.ExitError
-				if errors.As(err, &exitErr) {
-					waitDone <- waitResult{
-						status: exitErr.Sys().(syscall.WaitStatus),
-						known:  true,
-					}
-					return
-				}
-				if cmd.ProcessState != nil {
-					// Reaped by cmd.Wait() itself, which reported a
-					// context or WaitDelay error in place of the
-					// status; the router will never see this pid.
-					waitDone <- waitResult{
-						status: cmd.ProcessState.Sys().(syscall.WaitStatus),
-						known:  true,
-					}
-					return
-				}
-				// No status to report. Say so rather than inventing one.
-				// A failed Wait keeps the Process's pidfd: let it go, or
-				// it stays open until a GC runs the Process's cleanup.
-				cmd.Process.Release()
-				waitDone <- waitResult{known: false}
+			if err == nil {
+				return waitResult{known: true}
 			}
-		})
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				return waitResult{status: exitErr.Sys().(syscall.WaitStatus), known: true}
+			}
+			if cmd.ProcessState != nil {
+				// Reaped by cmd.Wait() itself, which reported a
+				// context or WaitDelay error in place of the
+				// status; the router will never see this pid.
+				return waitResult{status: cmd.ProcessState.Sys().(syscall.WaitStatus), known: true}
+			}
+			// No status to report. Say so rather than inventing one.
+			// A failed Wait keeps the Process's pidfd: let it go, or
+			// it stays open until a GC runs the Process's cleanup.
+			cmd.Process.Release()
+			return waitResult{known: false}
+		}
+
+		// With a pidfd the wait ends as soon as the child has, whoever
+		// reaps it, so it needs no race with the router: the router's
+		// status is waited for below when there is one. cmd.Wait() does,
+		// in a goroutine of its own, which every running service would
+		// have for good. Buffered, so that its send never blocks if the
+		// router wins.
+		waitDone := make(chan waitResult, 1)
+		if watch != nil {
+			waitDone <- wait()
+		} else {
+			crashguard.Go("process.StartProcess", func() { waitDone <- wait() })
+		}
 
 		var status syscall.WaitStatus
 		select {
@@ -1153,6 +1155,17 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	})
 
 	return pid, exitCh, nil
+}
+
+// copiesStdio reports whether cmd.Wait has data to copy to or from the
+// process, and so may take longer than the process does.
+func copiesStdio(cmd *exec.Cmd) bool {
+	for _, f := range []any{cmd.Stdin, cmd.Stdout, cmd.Stderr} {
+		if _, file := f.(*os.File); f != nil && !file {
+			return true
+		}
+	}
+	return false
 }
 
 // SignalProcess sends a signal to a process.

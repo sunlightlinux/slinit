@@ -285,6 +285,15 @@ verified with `git tag -v`.
   it asks the kernel for them. With 3000 processes running, 6 ms instead of
   23 ms. A kernel without `CONFIG_PROC_CHILDREN` is served as before.
 
+- **A running process takes one goroutine less**, some 2 kB, to be waited for.
+
+### Fixed
+
+- **The end of a service could go unnoticed when it had not read its
+  `standard-input-data`** and had left a process behind that still has its
+  standard input open: slinit waited for that process to read the rest, or
+  to end.
+
 ## [4.24.2] — 2026-12-26
 
 No change to slinit or to any of its programs: one test fix on top of
