@@ -244,6 +244,39 @@ func TestRestartFinishesTerminatingASession(t *testing.T) {
 	wasKilled(t, c1, done)
 }
 
+// A session the restart ends is stopped by that once. Were the scopes with
+// no session looked at after it, this one would be such a scope by then, with
+// its note, and be sent the signals again.
+func TestRestartStopsAScopeOnce(t *testing.T) {
+	if !inMountNS(t) {
+		return
+	}
+	nsLogind(t)
+	orig, origProcs := terminateGrace, scopeProcs
+	t.Cleanup(func() { terminateGrace, scopeProcs = orig, origProcs })
+	terminateGrace = time.Hour
+	if err := os.WriteFile(filepath.Join(stateRoot, "next-session-id"), []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stubbornSession(t, "c1")
+	(&manager{scopes: testReaper(t, &fakeCgroup{})}).stopScope(SessionRecord{ID: "c1", Scope: sessionScopePath("c1")}) // and no further
+
+	stops := 0
+	scopeProcs = func(scope string) []int {
+		if scope == sessionScopePath("c1") {
+			stops++
+		}
+		return origProcs(scope)
+	}
+	(&manager{scopes: testReaper(t, &fakeCgroup{})}).adoptSessions()
+	if fileExists(sessionFile("c1")) {
+		t.Error("the session that was being terminated is back")
+	}
+	if stops != 1 {
+		t.Errorf("the scope was stopped %d times, want once", stops)
+	}
+}
+
 // The note that a scope is being stopped does not outlive the scope, nor
 // reach another session of that name.
 func TestStoppingNoteGoesWithItsScope(t *testing.T) {
