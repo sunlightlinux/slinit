@@ -625,6 +625,10 @@ A summary of every option, grouped by topic;
 | `--watchdog-device` | Watchdog device to feed (PID 1 and container mode) | `/dev/watchdog0`, then `/dev/watchdog` |
 | `--watchdog-timeout` | Kernel-side timeout (`WDIOC_SETTIMEOUT`) | `60s` |
 | `--watchdog-interval` | How often the device is pinged | timeout ÷ 3 |
+| `--watchdog-pretimeout` | How long before the reset the kernel runs the pretimeout governor (since 4.25.0) | none |
+| `--watchdog-pretimeout-governor` | That governor, e.g. `panic` for a crash dump (since 4.25.0) | the kernel's current one |
+| `--reboot-watchdog-timeout` | What the watchdog gives the final part of a reboot; `0` disarms it there (since 4.25.0) | `10m` |
+| `--kexec-watchdog-timeout` | The same for a kexec (since 4.25.0) | none |
 | `--no-watchdog` | Do not feed the watchdog even as PID 1 | `false` |
 
 Since 4.22.0 the device is fed only while slinit's main loop gives signs of

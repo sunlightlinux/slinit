@@ -290,10 +290,15 @@ func main() {
 	var watchdogDevice string
 	var watchdogTimeoutStr string
 	var watchdogIntervalStr string
+	var watchdogPretimeoutStr, watchdogGovernor string
 	var noWatchdog bool
 	flag.StringVar(&watchdogDevice, "watchdog-device", "", "hardware watchdog character device (auto-detected when empty)")
 	flag.StringVar(&watchdogTimeoutStr, "watchdog-timeout", "60s", "kernel-side watchdog timeout (e.g. 30s, 2m)")
 	flag.StringVar(&watchdogIntervalStr, "watchdog-interval", "", "watchdog ping interval (default: timeout/3)")
+	flag.StringVar(&watchdogPretimeoutStr, "watchdog-pretimeout", "", "how long before the watchdog resets the machine the kernel runs the pretimeout governor (default: not at all)")
+	flag.StringVar(&watchdogGovernor, "watchdog-pretimeout-governor", "", "kernel governor for --watchdog-pretimeout, e.g. panic or noop (default: the kernel's current one)")
+	flag.DurationVar(&rebootWatchdogTimeout, "reboot-watchdog-timeout", rebootWatchdogTimeout, "how long the final part of a reboot may take before the hardware watchdog resets the machine (0: no watchdog there)")
+	flag.DurationVar(&kexecWatchdogTimeout, "kexec-watchdog-timeout", 0, "as --reboot-watchdog-timeout, for a kexec, and counting on in the new kernel (default 0: none)")
 	flag.BoolVar(&noWatchdog, "no-watchdog", false, "disable hardware watchdog feeder even when running as PID 1")
 	flag.StringVar(&sysOverride, "sys", "", "override platform detection (docker, lxc, podman, wsl, xen0, xenu, none)")
 	flag.StringVar(&sysOverride, "S", "", "override platform detection (short for --sys)")
@@ -1104,7 +1109,8 @@ func main() {
 		probe = nil
 	}
 	wd := startWatchdog(isPID1, containerMode, noWatchdog,
-		watchdogDevice, watchdogTimeoutStr, watchdogIntervalStr, probe, logger)
+		watchdogDevice, watchdogTimeoutStr, watchdogIntervalStr,
+		watchdogPretimeoutStr, watchdogGovernor, probe, logger)
 
 	if !systemMode {
 		setUserHome(logger)
@@ -3656,7 +3662,7 @@ func tryStartService(name string, serviceSet *service.ServiceSet, loader *config
 // hardware watchdog (the kernel only lets one process own the device,
 // and PID 1 should always be that process on a real init system).
 func startWatchdog(isPID1, containerMode, noWatchdog bool,
-	device, timeoutStr, intervalStr string,
+	device, timeoutStr, intervalStr, pretimeoutStr, governor string,
 	probe watchdog.Probe,
 	logger *logging.Logger,
 ) *watchdog.Late {
@@ -3681,10 +3687,21 @@ func startWatchdog(isPID1, containerMode, noWatchdog bool,
 		}
 	}
 
+	var pretimeout time.Duration
+	if pretimeoutStr != "" {
+		pretimeout, err = time.ParseDuration(pretimeoutStr)
+		if err != nil {
+			logger.Error("Invalid --watchdog-pretimeout %q: %v (going on without one)", pretimeoutStr, err)
+			pretimeout = 0
+		}
+	}
+
 	wd := watchdog.NewLate(watchdog.Config{
-		Device:   device,
-		Timeout:  timeout,
-		Interval: interval,
+		Device:             device,
+		Timeout:            timeout,
+		Interval:           interval,
+		Pretimeout:         pretimeout,
+		PretimeoutGovernor: governor,
 	}, watchdog.LateHooks{
 		Waiting: func(err error) {
 			logger.Info("Hardware watchdog not found yet, will keep looking: %v", err)
@@ -3695,6 +3712,11 @@ func startWatchdog(isPID1, containerMode, noWatchdog bool,
 			if f.Timeout() < timeout {
 				logger.Warn("Hardware watchdog %s: timeout is %s, not the %s asked for",
 					f.Device(), f.Timeout(), timeout)
+			}
+			if f.PretimeoutErr != nil {
+				logger.Warn("%v (the watchdog is armed without one)", f.PretimeoutErr)
+			} else if d, gov := f.Pretimeout(); d > 0 {
+				logger.Notice("Hardware watchdog %s: governor %s runs %s before the reset", f.Device(), gov, d)
 			}
 			f.OnPing = func(err error) {
 				if err != nil {
@@ -3836,32 +3858,44 @@ func closeWatchdog(wd *watchdog.Late, logger *logging.Logger) {
 	}
 }
 
-// shutdownWatchdogTimeout is how long the hardware watchdog is left
-// armed, and unfed, for the final shutdown of a reboot: systemd's
-// RebootWatchdogSec default.
-const shutdownWatchdogTimeout = 10 * time.Minute
+// rebootWatchdogTimeout and kexecWatchdogTimeout are how long the hardware
+// watchdog is left armed, and unfed, for the final shutdown of a reboot and
+// of a kexec, zero for not at all: --reboot-watchdog-timeout and
+// --kexec-watchdog-timeout, with the defaults of systemd's
+// RebootWatchdogSec= and KExecWatchdogSec=.
+var (
+	rebootWatchdogTimeout = 10 * time.Minute
+	kexecWatchdogTimeout  time.Duration
+)
 
 // watchdogForShutdown is closeWatchdog for the final shutdown. A reboot
-// keeps the watchdog armed with shutdownWatchdogTimeout, so a hang in
+// keeps the watchdog armed with rebootWatchdogTimeout, so a hang in
 // the kill-all, an unmount or the sync resets the machine, which was
 // about to reset anyway, instead of holding it for ever. Every other
 // kind disarms it as before, as systemd does: a halted machine must
-// stay halted, and a kexec'd kernel or a soft-rebooted slinit may not
-// feed it. Nor does a container hand it over: its reboot ends the
+// stay halted, and a soft-rebooted slinit may not feed it. A kexec'd
+// kernel may not either, so a kexec keeps it only when asked to. Nor does a container hand it over: its reboot ends the
 // container, not the machine the device would reset.
 func watchdogForShutdown(wd *watchdog.Late, st service.ShutdownType, containerMode bool, logger *logging.Logger) {
-	if st != service.ShutdownReboot || containerMode {
+	var timeout time.Duration
+	switch st {
+	case service.ShutdownReboot:
+		timeout = rebootWatchdogTimeout
+	case service.ShutdownKexec:
+		timeout = kexecWatchdogTimeout
+	}
+	if timeout <= 0 || containerMode {
 		closeWatchdog(wd, logger)
 		return
 	}
-	f, err := wd.Handover(shutdownWatchdogTimeout)
+	f, err := wd.Handover(timeout)
 	if err != nil {
-		logger.Warn("Hardware watchdog disarmed for the shutdown: %v", err)
+		logger.Warn("Hardware watchdog disarmed for the shutdown: %v (a shorter --%s-watchdog-timeout may do)", err, st)
 		return
 	}
 	if f != nil {
 		shutdown.HoldWatchdog(f)
-		logger.Notice("Hardware watchdog left armed for %v to guard the rest of the shutdown", shutdownWatchdogTimeout)
+		logger.Notice("Hardware watchdog left armed for %v to guard the rest of the shutdown", timeout)
 	}
 }
 

@@ -67,6 +67,11 @@ const (
 
 	// wdiocGetTimeout is _IOR('W', 7, int), WDIOC_GETTIMEOUT.
 	wdiocGetTimeout = 0x80045707
+
+	// WDIOC_SETPRETIMEOUT and WDIOC_GETPRETIMEOUT, _IOWR('W', 8, int) and
+	// _IOR('W', 9, int).
+	wdiocSetPretimeout = 0xC0045708
+	wdiocGetPretimeout = 0x80045709
 )
 
 // The timeout ioctls, swappable so tests can stand a regular file in for
@@ -98,6 +103,13 @@ type Config struct {
 
 	// Interval is how often we ping. Zero means Timeout / DefaultIntervalDivisor.
 	Interval time.Duration
+
+	// Pretimeout is how long before the device resets the machine the
+	// kernel is told, and runs PretimeoutGovernor: "panic" leaves a crash
+	// dump of a machine that hangs, where the reset alone leaves nothing.
+	// Zero means none. An empty governor means the kernel's current one.
+	Pretimeout         time.Duration
+	PretimeoutGovernor string
 }
 
 // Resolve fills in defaults and validates the resulting configuration.
@@ -134,6 +146,10 @@ type Feeder struct {
 	// OnPing, when set before Run, hears of the first failure in a row
 	// of Run's pings, and (nil) of the ping that ends the row.
 	OnPing func(err error)
+
+	// PretimeoutErr says why the pretimeout asked for is not in force. The
+	// watchdog is armed all the same.
+	PretimeoutErr error
 
 	// Probe, when set before Run, ties the pings to the main loop: Run
 	// feeds the device only while the loop is alive. Pinged by Run's own
@@ -193,6 +209,7 @@ func Open(cfg Config) (*Feeder, error) {
 		return nil, fmt.Errorf("set watchdog timeout: %w", err)
 	}
 	f.adoptKernelTimeout()
+	f.PretimeoutErr = f.setPretimeout()
 
 	// Initial ping so the just-programmed timer starts from "now"
 	// rather than from whatever value the device had before we opened it.
@@ -387,6 +404,7 @@ func (f *Feeder) Close() error {
 		return nil
 	}
 	f.closed = true
+	f.clearPretimeout()
 	return f.disarm()
 }
 
@@ -427,6 +445,9 @@ func (f *Feeder) Handover(timeout time.Duration) (*os.File, error) {
 	}
 	f.closed = true
 
+	// Not for the shutdown, as in systemd: a panic in it, of a machine
+	// that was going down anyway, would be one more thing to go wrong.
+	f.clearPretimeout()
 	err := f.setKernelTimeout(timeout)
 	if err == nil {
 		var secs int

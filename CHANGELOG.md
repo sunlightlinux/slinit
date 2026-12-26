@@ -573,6 +573,15 @@ verified with `git tag -v`.
   `LoadCredential=` does. One that is missing leaves the service with the
   `set-credential` of that name, or without. The converter dropped such a
   `LoadCredential=` with a warning, and now writes it.
+- **`--watchdog-pretimeout` and `--watchdog-pretimeout-governor`**: the
+  kernel can panic, and so leave a crash dump, some time before the
+  hardware watchdog resets a machine that hangs (systemd's
+  `RuntimeWatchdogPreSec=` and `RuntimeWatchdogPreGovernor=`). Off by
+  default.
+- **`--reboot-watchdog-timeout` and `--kexec-watchdog-timeout`** say how
+  long the watchdog gives the end of a reboot (10 minutes, as before) and
+  of a kexec (nothing, as before). A device that cannot count 10 minutes
+  was disarmed for every reboot, with no way to give it a time it has.
 
 ### Changed
 

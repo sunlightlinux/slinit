@@ -588,6 +588,32 @@ long options may be written with one or two leading dashes.
     dropped tick (e.g. brief CPU starvation) before the kernel
     resets the box.
 
+**\--watchdog-pretimeout** *duration*, **\--watchdog-pretimeout-governor** *name*
+:   Have the kernel run a governor this long before the watchdog resets
+    the machine (since 4.25.0), as systemd's **RuntimeWatchdogPreSec=**
+    and **RuntimeWatchdogPreGovernor=** do. With *panic* a machine that
+    hangs leaves a crash dump (kdump, pstore) where the reset alone leaves
+    nothing; *noop* logs a line. Without a name the kernel's current
+    governor is taken. The driver must have pretimeouts and the governor
+    be built in or loaded (*pretimeout_panic*, *pretimeout_noop*) when the
+    device is armed; if not, slinit says so and the watchdog runs without
+    one. It must be shorter than the timeout, and the pings are made
+    frequent enough for the time that is left before it. Default: none.
+    It is switched off for the shutdown.
+
+**\--reboot-watchdog-timeout** *duration*
+:   How long the final part of a reboot, after the services have stopped,
+    may take before the watchdog resets the machine: a hang in the last
+    kill, an unmount or the sync then does not hold it for ever. Default
+    *10m*, systemd's **RebootWatchdogSec=**; *0* disarms the watchdog
+    there. A device that cannot count that long is disarmed, with a
+    warning: give it a time it has. (An option since 4.25.0.)
+
+**\--kexec-watchdog-timeout** *duration*
+:   The same for a kexec (since 4.25.0), systemd's **KExecWatchdogSec=**.
+    The device may count on in the new kernel, which must have its driver
+    and feed it before the time is over. Default *0*, none.
+
 **\--no-watchdog**
 :   Disable the hardware-watchdog feeder even when running as PID 1
     with a watchdog device present. Useful for development VMs and
