@@ -150,7 +150,11 @@ func TestSlowMountTableIsKept(t *testing.T) {
 	if !nstest.Inside() {
 		t.Skip("mounts only in a user namespace of its own")
 	}
-	dir := t.TempDir()
+	// The table names the path with its links followed.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	dev, err := unix.Open("/dev/fuse", unix.O_RDWR|unix.O_CLOEXEC, 0)
 	if err != nil {
 		t.Skipf("no FUSE here: %v", err)
