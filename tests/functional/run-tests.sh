@@ -112,7 +112,7 @@ build_base() {
         # packages land in the image, and a change there used to leave
         # the cache looking fresh while the image was missing whatever
         # had just been added.
-        newest_src=$(find "${PROJECT_DIR}/cmd" "${PROJECT_DIR}/pkg" \
+        newest_src=$(find "${PROJECT_DIR}/cmd" "${PROJECT_DIR}/pkg" "${PROJECT_DIR}/internal" \
             -name '*.go' -type f -newer "${OUTPUT_DIR}/initramfs-base.cpio.gz" \
             -print -quit 2>/dev/null)
         # The project's lib/ too, and not only its Go. build-vm.sh
