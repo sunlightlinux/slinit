@@ -243,7 +243,8 @@ func TestNoUnloadWhileSocketPostStopRuns(t *testing.T) {
 
 // socketHookTimeout is not the service's hook-timeout.
 func TestSocketHookTimeoutMessage(t *testing.T) {
-	swapVar(t, &socketHookTimeout, 20*time.Millisecond)
+	old := socketHookTimeout.Swap(int64(20 * time.Millisecond))
+	t.Cleanup(func() { socketHookTimeout.Store(old) })
 	set, _ := newTestSet()
 	s, _, _ := hookedSocket(t, set, "/bin/sleep", "60")
 	err := s.runSocketHook(t.Context(), []string{"/bin/sleep", "60"}, "socket-pre-start-command")

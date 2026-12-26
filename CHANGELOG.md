@@ -110,6 +110,9 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- A test of the socket units' commands set their time limit while a
+  command of an earlier test's service could still be reading it, which
+  the race detector reported now and then. The limit is read atomically.
 - `slinit-sysvinit-convert` converted one of the busybox `inittab` lines
   that run one program with no id (two of `openrc`'s three, two `mount`
   lines) and refused the rest, asking for an id that busybox reads as a

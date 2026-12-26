@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
@@ -24,8 +25,11 @@ import (
 // file could take the new one.
 
 // socketHookTimeout bounds each command, as TimeoutSec= does in systemd,
-// whose default it is.
-var socketHookTimeout = 90 * time.Second
+// whose default it is. Atomic for the tests: one sets it while a command of
+// an earlier test's service may still be starting.
+var socketHookTimeout atomic.Int64
+
+func init() { socketHookTimeout.Store(int64(90 * time.Second)) }
 
 // socketHook is a run of a socket-post-start-command or
 // socket-post-stop-command.
@@ -161,7 +165,8 @@ func (s *ProcessService) runSocketHook(parent context.Context, argv []string, la
 	if len(argv) == 0 || parent.Err() != nil {
 		return parent.Err()
 	}
-	ctx, cancel := context.WithTimeout(parent, socketHookTimeout)
+	timeout := time.Duration(socketHookTimeout.Load())
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	cmd := newHookCmd(ctx, argv)
 	cmd.Env = s.socketHookEnv()
@@ -169,7 +174,7 @@ func (s *ProcessService) runSocketHook(parent context.Context, argv []string, la
 	err := runHook(ctx, s.leftHook(label, argv...), cmd)
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
 		// Not annotateHookTimeout, which names hook-timeout: that is not for these.
-		return fmt.Errorf("timed out after %v: %w", socketHookTimeout, err)
+		return fmt.Errorf("timed out after %v: %w", timeout, err)
 	}
 	return err
 }
