@@ -388,7 +388,7 @@ func aclAt(dirfd int, name, path string, spec aclSpec, modify, recursive bool) e
 	}
 	defer unix.Close(fd)
 	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
+	if err := fstat(fd, &st); err != nil {
 		return err
 	}
 	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
@@ -396,7 +396,7 @@ func aclAt(dirfd int, name, path string, spec aclSpec, modify, recursive bool) e
 	}
 	// A hard link to /etc/shadow planted where a line grants a user
 	// access must not get the grant (systemd's hardlink_vulnerable).
-	if err := checkHardlink(&st, path); err != nil {
+	if err := checkHardlinkAt(dirfd, name, &st, path); err != nil {
 		return err
 	}
 	isDir := st.Mode&unix.S_IFMT == unix.S_IFDIR
@@ -523,12 +523,12 @@ func applyXattrs(e entry, recursive bool) error {
 		}
 		defer unix.Close(fd)
 		var st unix.Stat_t
-		if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT == unix.S_IFLNK {
+		if err := fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT == unix.S_IFLNK {
 			return err
 		}
 		// A hard link to /etc/shadow planted under a T line's tree must
 		// not get root's xattrs.
-		if err := checkHardlink(&st, path); err != nil {
+		if err := checkHardlinkAt(dirfd, name, &st, path); err != nil {
 			return err
 		}
 		inode := "/proc/self/fd/" + strconv.Itoa(fd)

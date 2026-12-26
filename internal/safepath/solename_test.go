@@ -1,0 +1,127 @@
+package safepath
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func soleNameDir(t *testing.T) (dirfd int, dir string, st unix.Stat_t) {
+	t.Helper()
+	oldProtected := HardlinksProtected
+	reset := func() { soleNameSpent.since, soleNameSpent.d = time.Time{}, 0 }
+	reset()
+	t.Cleanup(func() { HardlinksProtected = oldProtected; reset() })
+	HardlinksProtected = func() bool { return false }
+	dir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dirfd, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { unix.Close(dirfd) })
+	if err := unix.Fstatat(dirfd, "f", &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		t.Fatal(err)
+	}
+	return dirfd, dir, st
+}
+
+func TestSoleName(t *testing.T) {
+	dirfd, dir, st := soleNameDir(t)
+	f, g := filepath.Join(dir, "f"), filepath.Join(dir, "g")
+	// Made this moment, so it may take a second look.
+	if !SoleName(dirfd, "f", &st) {
+		t.Error("a file with one name")
+	}
+	if err := os.Link(f, g); err != nil {
+		t.Skip(err)
+	}
+	if SoleName(dirfd, "f", &st) {
+		t.Error("true for a file with two names")
+	}
+	if err := os.Remove(f); err != nil {
+		t.Fatal(err)
+	}
+	if SoleName(dirfd, "f", &st) {
+		t.Error("true for a name that is gone")
+	}
+	if err := os.WriteFile(f, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if SoleName(dirfd, "f", &st) {
+		t.Error("true for another file of that name")
+	}
+}
+
+// Only a ctime that cannot be from while it looked settles it.
+func TestSoleNameChangeTime(t *testing.T) {
+	dirfd, _, st := soleNameDir(t)
+	oldStat, oldSleep, oldClock, oldNow := soleNameStat, soleNameSleep, soleNameClock, soleNameNow
+	t.Cleanup(func() {
+		soleNameStat, soleNameSleep, soleNameClock, soleNameNow = oldStat, oldSleep, oldClock, oldNow
+	})
+	mono := time.Now()
+	soleNameNow = func() time.Time { return mono }
+	const now = int64(1_000_000_000_500_000_000)
+	soleNameClock = func(int32, *unix.Timespec) error { return nil }
+	for _, c := range []struct {
+		name  string
+		ctime int64
+		want  bool
+	}{
+		{"older", now - int64(time.Millisecond), true},
+		{"the same moment", now, false},
+		{"rounded to the microsecond", now - 900, false},
+		{"rounded to this second", now - now%int64(time.Second), false},
+		{"rounded to the last second", now - now%int64(time.Second) - int64(time.Second), true},
+		{"ahead of the clock", now + int64(time.Hour), true},
+	} {
+		mono = mono.Add(time.Minute) // a new budget
+		var waited time.Duration
+		soleNameSleep = func(d time.Duration) { waited += d }
+		soleNameClock = func(_ int32, ts *unix.Timespec) error { *ts = unix.NsecToTimespec(now); return nil }
+		soleNameStat = func(fd int, name string, cur *unix.Stat_t, flags int) error {
+			*cur = st
+			cur.Ctim = unix.NsecToTimespec(c.ctime)
+			return nil
+		}
+		if got := SoleName(dirfd, "f", &st); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+		if waited > soleNameWait || c.want && waited > 0 || !c.want && waited == 0 {
+			t.Errorf("%s: waited %v", c.name, waited)
+		}
+	}
+
+	// All files share a budget, a new one each minute, and there is nothing
+	// to wait for where users cannot make such names.
+	soleNameStat = func(fd int, name string, cur *unix.Stat_t, flags int) error {
+		*cur = st
+		cur.Ctim = unix.NsecToTimespec(now)
+		return nil
+	}
+	waits := 0
+	soleNameSleep = func(time.Duration) { waits++ }
+	for minute := 0; minute < 2; minute++ {
+		waits = 0
+		mono = mono.Add(time.Minute)
+		for i := 0; i < 4; i++ {
+			if SoleName(dirfd, "f", &st) {
+				t.Fatal("true for a file that goes on changing")
+			}
+		}
+		if want := int(soleNameBudget / (5 * time.Millisecond)); waits != want {
+			t.Errorf("minute %d: waited %d times on a budget for %d", minute, waits, want)
+		}
+	}
+	waits = 0
+	HardlinksProtected = func() bool { return true }
+	if !SoleName(dirfd, "f", &st) || waits != 0 {
+		t.Errorf("fs.protected_hardlinks on: waited %d times", waits)
+	}
+}

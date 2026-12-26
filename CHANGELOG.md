@@ -26,6 +26,9 @@ verified with `git tag -v`.
 
 ### Security
 
+- **`slinit-tmpfiles`: a file that is already there is changed only if the
+  name in the line is its one name.** Only the number of its links was
+  checked. Applies while `fs.protected_hardlinks` is off.
 - **`slinit-journalctl`: control characters in an error from the other
   side are escaped,** as they are in the messages. With `-M` the text
   comes from the container.

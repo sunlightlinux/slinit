@@ -207,11 +207,14 @@ func applyCaps(e entry, recursive bool) error {
 		}
 		defer unix.Close(fd)
 		var st unix.Stat_t
-		if err := unix.Fstat(fd, &st); err != nil {
+		if err := fstat(fd, &st); err != nil {
 			return err
 		}
 		switch st.Mode & unix.S_IFMT {
 		case unix.S_IFREG:
+			if err := checkHardlinkAt(dirfd, name, &st, path); err != nil {
+				return err
+			}
 			return setCaps(fd, &st, path, e)
 		case unix.S_IFDIR:
 			if !recursive {
@@ -231,10 +234,8 @@ func applyCaps(e entry, recursive bool) error {
 	return walk(pfd, name, e.path)
 }
 
+// setCaps does it for a file checkHardlinkAt has passed.
 func setCaps(fd int, st *unix.Stat_t, path string, e entry) error {
-	if err := checkHardlink(st, path); err != nil {
-		return err
-	}
 	inode := "/proc/self/fd/" + strconv.Itoa(fd)
 	c := fileCaps{rootUID: noRootUID}
 	if e.plus {

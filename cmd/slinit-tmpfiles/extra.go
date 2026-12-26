@@ -271,6 +271,9 @@ func applyCopy(e entry) error {
 	if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT == unix.S_IFLNK {
 		return err
 	}
+	if err := checkHardlinkAt(pfd, name, &st, e.path); err != nil {
+		return err
+	}
 	if !exists {
 		// Created now: :MODE and :USER apply, ~MODE masks as for a new
 		// inode.
@@ -555,6 +558,9 @@ func applyNode(e entry, typ uint32, dev uint64) error {
 	if !matches(&st) || (!created && (st.Dev != existing.Dev || st.Ino != existing.Ino)) {
 		return fmt.Errorf("%s changed under us; not changing its owner or mode", e.path)
 	}
+	if err := checkHardlinkAt(pfd, name, &st, e.path); err != nil {
+		return err
+	}
 	if created {
 		ne := e
 		if e.maskMode {
@@ -651,7 +657,7 @@ func attrsAt(dirfd int, name, path string, value, mask uint32, recursive bool) e
 	}
 	defer unix.Close(pfd)
 	var st unix.Stat_t
-	if err := unix.Fstat(pfd, &st); err != nil {
+	if err := fstat(pfd, &st); err != nil {
 		return err
 	}
 	isDir := st.Mode&unix.S_IFMT == unix.S_IFDIR
@@ -659,7 +665,7 @@ func attrsAt(dirfd int, name, path string, value, mask uint32, recursive bool) e
 		return nil // a symlink, FIFO, socket or device: nothing to set
 	}
 	// Nor +i on a hard link to /etc/shadow planted under an H tree.
-	if err := checkHardlink(&st, path); err != nil {
+	if err := checkHardlinkAt(dirfd, name, &st, path); err != nil {
 		return err
 	}
 	fd, err := unix.Open("/proc/self/fd/"+strconv.Itoa(pfd), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)

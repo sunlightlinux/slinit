@@ -1443,7 +1443,10 @@ func applyFile(e entry, force bool) error {
 	if err != nil {
 		return err
 	}
-	if err := checkHardlink(st, e.path); err != nil {
+	if !created { // else it is this one's, whatever became of the name
+		err = checkHardlinkAt(pfd, name, st, e.path)
+	}
+	if err != nil {
 		f.Close()
 		return err
 	}
@@ -1508,12 +1511,15 @@ func adjustType(pfd int, name string, e entry, want uint32) (uint32, error) {
 	}
 	defer unix.Close(fd)
 	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
+	if err := fstat(fd, &st); err != nil {
 		return 0, &os.PathError{Op: "stat", Path: e.path, Err: err}
 	}
 	typ := st.Mode & unix.S_IFMT
 	if typ != want {
 		return typ, nil
+	}
+	if err := checkHardlinkAt(pfd, name, &st, e.path); err != nil {
+		return typ, err
 	}
 	return typ, chownChmod(fd, &st, e.path, e)
 }
@@ -1523,7 +1529,7 @@ func adjustType(pfd int, name string, e entry, want uint32) (uint32, error) {
 // file. A FIFO, device or socket is refused rather than written to.
 func regularFile(fd int, path string) (*os.File, *unix.Stat_t, error) {
 	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
+	if err := fstat(fd, &st); err != nil {
 		unix.Close(fd)
 		return nil, nil, &os.PathError{Op: "stat", Path: path, Err: err}
 	}
@@ -1548,6 +1554,24 @@ func checkHardlink(st *unix.Stat_t, path string) error {
 	}
 	return nil
 }
+
+// checkHardlinkAt is checkHardlink for an inode that was opened as name in
+// dirfd. The link count alone is not enough there: a name removed between
+// the open and the stat is no longer counted, and the file is then another
+// one's by its only name left.
+func checkHardlinkAt(dirfd int, name string, st *unix.Stat_t, path string) error {
+	if err := checkHardlink(st, path); err != nil {
+		return err
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR || safepath.SoleName(dirfd, name, st) || safepath.HardlinksProtected() {
+		return nil
+	}
+	return fmt.Errorf("%s: its names changed while it was looked at; not changing it while fs.protected_hardlinks is off", path)
+}
+
+// fstat is unix.Fstat for the look at an inode just opened by name; a
+// variable for the tests, which change the name in between.
+var fstat = unix.Fstat
 
 func applyDir(e entry, wipe bool) error {
 	// Missing parents get 0755, as systemd's mkdir_parents_label(path, 0755):
@@ -1688,7 +1712,7 @@ func applyWrite(e entry) error {
 	}
 	defer unix.Close(pathfd)
 	var st unix.Stat_t
-	if err := unix.Fstat(pathfd, &st); err != nil {
+	if err := fstat(pathfd, &st); err != nil {
 		return &os.PathError{Op: "stat", Path: e.path, Err: err}
 	}
 	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
@@ -1700,7 +1724,7 @@ func applyWrite(e entry) error {
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
 		return fmt.Errorf("%s: not a regular file", e.path)
 	}
-	if err := checkHardlink(&st, e.path); err != nil {
+	if err := checkHardlinkAt(pfd, name, &st, e.path); err != nil {
 		return err
 	}
 	f, err := openChecked(pathfd, &st, pfd, name, e)
@@ -1840,13 +1864,16 @@ func chownAt(dirfd int, name, path string, e entry, recursive bool) error {
 	}
 	defer unix.Close(fd)
 	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
+	if err := fstat(fd, &st); err != nil {
 		return &os.PathError{Op: "stat", Path: path, Err: err}
 	}
 	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
 		return nil
 	}
-	first := chownChmod(fd, &st, path, e)
+	first := checkHardlinkAt(dirfd, name, &st, path)
+	if first == nil {
+		first = chownChmod(fd, &st, path, e)
+	}
 	if !recursive || st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return first
 	}
