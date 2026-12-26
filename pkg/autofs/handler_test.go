@@ -1,10 +1,12 @@
 package autofs
 
 import (
+	"bytes"
 	"io"
 	"log"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -303,6 +305,33 @@ func TestMountByCommand(t *testing.T) {
 		quiet.HandleMissing(am, packet(PktTypeMissingDirect, token, "x"))
 		if got := k.answer(token); !slices.Equal(got, []string{tc.want}) {
 			t.Errorf("%q: answered %q, want %q", tc.command, got, tc.want)
+		}
+	}
+}
+
+// A name somebody looked up cannot start a line of its own in the log, nor
+// send the terminal showing it a sequence; other names are shown as they are.
+func TestNamesInTheLog(t *testing.T) {
+	k := newFakeKernel(t)
+	am := testMount(t, TypeIndirect)
+	k.mount = func(string) error { return unix.ENOENT }
+	var out bytes.Buffer
+	mh := NewMountHandler(log.New(&out, "slinit-mount: ", 0))
+	for i, name := range []string{"a\nslinit-mount: forged\x1b[2J\x9b1m", "caf\u00e9 1"} {
+		for _, kind := range []int32{PktTypeMissingIndirect, PktTypeExpireIndirect} {
+			if err := mh.HandlePacket(am, packet(kind, uint32(i+1), name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, l := range strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n") {
+		if !strings.HasPrefix(l, "slinit-mount: [indirect] ") || strings.ContainsAny(l, "\x1b\x9b") {
+			t.Errorf("line %q", l)
+		}
+	}
+	for _, want := range []string{`mount request: a\x0aslinit-mount: forged\x1b[2J\x9b1m (`, "mount request: caf\u00e9 1 ("} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in %q", want, out.String())
 		}
 	}
 }

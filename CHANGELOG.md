@@ -26,6 +26,9 @@ verified with `git tag -v`.
 
 ### Security
 
+- **`slinit-mount`: control characters in a name are escaped in the log.**
+  The name under an indirect mount point comes from whoever looks it up,
+  and a line break in it started a new line in the log.
 - **`slinit-start-stop-daemon`, `slinit-supervise-daemon`: a pidfile is
   looked at before it is emptied.** `--make-pidfile` and the supervisor's
   own files are now written under the rule slinit opens a service's

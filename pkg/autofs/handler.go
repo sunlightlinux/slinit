@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 // The system calls that touch the mount table, swappable for tests.
@@ -35,13 +36,20 @@ func NewMountHandler(logger *log.Logger) *MountHandler {
 	return &MountHandler{logger: logger}
 }
 
+// logf logs a message with the control characters in it escaped. A name
+// that was looked up is whatever some user asked for, and is in the paths
+// and errors as well: a line break in one began a new line in the log.
+func (mh *MountHandler) logf(format string, args ...any) {
+	mh.logger.Print(util.EscapeLine(fmt.Sprintf(format, args...)))
+}
+
 // HandleMissing is called when a path lookup occurs under an autofs mount point.
 // It performs the real mount and notifies the kernel.
 func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 	name := pkt.NameString()
 	unit := am.Unit()
 
-	mh.logger.Printf("[%s] mount request: %s (pid=%d uid=%d)",
+	mh.logf("[%s] mount request: %s (pid=%d uid=%d)",
 		unit.Name, name, pkt.PID, pkt.UID)
 
 	// Build source and target paths
@@ -53,7 +61,7 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 
 	if len(unit.Command) > 0 {
 		if err := runMountCommand(unit); err != nil {
-			mh.logger.Printf("[%s] mount %s → %s (%s) failed: %v", unit.Name, source, target, unit.Type, err)
+			mh.logf("[%s] mount %s → %s (%s) failed: %v", unit.Name, source, target, unit.Type, err)
 			am.Fail(pkt.WaitQueueToken)
 			return
 		}
@@ -66,11 +74,11 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 	// mounted on its path then lands on whatever is there by now.
 	source, options, err := prepareMount(source, unit.Type, unit.Options)
 	if am.closed() {
-		mh.logger.Printf("[%s] %s is not mounted, its mount point is gone", unit.Name, target)
+		mh.logf("[%s] %s is not mounted, its mount point is gone", unit.Name, target)
 		return
 	}
 	if err != nil {
-		mh.logger.Printf("[%s] mount %s → %s (%s) failed: %v", unit.Name, source, target, unit.Type, err)
+		mh.logf("[%s] mount %s → %s (%s) failed: %v", unit.Name, source, target, unit.Type, err)
 		am.Fail(pkt.WaitQueueToken)
 		return
 	}
@@ -81,7 +89,7 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 		err := os.Mkdir(target, unit.DirMode)
 		created = err == nil
 		if err != nil && !errors.Is(err, os.ErrExist) {
-			mh.logger.Printf("[%s] mkdir %s failed: %v", unit.Name, target, err)
+			mh.logf("[%s] mkdir %s failed: %v", unit.Name, target, err)
 			am.Fail(pkt.WaitQueueToken)
 			return
 		}
@@ -91,7 +99,7 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 	// mount(2) has begun, it keeps to the mount point it found.
 	for _, o := range options {
 		if am.closed() {
-			mh.logger.Printf("[%s] %s is not mounted, its mount point is gone", unit.Name, target)
+			mh.logf("[%s] %s is not mounted, its mount point is gone", unit.Name, target)
 			return
 		}
 		if err = mountFunc(source, target, unit.Type, o); err == nil {
@@ -99,7 +107,7 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 		}
 	}
 	if err != nil {
-		mh.logger.Printf("[%s] mount %s → %s (%s) failed: %v",
+		mh.logf("[%s] mount %s → %s (%s) failed: %v",
 			unit.Name, source, target, unit.Type, err)
 		// Before the answer, as automount(8): every name somebody looked
 		// up in vain stayed in the listing otherwise. rmdir(2), so that
@@ -138,14 +146,14 @@ func (mh *MountHandler) mounted(am *AutofsMount, pkt *V5Packet, source, target s
 	if !am.TrackMount(name) {
 		// Closed meanwhile: what was mounted went with the mount point,
 		// and the kernel has given up on the request.
-		mh.logger.Printf("[%s] %s is mounted too late, its mount point is gone", unit.Name, target)
+		mh.logf("[%s] %s is mounted too late, its mount point is gone", unit.Name, target)
 		return
 	}
-	mh.logger.Printf("[%s] mounted %s → %s (%s)", unit.Name, source, target, unit.Type)
+	mh.logf("[%s] mounted %s → %s (%s)", unit.Name, source, target, unit.Type)
 
 	// Notify kernel that mount succeeded
 	if err := am.Ready(pkt.WaitQueueToken); err != nil {
-		mh.logger.Printf("[%s] ready notification failed: %v", unit.Name, err)
+		mh.logf("[%s] ready notification failed: %v", unit.Name, err)
 	}
 }
 
@@ -156,10 +164,10 @@ func (mh *MountHandler) HandleExpire(am *AutofsMount, pkt *V5Packet) {
 	unit := am.Unit()
 	target := am.target(name)
 
-	mh.logger.Printf("[%s] expire request: %s", unit.Name, name)
+	mh.logf("[%s] expire request: %s", unit.Name, name)
 
 	if err := unmountFunc(target, 0); err != nil {
-		mh.logger.Printf("[%s] unmount %s failed: %v", unit.Name, target, err)
+		mh.logf("[%s] unmount %s failed: %v", unit.Name, target, err)
 		// In use again since the kernel looked: it stays mounted, and
 		// the kernel asks again once it has been idle.
 		if errors.Is(err, unix.EBUSY) {
@@ -168,17 +176,17 @@ func (mh *MountHandler) HandleExpire(am *AutofsMount, pkt *V5Packet) {
 		}
 		// Try lazy unmount as fallback
 		if err2 := unmountFunc(target, unix.MNT_DETACH); err2 != nil {
-			mh.logger.Printf("[%s] lazy unmount %s also failed: %v", unit.Name, target, err2)
+			mh.logf("[%s] lazy unmount %s also failed: %v", unit.Name, target, err2)
 			am.Fail(pkt.WaitQueueToken)
 			return
 		}
 	}
 
 	am.TrackUnmount(name)
-	mh.logger.Printf("[%s] unmounted %s", unit.Name, target)
+	mh.logf("[%s] unmounted %s", unit.Name, target)
 
 	if err := am.Ready(pkt.WaitQueueToken); err != nil {
-		mh.logger.Printf("[%s] expire ready notification failed: %v", unit.Name, err)
+		mh.logf("[%s] expire ready notification failed: %v", unit.Name, err)
 	}
 }
 
@@ -195,7 +203,7 @@ func (mh *MountHandler) Dispatch(am *AutofsMount, pkt *V5Packet) {
 		slots <- struct{}{}
 		defer func() { <-slots }()
 		if err := mh.HandlePacket(am, pkt); err != nil {
-			mh.logger.Printf("handle packet: %v", err)
+			mh.logf("handle packet: %v", err)
 		}
 	})
 }
