@@ -335,6 +335,16 @@ verified with `git tag -v`.
   everything had let go of a service pinned started, and something required
   it once more, the unpin still carried out the stop that the pin had put
   off, and the new dependent went down with it.
+- **The end of a service could go unnoticed when it had not read its
+  `standard-input-data`** and had left a process behind that still has its
+  standard input open: slinit waited for that process to read the rest, or
+  to end. This needs Linux 5.4 (a pidfd that can be waited on); with an
+  older kernel it is as before.
+
+- **slinit no longer uses a whole CPU while a debugger holds a service's
+  dead process.** The kernel gives the exit status to the tracer first, and
+  until the tracer took it slinit asked for it without a pause. It asks at
+  most every quarter of a second now.
 
 ### Performance
 
@@ -411,19 +421,6 @@ verified with `git tag -v`.
   bob needs an administrator's authorization for that, where before it
   was bob's own linger. From outside any login it is still the user the
   command runs as.
-
-### Fixed
-
-- **The end of a service could go unnoticed when it had not read its
-  `standard-input-data`** and had left a process behind that still has its
-  standard input open: slinit waited for that process to read the rest, or
-  to end. This needs Linux 5.4 (a pidfd that can be waited on); with an
-  older kernel it is as before.
-
-- **slinit no longer uses a whole CPU while a debugger holds a service's
-  dead process.** The kernel gives the exit status to the tracer first, and
-  until the tracer took it slinit asked for it without a pause. It asks at
-  most every quarter of a second now.
 
 ## [4.24.2] — 2026-12-26
 
