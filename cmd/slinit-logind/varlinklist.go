@@ -29,7 +29,9 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -276,10 +278,14 @@ func (x *vlListCtx) session(rec SessionRecord) vlSession {
 }
 
 func (x *vlListCtx) user(u UserRecord, recs []SessionRecord) vlUser {
-	name := u.Name
-	if name == "" {
-		name = lookupUsername(u.UID)
+	// Without asking libc: a directory server that is gone would hold the
+	// caller, who may be anyone, and a varlinkListSlots slot for two seconds
+	// a user. Who is logged in was looked up when they came.
+	known, ok := knownUser(u.UID)
+	if !ok {
+		known = dbUser{fmt.Sprintf("uid=%d", u.UID), u.UID}
 	}
+	name := cmp.Or(u.Name, known.name)
 	var mine []SessionRecord
 	var ids []string
 	for _, r := range recs {
@@ -296,7 +302,7 @@ func (x *vlListCtx) user(u UserRecord, recs []SessionRecord) vlUser {
 	return vlUser{
 		Context: vlUserContext{
 			UID:         u.UID,
-			GID:         lookupGID(u.UID),
+			GID:         known.gid,
 			Name:        name,
 			Linger:      userLingers(name),
 			Service:     userManagerService(u.UID),

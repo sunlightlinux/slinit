@@ -926,3 +926,36 @@ func TestVarlinkListUsersByPIDOutsideSessions(t *testing.T) {
 		t.Errorf("a user not logged in: %v", rs)
 	}
 }
+
+// A list asks no directory server about the users in it: one that is gone
+// was waited for, two seconds for each user, by any caller, and four such
+// calls kept every other List call out.
+func TestVarlinkListUsersDoesNotAskLibc(t *testing.T) {
+	m, path := vlListFixture(t)
+	up, asked := stubNSS(t)
+	for _, uid := range []uint32{70001, 70002} {
+		if err := writeJSONAtomic(userFile(uid), UserRecord{UID: uid}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The first is known from their login, which is a while ago.
+	lookupUsername(70001)
+	nssUsers.expire()
+	up.Store(false)
+	before := asked.Load()
+	got := map[float64]string{}
+	for _, r := range vlDial(t, path).stream("io.systemd.Login.ListUsers", nil, true) {
+		ctx, _ := replyParams(r)
+		uid, _ := ctx["UID"].(float64)
+		got[uid] = fmt.Sprint(ctx["Name"], " ", ctx["GID"])
+	}
+	if n := asked.Load() - before; n != 0 {
+		t.Errorf("libc was asked %d times", n)
+	}
+	if got[70001] != "ldapuser 70100" || got[70002] != "uid=70002 70002" {
+		t.Errorf("users %v", got)
+	}
+	if users, err := m.ListUsers(); err != nil || len(users) != len(got) || asked.Load() != before {
+		t.Errorf("over D-Bus: %v, %v, libc asked %d times", users, err, asked.Load()-before)
+	}
+}

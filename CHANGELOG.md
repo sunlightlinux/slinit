@@ -381,6 +381,12 @@ verified with `git tag -v`.
   counter that cannot be read refuses the login, one that is lost or of
   no use goes on after the highest id in use, and an id with a session,
   a scope or such a note is always skipped.
+- **slinit-logind: Varlink `ListUsers` does not wait for a directory
+  server.** It asked libc for the group of each user who is not in
+  `/etc/passwd`. With LDAP or the like not answering, that took two
+  seconds for each of them, and four such calls, which anyone may make,
+  kept every other Varlink List call waiting. It now answers with what
+  was found when the user logged in.
 - **slinit-logind: a Varlink peer that has exited is no longer looked for
   by its pid.** A connection can outlive the process that made it. The
   kernel then names no process for it, and the number was used instead,
