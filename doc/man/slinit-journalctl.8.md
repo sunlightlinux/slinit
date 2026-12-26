@@ -325,7 +325,12 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     reaches the daemon as a start time, which it applies to the new
     events as well, as it does **--since**: an event stamped before the
     cursor's time (after the clock was stepped back) is not shown.
-    **--cursor-file** is read but not updated in this mode. **-r** is
+    When the follow ends, at Ctrl-C, SIGTERM or SIGHUP or because slinit
+    has gone, the cursor of the last entry shown is stored in
+    **--cursor-file**, and printed with **--show-cursor**, and the exit
+    status is 0 (since 4.25.0; before, the file was only read). One that
+    is killed otherwise leaves the file as it was: the next repeats
+    entries, and misses none. **-r** is
     ignored in this mode.
 
 **-r**, **--reverse**

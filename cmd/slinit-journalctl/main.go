@@ -28,6 +28,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -4733,13 +4734,59 @@ func writeCursorFile(path, token string) error {
 // every buffered sshd entry. The cursor options position the backlog
 // as they do a one-shot query; they used to be ignored. With
 // --cursor-file the first entry is dropped when it is the cursor's own
-// (see cursorMode); the cursor file is read, not updated.
+// (see cursorMode).
+//
+// The cursor of the last entry printed is stored, and printed with
+// --show-cursor, when the follow ends: the server is gone, or SIGINT,
+// SIGTERM or SIGHUP came. A follow that is killed otherwise leaves the
+// file as it was, so the next one repeats entries but misses none.
 func runFollow(conn net.Conn, opts options) error {
+	if opts.cursorFile == "" && !opts.showCursor {
+		_, err := follow(conn, opts, os.Stdout)
+		return err
+	}
+	// One that is ignored, as nohup and a script's "&" have it, stays so.
+	sigs := slices.DeleteFunc([]os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP}, signal.Ignored)
+	sig := make(chan os.Signal, 1)
+	if len(sigs) > 0 { // none would be all of them
+		signal.Notify(sig, sigs...)
+	}
+	ended := make(chan struct{})
+	defer close(ended)
+	go func() {
+		select {
+		case <-sig:
+			// A second one ends the program, were it held up writing.
+			signal.Reset(sigs...)
+			_ = conn.SetReadDeadline(time.Unix(1, 0))
+		case <-ended:
+			signal.Stop(sig)
+		}
+	}()
+	last, err := follow(conn, opts, os.Stdout)
+	if last == nil {
+		return err
+	}
+	cur := formatCursor(*last)
+	if opts.showCursor && err == nil {
+		_, err = fmt.Printf("-- cursor: %s\n", cur)
+	}
+	if opts.cursorFile != "" {
+		if werr := writeCursorFile(opts.cursorFile, cur); werr != nil && err == nil {
+			err = fmt.Errorf("cursor-file: %w", werr)
+		}
+	}
+	return err
+}
+
+// follow is runFollow's work. It returns the last entry printed, nil when
+// there was none.
+func follow(conn net.Conn, opts options, out io.Writer) (last *entryRef, err error) {
 	req := buildRequest(opts)
 	req.Limit = opts.limit
 	pos, err := applyCursor(&req, opts)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if opts.noLines && pos == (cursorPos{}) {
 		// journalctl -f -n 0: nothing of the backlog, only what is logged
@@ -4751,13 +4798,12 @@ func runFollow(conn net.Conn, opts options) error {
 	}
 	payload, err := json.Marshal(req)
 	if err != nil {
-		return fmt.Errorf("marshal request: %w", err)
+		return last, fmt.Errorf("marshal request: %w", err)
 	}
 	if err := control.WritePacket(conn, control.CmdJournalSubscribe, payload); err != nil {
-		return fmt.Errorf("send subscribe: %w", err)
+		return last, fmt.Errorf("send subscribe: %w", err)
 	}
 	ro := buildRenderOpts(opts)
-	out := os.Stdout
 	// A daemon older than 4.15.0 ignores the matches and sends every
 	// entry; they are applied here as well. Its backlog was cut to -n
 	// before them, so it can be shorter than -n.
@@ -4770,13 +4816,13 @@ func runFollow(conn net.Conn, opts options) error {
 			// EOF / read error typically means the server or the user
 			// terminated the session. Return nil so the CLI exits 0
 			// on a clean Ctrl-C rather than complaining loudly.
-			return nil
+			return last, nil
 		}
 		switch typ {
 		case control.RplyJournalEntry:
 			evt, decodeErr := journal.UnmarshalEvent(body)
 			if decodeErr != nil {
-				return fmt.Errorf("decode entry: %w", decodeErr)
+				return last, fmt.Errorf("decode entry: %w", decodeErr)
 			}
 			if pos.skip {
 				pos.skip = false
@@ -4788,14 +4834,15 @@ func runFollow(conn net.Conn, opts options) error {
 				continue
 			}
 			if err := render(out, opts.format, evt, ro); err != nil {
-				return fmt.Errorf("render: %w", err)
+				return last, fmt.Errorf("render: %w", err)
 			}
+			last = &entryRef{ts: evt.Ts, mts: evt.Mts, boot: evt.BootID}
 		case control.RplyJournalErr:
-			return fmt.Errorf("server: %s", string(body))
+			return last, fmt.Errorf("server: %s", string(body))
 		case control.RplyBadReq:
-			return errors.New("server rejected CmdJournalSubscribe (older slinit without follow support?)")
+			return last, errors.New("server rejected CmdJournalSubscribe (older slinit without follow support?)")
 		default:
-			return fmt.Errorf("unexpected reply type %d", typ)
+			return last, fmt.Errorf("unexpected reply type %d", typ)
 		}
 	}
 }

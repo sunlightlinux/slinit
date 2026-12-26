@@ -82,6 +82,12 @@ verified with `git tag -v`.
   the login manager, and so does this now. Name the user to be sure of
   another one (`enable-linger root`). From outside any login it is still
   the user the command runs as.
+- **`slinit-journalctl -f --cursor-file FILE` stores the cursor** of the
+  last entry it showed when it ends: at Ctrl-C, SIGTERM or SIGHUP, which it
+  then exits 0 for, or when slinit closes the connection. The file was only
+  read, so each follow showed the same entries again. `--show-cursor` is
+  printed then too. A script that wants a fixed starting point can pass it
+  with `--after-cursor "$(cat FILE)"`.
 
 ### Added
 
