@@ -815,6 +815,16 @@ Query a rescue image:
 */run/slinit-journald.ctl*
 :   Admin control socket for **--flush** / **--relinquish-var**.
 
+# ENVIRONMENT
+
+**NO_COLOR**, **TERM**
+:   On a terminal the messages of the short, with-unit and cat formats are
+    coloured by priority: red for **err** and worse, yellow for
+    **warning**, bold for **notice**, grey for **debug**; what **--grep**
+    found is shown in another (since 4.25.0). With **NO_COLOR** set to
+    anything, with **TERM** unset or **dumb**, and wherever the output is
+    not a terminal, there is no colour.
+
 # SEE ALSO
 
 **slinit-journald**(8), **slinit-journal-migrate**(8),

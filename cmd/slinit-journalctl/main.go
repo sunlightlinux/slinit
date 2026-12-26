@@ -30,6 +30,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -117,6 +118,7 @@ func main() {
 		return
 	}
 
+	opts.color = stdoutColor()
 	if err := runQuery(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-journalctl: %v\n", err)
 		os.Exit(1)
@@ -153,6 +155,7 @@ type options struct {
 	exceptBoot  string           // boot whose entries selectFromFiles leaves out (see olderBoots)
 	cursor      string           // -c CURSOR — resume from a cursor produced by --show-cursor
 	showCursor  bool             // --show-cursor — print a resumable cursor after output
+	color       bool             // stdout is a terminal that shows colours
 	emptyArg    string           // the last option of emptyVerifyArg given an empty argument
 	verify      bool             // --verify — walk FSS tag chain on a --file binary journal
 	fssKeyPath  string           // --fss-key PATH — key for --verify
@@ -5067,6 +5070,9 @@ type renderOpts struct {
 	delta *deltaState
 	// stamp, when set, replaces the timestamp renderShort formats.
 	stamp string
+	// color paints a message by its priority; grepRE is what is lit in it.
+	color  bool
+	grepRE *regexp.Regexp
 }
 
 // deltaState is what short-delta remembers of the entry before.
@@ -5087,6 +5093,14 @@ func buildRenderOpts(opts options) renderOpts {
 		truncateNewline: opts.truncateNewline,
 		noFull:          opts.noFull,
 		all:             opts.allFields,
+		color:           opts.color,
+	}
+	if opts.color && opts.grep != "" {
+		pattern := opts.grep
+		if shouldGrepInsensitive(opts) {
+			pattern = "(?i)" + pattern
+		}
+		ro.grepRE, _ = regexp.Compile(pattern) // the query has refused a bad one
 	}
 	if len(opts.outputFields) > 0 {
 		ro.outputFields = make(map[string]bool, len(opts.outputFields))
@@ -5360,6 +5374,7 @@ func renderShort(out io.Writer, e *journal.Event, tf timeFormat, ro renderOpts) 
 		prefix = fmt.Sprintf("%s %s %s%s: ", stamp(e), ro.displayField(host), ro.displayField(identOf(e)), pidPart)
 	}
 	msg := ro.displayMsg(ro.truncateMsg(e.Msg), utf8.RuneCountInString(prefix))
+	msg = ro.paintMsg(e.Prio, msg, utf8.RuneCountInString(prefix))
 	if _, err := fmt.Fprintf(out, "%s%s\n", prefix, msg); err != nil {
 		return err
 	}
@@ -5411,11 +5426,11 @@ func renderCat(out io.Writer, e *journal.Event, ro renderOpts) error {
 			if name == "MESSAGE" {
 				value = ro.truncateMsg(value)
 			}
-			_, err = fmt.Fprintln(out, ro.displayMsg(value, -1))
+			_, err = fmt.Fprintln(out, ro.paintMsg(e.Prio, ro.displayMsg(value, -1), 0))
 		})
 		return err
 	}
-	_, err := fmt.Fprintln(out, ro.displayMsg(ro.truncateMsg(e.Msg), -1))
+	_, err := fmt.Fprintln(out, ro.paintMsg(e.Prio, ro.displayMsg(ro.truncateMsg(e.Msg), -1), 0))
 	return err
 }
 
@@ -5770,6 +5785,7 @@ func renderWithUnit(out io.Writer, e *journal.Event, ro renderOpts) error {
 		prefix += fmt.Sprintf("%s: ", ident)
 	}
 	msg := ro.displayMsg(ro.truncateMsg(e.Msg), utf8.RuneCountInString(prefix))
+	msg = ro.paintMsg(e.Prio, msg, utf8.RuneCountInString(prefix))
 	if _, err := fmt.Fprintf(out, "%s%s\n", prefix, msg); err != nil {
 		return err
 	}

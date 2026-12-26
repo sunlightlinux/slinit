@@ -141,6 +141,10 @@ verified with `git tag -v`.
 - **`slinit-journalctl /dev/sda`** (any device node) shows what the kernel
   logged in this boot for the device and for those it is on, such as its
   disk and controller, as journalctl does. It was refused.
+- **`slinit-journalctl` colours messages on a terminal** by their priority,
+  as journalctl does: red for errors, yellow for warnings, bold for notices,
+  grey for debug, and what `--grep` found is lit. Output that is not a
+  terminal is unchanged; `NO_COLOR` turns the colours off.
 
 ### Fixed
 
