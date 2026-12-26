@@ -212,6 +212,14 @@ func (p *presetter) apply(unit, svc string, all bool) error {
 		for _, i := range instances {
 			svcs = append(svcs, svc+i)
 		}
+		// The disable of a template is that of every instance, as systemctl
+		// removes all the links to it.
+		if action == "disable" {
+			var err error
+			if svcs, err = p.enabledInstances(native, svc, all); err != nil {
+				return err
+			}
+		}
 	}
 	for _, s := range svcs {
 		if err := p.link(native, s, action == "enable"); err != nil {
@@ -221,14 +229,50 @@ func (p *presetter) apply(unit, svc string, all bool) error {
 	return nil
 }
 
-// link makes or removes the link that enables svc, whose description is in
-// dir ("" for a unit's).
-func (p *presetter) link(dir, svc string, enable bool) error {
-	from := p.from
+// enabledInstances are the instances of the template svc ("getty@") that are
+// enabled. One that is a slinit description of its own is not the template's,
+// and with preset-all neither is one with a unit file of its own, which has
+// its own turn.
+func (p *presetter) enabledInstances(dir, svc string, all bool) ([]string, error) {
+	link, _, err := p.linkPath(dir, svc+"x")
+	if err != nil {
+		return nil, err
+	}
+	own := func(dirs []string, name string) bool {
+		return slices.ContainsFunc(dirs, func(d string) bool {
+			_, err := os.Lstat(filepath.Join(d, name))
+			return err == nil
+		})
+	}
+	entries, err := os.ReadDir(filepath.Dir(link))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	var svcs []string
+	for _, e := range entries {
+		n := strings.TrimSuffix(e.Name(), ".service")
+		if !strings.HasPrefix(n, svc) || n == svc || slices.Contains(svcs, n) || own(p.svcDirs, n) || all && own(p.unitDirs, n+".service") {
+			continue
+		}
+		svcs = append(svcs, n)
+	}
+	return svcs, nil
+}
+
+// linkPath is the link that enables svc, whose description is in dir ("" for
+// a unit's), and the service it is enabled from.
+func (p *presetter) linkPath(dir, svc string) (link, from string, err error) {
+	from = p.from
 	if from == "" && dir == "" {
 		from = "boot"
 	}
-	link, from, err := offlineLinkPathIn(p.svcDirs, dir, from, svc)
+	return offlineLinkPathIn(p.svcDirs, dir, from, svc)
+}
+
+// link makes or removes the link that enables svc, whose description is in
+// dir ("" for a unit's).
+func (p *presetter) link(dir, svc string, enable bool) error {
+	link, from, err := p.linkPath(dir, svc)
 	if err != nil {
 		return err
 	}
