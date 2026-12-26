@@ -490,11 +490,14 @@ func TestStartedWhileItsDependencyWaits(t *testing.T) {
 // What waits for a service that restarts goes on waiting when a dependency of
 // that one restarts meanwhile: nothing of it runs yet. Its start was called off.
 func TestDependencyRestartKeepsTheWaiting(t *testing.T) {
-	for _, how := range []string{"restart", "stop, start", "stop"} {
+	for _, how := range []string{"restart", "stop, start", "stop", "restart = yes"} {
 		t.Run(how, func(t *testing.T) {
 			set, _ := newTestSet()
 			svcs := addTestSvcs(t, set, "db", "mid", "app")
 			db, mid, app := svcs[0], svcs[1], svcs[2]
+			if how == "restart = yes" {
+				mid.SetAutoRestart(RestartAlways)
+			}
 			mid.autoStop = false
 			for _, d := range [][2]*testSvc{{mid, db}, {app, mid}} {
 				if err := set.AddDependency(d[0], d[1], DepRegular); err != nil {
@@ -502,7 +505,7 @@ func TestDependencyRestartKeepsTheWaiting(t *testing.T) {
 				}
 			}
 			set.StartService(mid)
-			if how == "restart" {
+			if how == "restart" || how == "restart = yes" {
 				set.RestartService(mid)
 			} else {
 				set.StartService(db) // not to go down with it
@@ -558,4 +561,35 @@ func TestUnpinMakesTheRestartPutOff(t *testing.T) {
 			wantActive(t, set, 0)
 		})
 	}
+}
+
+// A stop for a conflict is another matter. a wants b, conflicts with it, and
+// starts c, which requires a, when it ends: the start of b that a asks for on
+// its way is given up, and a and c stay up. They must not go round.
+func TestConflictEndsAWantedStart(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "a", "b", "c")
+	a, b, c := svcs[0], svcs[1], svcs[2]
+	for _, s := range svcs {
+		s.SetAutoRestart(RestartAlways)
+	}
+	b.SetAutoRestart(RestartOnSuccess)
+	c.delayRestart = true
+	a.SetConflicts([]string{"b"})
+	a.chainTo, a.Flags.AlwaysChain = "c", true
+	if err := set.AddDependency(a, b, DepSoft); err != nil {
+		t.Fatal(err)
+	}
+	if err := set.AddDependency(c, a, DepRegular); err != nil {
+		t.Fatal(err)
+	}
+	set.StartService(a)
+	wantState(t, a, StateStarted)
+	wantState(t, b, StateStopped)
+	wantState(t, c, StateStarted)
+	if c.restartArmed {
+		t.Error("c waits to start again")
+	}
+	set.StopAllServices(ShutdownPoweroff)
+	wantActive(t, set, 0)
 }

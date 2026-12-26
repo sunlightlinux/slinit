@@ -7174,9 +7174,10 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 		// On its way down already, to start again: a restart asked for, or a
 		// start that came after the stop, its own or a dependent's
 		// (startAnew). A dependency that goes down meanwhile (ForcedStop)
-		// does not call that off, and the start waits for it.
-		if !wantedRestart && sr.state.Load() == StateStopping && sr.desired.Load() == StateStarted &&
-			(sr.startExplicit || sr.startAnew || sr.restarting && !sr.restartOff) {
+		// does not call that off, and the start waits for it. A stop for
+		// a conflict, queued before a dependent's start, does.
+		if (!wantedRestart || forRestart) && sr.state.Load() == StateStopping && sr.desired.Load() == StateStarted &&
+			(sr.startExplicit || sr.startAnew && sr.forceStop || sr.restarting && !sr.restartOff) {
 			forRestart, restartDeps = true, true
 		}
 	}

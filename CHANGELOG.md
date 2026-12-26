@@ -797,6 +797,8 @@ verified with `git tag -v`.
   called off when a dependency of that service restarts, or dies,
   meanwhile.** The one that waited was stopped with nothing of it launched
   yet, and stayed down without a `restart` setting.
+  yet, and stayed down without a `restart` setting. That goes for a service
+  on its way down with or without a `restart` setting itself.
 - **`slinitctl unpin` restarts a service whose dependency was restarted
   while it was starting.** With `slinitctl start --pin` asked for during
   that start, the unpin stopped the service, and the dependency with it.
