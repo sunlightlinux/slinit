@@ -302,6 +302,19 @@ verified with `git tag -v`.
 - **The buffer of `log-type = buffer` grows with what is written to it.**
   Each service had all of its `log-buffer-size` (8 kB) from the start. slinit
   with 2000 such services that write nothing: 76.7 MB, was 79.7 MB.
+- **slinit-logind: one user can no longer hold every inhibitor lock.**
+  Anyone may take a delay lock, and once all of `InhibitorsMax=` were
+  taken the next user's screen locker got none. While a quarter or less
+  is left, a user other than root who holds half of all there may be, or
+  more, is refused with `LimitsExceeded`. systemd-logind has only the
+  common limit; nothing changes for a user below half of it, or for
+  root.
+- **`slinit-loginctl enable-linger` and `disable-linger` with no user, run
+  through sudo, act on the user of the session.** They acted on root,
+  who then lingered in the user's place; loginctl leaves the choice to
+  the login manager, and so does this now. Name the user to be sure of
+  another one (`enable-linger root`). From outside any login it is still
+  the user the command runs as.
 
 ## [4.24.2] — 2026-12-26
 

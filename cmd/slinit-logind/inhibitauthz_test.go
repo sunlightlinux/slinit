@@ -128,6 +128,38 @@ func TestInhibitorsOfOneUserLeaveSomeToOthers(t *testing.T) {
 	}
 }
 
+// Root has no share: with half of the locks and a quarter left, where a
+// user is refused, it gets more.
+func TestInhibitorsOfRootHaveNoShare(t *testing.T) {
+	for _, tc := range []struct {
+		uid  uint32
+		full bool
+	}{{0, false}, {1000, true}} {
+		r := newInhibitRegistry()
+		r.setMax(16)
+		var err error
+		take := func(uid uint32, n int) {
+			t.Helper()
+			for range n {
+				var c *os.File
+				if c, _, err = r.add("sleep", "w", "y", "delay", uid, 1); err != nil {
+					return
+				}
+				t.Cleanup(func() { c.Close() })
+			}
+		}
+		if take(tc.uid, 8); err != nil {
+			t.Fatal(err)
+		}
+		if take(1001, 4); err != nil {
+			t.Fatal(err)
+		}
+		if take(tc.uid, 1); errors.Is(err, errTooManyInhibitors) != tc.full {
+			t.Errorf("uid %d with 8 of 16 locks and 4 left: err = %v, want refused = %v", tc.uid, err, tc.full)
+		}
+	}
+}
+
 // Inhibit's strings are bounded: a lock lasts as long as its holder
 // wants, and anyone may take a delay lock.
 func TestInhibitRefusesLongStrings(t *testing.T) {
