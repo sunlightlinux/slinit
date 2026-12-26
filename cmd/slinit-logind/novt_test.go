@@ -157,7 +157,7 @@ func TestOnlyTheFrontSessionActsForTheSeat(t *testing.T) {
 	openOnSeat(t, m, "c1", 1000)
 	openOnSeat(t, m, "c2", 1000)
 	for id, want := range map[string]bool{"c1": false, "c2": true} {
-		if err := (&sessionObject{m: m, id: id}).SetBrightness(":1.alice", "backlight", "panel", 7); (err == nil) != want {
+		if err := (&sessionObject{m: m, id: id}).SetBrightness(":1.alice", dbus.Message{}, "backlight", "panel", 7); (err == nil) != want {
 			t.Errorf("SetBrightness from %s: %v, want allowed=%v", id, err, want)
 		}
 	}

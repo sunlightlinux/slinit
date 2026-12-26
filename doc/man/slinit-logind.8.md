@@ -185,7 +185,12 @@ GNOME's settings-daemon drives its brightness keys and slider through it.
 *max_brightness*. The caller must own the session, or be root, and the
 session must be the foreground session of a local seat. That last part is
 stricter than systemd, which counts a session without a seat as active
-and so lets an ssh login dim the console.
+and so lets an ssh login dim the console. A device that udev puts on
+another seat (*ID_SEAT*) is refused.
+
+One value is written at a time (since 4.25.0). Of those that arrive
+during a write only the newest is written after it, so a slider does not
+queue up writes on a panel that is slow to change.
 
 # DEVICE ACCESS
 

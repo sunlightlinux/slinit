@@ -182,6 +182,21 @@ verified with `git tag -v`.
   link while `fs.protected_hardlinks` is off**, as `f`, `F`, `z` and the
   other types already did. Such a link can be a user's, to a file that is
   not theirs. The file is emptied only once it has passed the checks.
+### Fixed
+
+- **slinit-logind: `Session.SetBrightness` writes one value at a time.**
+  Each call wrote the device by itself. On a panel slow to write, a
+  brightness slider had many writes under way at once, and the one that
+  ended last, not the one sent last, decided the brightness. Now, as in
+  systemd-logind and elogind, a value that arrives during a write waits,
+  a newer one replaces it, and each call is answered once its value or
+  the one that replaced it has been written.
+- **slinit-logind: `Session.SetBrightness` checks the device's seat and
+  answers with systemd's errors.** A backlight or LED that udev puts on
+  another seat (`ID_SEAT`) is refused. A session that is not in the
+  foreground, or has no seat, gets
+  `org.freedesktop.login1.NotYourDevice` instead of `AccessDenied`, and
+  a failed write `System.Error.EPROTO` instead of `Failed`.
 
 ## [4.24.2] — 2026-12-26
 

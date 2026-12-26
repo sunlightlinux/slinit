@@ -369,12 +369,12 @@ func (m *manager) registerSessionAliases() {
 
 // SetBrightness on .../session/auto is how gnome-settings-daemon's
 // backlight code reaches it, so the alias has to carry it.
-func (a *sessionAlias) SetBrightness(sender dbus.Sender, subsystem, name string, brightness uint32) *dbus.Error {
+func (a *sessionAlias) SetBrightness(sender dbus.Sender, msg dbus.Message, subsystem, name string, brightness uint32) *dbus.Error {
 	so, err := a.resolve(sender)
 	if err != nil {
 		return err
 	}
-	return so.SetBrightness(sender, subsystem, name, brightness)
+	return so.SetBrightness(sender, msg, subsystem, name, brightness)
 }
 
 func (a *sessionAlias) SetType(sender dbus.Sender, typ string) *dbus.Error {
