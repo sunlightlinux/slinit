@@ -28,8 +28,8 @@ import (
 // adds by itself are these here:
 //
 //   - the mount units on the way to the mount point and to a What= that is
-//     a path: depends-on, where such units are; /etc/fstab's mount points
-//     on the way are checked at the start (assert-mounts-for);
+//     a path: depends-on, where such units are in /etc or /run; /etc/fstab's
+//     mount points on the way are checked at the start (assert-mounts-for);
 //   - the device: slinit has no device units, so the start waits for the
 //     node to appear, 90 s as DefaultDeviceTimeoutSec=;
 //   - local-fs-pre.target and remote-fs-pre.target: after the services that
@@ -503,12 +503,15 @@ func (cfg *SystemdConfig) mountUnitFile(unit string) string {
 }
 
 // mountUnitsOn are the mount units on the way to path, the ones systemd
-// would order a unit with RequiresMountsFor=path after. One of a package
-// for a mount point /etc/fstab has too is left out: systemd takes the
-// entry's, and here the services that mount /etc/fstab see to it. So is one
-// systemd would not load.
-func mountUnitsOn(cfg *SystemdConfig, path string) []string {
-	var units []string
+// would order a unit with RequiresMountsFor=path after. One systemd would
+// not load is left out.
+//
+// Those of a package are apart, and start nothing: systemd would mount them,
+// but a machine that has run without may have files in the directory, which
+// a mount hides (a packaged tmp.mount, over a /tmp in use). One for a mount
+// point /etc/fstab has too is not even among them: systemd takes the
+// entry's, and here the services that mount /etc/fstab see to it.
+func mountUnitsOn(cfg *SystemdConfig, path string) (units, packaged []string) {
 	for p := filepath.Clean(path); filepath.IsAbs(p) && p != "/"; p = filepath.Dir(p) {
 		unit, err := unitname.FromPath(p, ".mount")
 		if err != nil || unit == cfg.svcName || slices.Contains(units, unit) {
@@ -518,18 +521,25 @@ func mountUnitsOn(cfg *SystemdConfig, path string) []string {
 		if file == "" || packagedUnit(file) && inFstab(p) {
 			continue
 		}
-		if _, _, err := cfg.readMountUnit(file, unit); err == nil {
+		if _, _, err := cfg.readMountUnit(file, unit); err != nil {
+			continue
+		}
+		if packagedUnit(file) {
+			packaged = append(packaged, unit)
+		} else {
 			units = append(units, unit)
 		}
 	}
-	return units
+	return units, packaged
 }
 
-// packagedUnit reports a unit of a package, which systemd reads after those
-// systemd-fstab-generator makes.
+// packagedUnit reports a unit in another directory than the administrator's
+// and the running system's.
 func packagedUnit(path string) bool {
-	return !strings.HasPrefix(path, "/etc/") && !strings.HasPrefix(path, "/run/")
+	return !slices.ContainsFunc(sdAdminDirs, func(d string) bool { return underPath(path, d) })
 }
+
+var sdAdminDirs = []string{"/etc", "/run"} // for tests
 
 var sdFstabPath = fstab.DefaultPath // for tests
 
@@ -540,13 +550,20 @@ func inFstab(where string) bool {
 	})
 }
 
-// finishMountsFor adds the mount units on the way to the paths of
-// RequiresMountsFor= and WantsMountsFor=, which mapRequiresMountsFor and
+// finishMountsFor adds the mount units of /etc and /run on the way to the
+// paths of RequiresMountsFor= and WantsMountsFor=, which mapRequiresMountsFor and
 // mapWantsMountsFor have made checks of /etc/fstab's mount points.
 func finishMountsFor(cfg *SystemdConfig) []SystemdWarning {
 	var warns []SystemdWarning
 	add := func(key, path, setting string, list *[]string) {
-		for _, u := range mountUnitsOn(cfg, path) {
+		units, packaged := mountUnitsOn(cfg, path)
+		for _, u := range packaged {
+			if !slices.Contains(cfg.depends, u) && !slices.Contains(cfg.waitsFor, u) {
+				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s=%s: %s, a package's mount unit on the way, is not started for it, "+
+					"as systemd would: the mount would hide what is in the directory now. To have it, add `%s %s`", key, path, u, setting, u)})
+			}
+		}
+		for _, u := range units {
 			if slices.Contains(cfg.depends, u) || slices.Contains(*list, u) {
 				continue
 			}

@@ -22,9 +22,10 @@ func mountLoader(t *testing.T, units, native map[string]string) (*DirLoader, str
 			}
 		}
 	}
-	oldPath, oldTab := slinitMountPath, sdFstabPath
+	oldPath, oldTab, oldAdmin := slinitMountPath, sdFstabPath, sdAdminDirs
 	slinitMountPath, sdFstabPath = func() string { return "/usr/bin/slinit-mount" }, filepath.Join(unitDir, "fstab")
-	t.Cleanup(func() { slinitMountPath, sdFstabPath = oldPath, oldTab })
+	sdAdminDirs = []string{unitDir} // stands for /etc/systemd/system
+	t.Cleanup(func() { slinitMountPath, sdFstabPath, sdAdminDirs = oldPath, oldTab, oldAdmin })
 	dl := NewDirLoader(service.NewServiceSet(&testConsumerLogger{}), []string{svcDir})
 	dl.SetSystemdDirs([]string{unitDir})
 	return dl, unitDir
@@ -188,17 +189,15 @@ func TestMountUnitOrder(t *testing.T) {
 // is on, pull in the mount units on the way.
 func TestMountUnitsOnTheWay(t *testing.T) {
 	units := map[string]string{
-		"srv.mount":          "[Mount]\nWhat=tmpfs\n",
-		"srv-a-b.mount":      "[Mount]\nWhat=/img/x\nOptions=bind\n",
-		"img.mount":          "[Mount]\nWhat=tmpfs\n",
-		"broken.mount":       "[Mount]\nWhat=tmpfs\nWhere=/elsewhere\n",
-		"masked.mount":       "",
-		"in\\x2dfstab.mount": "[Mount]\nWhat=tmpfs\nWhere=/in-fstab\n",
-		"native.mount":       "[Mount]\nWhat=tmpfs\n",
-		"fstab":              "/dev/sda3 /in-fstab ext4 defaults 0 0\n",
-		"needs.service":      "[Unit]\nRequiresMountsFor=/srv/a/b/c /broken/x /masked /in-fstab /native/x\n[Service]\nExecStart=/bin/true\n",
-		"wants.service":      "[Unit]\nWantsMountsFor=/srv/a\n[Service]\nExecStart=/bin/true\n",
-		"reset.service":      "[Unit]\nRequiresMountsFor=/srv\nRequiresMountsFor=\n[Service]\nExecStart=/bin/true\n",
+		"srv.mount":     "[Mount]\nWhat=tmpfs\n",
+		"srv-a-b.mount": "[Mount]\nWhat=/img/x\nOptions=bind\n",
+		"img.mount":     "[Mount]\nWhat=tmpfs\n",
+		"broken.mount":  "[Mount]\nWhat=tmpfs\nWhere=/elsewhere\n",
+		"masked.mount":  "",
+		"native.mount":  "[Mount]\nWhat=tmpfs\n",
+		"needs.service": "[Unit]\nRequiresMountsFor=/srv/a/b/c /broken/x /masked /native/x\n[Service]\nExecStart=/bin/true\n",
+		"wants.service": "[Unit]\nWantsMountsFor=/srv/a\n[Service]\nExecStart=/bin/true\n",
+		"reset.service": "[Unit]\nRequiresMountsFor=/srv\nRequiresMountsFor=\n[Service]\nExecStart=/bin/true\n",
 	}
 	dl, _ := mountLoader(t, units, map[string]string{"native.mount": "type = internal\n"})
 	for name, want := range map[string]struct{ depends, waits []string }{
@@ -219,6 +218,43 @@ func TestMountUnitsOnTheWay(t *testing.T) {
 	}
 	if n := len(svc.Record().Dependencies()); n != 2 {
 		t.Errorf("%d dependencies loaded", n)
+	}
+}
+
+// A package's mount unit is started by nothing that has a path on it, only
+// noted; one for a mount point of /etc/fstab not even that.
+func TestPackagedMountUnitsOnTheWay(t *testing.T) {
+	dl, dir := mountLoader(t, map[string]string{
+		"srv.mount":     "[Mount]\nWhat=tmpfs\n",
+		"needs.service": "[Unit]\nRequiresMountsFor=/tmp/x /srv/x /tab /over\nWantsMountsFor=/var/tmp\n[Service]\nExecStart=/bin/true\n",
+		"over.mount":    "[Mount]\nWhat=tmpfs\n",
+		"fstab":         "/dev/sda3 /tab ext4 defaults 0 0\n",
+	}, nil)
+	vendor := t.TempDir()
+	for _, n := range []string{"tmp", "tab", "var-tmp", "over"} {
+		writeUnit(t, vendor, n+".mount", "[Mount]\nWhat=tmpfs\nType=tmpfs\n")
+	}
+	dl.SetSystemdDirs([]string{dir, vendor})
+	d := mountDesc(t, dl, "needs")
+	if want := []string{"srv.mount", "over.mount"}; !slices.Equal(d.DependsOn, want) || len(d.WaitsFor) != 0 {
+		t.Errorf("depends-on %q, waits-for %q, want %q and none", d.DependsOn, d.WaitsFor, want)
+	}
+	if d := mountDesc(t, dl, "tmp.mount"); d.Type != service.TypeScripted {
+		t.Errorf("tmp.mount by its name: %v", d.Type)
+	}
+	_, warns, err := ConvertSystemdUnitIn(filepath.Join(dir, "needs.service"), []string{dir, vendor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notes []string
+	for _, w := range warns {
+		if strings.Contains(w.Msg, "a package's mount unit") {
+			notes = append(notes, w.Level+" "+w.Msg)
+		}
+	}
+	if len(notes) != 2 || !strings.HasPrefix(notes[0], "NOTE RequiresMountsFor=/tmp/x: tmp.mount,") || !strings.Contains(notes[0], "`depends-on: tmp.mount`") ||
+		!strings.HasPrefix(notes[1], "NOTE WantsMountsFor=/var/tmp: var-tmp.mount,") {
+		t.Errorf("notes %q", notes)
 	}
 }
 

@@ -53,6 +53,19 @@ timeout 20 slinitctl --system start "$T" 2>&1
 assert_contains "$(mnt /srv/t655-tmp)" "size=2048k" "the changed unit mounts with the new Options="
 timeout 20 slinitctl --system stop "$T" 2>&1
 
+# A package's mount unit is not started for a path on it.
+mkdir -p /usr/lib/systemd/system /srv/t655pkg
+printf '[Mount]\nWhat=tmpfs\nType=tmpfs\n' > /usr/lib/systemd/system/srv-t655pkg.mount
+printf '[Unit]\nRequiresMountsFor=/srv/t655pkg\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n' \
+    > /etc/systemd/system/test-655pkg.service
+timeout 20 slinitctl --system start test-655pkg 2>&1
+assert_service_state test-655pkg STARTED "a service on a packaged mount unit's path starts"
+assert_eq "$(mnt /srv/t655pkg)" "" "and nothing is mounted over the directory"
+timeout 20 slinitctl --system start srv-t655pkg.mount 2>&1
+assert_contains "$(mnt /srv/t655pkg)" "tmpfs" "started by name, it is mounted"
+timeout 20 slinitctl --system stop srv-t655pkg.mount 2>&1
+rm -f /usr/lib/systemd/system/srv-t655pkg.mount /etc/systemd/system/test-655pkg.service
+
 out=$(timeout 20 slinitctl --system start srv-t655wrong.mount 2>&1); rc=$?
 assert_eq "$([ "$rc" -ne 0 ] && echo refused)" "refused" "a unit whose name is not its Where= is refused"
 echo "$out"

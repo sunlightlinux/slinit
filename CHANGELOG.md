@@ -284,12 +284,17 @@ verified with `git tag -v`.
   instance). A `MemoryMax=` set that way was lost when the machine came to
   slinit. Compat: drop-ins left there apply now; delete them where they
   should not.
-- **`RequiresMountsFor=` and `WantsMountsFor=` start the mount units on
-  the way** (`depends-on:`, `waits-for:`); only `/etc/fstab`'s mount
-  points were looked at. Compat: a service whose path is on a mount that a
-  `.mount` unit in a unit directory describes now starts that unit first,
-  and does not start when it fails. A mask on the mount unit, or a slinit
-  description of its name, keeps it out.
+- **`RequiresMountsFor=` and `WantsMountsFor=` start the mount units of
+  `/etc` and `/run` on the way** (`depends-on:`, `waits-for:`); only
+  `/etc/fstab`'s mount points were looked at. Compat: a service whose path
+  is on a mount that a `.mount` unit in `/etc/systemd` or `/run/systemd`
+  describes now starts that unit first, and with `RequiresMountsFor=` does
+  not start when it fails. Where something is mounted already, whatever it
+  is, nothing is mounted over it. A mount unit of a package (`/usr/lib`,
+  `/lib`, `/usr/local/lib`, such as a `tmp.mount`) is not started for a
+  path, where systemd would: it would hide what is in the directory now. A
+  note names it; add `depends-on:` or start it by name to have it. A mask on
+  the mount unit, or a slinit description of its name, keeps it out.
 - **Settings of `.timer` and `.path` units that were left out with a
   warning now act** (`WakeSystem=yes`, every `OnBootSec=` and
   `OnActiveSec=` line, `TriggerLimitBurst=` and

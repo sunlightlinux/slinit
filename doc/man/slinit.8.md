@@ -730,11 +730,14 @@ shutdown, unmounts it (**stop-when-unneeded = never**, see
 **slinit-service**(5)). As in systemd the unit's name has to be its path
 (**systemd-escape -p \--suffix=mount** */srv/my-data* is
 *srv-my\x2ddata.mount*), or the unit is refused, and so is one for */* or
-an API filesystem such as */dev/shm*. The mount units on the way to
+an API filesystem such as */dev/shm*. The mount units in */etc* and
+*/run* on the way to
 **Where=**, and to a **What=** that is a path, are dependencies, and so are
 those on the way to a **RequiresMountsFor=** (**depends-on**) or
-**WantsMountsFor=** (**waits-for**) path of any unit; a packaged unit for a
-mount point */etc/fstab* has as well is not. A device is waited for, 90
+**WantsMountsFor=** (**waits-for**) path of any unit. One of a package, in
+any other directory, is not: mounted for the first time, it would hide what
+is in the directory, so a note names it instead. Where something is mounted
+already nothing is mounted over it. A device is waited for, 90
 seconds. Unless **DefaultDependencies=no** a unit is ordered after the
 services *root-rw*, *system-mounts*, *filesystems*, *local-fs* and
 *localmount*, and with a network filesystem or **_netdev** it waits for the
