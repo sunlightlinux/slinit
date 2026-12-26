@@ -600,7 +600,8 @@ verified with `git tag -v`.
   once, when the shutdown began. One that came to be the last hold after that
   was not: another `stops-last` service had required the same one and its
   start failed in the shutdown, or a dependency came back from its
-  `restart-delay` then and started what it waits for.
+  `restart-delay` then and started what it waits for. So did one
+  that has a dependency of its own.
 - **An unpinned service no longer runs on without a dependency that failed.**
   Where a hard dependency was restarted and could not start again while the
   service was pinned started, `slinitctl unpin` left the service STARTED

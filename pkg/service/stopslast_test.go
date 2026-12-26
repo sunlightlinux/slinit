@@ -256,6 +256,34 @@ func TestStopsLastFailingLeavesASoftHold(t *testing.T) {
 	wantActive(t, set, 0)
 }
 
+// The same where that service has a dependency of its own, which holds up the
+// shutdown as well: whichever of the two is found first, the hold is let go of.
+func TestStopsLastSoftHoldWithADependency(t *testing.T) {
+	hung := 0
+	for range 60 { // the order is that of a map
+		set, _ := newTestSet()
+		sv := addTestSvcs(t, set, "sub", "base", "last", "failing", "other")
+		sub, base, last, failing, other := sv[0], sv[1], sv[2], sv[3], sv[4]
+		failing.autoStart, other.autoStop = false, false
+		last.Flags.StopsLast, failing.Flags.StopsLast = true, true
+		base.AddDep(sub, DepRegular)
+		last.AddDep(base, DepWaitsFor)
+		failing.AddDep(base, DepRegular)
+		for _, s := range sv[2:] {
+			set.StartService(s)
+		}
+		set.StopAllServices(ShutdownHalt)
+		set.WithGraphLock(func() { failing.failedToStart(false, true); set.processQueuesLocked() })
+		stoppedNow(set, other)
+		if set.CountActiveServices() != 0 {
+			hung++
+		}
+	}
+	if hung > 0 {
+		t.Errorf("the shutdown waits for good in %d of 60 runs", hung)
+	}
+}
+
 // The same for one started in the shutdown, where a dependency of a service
 // kept until last comes back from its restart delay and starts what it needs.
 func TestStopsLastStartingBringsUpASoftDependency(t *testing.T) {

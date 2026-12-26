@@ -1112,17 +1112,22 @@ func (ss *ServiceSet) dropSoftHoldsOfPinned(svcs []Service) {
 // dropSoftHoldsOn is dropSoftHoldsOfPinned for svc, which came to be held so
 // only after the shutdown began: another service kept until last pinned it,
 // and has failed since, or it was started for one that was still starting.
-// Reports whether it let go of anything. Caller holds queueMu.
-func (ss *ServiceSet) dropSoftHoldsOn(svc Service) bool {
+// svc may be only what such a service depends on, so the ones that hold it
+// are looked at too. seen has those done. Reports whether it let go of
+// anything. Caller holds queueMu.
+func (ss *ServiceSet) dropSoftHoldsOn(svc Service, seen map[Service]bool) bool {
 	rec := svc.Record()
-	if rec.desired.Load() == StateStopped {
-		return false // on its way down
+	if seen[svc] || rec.desired.Load() == StateStopped {
+		return false // done, or on its way down
 	}
+	seen[svc] = true
 	dropped := false
 	for _, dept := range rec.dependents {
 		if !dept.IsHard() && dept.HoldingAcq && dept.From.Record().IsStartPinned() {
 			dept.HoldingAcq = false
 			rec.Release(true)
+			dropped = true
+		} else if dept.HoldingAcq && !dept.From.Record().IsStartPinned() && ss.dropSoftHoldsOn(dept.From, seen) {
 			dropped = true
 		}
 	}
@@ -1152,7 +1157,7 @@ func (ss *ServiceSet) releaseStopsLastLocked() bool {
 			inSet := ss.records[b.Name()] == b
 			ss.mu.RUnlock()
 			if inSet {
-				return ss.dropSoftHoldsOn(b)
+				return ss.dropSoftHoldsOn(b, map[Service]bool{})
 			}
 		}
 	}
@@ -1169,7 +1174,7 @@ func (ss *ServiceSet) releaseStopsLastLocked() bool {
 		if rec.state.Load() != StateStopped {
 			ss.mu.RUnlock()
 			ss.stopsLastBlocker = svc
-			return ss.dropSoftHoldsOn(svc)
+			return ss.dropSoftHoldsOn(svc, map[Service]bool{})
 		}
 	}
 	ss.mu.RUnlock()
