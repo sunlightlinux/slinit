@@ -5005,9 +5005,11 @@ func (sr *ServiceRecord) Stop(bringDown bool) {
 	}
 }
 
-// Restart restarts the service. Returns true if restart was issued.
+// Restart restarts the service. Returns true if restart was issued. Not of one
+// pinned started: the pin refuses the stop, and the unpin would make up for
+// it, long after, as a forced stop.
 func (sr *ServiceRecord) Restart() bool {
-	if sr.state.Load() == StateStarted {
+	if sr.state.Load() == StateStarted && !sr.IsStartPinned() {
 		sr.stopReason = ReasonNormal
 		sr.forceStop = true
 		sr.doStop(true)

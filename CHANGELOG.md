@@ -355,6 +355,11 @@ verified with `git tag -v`.
   that the start failed, and the service stayed STARTING with no
   timer left. So did one that a pinned service waited for. The start now
   fails, and the pin goes with it, as at `start-timeout`.
+- **`slinitctl unpin` could stop a service that had nothing wrong.** The
+  restart of a service restarts what it is `prepared-by` too. Where a start
+  pin refused that, the refused stop was kept, and the unpin carried it out,
+  as a forced one: both services went down, for good without a `restart`
+  setting.
 
 ## [4.24.2] — 2026-12-26
 

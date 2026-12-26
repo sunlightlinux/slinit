@@ -242,3 +242,31 @@ func TestUnpinStopsAfterDependencyFailedToRestart(t *testing.T) {
 	wantState(t, app, StateStopped)
 	wantActive(t, set, 0)
 }
+
+// A restart that a start pin refuses is not made up for at the unpin. The
+// restart of a prepared-by dependency with its dependent was, as a forced
+// stop: it took down the dependent, which had just been started.
+func TestUnpinDoesNotStopAfterARefusedRestart(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "app", "prep")
+	app, prep := svcs[0], svcs[1]
+	app.autoStop = false
+	if err := set.AddDependency(app, prep, DepPreparedBy); err != nil {
+		t.Fatal(err)
+	}
+	set.StartService(app)
+	if _, ok := set.RestartService(app); !ok {
+		t.Fatal("not restarted")
+	}
+	wantState(t, app, StateStopping)
+	set.StartServiceUnlessShuttingDown(app, true)
+	stoppedNow(set, app)
+	app.autoStop = true
+	wantState(t, app, StateStarted)
+	set.UnpinService(app)
+	wantState(t, app, StateStarted)
+	wantState(t, prep, StateStarted)
+	wantCounts(t, app, 2, 1)
+	set.StopAllServices(ShutdownPoweroff)
+	wantActive(t, set, 0)
+}
