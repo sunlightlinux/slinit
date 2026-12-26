@@ -70,6 +70,18 @@ verified with `git tag -v`.
   no such device`), where it listened everywhere; systemd waits for the
   interface and then does not open the socket either. To have it back,
   give the unit a drop-in with `BindToDevice=*`.
+- **slinit-logind: one user can no longer hold every inhibitor lock.**
+  Anyone may take a delay lock, and once all of `InhibitorsMax=` were
+  taken the next user's screen locker got none. While a quarter or less
+  is left, a user other than root who holds half of all there may be, or
+  more, is refused with `LimitsExceeded`. systemd-logind has only the
+  common limit; nothing changes for a user below three quarters of it.
+- **`slinit-loginctl enable-linger` and `disable-linger` with no user, run
+  through sudo, act on the user of the session.** They acted on root,
+  who then lingered in the user's place; loginctl leaves the choice to
+  the login manager, and so does this now. Name the user to be sure of
+  another one (`enable-linger root`). From outside any login it is still
+  the user the command runs as.
 
 ### Added
 
@@ -253,20 +265,6 @@ verified with `git tag -v`.
   `slinit-runner` file for what that version can do, and it read the whole
   file (3 MB) into memory at once for that. It now reads it in parts of
   64 kB. An idle slinit with one service: 12.1 MB resident, was 15.9 MB.
-### Changed
-
-- **slinit-logind: one user can no longer hold every inhibitor lock.**
-  Anyone may take a delay lock, and once all of `InhibitorsMax=` were
-  taken the next user's screen locker got none. While a quarter or less
-  is left, a user other than root who holds half of all there may be, or
-  more, is refused with `LimitsExceeded`. systemd-logind has only the
-  common limit; nothing changes for a user below three quarters of it.
-- **`slinit-loginctl enable-linger` and `disable-linger` with no user, run
-  through sudo, act on the user of the session.** They acted on root,
-  who then lingered in the user's place; loginctl leaves the choice to
-  the login manager, and so does this now. Name the user to be sure of
-  another one (`enable-linger root`). From outside any login it is still
-  the user the command runs as.
 
 ## [4.24.2] — 2026-12-26
 
