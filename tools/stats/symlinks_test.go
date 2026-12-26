@@ -16,6 +16,7 @@ func danglingLinks(root string) ([]string, error) {
 	// safe.directory: the tree may belong to another user, as in a container.
 	cmd := exec.Command("git", "-c", "safe.directory=*", "ls-files", "-s", "-z")
 	cmd.Dir = root
+	cmd.Env = envWithoutGit()
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
@@ -92,6 +93,7 @@ func TestDanglingLinks(t *testing.T) {
 	for _, a := range [][]string{{"init", "-q"}, {"add", "d", "to-file", "to-dir", "bad-abs", "bad-disk"}} {
 		cmd := exec.Command("git", a...)
 		cmd.Dir = root
+		cmd.Env = envWithoutGit()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", a, err, out)
 		}
@@ -104,4 +106,17 @@ func TestDanglingLinks(t *testing.T) {
 	if got := strings.Join(bad, ", "); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
+}
+
+// envWithoutGit is the environment without git's own variables: GIT_DIR,
+// which `git rebase -x` exports, would make the commands above write to the
+// repository being rebased and not to the temporary one.
+func envWithoutGit() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	return env
 }

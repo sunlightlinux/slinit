@@ -69,13 +69,28 @@ func olderTree(dir, commit string) bool {
 		return false
 	}
 	git := func(args ...string) *exec.Cmd {
-		return exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = envWithoutGit()
+		return cmd
 	}
 	if git("merge-base", "--is-ancestor", commit, "HEAD").Run() == nil {
 		return false
 	}
 	shallow, err := git("rev-parse", "--is-shallow-repository").Output()
 	return err == nil && strings.TrimSpace(string(shallow)) == "false"
+}
+
+// envWithoutGit is the environment without git's own variables. GIT_DIR
+// overrides -C: under `git rebase -x 'go test ./...'` in a linked worktree
+// the commands here would otherwise act on the repository being rebased.
+func envWithoutGit() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	return env
 }
 
 // withoutSourceCommit drops the first line, which names the systemd
@@ -101,12 +116,16 @@ func TestOlderTree(t *testing.T) {
 	git := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Env = envWithoutGit()
 		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("git %v: %v", args, err)
 		}
 		return strings.TrimSpace(string(out))
 	}
+	// The repository named by GIT_DIR is not the one in dir, and must not
+	// be the one these commands write to.
+	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "elsewhere"))
 	if olderTree(dir, "0123456789") {
 		t.Error("a tree without git was called older")
 	}

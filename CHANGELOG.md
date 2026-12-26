@@ -41,6 +41,9 @@ verified with `git tag -v`.
 - The test of the generated seccomp files no longer fails beside an old
   systemd checkout: a tree whose history lacks the commit `zgroups.go` was
   generated from is skipped instead of reported as a stale file.
+- Two tests that run `git` in a temporary directory no longer write to
+  the repository named by `GIT_DIR`, which `git rebase -x` exports: a
+  rebase that ran the tests got their commits on its own branch.
 - `slinit-openrc-convert`: a `supervise-daemon` service that does not set
   `respawn_max` or `respawn_period` was limited to slinit's 3 restarts in
   10 seconds instead of OpenRC's 10 in 120. Both are now written out.
