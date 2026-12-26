@@ -276,7 +276,8 @@ var sessionCgroupRoot = "/sys/fs/cgroup"
 // Only names this daemon hands out are touched: c<N> with N no greater
 // than the session counter, and no record of a session by that name.
 // rmdir removes nothing but an empty cgroup, and a populated one is
-// watched like any other.
+// watched like any other. One whose processes the last daemon was stopping
+// is stopped again, with the whole grace period.
 func (m *manager) sweepOrphanScopes() {
 	b, err := os.ReadFile(filepath.Join(stateRoot, "next-session-id"))
 	if err != nil {
@@ -295,6 +296,11 @@ func (m *manager) sweepOrphanScopes() {
 	for _, e := range entries {
 		name := e.Name()
 		if !e.IsDir() || !orphanScopeName(name, last) || fileExists(sessionFile(name)) {
+			continue
+		}
+		if scope := filepath.Join(sessionCgroupRoot, name); fileExists(stoppingNote(scope)) {
+			m.dbgf("scope %s: was being stopped, stopping it again", name)
+			m.stopScope(SessionRecord{ID: name, Scope: scope})
 			continue
 		}
 		m.dbgf("scope %s: session gone, removing", name)

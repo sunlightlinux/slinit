@@ -219,6 +219,10 @@ verified with `git tag -v`.
   still seen by polkit and the desktops through sd-login. The daemon now
   logs it and removes it; programs still in the session run on. A user
   whose own record is missing or unusable gets one from their session.
+- **slinit-logind: `terminate-session` is finished after a restart.**
+  Programs that ignore SIGTERM are killed five seconds later, and a
+  daemon restarted within those seconds forgot them: they ran on, in no
+  session. The next slinit-logind now stops them again.
 
 ### Performance
 

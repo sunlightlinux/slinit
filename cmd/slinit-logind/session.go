@@ -1567,13 +1567,28 @@ func (m *manager) stopScope(rec SessionRecord) {
 	if !scopeUnderCgroupFS(rec.Scope) {
 		return
 	}
+	note := stoppingNote(rec.Scope)
+	_ = os.MkdirAll(filepath.Dir(note), 0o755)
+	_ = os.WriteFile(note, nil, 0o644)
 	for _, pid := range scopeProcs(rec.Scope) {
 		_ = killPID(pid, int32(unix.SIGTERM))
 		_ = killPID(pid, int32(unix.SIGCONT))
 		_ = killPID(pid, int32(unix.SIGHUP))
 	}
 	scope, procs := rec.Scope, scopeProcs
-	time.AfterFunc(terminateGrace, func() { killScope(scope, procs, m.removeScope) })
+	time.AfterFunc(terminateGrace, func() {
+		killScope(scope, procs, m.removeScope)
+		_ = os.Remove(note)
+	})
+}
+
+// stoppingNote is there while the processes of a scope are being stopped.
+// The session's record has gone by then, so to a daemon started within
+// terminateGrace the scope looked like that of any session that ended with
+// something left in it, which may stay: a program that takes SIGTERM and
+// goes on outlived loginctl terminate-session (sweepOrphanScopes).
+func stoppingNote(scope string) string {
+	return filepath.Join(stateRoot, "stopping", filepath.Base(scope))
 }
 
 // killScope SIGKILLs what is left in a terminated session's scope and
