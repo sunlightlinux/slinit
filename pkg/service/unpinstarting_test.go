@@ -303,3 +303,44 @@ func TestStartAfterADeferredForcedStop(t *testing.T) {
 	wantState(t, job, StateStopped)
 	wantActive(t, set, 0)
 }
+
+// A dependency restarted while the start of a dependent cannot be interrupted
+// restarts the dependent once that is up, as it does any other. It was
+// stopped for good, unless it has a restart setting of its own.
+func TestDependencyRestartDuringAStart(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "db", "mid", "app")
+	db, mid, app := svcs[0], svcs[1], svcs[2]
+	app.autoStart = false
+	for _, d := range [][2]*testSvc{{mid, db}, {app, mid}} {
+		if err := set.AddDependency(d[0], d[1], DepRegular); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started := func() {
+		t.Helper()
+		wantState(t, app, StateStarting)
+		app.autoStart = true
+		set.WithGraphLock(func() { app.Started(); set.processQueuesLocked() })
+	}
+	set.StartService(app)
+	if _, ok := set.RestartService(db); !ok {
+		t.Fatal("not restarted")
+	}
+	started()
+	for _, s := range svcs {
+		wantState(t, s, StateStarted)
+		wantCounts(t, s, 2, 1)
+	}
+
+	// A stop for good that comes after it holds.
+	set.StopService(app)
+	app.autoStart = false
+	set.StartService(app)
+	set.RestartService(db)
+	set.StopService(app)
+	started()
+	wantState(t, app, StateStopped)
+	set.StopAllServices(ShutdownPoweroff)
+	wantActive(t, set, 0)
+}

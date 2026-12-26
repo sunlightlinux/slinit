@@ -366,6 +366,12 @@ verified with `git tag -v`.
   for in between was accepted, and the service then stopped for good, unless
   its `restart` setting brought it back. It is started again now, as after
   a forced stop that is under way.
+- **`slinitctl restart` of a service no longer stops a dependent for good
+  that is just starting.** Where the dependent's start cannot be interrupted
+  (a scripted service that runs its start command), it stopped once it was
+  up, and without a `restart` setting it stayed down. What only it had
+  wanted, the restarted service included, went down with it. It restarts
+  now, as a dependent that is up does.
 
 ## [4.24.2] — 2026-12-26
 

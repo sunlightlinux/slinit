@@ -793,6 +793,9 @@ type ServiceRecord struct {
 	// restartOnceUp: a restart asked for during a start that cannot be
 	// interrupted, made once the service is up (restartStarting).
 	restartOnceUp bool
+	// putOffRestart: the stop that this start, which cannot be interrupted,
+	// puts off is half of a restart (that of a dependency).
+	putOffRestart bool
 
 	// reloadStop is closed when a stop is to end the reload commands
 	// running; nil when none has run in this run. Guarded by queueMu.
@@ -5792,6 +5795,7 @@ func (sr *ServiceRecord) initiateStart() {
 	sr.stopRestartAsked = false
 	sr.stopUnexpected = false
 	sr.restartOnceUp = false
+	sr.putOffRestart = false
 	sr.startFailed = false
 	sr.startError = nil
 	sr.failedBySlinit = false
@@ -6264,7 +6268,7 @@ func (sr *ServiceRecord) Started() {
 	sr.armPSIWatcher()
 
 	if sr.forceStop || sr.desired.Load() == StateStopped {
-		sr.doStop(false)
+		sr.doStop(sr.putOffRestart && sr.desired.Load() == StateStarted)
 		if !sr.IsStartPinned() {
 			return
 		}
@@ -7070,6 +7074,7 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 		if sr.state.Load() == StateStarting {
 			if !sr.waitingForDeps && !sr.waitingForConsole && !sr.waitingForStartSlot {
 				if !sr.self.CanInterruptStart() {
+					sr.putOffRestart = withRestart
 					return
 				}
 				if !sr.self.InterruptStart() {
