@@ -1819,10 +1819,11 @@ func (sr *ServiceRecord) OnNotify(msg process.NotifyMessage, fds []*os.File) {
 	// and a READY=1 the previous process queued before it died could
 	// mark a smooth-recovery relaunch ready at once.
 	//
-	// The sender's pid is looked up after the wait, when a process started
-	// meanwhile may have been given the pid of a sender that is gone.
-	if !sr.awaitNotifyPID() || msg.SenderGone && pidInUse(msg.SenderPID) ||
-		!sr.notifySenderAllowed(msg.SenderPID) {
+	// The pid of a sender that is gone may be another process's by now, one
+	// started during the wait or since. Looked at last: a process that was
+	// given it before its pid was allowed is seen here.
+	if !sr.awaitNotifyPID() || !sr.notifySenderAllowed(msg.SenderPID) ||
+		msg.SenderGone && pidInUse(msg.SenderPID) {
 		for _, f := range fds {
 			sr.fdCloser.Close(f)
 		}
@@ -2043,8 +2044,8 @@ func (sr *ServiceRecord) notifySenderAllowed(pid int) bool {
 	return launcher > 0 && (pid == launcher || isDescendantOf(pid, launcher))
 }
 
-// pidInUse reports whether there is a process pid.
-func pidInUse(pid int) bool { return pid > 0 && unix.Kill(pid, 0) != unix.ESRCH }
+// pidInUse reports whether there is a process pid. A variable for the tests.
+var pidInUse = func(pid int) bool { return pid > 0 && unix.Kill(pid, 0) != unix.ESRCH }
 
 // awaitNotifyPID waits, when the service has no main process, for a start
 // under way to be over. The listener runs before the process does, and

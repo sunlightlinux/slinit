@@ -74,3 +74,42 @@ func TestNotifyFromAReusedPID(t *testing.T) {
 		t.Errorf("status %q, want the main process's last one", got)
 	}
 }
+
+// pidHook is a service whose pid is asked for: hook runs just before the
+// answer, with the number of the question.
+type pidHook struct {
+	*ProcessService
+	asked int
+	hook  func(n int)
+}
+
+func (p *pidHook) PID() int {
+	p.asked++
+	p.hook(p.asked)
+	return p.ProcessService.PID()
+}
+
+// The pid may also be given out again while the sender is being judged.
+func TestNotifyPIDReusedWhileJudged(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "svc")
+	set.AddService(svc)
+	const pid = 1 << 22 // above any pid_max: only the stand-in below has it
+	svc.pidPublished.Store(pid)
+	saved := pidInUse
+	defer func() { pidInUse = saved }()
+	inUse := false
+	pidInUse = func(int) bool { return inUse }
+	// The first question is awaitNotifyPID's, the second is asked to
+	// compare the sender with.
+	p := &pidHook{ProcessService: svc, hook: func(n int) { inUse = n >= 2 }}
+	svc.Record().self = p
+
+	svc.Record().OnNotify(process.NotifyMessage{SenderPID: pid, SenderGone: true, HasStatus: true, Status: "reused"}, nil)
+	if p.asked < 2 {
+		t.Fatalf("the pid was asked for %d times, want 2 or more", p.asked)
+	}
+	if got := svc.Record().NotifyStatus(); got != "" {
+		t.Errorf("status %q taken from a sender whose pid was given out again meanwhile", got)
+	}
+}
