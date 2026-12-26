@@ -327,22 +327,19 @@ type ServiceRecord struct {
 	listeners  []ServiceListener
 
 	// Process settings (shared across service types)
-	termSignal      syscall.Signal
-	sendSIGHUP      bool           // send-sighup: SIGHUP right after the stop signal
-	reloadSignal    syscall.Signal // 0 = unset; sent by `slinitctl reload-signal`
-	socketPath      string         // primary socket path (for backwards compat)
-	socketPaths     []string       // all socket-listen paths (for multiple sockets)
-	socketReusePort bool           // SO_REUSEPORT on inet listeners (see SetSocketReusePort)
-	socketProtocol  string         // "", "mptcp" or "mptcp-auto" (see SetSocketProtocol)
-	socketMcastGrp  string         // multicast group a datagram listener joins after bind
-	socketAccept    bool           // inetd nowait: one instance per accepted connection
-	socketOpts      SocketOptions  // per-listener options (socketopts.go)
-	startOnMount    string         // mount point whose appearance starts this service ("*" = any)
-	socketPerms     int
-	socketUID       int
-	socketGID       int
-	stopReason      StoppedReason
-	chainTo         string // service to start when this one completes
+	termSignal     syscall.Signal
+	reloadSignal   syscall.Signal // 0 = unset; sent by `slinitctl reload-signal`
+	socketPath     string         // primary socket path (for backwards compat)
+	socketPaths    []string       // all socket-listen paths (for multiple sockets)
+	socketProtocol string         // "", "mptcp" or "mptcp-auto" (see SetSocketProtocol)
+	socketMcastGrp string         // multicast group a datagram listener joins after bind
+	socketOpts     SocketOptions  // per-listener options (socketopts.go)
+	startOnMount   string         // mount point whose appearance starts this service ("*" = any)
+	socketPerms    int
+	socketUID      int
+	socketGID      int
+	stopReason     StoppedReason
+	chainTo        string // service to start when this one completes
 	// partOf names the services whose stop or restart reaches this one
 	// (part-of, systemd's PartOf=); see propagatePartOf in partof.go.
 	partOf []string
@@ -357,10 +354,6 @@ type ServiceRecord struct {
 	conflicts []string
 	onFailure []string
 	onSuccess []string // onfailure.go
-	// broughtUp: this attempt reached BringUp, so the service left
-	// systemd's "inactive"; a start cancelled or refused before it did
-	// not, and fires no on-success. Cleared by initiateStart.
-	broughtUp bool
 	upholds   []string // upholds.go
 	// reloadTo / reloadFrom are propagates-reload-to and
 	// reload-propagated-from (reloadsignal.go).
@@ -373,8 +366,6 @@ type ServiceRecord struct {
 	// inlineEnv: the environment setting's KEY=VALUE words, between the
 	// global environment and the env-file (BuildFullEnv).
 	inlineEnv []string
-	// envFileSystemd: env-file-format = systemd.
-	envFileSystemd bool
 	// wantsMountsFor: wants-mounts-for, checked at each start without
 	// failing it (CheckPredicates, mountsfor.go).
 	wantsMountsFor []string
@@ -384,9 +375,6 @@ type ServiceRecord struct {
 	startOnCalendarExpr string
 	// startOnCalendarMore: the expressions after the first, as written.
 	startOnCalendarMore []string
-	// startOnCalendarPersistent: catch up a time missed while slinit
-	// was down (calendarstart.go).
-	startOnCalendarPersistent bool
 	// startOnCalendarDelay: start-on-calendar-randomized-delay;
 	// startOnCalendarFixedDelay: start-on-calendar-fixed-random-delay,
 	// the delay taken from timerFixedHash rather than drawn.
@@ -406,11 +394,6 @@ type ServiceRecord struct {
 	// the timer was armed) and OnUnitInactiveSec= (from the service's
 	// last stop).
 	startOnActiveSec, startOnUnitInactiveSec time.Duration
-	// rerunJob marks the stop of a scripted job the calendar runs
-	// again: not a restart, so its dependents, the services part of it
-	// and its prepared-by dependencies are left alone, and it is not
-	// counted as one (calendarFire).
-	rerunJob bool
 	// devicePolicy / deviceAllow: the cgroup device filter, attached at
 	// each start (process.applyDeviceFilter).
 	devicePolicy string
@@ -473,7 +456,6 @@ type ServiceRecord struct {
 
 	// Shared logger: multiple producers → single logger service
 	sharedLoggerName      string // name of the shared logger service (empty if not used)
-	sharedLoggerLossy     bool   // (on the logger svc) drop instead of block on backpressure
 	sharedLoggerQueueSize int    // (on the logger svc) buffered channel depth (0 = default)
 
 	// profiles is the set of profile tags this service belongs to
@@ -511,7 +493,6 @@ type ServiceRecord struct {
 	// Process attributes (applied post-fork)
 	nice           *int
 	oomScoreAdj    *int
-	noNewPrivs     bool
 	ioPrioClass    int
 	ioPrioLevel    int
 	cgroupPath     string
@@ -540,16 +521,8 @@ type ServiceRecord struct {
 	// there; SetDelegate, so a reload, forgets it.
 	delegateMissing atomic.Pointer[string]
 
-	// privatePIDs is private-pids: the runner mounts a /proc of the
-	// service's PID namespace.
-	privatePIDs bool
-
 	// privateUsers is private-users: "", self or identity.
 	privateUsers string
-
-	// mountAPIVFS is mount-api-vfs: with a chroot, the API file systems
-	// in the jail (slinit-runner's mountAPIVFS).
-	mountAPIVFS bool
 
 	// delegateSubgroup is delegate-subgroup: with delegate, the child of
 	// the service's cgroup its main process starts in.
@@ -611,19 +584,12 @@ type ServiceRecord struct {
 	appArmorLoad   string
 	appArmorSwitch string
 
-	// debug raises SIGSTOP in the child before exec so a developer can
-	// attach a debugger; the operator resumes it with SIGCONT.
-	debug bool
-
 	// systemd-style auto-managed directories, already resolved to
 	// absolute paths. Volatile entries (RuntimeDirectory) are removed
 	// when the service stops, subject to runtimeDirPreserve
 	// (0=no, 1=yes, 2=restart).
 	serviceDirs        []process.ServiceDir
 	runtimeDirPreserve int
-	// cgroupTreeDone: cgroupTreeHold has removed the cgroup already, so
-	// the Stopped under way does not. Under queueMu.
-	cgroupTreeDone bool
 	// cgroupLeft is a cgroup of an earlier run that its stop could not
 	// remove, so what is in it is the service's own (removeDeadCgroup); ""
 	// for none. Under queueMu.
@@ -642,13 +608,12 @@ type ServiceRecord struct {
 	// Real-time scheduling (telco / 5G data plane). Zero values keep
 	// the kernel default; only when schedPolicySet is true does the
 	// post-fork attr step issue a sched_setattr.
-	schedPolicy      uint32
-	schedPolicySet   bool
-	schedPriority    uint32
-	schedRuntime     uint64 // ns
-	schedDeadline    uint64 // ns
-	schedPeriod      uint64 // ns
-	schedResetOnFork bool
+	schedPolicy    uint32
+	schedPolicySet bool
+	schedPriority  uint32
+	schedRuntime   uint64 // ns
+	schedDeadline  uint64 // ns
+	schedPeriod    uint64 // ns
 
 	// Memory locking + NUMA. Empty/zero = no change. Applied via the
 	// slinit-runner exec helper (stored on ServiceSet.RunnerPath).
@@ -665,7 +630,6 @@ type ServiceRecord struct {
 	// keyringMode is keyring-mode: "", private or shared.
 	keyringMode string
 
-	hostMounts  bool                   // namespace-mount = no, written out
 	cloneflags  uintptr                // namespace clone flags (CLONE_NEWPID, CLONE_NEWNS, etc.)
 	uidMappings []syscall.SysProcIDMap // user namespace UID mappings
 	gidMappings []syscall.SysProcIDMap // user namespace GID mappings
@@ -695,10 +659,8 @@ type ServiceRecord struct {
 	// enable memory-ksm without any other Bucket B directive.
 	coredumpFilter string
 	timerSlackNsec int64
-	memoryKSM      bool
 	personality    string
-	ignoreSIGPIPE  *bool // nil = default (yes)
-	removeIPC      bool
+	ignoreSIGPIPE  *bool  // nil = default (yes)
 	utmpMode       string // "" (init) | "init" | "login" | "user"
 
 	// Bucket C — v261/262 catch-up.
@@ -712,7 +674,6 @@ type ServiceRecord struct {
 	timeoutStopFailureMode   TimeoutFailureMode
 	watchdogSignal           syscall.Signal // 0 = default SIGABRT (systemd), or SIGTERM if the operator hasn't opted in — see fireWatchdogStop.
 	finalKillSignal          syscall.Signal // 0 = default SIGKILL
-	surviveFinalKillSignal   bool
 	// runAsUser is who the look-up of run-as found (SetRunAsUser). Under
 	// queueMu.
 	runAsUser         *user.User
@@ -722,13 +683,10 @@ type ServiceRecord struct {
 	// Bucket D — env + credential pipeline. Flat fields, none share
 	// cluster semantics with each other.
 	passEnvironment   []string
-	passEnvSet        bool
 	inheritEnv        []string // inherit-environment: slinit's own variables passed
-	inheritEnvSet     bool
 	unsetEnvironment  []string
 	execSearchPath    string
 	standardInput     []byte
-	standardInputSet  bool
 	standardInputFile string
 	openFiles         []OpenFileRecord
 	importCredentials []string
@@ -817,15 +775,13 @@ type ServiceRecord struct {
 	// started since. restartsOver: it stopped with no automatic restart
 	// to come (newStart). upSince: when the run that is up came up; zero
 	// for none.
-	stability                time.Duration
-	stabilitySet             bool
-	restartMaxConsecutive    int
-	restartMaxConsecutiveSet bool
-	consecutiveRestarts      int
-	consecutiveDenied        bool
-	gaveUp                   bool
-	restartsOver             bool
-	upSince                  time.Time
+	stability             time.Duration
+	restartMaxConsecutive int
+	consecutiveRestarts   int
+	consecutiveDenied     bool
+	gaveUp                bool
+	restartsOver          bool
+	upSince               time.Time
 
 	// restarting says this stop is the first half of a client-side restart.
 	restarting bool
@@ -867,14 +823,6 @@ type ServiceRecord struct {
 	shortageRetry bool
 	shortageTimer *time.Timer
 
-	// startedEmitted collapses redundant Started() calls within one
-	// session so the boot console shows exactly one "[ OK ] name"
-	// per successful start, even when multiple readiness paths race
-	// (ready-notification arrives right before the fallback fires,
-	// auto-restart flow re-enters, etc.). Cleared in initiateStart()
-	// so the next session's Started() emits again.
-	startedEmitted bool
-
 	// runtimeMax is a hard cap on total time the service may spend in
 	// STARTED. A zero value disables the cap (the default). When the
 	// timer fires the service is asked to stop the same way an operator
@@ -883,9 +831,6 @@ type ServiceRecord struct {
 	runtimeMax      time.Duration
 	runtimeMaxTimer *time.Timer
 	runtimeMaxUntil time.Time // when runtimeMaxTimer fires
-	// runtimeMaxSuspended: the running process has the cap taken off
-	// (suspendRuntimeMax).
-	runtimeMaxSuspended bool
 	// runtimeMaxExtra: RuntimeRandomizedExtraSec sibling. Jitter added
 	// to runtimeMax on each armRuntimeMaxTimer call so a fleet of
 	// identical services doesn't all hit the ceiling simultaneously.
@@ -909,10 +854,6 @@ type ServiceRecord struct {
 	// jobTimeoutRebootArg for a reboot.
 	jobTimeoutAction    SystemAction
 	jobTimeoutRebootArg string
-	// jobTimeoutActed: this attempt's job timeout took
-	// job-timeout-action, which stands in for failure-action (systemd
-	// runs no FailureAction= for a job timeout). Cleared by a new start.
-	jobTimeoutActed bool
 
 	// oomPolicy is the action to take when the service's cgroup v2
 	// reports an OOM kill. OOMContinue (default) lets the kernel's
@@ -939,10 +880,10 @@ type ServiceRecord struct {
 	// matching *Watch bool is true selects the default (200ms). Watcher
 	// goroutines are armed in Started(), torn down in Stopped().
 	psiMemWatch bool
-	psiMemThr   time.Duration
 	psiCPUWatch bool
-	psiCPUThr   time.Duration
 	psiIOWatch  bool
+	psiMemThr   time.Duration
+	psiCPUThr   time.Duration
 	psiIOThr    time.Duration
 	psiWatch    *psiWatcher
 
@@ -955,8 +896,6 @@ type ServiceRecord struct {
 	// through $CREDENTIALS_DIRECTORY. Set up in StartProcess (parent
 	// side) and torn down in Stopped().
 	credentials []process.CredentialSource
-	// credentialsLeft: a reload took them out; the stop still cleans up.
-	credentialsLeft bool
 
 	// dynamic-user (systemd #13): allocate a transient UID/GID from
 	// the set's UIDPool at BringUp, release it in Stopped(). The UID
@@ -975,10 +914,6 @@ type ServiceRecord struct {
 	// that of the run, which a reload may have made another one. Under
 	// queueMu.
 	dynamicCgroups []string
-	// dynamicUIDBusy: the UID came back to this service with processes
-	// still in its cgroup, which run under it
-	// (ExecParams.DynamicUIDBusy).
-	dynamicUIDBusy bool
 	// dirIDs is what each service directory was (device and inode)
 	// when this start opened it (noteServiceDirID): what the re-own of
 	// another service's directory must leave alone while this one is
@@ -1047,6 +982,87 @@ type ServiceRecord struct {
 
 	// notifyClosing: the notify listener is being stopped (lockForNotify).
 	notifyClosing atomic.Bool
+
+	// Flags that stood each alone between wider fields, with seven bytes of
+	// padding: side by side they take one byte each. A record is allocated in
+	// steps of some hundred bytes (TestRecordPadding).
+
+	// sendSIGHUP: send-sighup, SIGHUP right after the stop signal
+	sendSIGHUP bool
+	// socketReusePort: SO_REUSEPORT on inet listeners (see SetSocketReusePort)
+	socketReusePort bool
+	// socketAccept: inetd nowait, one instance per accepted connection
+	socketAccept bool
+	// envFileSystemd: env-file-format = systemd.
+	envFileSystemd bool
+	// startOnCalendarPersistent: catch up a time missed while slinit
+	// was down (calendarstart.go).
+	startOnCalendarPersistent bool
+	// broughtUp: this attempt reached BringUp, so the service left
+	// systemd's "inactive"; a start cancelled or refused before it did
+	// not, and fires no on-success. Cleared by initiateStart.
+	broughtUp bool
+	// rerunJob marks the stop of a scripted job the calendar runs
+	// again: not a restart, so its dependents, the services part of it
+	// and its prepared-by dependencies are left alone, and it is not
+	// counted as one (calendarFire).
+	rerunJob bool
+	// sharedLoggerLossy: (on the logger svc) drop instead of block on backpressure
+	sharedLoggerLossy bool
+	// noNewPrivs: no-new-privs.
+	noNewPrivs bool
+	// privatePIDs is private-pids: the runner mounts a /proc of the
+	// service's PID namespace.
+	privatePIDs bool
+	// mountAPIVFS is mount-api-vfs: with a chroot, the API file systems
+	// in the jail (slinit-runner's mountAPIVFS).
+	mountAPIVFS bool
+	// debug raises SIGSTOP in the child before exec so a developer can
+	// attach a debugger; the operator resumes it with SIGCONT.
+	debug bool
+	// cgroupTreeDone: cgroupTreeHold has removed the cgroup already, so
+	// the Stopped under way does not. Under queueMu.
+	cgroupTreeDone bool
+	// schedResetOnFork: sched-reset-on-fork, with schedPolicy.
+	schedResetOnFork bool
+	// hostMounts: namespace-mount = no, written out
+	hostMounts bool
+	// memoryKSM: memory-ksm.
+	memoryKSM bool
+	// removeIPC: remove-ipc.
+	removeIPC bool
+	// surviveFinalKillSignal: survive-final-kill-signal.
+	surviveFinalKillSignal bool
+	// passEnvSet: passEnvironment was given.
+	passEnvSet bool
+	// inheritEnvSet: inheritEnv was given.
+	inheritEnvSet bool
+	// standardInputSet: standardInput was given.
+	standardInputSet bool
+	// stabilitySet: stability was given.
+	stabilitySet bool
+	// restartMaxConsecutiveSet: restartMaxConsecutive was given.
+	restartMaxConsecutiveSet bool
+	// startedEmitted collapses redundant Started() calls within one
+	// session so the boot console shows exactly one "[ OK ] name"
+	// per successful start, even when multiple readiness paths race
+	// (ready-notification arrives right before the fallback fires,
+	// auto-restart flow re-enters, etc.). Cleared in initiateStart()
+	// so the next session's Started() emits again.
+	startedEmitted bool
+	// runtimeMaxSuspended: the running process has the cap taken off
+	// (suspendRuntimeMax).
+	runtimeMaxSuspended bool
+	// jobTimeoutActed: this attempt's job timeout took
+	// job-timeout-action, which stands in for failure-action (systemd
+	// runs no FailureAction= for a job timeout). Cleared by a new start.
+	jobTimeoutActed bool
+	// credentialsLeft: a reload took them out; the stop still cleans up.
+	credentialsLeft bool
+	// dynamicUIDBusy: the UID came back to this service with processes
+	// still in its cgroup, which run under it
+	// (ExecParams.DynamicUIDBusy).
+	dynamicUIDBusy bool
 }
 
 // NewServiceRecord creates a new ServiceRecord with default values.

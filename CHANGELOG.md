@@ -266,6 +266,11 @@ verified with `git tag -v`.
   file (3 MB) into memory at once for that. It now reads it in parts of
   64 kB. An idle slinit with one service: 12.1 MB resident, was 15.9 MB.
 
+- **A loaded service takes less memory**: 6.9 kB for the record of a process
+  service, was 8 kB; 5.4 kB for a scripted one, was 6 kB. The settings new
+  in 4.24 had taken the records past the next size the allocator has. slinit
+  with 5000 services: 131 MB resident, was 140 MB (125 MB with 4.23.1).
+
 ## [4.24.2] — 2026-12-26
 
 No change to slinit or to any of its programs: one test fix on top of
