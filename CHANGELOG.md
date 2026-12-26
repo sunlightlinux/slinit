@@ -313,8 +313,11 @@ verified with `git tag -v`.
   through sudo, act on the user of the session.** They acted on root,
   who then lingered in the user's place; loginctl leaves the choice to
   the login manager, and so does this now. Name the user to be sure of
-  another one (`enable-linger root`). From outside any login it is still
-  the user the command runs as.
+  another one (`enable-linger root`). The same goes for `su bob` inside
+  alice's session: it is alice who is meant now, as with loginctl, and
+  bob needs an administrator's authorization for that, where before it
+  was bob's own linger. From outside any login it is still the user the
+  command runs as.
 
 ## [4.24.2] — 2026-12-26
 
