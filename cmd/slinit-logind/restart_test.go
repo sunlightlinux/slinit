@@ -216,3 +216,37 @@ func TestRestartFinishesStoppingAScope(t *testing.T) {
 	default:
 	}
 }
+
+// The note that a scope is being stopped does not outlive the scope, nor
+// reach another session of that name.
+func TestStoppingNoteGoesWithItsScope(t *testing.T) {
+	if !inMountNS(t) {
+		return
+	}
+	m := sessionsWorld(t)
+	m.scopes = testReaper(t, &fakeCgroup{})
+	note := func(id string) string { return stoppingNote(sessionScopePath(id)) }
+	if err := os.MkdirAll(filepath.Dir(note("c1")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"c1", "c7"} {
+		if err := os.WriteFile(note(id), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, derr := m.loginForTest(nsLeader(t))
+	if derr != nil {
+		t.Fatal(derr)
+	}
+	t.Cleanup(func() { m.stopLeaderWatch(id) })
+	if id != "c1" {
+		t.Fatalf("session %s, want c1", id)
+	}
+	if fileExists(note("c1")) {
+		t.Error("the new session c1 is noted as being stopped")
+	}
+	m.sweepOrphanScopes()
+	if fileExists(note("c7")) {
+		t.Error("the note of c7, whose scope has gone, is still there")
+	}
+}

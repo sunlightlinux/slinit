@@ -505,6 +505,9 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 	// accounting via memory.max on user-<uid>.slice), but the session
 	// leader lives directly under /<id>.
 	sessionScope := sessionScopePath(id)
+	// An id is given out again when the counter was lost: a note about
+	// its last holder is not about this session.
+	_ = os.Remove(stoppingNote(sessionScope))
 	userSlice := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice", uid)
 	runtimePath := fmt.Sprintf("/run/user/%d", uid)
 
