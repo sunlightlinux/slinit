@@ -373,6 +373,14 @@ verified with `git tag -v`.
   standard input open: slinit waited for that process to read the rest, or
   to end. This needs Linux 5.4 (a pidfd that can be waited on); with an
   older kernel it is as before.
+- **slinit-logind does not give a session id out again when the counter of
+  ids is lost.** A counter that could not be read, or held no number,
+  counted as 0. The ids then started again at the first with no session
+  of that name, while the scope of an earlier session, or the note that
+  it was being stopped, could still be there under the same id. Now a
+  counter that cannot be read refuses the login, one that is lost or of
+  no use goes on after the highest id in use, and an id with a session,
+  a scope or such a note is always skipped.
 
 - **slinit no longer uses a whole CPU while a debugger holds a service's
   dead process.** The kernel gives the exit status to the tracer first, and

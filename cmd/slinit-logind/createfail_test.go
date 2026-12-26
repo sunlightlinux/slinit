@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
@@ -67,27 +66,24 @@ func TestCreateSessionLeaderDiesOnTheWay(t *testing.T) {
 	// Here a scope has a file in it, which no cgroup's rmdir minds.
 	m.scopes = newScopeReaper(nil)
 	m.scopes.rmdir = os.RemoveAll
-	// The move waits at a FIFO for a reader, which comes once the leader
-	// is dead.
-	scope := sessionScopePath("c1")
-	if err := os.MkdirAll(scope, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := unix.Mkfifo(scope+"/cgroup.procs", 0o600); err != nil {
-		t.Fatal(err)
-	}
-	read := make(chan struct{})
-	go func() {
-		defer close(read)
-		for !fileExists(sessionFile("c1")) {
-			time.Sleep(time.Millisecond)
+	// It dies between the write that moves it and the look at whether it
+	// has arrived.
+	orig := readProcCgroup
+	t.Cleanup(func() { readProcCgroup = orig })
+	died := false
+	readProcCgroup = func(pid uint32) ([]byte, error) {
+		if !died && fileExists(sessionFile("c1")) {
+			died = true
+			_ = leader.Process.Kill()
+			_ = leader.Wait()
 		}
-		_ = leader.Process.Kill()
-		_ = leader.Wait()
-		_, _ = os.ReadFile(scope + "/cgroup.procs")
-	}()
+		return orig(pid)
+	}
+	scope := sessionScopePath("c1")
 	id, err := createFor(m, uint32(leader.Process.Pid))
-	<-read
+	if !died {
+		t.Fatal("the leader was not looked at once session c1 had its record")
+	}
 	if err == nil {
 		t.Errorf("made session %s for a leader that died on the way", id)
 	}

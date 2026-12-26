@@ -266,14 +266,13 @@ func TestStoppingNoteGoesWithItsScope(t *testing.T) {
 		t.Fatal(derr)
 	}
 	t.Cleanup(func() { m.stopLeaderWatch(id) })
-	if id != "c1" {
-		t.Fatalf("session %s, want c1", id)
-	}
-	if fileExists(note("c1")) {
-		t.Error("the new session c1 is noted as being stopped")
+	if fileExists(note(id)) {
+		t.Errorf("the new session %s is noted as being stopped", id)
 	}
 	m.sweepOrphanScopes()
-	if fileExists(note("c7")) {
-		t.Error("the note of c7, whose scope has gone, is still there")
+	for _, id := range []string{"c1", "c7"} {
+		if fileExists(note(id)) {
+			t.Errorf("the note of %s, whose scope has gone, is still there", id)
+		}
 	}
 }

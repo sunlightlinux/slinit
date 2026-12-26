@@ -98,7 +98,7 @@ func nsLogind(t *testing.T) *manager {
 	nsMount(t, meminfo, "/proc/meminfo", "", unix.MS_BIND, "")
 	nsMount(t, "tmpfs", "/run", "tmpfs", 0, "size=16m,mode=0755")
 	nsMount(t, "tmpfs", "/sys/fs/cgroup", "tmpfs", 0, "")
-	stateRoot = "/run/slinit-logind"
+	stateRoot, sessionCgroupRoot = "/run/slinit-logind", "/sys/fs/cgroup"
 	for _, d := range []string{"sessions", "users"} {
 		if err := os.MkdirAll(filepath.Join(stateRoot, d), 0o755); err != nil {
 			t.Fatal(err)

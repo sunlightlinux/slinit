@@ -45,6 +45,9 @@ func TestMain(m *testing.M) {
 	// Nor its records: a test without a stateRoot of its own has none,
 	// and what it writes goes nowhere, for root too.
 	stateRoot = noStateRoot
+	// Nor look among its cgroups for session ids in use: one may well be
+	// a c1, the session the tests run in.
+	sessionCgroupRoot = filepath.Join(rt, "cgroup")
 	// Nor write the host's sleep modes: HibernateMode= has a default
 	// (platform shutdown), written before every hibernation. Stand-ins
 	// listing what a typical kernel offers.

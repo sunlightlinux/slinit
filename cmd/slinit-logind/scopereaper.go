@@ -319,10 +319,16 @@ func (m *manager) sweepOrphanScopes() {
 // handed out: "c" and a number from 1 to last, written as nextSessionID
 // writes it.
 func orphanScopeName(name string, last uint64) bool {
-	digits, ok := strings.CutPrefix(name, "c")
+	n, ok := sessionNumber(name)
+	return ok && n <= last
+}
+
+// sessionNumber is the number in a session id that nextSessionID wrote.
+func sessionNumber(id string) (uint64, bool) {
+	digits, ok := strings.CutPrefix(id, "c")
 	if !ok || digits == "" || digits[0] == '0' {
-		return false
+		return 0, false
 	}
 	n, err := strconv.ParseUint(digits, 10, 64)
-	return err == nil && n <= last && strconv.FormatUint(n, 10) == digits
+	return n, err == nil && strconv.FormatUint(n, 10) == digits
 }

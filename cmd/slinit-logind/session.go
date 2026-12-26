@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -142,20 +143,38 @@ var sessionMu sync.Mutex
 // in elogind's "c<N>" shape. Persisted across restarts via
 // /run/slinit-logind/next-session-id — a bare integer counter file.
 //
-// The counter is replaced through a temporary file and a rename, and an
-// id whose session record exists is skipped. It used to be rewritten in
-// place: a write that failed on a full /run left the file empty, that
-// read back as 0, and the next login was handed c1 again, whose record
-// CreateSession then overwrote while that session was still running.
+// The counter is replaced through a temporary file and a rename, so a
+// write that fails on a full /run leaves the last one. One that cannot be
+// read is an error, and the login is refused: any number made up here could
+// be a session's. One that is not there (the first login of a boot) or
+// makes no sense starts after the highest id anything still goes by.
+// Whatever it says, an id in use is skipped (sessionIDInUse).
 func nextSessionID() (string, error) {
 	path := filepath.Join(stateRoot, "next-session-id")
-	var n uint64
-	if b, err := os.ReadFile(path); err == nil {
-		n, _ = strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+	b, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
-	n++
-	for fileExists(sessionFile("c" + strconv.FormatUint(n, 10))) {
+	n, perr := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil || perr != nil || n == math.MaxUint64 {
+		if err == nil {
+			fmt.Fprintf(os.Stderr, "slinit-logind: %s holds %s, not a session number; counting on from the sessions there are\n", path, logQuote(string(b)))
+		}
+		if n, err = highestSessionID(); err != nil {
+			return "", err
+		}
+	}
+	var id string
+	for {
 		n++
+		id = "c" + strconv.FormatUint(n, 10)
+		used, err := sessionIDInUse(id)
+		if err != nil {
+			return "", err
+		}
+		if !used {
+			break
+		}
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(strconv.FormatUint(n, 10)), 0644); err != nil {
@@ -165,7 +184,41 @@ func nextSessionID() (string, error) {
 	if err := os.Rename(tmp, path); err != nil {
 		return "", err
 	}
-	return "c" + strconv.FormatUint(n, 10), nil
+	return id, nil
+}
+
+// sessionIDInUse reports whether something still goes by a session id: a
+// session's record, a scope, which outlives its session while a process is
+// left in it, or the note that a scope is being stopped, which would have
+// the next daemon stop a new session of that name (sweepOrphanScopes).
+func sessionIDInUse(id string) (bool, error) {
+	scope := filepath.Join(sessionCgroupRoot, sessionCgroupPrefix, id)
+	for _, p := range []string{sessionFile(id), scope, stoppingNote(scope)} {
+		if _, err := os.Lstat(p); err == nil {
+			return true, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// highestSessionID is the highest number among the ids in use, 0 for none.
+func highestSessionID() (uint64, error) {
+	var highest uint64
+	for _, dir := range []string{filepath.Dir(sessionFile("c1")), sessionCgroupRoot, filepath.Dir(stoppingNote("c1"))} {
+		ents, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return 0, err
+		}
+		for _, e := range ents {
+			// Not the last number there is: none would follow it.
+			if n, ok := sessionNumber(strings.TrimSuffix(e.Name(), ".json")); ok && n < math.MaxUint64 {
+				highest = max(highest, n)
+			}
+		}
+	}
+	return highest, nil
 }
 
 // busyReason's answers; the Varlink server tells them apart
@@ -505,9 +558,6 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 	// accounting via memory.max on user-<uid>.slice), but the session
 	// leader lives directly under /<id>.
 	sessionScope := sessionScopePath(id)
-	// An id is given out again when the counter was lost: a note about
-	// its last holder is not about this session.
-	_ = os.Remove(stoppingNote(sessionScope))
 	userSlice := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice", uid)
 	runtimePath := fmt.Sprintf("/run/user/%d", uid)
 
