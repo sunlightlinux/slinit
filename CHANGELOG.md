@@ -107,6 +107,8 @@ verified with `git tag -v`.
 - `slinitctl` takes `-q`/`--quiet` after every command but `run` (since
   4.25.0): `enable --quiet`, `disable -q` or `daemon-reload -q` were
   usage errors, and did nothing.
+- **`slinit-loginctl help`** prints the help, as loginctl's does. It was
+  an unknown command.
 
 ### Fixed
 

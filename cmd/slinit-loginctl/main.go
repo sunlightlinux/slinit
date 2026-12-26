@@ -17,7 +17,7 @@
 //	enable-linger [USER...] | disable-linger [USER...]
 //	terminate-user USER... | kill-user USER...
 //	seat-status [NAME...] | show-seat [NAME...] | terminate-seat NAME...
-//	daemon-reload
+//	daemon-reload | help
 //
 // With no ID a session command acts on the caller's own session (the
 // "auto" session of login1), a user command on the caller's user and a
@@ -298,6 +298,9 @@ func parseArgs(argv []string) (options, error) {
 		opts.cmd = "list-sessions"
 	} else {
 		opts.cmd, opts.args = pos[0], pos[1:]
+	}
+	if opts.cmd == "help" {
+		opts.help = true // no login manager is needed for it
 	}
 	return opts, nil
 }

@@ -248,6 +248,8 @@ polkit, for a user, allows overriding it).
 :   Refused: only the local login manager is reachable.
 
 **-h**, **--help**; **--version**
+:   Print the options and commands, or the version. The command **help**
+    is the same as **--help** (since 4.25.0).
 
 # OUTPUT
 

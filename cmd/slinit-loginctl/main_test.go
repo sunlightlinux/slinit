@@ -146,6 +146,18 @@ func TestParseArgs(t *testing.T) {
 	}
 }
 
+// "help" is --help, whatever follows it, and asks no login manager.
+func TestHelpVerb(t *testing.T) {
+	for _, argv := range [][]string{{"help"}, {"help", "list-sessions"}, {"--no-pager", "help"}} {
+		if o, err := parseArgs(argv); err != nil || !o.help {
+			t.Errorf("parseArgs(%q): help = %v, %v", argv, o.help, err)
+		}
+	}
+	if o, err := parseArgs([]string{"show-session", "help"}); err != nil || o.help {
+		t.Errorf("a session named help: help = %v, %v", o.help, err)
+	}
+}
+
 // The tables match systemd 262's loginctl byte for byte: numbers right-
 // aligned, ids sorted as strings, and the footer always plural.
 func TestListOutput(t *testing.T) {
