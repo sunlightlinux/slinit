@@ -398,3 +398,25 @@ func TestDependencyRestartDuringARestart(t *testing.T) {
 		}
 	}
 }
+
+// Nor does a release of a dependency that is on its way down.
+func TestReleaseOfAStoppingDependency(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "db", "app")
+	db, app := svcs[0], svcs[1]
+	app.autoStop = false
+	if err := set.AddDependency(app, db, DepRegular); err != nil {
+		t.Fatal(err)
+	}
+	set.StartService(app)
+	set.StopService(app)
+	set.StartService(app)
+	wantState(t, db, StateStopping)
+	set.ReleaseService(db)
+	stoppedNow(set, app)
+	wantState(t, app, StateStarted)
+	wantState(t, db, StateStarted)
+	app.autoStop = true
+	set.StopAllServices(ShutdownPoweroff)
+	wantActive(t, set, 0)
+}

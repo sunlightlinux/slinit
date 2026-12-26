@@ -896,7 +896,11 @@ func (ss *ServiceSet) ReleaseService(svc Service) {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
 	ss.dropTriggerStarts(svc)
-	svc.Stop(false)
+	// Nothing to release of one that is stopping for good: stopped once
+	// more, it would take along what is to start again after it.
+	if r := svc.Record(); r.startExplicit || r.state.Load() != StateStopping || r.desired.Load() != StateStopped {
+		svc.Stop(false)
+	}
 	ss.processQueuesLocked()
 }
 

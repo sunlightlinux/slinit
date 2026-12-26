@@ -377,6 +377,9 @@ verified with `git tag -v`.
   (`slinitctl restart`, or a stop and a start), the restart of a hard
   dependency, or its crash, took back the start to come. Without a `restart`
   setting the service stayed down. It now starts once the dependency is up.
+- **`slinitctl release` of a service that is already stopping does nothing.**
+  It stopped the service once more, and that took along a dependent that was
+  only waiting to start again after it.
 
 ## [4.24.2] — 2026-12-26
 
