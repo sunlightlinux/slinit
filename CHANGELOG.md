@@ -228,6 +228,46 @@ Behaviour that changes with the seventh batch:
   4.0.7 slinit with a 4.0.6 slinit-runner fails every such service.
   A link whose owner is outside the namespace's ID map is refused.
 
+An eighth batch is the directories and the UID of a `dynamic-user`
+service, 31 commits: what a start may re-own, what a later start takes
+over, and when the UID is held or given back. The hand-made form of
+the hard-link rule that the sixth batch brought is taken out and
+`main`'s put in its place; between those two commits the rule is
+absent, so build a release from the tip only.
+
+Behaviour that changes with the eighth batch:
+
+- A `dynamic-user` start is refused when one of its directories is
+  owned by another UID and is also a directory of another service
+  that is not stopped, or that is stopped and keeps its UID. The
+  error names the directory and nothing in it is changed. An
+  application that shares its `logs-directory` with a running log
+  shipper stays down at a restart until the shipper stops.
+- A start without `dynamic-user` takes over a directory that a
+  `dynamic-user` service left: every entry a UID of the pool
+  (61184-65519) owns becomes the service user's and loses setuid,
+  setgid and ACLs. An account that an administrator placed in that
+  range, owning a directory that a service under another user names,
+  is taken for such a leftover. This line's slinit-check does not
+  warn about it.
+- A re-own, a take-over and the restore of a configuration directory
+  leave alone: a directory inside the tree that another running
+  service names, a closed directory inside it, everything below a
+  mount point inside it (4.0.6 crossed mount points, and a read-only
+  mount inside failed the start), and a file with a hard link outside
+  the tree. The log says how many of each.
+- A directory closed between runs is root:root mode 1700.
+- The UID of a `dynamic-user` service unloaded with a directory still
+  open is given back once the directory can be closed and no process
+  of the service is left; it used to stay reserved until slinit was
+  restarted. A UID held for leftover processes keeps its directories.
+- For every service, not only `dynamic-user` ones: after a reload
+  that gives a running service another `cgroup` or `slice`, its stop,
+  `kill-mode`, freeze, the watches and its `stop-command` go on with
+  the cgroup the processes are in. The new one is for the next start.
+- A walk of a large tree runs in PID 1 under its lock, and
+  `start-timeout` does not bound it.
+
 ### Security
 
 - **A service's user can no longer redirect the sandbox's mounts with
@@ -902,6 +942,139 @@ Behaviour that changes with the seventh batch:
   Backported from 4.22.0 (`0f7336f4`).
 
 ### Fixed
+
+- A reload that changed `cgroup` or `slice` of a running service took effect
+  at once for all that slinit did with the cgroup, while the processes stayed
+  in the old one: a stop left those outside the process group running, freeze
+  and the OOM and pressure watches looked at the wrong cgroup, stop-command
+  ran in the new one, and the old one was never removed. The
+  new setting is now for the next start, as documented for a reload; a process
+  relaunched by `smooth-recovery` stays in the old cgroup.
+  Backported from 4.23.0 (`8fa6c70c`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `6e6c1b14` says what differs.
+
+- A `dynamic-user` service that a reload had given another `cgroup` or `slice`
+  while it ran, and whose stop left a process in the old cgroup, lost its UID
+  to the pool when it was unloaded or started and stopped again, so another
+  service could be given the UID of that process. The UID is now kept until
+  every cgroup the service left a process in is empty.
+  Backported from 4.23.0 (`c4d3896b`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `8eea77f9` says what differs.
+
+- Process, service: a re-own leaves a running service's directory inside the tree.
+  Backported from main (`8a577f93`).
+  Adapted to the 4.0 line: the commit `1ef4faa0` says what differs.
+
+- Process, service: a start without dynamic-user takes over what a dynamic one left.
+  Backported from main (`d9eba1f4`).
+  Adapted to the 4.0 line: the commit `5da01798` says what differs.
+
+- Process: a re-own does not enter a closed directory inside the tree.
+  Backported from main (`764b179e`).
+  Adapted to the 4.0 line: the commit `f96bfe14` says what differs.
+
+- Process: a dynamic-user start does not take a directory another running service names.
+  Backported from main (`5ebef813`).
+  Adapted to the 4.0 line: the commit `71704ce2` says what differs.
+
+- Process: a take-over resumes under either kind of start; the close marks first.
+  Backported from main (`7e58d3ff`).
+  Adapted to the 4.0 line: the commit `d740a7fb` says what differs.
+
+- Process: say how many of root's entries a dynamic-user re-own left in place.
+  Backported from main (`b57d0b23`).
+  Adapted to the 4.0 line: the commit `b6126acf` says what differs.
+
+- Service, process: a refused dynamic-user start keeps no UID.
+  Backported from main (`5fa4d281`).
+  Adapted to the 4.0 line: the commit `e62eaf2f` says what differs.
+
+- Service, process: a refused dynamic-user start changes nothing in the directory.
+  Backported from main (`9ba8d7e6`).
+  Adapted to the 4.0 line: the commit `578b6c6f` says what differs.
+
+- Process: a root take-over leaves no directory looking closed.
+  Backported from main (`26f2d0e7`).
+  Adapted to the 4.0 line: the commit `9bb5a81c` says what differs.
+
+- Process: a walk leaves a file with a hard link outside the tree. This
+  replaces the form the sixth batch brought.
+  Backported from main (`ed888d57`).
+  Adapted to the 4.0 line: the commit `56de8530` says what differs.
+
+- Process: a walk does not cross a mount point inside the tree.
+  Backported from main (`f342ef1b`).
+  Adapted to the 4.0 line: the commit `bc7a8280` says what differs.
+
+- Service, process: a UID held for leftover processes keeps its directories.
+  Backported from main (`a19bedbb`).
+  Adapted to the 4.0 line: the commit `36335eae` says what differs.
+
+- Service: a test that only the refused-directory mark satisfies.
+  Backported from main (`bd822f1d`).
+  Adapted to the 4.0 line: the commit `660b8f83` says what differs.
+
+- Man: what the dynamic-user directory rules leave, refuse and cost.
+  Backported from main (`254f454c`).
+  Adapted to the 4.0 line: the commit `39466b80` says what differs.
+
+- Service: a held UID keeps its directories through a start that fails early.
+  Backported from main (`b2f77fd4`).
+  Adapted to the 4.0 line: the commit `ed3cd746` says what differs.
+
+- Service: the kept UID of an unloaded service is given back.
+  Backported from main (`34543e5d`).
+  Adapted to the 4.0 line: the commit `5cb5eb4b` says what differs.
+
+- Service: a stop leaves open the parent of a directory whose processes still run.
+  Backported from main (`aee63f93`).
+  Adapted to the 4.0 line: the commit `63247946` says what differs.
+
+- Service, process: a start asks for the other services' directories only when it walks.
+  Backported from main (`208a50a0`).
+  Adapted to the 4.0 line: the commit `dc83e724` says what differs.
+
+- Process: a directory that cannot be changed keeps no UID reserved.
+  Backported from main (`2495a5c6`).
+  Adapted to the 4.0 line: the commit `24bcca02` says what differs.
+
+- Process: a hard link counts only where it cannot be moved under the walk.
+  Backported from main (`5276bf11`).
+  Adapted to the 4.0 line: the commit `24e2d433` says what differs.
+
+- Process: without mount ids only a directory is a mount point.
+  Backported from main (`50e0ebf6`).
+  Adapted to the 4.0 line: the commit `a86736d2` says what differs.
+
+- Man: the limits of the dynamic-user directory rules, and one recovery by hand.
+  Backported from main (`4adfb18e`).
+  Adapted to the 4.0 line: the commit `2965a848` says what differs.
+
+- Service: an unloaded service's kept UID waits for its cgroup to empty.
+  Backported from main (`1a845d3e`).
+  Adapted to the 4.0 line: the commit `d3ec3fe3` says what differs.
+
+- Service: a start on an unloaded service's kept directory is not refused once.
+  Backported from main (`bc870614`).
+  Adapted to the 4.0 line: the commit `12351f54` says what differs.
+
+- Process, service: a link in the new UID's own directory counts only when the UID is idle.
+  Backported from main (`0632a518`).
+  Adapted to the 4.0 line: the commit `61f2e333` says what differs.
+
+- Man: where a hard link counts for a UID with processes left, and the run-as limit.
+  Backported from main (`12363e51`).
+  Adapted to the 4.0 line: the commit `a8c7508a` says what differs.
+
+- Process: a test that the start passes on that its UID is busy.
+  Backported from main (`2a469080`).
+  Adapted to the 4.0 line: the commit `7e6bb68d` says what differs.
+
+- Tests: two cost tests that other work on the machine could fail.
+  Backported from main (`3635fb8e`).
+  Adapted to the 4.0 line: the commit `24fd54e7` says what differs.
 
 - **A sandbox path that goes through a user's symbolic link fails the
   start.** The paths of `temporary-filesystem`, `bind-paths`,
