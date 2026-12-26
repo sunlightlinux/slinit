@@ -5195,8 +5195,10 @@ func (sr *ServiceRecord) Require() {
 		// asked for (an operator's stop, a stop from one of its own
 		// dependencies), nor a forced stop or a stop pin: those stand,
 		// as before. dinit's require() acts on STOPPED/STOPPING only.
+		// STARTED the same way: a start pin has put off the stop, and the
+		// unpin would carry it out under this holder.
 		if (st != StateStarting && st != StateStarted) ||
-			(st == StateStarting && sr.desired.Load() == StateStopped &&
+			(sr.desired.Load() == StateStopped &&
 				sr.releasedStop && !sr.forceStop && !sr.pinnedStopped) {
 			sr.propStart = true
 			sr.services.AddPropQueue(sr.self)

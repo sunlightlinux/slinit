@@ -420,3 +420,26 @@ func TestReleaseOfAStoppingDependency(t *testing.T) {
 	set.StopAllServices(ShutdownPoweroff)
 	wantActive(t, set, 0)
 }
+
+// A pinned service let go of by all, and wanted again since, stays up at the
+// unpin. It stopped, and with it the one that requires it.
+func TestUnpinOfAServiceWantedAgain(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "db", "app")
+	db, app := svcs[0], svcs[1]
+	if err := set.AddDependency(app, db, DepRegular); err != nil {
+		t.Fatal(err)
+	}
+	set.StartService(app)
+	set.PinStartService(db)
+	set.StopService(app)
+	wantState(t, db, StateStarted)
+	set.StartService(app)
+	set.UnpinService(db)
+	wantState(t, db, StateStarted)
+	wantState(t, app, StateStarted)
+	wantCounts(t, db, 1, 0)
+	set.StopService(app)
+	wantState(t, db, StateStopped)
+	wantActive(t, set, 0)
+}

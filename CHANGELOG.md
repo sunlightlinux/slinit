@@ -384,6 +384,10 @@ verified with `git tag -v`.
   service it conflicts with.** Where that stop took one of its own
   dependencies along (`part-of`), the restart was called off half-way, and
   the service stayed STARTING.
+- **`slinitctl unpin` leaves a service up that is required again.** Where
+  everything had let go of a service pinned started, and something required
+  it once more, the unpin still carried out the stop that the pin had put
+  off, and the new dependent went down with it.
 
 ## [4.24.2] — 2026-12-26
 
