@@ -630,6 +630,7 @@ func convertSystemdUnit(cfg *SystemdConfig, abs, name string, unitDirs []string)
 		warns = append(warns, warnForeignTriggers(cfg, unitDirs)...)
 		warns = append(warns, warnDependencyDirs(cfg, unitDirs, unit)...)
 	}
+	warns = append(warns, applySystemdSlices(cfg, unitDirs)...)
 	if !cfg.live {
 		warns = append(warns, openLoops(cfg)...)
 	}

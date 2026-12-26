@@ -794,6 +794,20 @@ with **DirectoryMode=0000**, which that setting reads as **no**: that
 is left out with a warning.
 **DirectoryNotEmpty=** counts hidden files, which systemd ignores.
 
+The slice a unit names (**Slice=db-pg.slice**), or the *system.slice*
+it is given with a resource setting, is read for its limits, and so are
+the slices above (since 4.25.0; before, they limited nothing and nothing
+said so): *db.slice* and its drop-ins, or the drop-ins alone
+(*system.slice.d/\*.conf*) where there is no such file. **MemoryMin=**,
+**MemoryLow=**, **MemoryHigh=**, **MemoryMax=**, **MemorySwapMax=**,
+**MemoryZSwapMax=**, **TasksMax=**, **CPUWeight=**, **CPUQuota=**,
+**AllowedCPUs=**, **AllowedMemoryNodes=** and the **IO\*=** ones become
+**slice-setting** (**slinit-service**(5)); another key of the **[Slice]**
+section is reported, and the slice's **Condition\*=** and dependencies
+are not looked at. They hold for the services slinit starts in the slice;
+one with neither **Slice=** nor a resource setting is not in
+*system.slice* here.
+
 A timer, path or socket unit of another name that is for the service
 (*nightly.timer* with **Unit=foo.service**, *ctl.socket* with
 **Service=foo.service**) is not read, and loading *foo* warns of it

@@ -501,6 +501,7 @@ type ServiceRecord struct {
 	// startupCgroupSettings: startup-cpu-weight & co., written while the
 	// system boots or shuts down (startup.go).
 	startupCgroupSettings []process.CgroupSetting
+	sliceSettings         []SliceSetting // slicelimits.go
 	// startupWritten: the retunable knobs (startup.go) this service's
 	// cgroup got a startup value for, and the value, kept so a reload
 	// that drops the startup-* line still gives the steady value back,

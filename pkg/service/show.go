@@ -472,6 +472,9 @@ func RenderShow(s Service) string {
 			p("AllowedMemoryNodes", cs.Value)
 		}
 	}
+	for _, s := range sr.sliceSettings {
+		p("SliceSetting", strings.Join(strings.Fields(s.Slice+" "+s.File+" "+s.Device+" "+s.Value), " "))
+	}
 	for _, cs := range sr.startupCgroupSettings {
 		if k := startupShowKeys[cs.File]; k != "" {
 			p(k, cs.Value)

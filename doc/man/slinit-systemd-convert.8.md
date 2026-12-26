@@ -478,7 +478,9 @@ Of the timer unit, **FixedRandomDelay**, **RandomizedOffsetSec**,
 **start-on-timezone-change** (since 4.14.0). Of the path unit,
 **PathExists**, **PathChanged**, **PathModified** and
 **DirectoryNotEmpty** become the matching **start-on-path-\***
-directive, every path it names (since 4.14.0). **slinit**(8) describes
+directive, every path it names (since 4.14.0). The limits of the unit's
+**Slice**, and of the slices above it, become **slice-setting** (since
+4.25.0). **slinit**(8) describes
 each in full, with what is reported instead of carried.
 
 Since 4.1.0 every directive systemd defines for a **.service** unit

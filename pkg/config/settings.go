@@ -265,6 +265,7 @@ var KnownSettings = map[string]OperatorType{
 	"cgroup-cpuset-mems": OpEquals,
 	"cgroup-hugetlb":     OpEquals,
 	"cgroup-setting":     OpEquals | OpPlusEqual, // generic: file value
+	"slice-setting":      OpEquals | OpPlusEqual, // slice file value
 
 	// nice/ioprio
 	"nice":          OpEquals,

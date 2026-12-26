@@ -311,6 +311,9 @@ type ExecParams struct {
 	// e.g., {"memory.max", "536870912"} or {"pids.max", "100"}.
 	// The cgroup directory is created if it does not exist.
 	CgroupSettings []CgroupSetting
+	// SliceSettings are written before, into the cgroups of the slices
+	// above.
+	SliceSettings []SliceCgroup
 	// CgroupWriting, when set, is called before CgroupSettings are
 	// written; a start that fails earlier writes none.
 	CgroupWriting func()
@@ -851,6 +854,14 @@ type CgroupSetting struct {
 	// MAJ:MIN when the setting is written, the line being "MAJ:MIN Value"
 	// (io.max, io.weight, io.latency; iodevice.go).
 	Device string
+}
+
+// SliceCgroup is what a start writes into the cgroup of a slice. Written
+// is told how it went; the start goes on either way.
+type SliceCgroup struct {
+	Path     string
+	Settings []CgroupSetting
+	Written  func(error)
 }
 
 // OpenFileEntry is one systemd OpenFile= directive resolved to the

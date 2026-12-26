@@ -251,6 +251,13 @@ verified with `git tag -v`.
   no such device`), where it listened everywhere; systemd waits for the
   interface and then does not open the socket either. To have it back,
   give the unit a drop-in with `BindToDevice=*`.
+- **The limits of `.slice` units are applied.** `Slice=db.slice` gave the
+  service its place in the slice, but nothing read `db.slice` or
+  `system.slice.d/*.conf`: a `MemoryMax=` or `TasksMax=` there limited
+  nothing, without a word. They become `slice-setting` now, for the slices
+  above as well. Compat: services that ran without such a limit have it
+  from the first start in the slice after the upgrade. To go without, take
+  it out of the slice unit, or mask it.
 
 ### Fixed
 

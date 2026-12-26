@@ -377,6 +377,7 @@ var BuiltinDirectives = []string{
 	"shared-logger-lossy",
 	"shared-logger-queue-size",
 	"slice",
+	"slice-setting",
 	"smack-process-label",
 	"smooth-recovery",
 	"socket-accept",

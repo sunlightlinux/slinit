@@ -606,6 +606,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 617 | chained-restart-held | a service whose end both stops (`propagates-stop-to`) and starts (`chain-to`, `always-chain`) another one restarts it, also where a hard dependent or a `waits-for` holds that one (4.25.0) |
 | 618 | pinned-job-timeout | `job-timeout-sec` fails a start made with `start --pin`, and the pin goes with it (4.25.0) |
 | 652 | path-unit-glob | A `.path` unit's `PathExistsGlob=/run/test-652/*.{req,job}` (4.25.0): names that do not match start nothing, each file that does starts the service once with `TRIGGER_PATH` naming it, and `list-paths` shows the pattern |
+| 653 | slice-unit-limits | the limits of `.slice` units (4.25.0): `MemoryMax=`, a drop-in's `TasksMax=` and a nested slice's `MemoryHigh=` are in the slices' cgroups once a service of theirs runs, and a value written there by hand stays when another service of the slice starts |
 
 ## How It Works
 

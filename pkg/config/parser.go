@@ -595,9 +595,10 @@ type ServiceDescription struct {
 	// controllers; empty with Delegate means whatever the parent can offer.
 	Delegate            bool
 	DelegateControllers []string
-	CgroupSettings      []CgroupSetting // cgroup v2 controller knobs
-	StartupCgroups      []CgroupSetting // startup-* knobs: while booting and shutting down
-	CPUAffinity         []uint          // CPU numbers to pin to
+	CgroupSettings      []CgroupSetting        // cgroup v2 controller knobs
+	SliceSettings       []service.SliceSetting // slice-setting: knobs of the slices above
+	StartupCgroups      []CgroupSetting        // startup-* knobs: while booting and shutting down
+	CPUAffinity         []uint                 // CPU numbers to pin to
 
 	// Real-time scheduling
 	SchedPolicy         uint32 // unix.SCHED_* (0 = unset / SCHED_NORMAL)
@@ -4227,6 +4228,13 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			File:  strings.TrimSpace(parts[0]),
 			Value: strings.TrimSpace(parts[1]),
 		})
+
+	case "slice-setting":
+		s, err := parseSliceSetting(value)
+		if err != nil {
+			return err
+		}
+		desc.SliceSettings = append(desc.SliceSettings, s)
 
 	case "cpu-affinity":
 		cpus, err := ParseCPUAffinity(value)

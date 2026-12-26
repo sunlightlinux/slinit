@@ -137,6 +137,7 @@ var retunable = map[string]bool{"cpu.weight": true, "io.weight": true, "cpuset.c
 func (sr *ServiceRecord) ApplyStartCgroups(params *process.ExecParams) {
 	settings := sr.spawnCgroupSettings()
 	params.CgroupSettings = sr.withLiftedCgroups(settings)
+	sr.applySliceSettings(params)
 	if cg := sr.OwnCgroupPath(); cg != "" {
 		params.CgroupWriting = func() {
 			sr.services.cgroupWrites++

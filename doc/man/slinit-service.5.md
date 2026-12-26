@@ -3850,6 +3850,27 @@ kernel stacks filters and takes the most restrictive result.
     inside the cgroup directory (no slashes, no `..`), *value* is
     the literal contents to write.
 
+**slice-setting**=*slice file value* (since 4.25.0)
+:   A limit of the service's **slice**, or of one above it, over all the
+    services in it together: *slice* is written as **slice** has it, *file*
+    and *value* as for **cgroup-setting**. For an *io.\** file the value may
+    begin with a device, a path or *MAJ:MIN*. May be repeated.
+
+        slice = db.slice/db-pg.slice
+        slice-setting = db.slice memory.max 4G
+        slice-setting += db.slice pids.max 500
+
+    slinit has no slice units, so each service of a slice can bring its
+    limits. They are written before the first of them starts, and again
+    when a start finds them changed or the cgroup gone; what is written
+    into the cgroup by hand meanwhile is left alone. A limit no longer
+    there is lifted by the next start that notices. A line for a slice the
+    service is not in is ignored with a warning, as are all of them in a
+    service with a **cgroup**; one the kernel refuses is logged and the
+    service starts without it. The limits of a systemd unit's **Slice=**
+    become this (see **slinit**(8)). **slinitctl show** lists them as
+    *SliceSetting*.
+
 A value taken out of the description is lifted at the next start also
 when the cgroup outlived the stop (since 4.22.0): the kernel's default is
 written over it. Not for a **cgroup-setting** file none of the settings

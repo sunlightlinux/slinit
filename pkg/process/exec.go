@@ -765,6 +765,9 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	// fall back to the post-fork attach in applyPostForkAttrs.
 	var cgroupFD *os.File
 	if params.CgroupPath != "" {
+		for _, s := range params.SliceSettings {
+			s.Written(applyCgroupSettings(s.Path, s.Settings, params.cgroupLevels()))
+		}
 		if params.CgroupWriting != nil {
 			params.CgroupWriting()
 		}

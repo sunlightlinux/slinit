@@ -233,6 +233,7 @@ var provenanceTable = []Feature{
 	{Name: "close-stdin", Kind: KindDirective, Source: SourceRunit, Category: CatSandbox, Notes: "chpst -0"},
 	{Name: "close-stdout", Kind: KindDirective, Source: SourceRunit, Category: CatSandbox, Notes: "chpst -1"},
 	{Name: "close-stderr", Kind: KindDirective, Source: SourceRunit, Category: CatSandbox, Notes: "chpst -2"},
+	{Name: "slice-setting", Kind: KindDirective, Source: SourceSystemd, Category: CatCgroup, Notes: "a limit of the slice itself, over all its services (a .slice unit's MemoryMax= and the like)"},
 	{Name: "slice", Kind: KindDirective, Source: SourceSystemd, Category: CatCgroup, Notes: "systemd Slice= — place the service under a named slice"},
 	{Name: "delegate", Kind: KindDirective, Source: SourceSystemd, Category: CatCgroup, Notes: "systemd Delegate= — hand the subtree to the service"},
 	{Name: "cgroup-memory-max", Kind: KindDirective, Source: SourceSystemd, Category: CatCgroup, Notes: "systemd MemoryMax="},
