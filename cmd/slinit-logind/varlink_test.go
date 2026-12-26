@@ -674,6 +674,34 @@ func TestInvalidArgsAllNamed(t *testing.T) {
 	}
 }
 
+// A session that cannot be made for a reason of the system's gets the errno
+// that D-Bus names, not EIO whatever it was.
+func TestVarlinkCreateSessionErrno(t *testing.T) {
+	m, path := vlRootManager(t)
+	if err := os.Mkdir(filepath.Join(stateRoot, "next-session-id"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pid := liveChild(t)
+	p, e := vlDial(t, path).call("io.systemd.Login.CreateSession",
+		map[string]any{"UID": 1000, "PID": pid, "Type": "tty", "Class": "user"})
+	if e != vlErrSystem || p["errno"] != float64(unix.EISDIR) {
+		t.Errorf("Varlink: %q %v, want %s with errno %d", e, p, vlErrSystem, unix.EISDIR)
+	}
+	_, _, _, _, _, _, _, _, derr := m.CreateSession(root, 1000, pid, "", "tty", "user", "", "", 0, "", "", false, "", "", nil)
+	if derr == nil || derr.Name != "System.Error.EISDIR" {
+		t.Errorf("D-Bus: %v, want System.Error.EISDIR", derr)
+	}
+	for errno, want := range map[unix.Errno]unix.Errno{
+		unix.ENOSPC: unix.ENOSPC, unix.EROFS: unix.EROFS, unix.EDQUOT: unix.EDQUOT, unix.EMFILE: unix.EMFILE,
+		unix.ENOMEM: unix.ENOMEM, unix.EACCES: unix.EACCES, unix.ENOENT: unix.ENOENT, unix.EIO: unix.EIO,
+		unix.EPERM: unix.EACCES, // one name for both
+	} {
+		if got := varlinkCreateError(errnoError(errno, "session record")); got.Params["errno"] != int(want) {
+			t.Errorf("%v: %s %v, want errno %d", errno, got.Name, got.Params, want)
+		}
+	}
+}
+
 // ReleaseSession is honoured only from inside the session it names.
 func TestVarlinkReleaseSessionRefused(t *testing.T) {
 	m, path := vlRootManager(t)

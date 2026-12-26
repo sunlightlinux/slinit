@@ -451,7 +451,7 @@ func varlinkCreateError(e *dbus.Error) *varlinkError {
 	case "org.freedesktop.DBus.Error.LimitsExceeded":
 		return vlError("io.systemd.Login.TooManySessions")
 	}
-	return vlSystemError(unix.EIO)
+	return vlSystemError(errnoOf(e))
 }
 
 // invalidArgsParameter names the parameter an InvalidArgs from

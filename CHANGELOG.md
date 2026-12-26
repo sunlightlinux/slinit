@@ -387,6 +387,10 @@ verified with `git tag -v`.
   seconds for each of them, and four such calls, which anyone may make,
   kept every other Varlink List call waiting. It now answers with what
   was found when the user logged in.
+- **slinit-logind: a session refused over Varlink says why.** When the
+  session could not be recorded, `CreateSession` answered
+  `io.systemd.System` with EIO whatever had failed. It now has the errno
+  that the D-Bus method names (ENOSPC for a full `/run`).
 - **slinit-logind: a Varlink peer that has exited is no longer looked for
   by its pid.** A connection can outlive the process that made it. The
   kernel then names no process for it, and the number was used instead,
