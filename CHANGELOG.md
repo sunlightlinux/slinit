@@ -26,6 +26,10 @@ verified with `git tag -v`.
 
 ### Security
 
+- **`slinit-journalctl --cursor-file`: the new cursor goes through a file
+  of its own.** It was written to the file's name with `.tmp` added,
+  following a link that was there, which matters in a directory others
+  can write.
 - **`slinitctl`: a log reply with an impossible length is an error.** A
   length close to 4 GiB passed the check and ended `slinitctl` with a
   panic.

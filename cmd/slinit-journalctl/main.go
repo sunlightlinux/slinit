@@ -40,6 +40,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/sunlightlinux/slinit/internal/atomicfile"
 	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/catalog"
 	"github.com/sunlightlinux/slinit/pkg/control"
@@ -4773,15 +4774,19 @@ func resolveCursorInput(opts options) (string, cursorMode, error) {
 	return "", cursorInclusive, nil
 }
 
-// writeCursorFile atomically writes token to path via a temp+rename
-// dance — a torn write during shutdown must never leave the operator
-// with a corrupted cursor that can't be resumed from.
+// writeCursorFile replaces the file at path with token in one step: a torn
+// write must never leave a cursor that cannot be resumed from. By way of a
+// file of its own, as path may be in a directory others can write, where a
+// link could be waiting at a name known beforehand.
 func writeCursorFile(path, token string) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(token+"\n"), 0o644); err != nil {
-		return err
+	data := []byte(token + "\n")
+	err := atomicfile.Write(path, data, 0o644, true)
+	if errors.Is(err, atomicfile.ErrSymlink) { // replaced, as by the rename alone
+		if err = os.Remove(path); err == nil {
+			err = atomicfile.Write(path, data, 0o644, true)
+		}
 	}
-	return os.Rename(tmp, path)
+	return err
 }
 
 // runFollow sends CmdJournalSubscribe and renders each RplyJournalEntry
