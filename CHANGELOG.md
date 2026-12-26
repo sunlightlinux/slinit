@@ -24,6 +24,12 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The test of the generated seccomp files no longer fails beside an old
+  systemd checkout: a tree whose history lacks the commit `zgroups.go` was
+  generated from is skipped instead of reported as a stale file.
+
 ## [4.24.2] — 2026-12-26
 
 No change to slinit or to any of its programs: one test fix on top of
