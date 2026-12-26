@@ -47,12 +47,10 @@ verified with `git tag -v`.
   after 2 seconds, or at once when 5 seconds were spent on such files in the
   last minute.
 - **`slinit-journalctl`: control characters in an error from the other
-  side are escaped,** as they are in the messages. With `-M` the text
-  comes from the container.
+  side are escaped,** as they are in the messages.
 - **`slinit-journalctl --cursor-file`: the new cursor goes through a file
-  of its own.** It was written to the file's name with `.tmp` added,
-  following a link that was there, which matters in a directory others
-  can write.
+  of its own.** It has a random name, is made only if there is none of that
+  name, and then takes the place of the cursor file.
 - **`slinitctl`: a log reply with an impossible length is an error.** A
   length close to 4 GiB passed the check and ended `slinitctl` with a
   panic.
@@ -658,6 +656,17 @@ verified with `git tag -v`.
   credential.** It was read as a file in the root directory
   (`load-credential = key:secret` read `/secret`). If you have one, write
   the path in full.
+
+### Changed
+
+- **`slinit-supervise-daemon --user` with a numeric uid: a daemon that
+  relied on root's group loses it.** It now runs with the primary group of
+  that user, as it does with the user's name. Where it has to keep the
+  other group, say so with `--group`.
+- **`slinit-start-stop-daemon`, `slinit-supervise-daemon`: a pidfile path
+  that goes through a symlink of a user's is refused.** Such a path used to
+  work. A symlink root owns, in a directory of root's (`/var/run`), is
+  followed as before; for others name the real path.
 
 ## [4.24.2] — 2026-12-26
 
