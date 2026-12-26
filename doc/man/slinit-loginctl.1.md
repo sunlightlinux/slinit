@@ -81,7 +81,9 @@ command on the seat of the caller's session, or *seat0*.
 
 **enable-linger** [*USER*...], **disable-linger** [*USER*...]
 :   Ask the login manager to keep the user's services after their last
-    logout, or stop keeping them; without a *USER*, the caller's.
+    logout, or stop keeping them; without a *USER*, the user whose
+    session the command runs in, under **sudo** too (since 4.25.0;
+    root's there before).
     **slinit-logind** allows it to root, and to a user for themselves
     where polkit allows *set-self-linger* (see **slinit-logind**(8),
     **Linger**).

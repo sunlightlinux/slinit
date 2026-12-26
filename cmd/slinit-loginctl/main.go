@@ -508,12 +508,28 @@ func dispatch(w io.Writer, b login1, o options) error {
 			return showObject(w, b, p, userIface, o)
 		})
 	case "enable-linger", "disable-linger":
+		linger := func(uid uint32) error {
+			_, err := b.Call(login1Path, managerIface, "SetUserLinger", uid, o.cmd == "enable-linger", !o.noAskPassword)
+			return err
+		}
 		for _, u := range orSelf() {
+			// As loginctl, the login manager says whose session this
+			// is: under sudo that is the user, not root.
+			if u == "" {
+				err := linger(uidInvalid)
+				if notLoggedIn(err) {
+					err = linger(uint32(os.Getuid()))
+				}
+				if err != nil {
+					return err
+				}
+				continue
+			}
 			uid, err := resolveUID(u)
 			if err != nil {
 				return err
 			}
-			if _, err := b.Call(login1Path, managerIface, "SetUserLinger", uid, o.cmd == "enable-linger", !o.noAskPassword); err != nil {
+			if err := linger(uid); err != nil {
 				return err
 			}
 		}
@@ -636,6 +652,16 @@ func resolveSession(b login1, id string) (dbus.ObjectPath, string, error) {
 		real = id
 	}
 	return p, real, nil
+}
+
+// uidInvalid stands for the caller's own user in SetUserLinger.
+const uidInvalid = ^uint32(0)
+
+// notLoggedIn says whether err is that the caller is in no session and its
+// user is not logged in either: a cron job, say.
+func notLoggedIn(err error) bool {
+	var e dbus.Error
+	return errors.As(err, &e) && e.Name == "org.freedesktop.login1.NoUserForPID"
 }
 
 // resolveUID takes a uid, a user name, or "" for the caller.

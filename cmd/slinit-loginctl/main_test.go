@@ -23,7 +23,9 @@ import (
 // seat0, the caller's) and c10 (root over ssh).
 type fakeBus struct {
 	calls []string
-	props map[dbus.ObjectPath]map[string]dbus.Variant
+	// noUser: the caller belongs to no user who is logged in.
+	noUser bool
+	props  map[dbus.ObjectPath]map[string]dbus.Variant
 }
 
 func newFakeBus() *fakeBus {
@@ -90,6 +92,10 @@ func (f *fakeBus) Call(p dbus.ObjectPath, iface, method string, args ...any) ([]
 		return []any{dbus.ObjectPath(fmt.Sprintf("/org/freedesktop/login1/user/_%d", args[0].(uint32)))}, nil
 	case "GetSeat":
 		return []any{dbus.ObjectPath("/org/freedesktop/login1/seat/" + args[0].(string))}, nil
+	case "SetUserLinger":
+		if f.noUser && args[0].(uint32) == uidInvalid {
+			return nil, dbus.Error{Name: "org.freedesktop.login1.NoUserForPID"}
+		}
 	}
 	return nil, nil
 }
@@ -246,6 +252,26 @@ func TestStatus(t *testing.T) {
 	b.props["/org/freedesktop/login1/session/c2"]["Scope"] = dbus.MakeVariant(outside)
 	if got := run(t, b, "session-status", "c2"); strings.Contains(got, "├─") || strings.Contains(got, "└─") {
 		t.Errorf("listed processes outside the cgroup tree:\n%s", got)
+	}
+}
+
+// enable-linger with no user is for the login manager to resolve, as
+// loginctl leaves it: under sudo it is the session's user who lingers, not
+// root. From outside any login it is the user the command runs as.
+func TestLingerOfTheCaller(t *testing.T) {
+	b := newFakeBus()
+	run(t, b, "enable-linger")
+	run(t, b, "disable-linger", "")
+	want := []string{"SetUserLinger 4294967295 true true", "SetUserLinger 4294967295 false true"}
+	if !reflect.DeepEqual(b.calls, want) {
+		t.Errorf("calls %q, want %q", b.calls, want)
+	}
+	b = newFakeBus()
+	b.noUser = true
+	run(t, b, "enable-linger")
+	want = []string{want[0], fmt.Sprintf("SetUserLinger %d true true", os.Getuid())}
+	if !reflect.DeepEqual(b.calls, want) {
+		t.Errorf("outside a login: calls %q, want %q", b.calls, want)
 	}
 }
 

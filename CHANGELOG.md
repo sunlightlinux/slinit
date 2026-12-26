@@ -238,6 +238,12 @@ verified with `git tag -v`.
   is left, a user other than root who holds half of all there may be, or
   more, is refused with `LimitsExceeded`. systemd-logind has only the
   common limit; nothing changes for a user below three quarters of it.
+- **`slinit-loginctl enable-linger` and `disable-linger` with no user, run
+  through sudo, act on the user of the session.** They acted on root,
+  who then lingered in the user's place; loginctl leaves the choice to
+  the login manager, and so does this now. Name the user to be sure of
+  another one (`enable-linger root`). From outside any login it is still
+  the user the command runs as.
 
 ## [4.24.2] — 2026-12-26
 
