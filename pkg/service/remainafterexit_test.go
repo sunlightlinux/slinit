@@ -296,3 +296,32 @@ func TestRemainAfterExitStopTakenBack(t *testing.T) {
 		})
 	}
 }
+
+// The reload-command runs while the service is up without its process, with
+// no $MAINPID, as systemd's ExecReload= does in "active (exited)". It is the
+// reload, though a reload-signal has nobody to go to.
+func TestRemainAfterExitReload(t *testing.T) {
+	for _, kind := range exitedKinds {
+		t.Run(kind, func(t *testing.T) {
+			set, _ := newTestSet()
+			log := filepath.Join(t.TempDir(), "log")
+			svc := newExited(set, kind, log)
+			set.StartService(svc)
+			waitExited(t, set, svc)
+			if out, err := set.ReloadSignal(svc); out != ReloadDone || err != nil {
+				t.Errorf("reload = %v, %v; want it done", out, err)
+			}
+			set.WithGraphLock(func() { svc.Record().SetReloadSignal(syscall.SIGHUP) })
+			if out, err := set.ReloadSignal(svc); out != ReloadDone || err != nil {
+				t.Errorf("reload with a signal = %v, %v; want it done", out, err)
+			}
+			if got := wordsIn(t, log); got != "run reload reload" {
+				t.Errorf("ran %q, want %q", got, "run reload reload")
+			}
+			stopWithin(t, set, svc, 5*time.Second)
+			if out, _ := set.ReloadSignal(svc); out != ReloadNoPID {
+				t.Errorf("reload once stopped = %v, want none", out)
+			}
+		})
+	}
+}

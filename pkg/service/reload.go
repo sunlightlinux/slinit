@@ -53,9 +53,9 @@ func (s *ProcessService) reloadSpec(post bool) (reloadSpec, bool) {
 	if len(cmd) == 0 {
 		return reloadSpec{}, false
 	}
-	// With exit-type = cgroup the service may go on with no main process,
-	// and so with no $MAINPID.
-	if s.state.Load() != StateStarted || s.pid <= 0 && s.drain == nil {
+	// With exit-type = cgroup or remain-after-exit the service may go on
+	// with no main process, and so with no $MAINPID.
+	if s.state.Load() != StateStarted || s.pid <= 0 && s.drain == nil && s.exited == nil {
 		return reloadSpec{}, true
 	}
 	env := s.hookEnv()
@@ -82,13 +82,17 @@ func (s *BGProcessService) reloadSpec(post bool) (reloadSpec, bool) {
 		return reloadSpec{}, false
 	}
 	pid := s.daemonPID
-	if s.state.Load() != StateStarted || pid <= 0 {
+	if s.state.Load() != StateStarted || pid <= 0 && !s.exited {
 		return reloadSpec{}, true
+	}
+	env := s.buildEnv()
+	if pid > 0 { // none with remain-after-exit, the daemon gone
+		env = append(env, "MAINPID="+strconv.Itoa(pid))
 	}
 	params := process.ExecParams{
 		Command:           cmd,
 		WorkingDir:        s.workingDir,
-		Env:               append(s.buildEnv(), "MAINPID="+strconv.Itoa(pid)),
+		Env:               env,
 		RunAsUID:          s.effectiveRunAsUID(),
 		RunAsGID:          s.effectiveRunAsGID(),
 		SupplementaryGIDs: s.supplementaryGIDs,

@@ -2107,8 +2107,10 @@ error. Repeat the line for several targets.
     stop runs the **stop-command**, sends the stop signal to what is left
     in the cgroup, and the final kill after **stop-timeout** (not with
     **kill-mode** = *process* or *none*, or **signal-process-only**), and
-    then runs the **finish-command**. **runtime-max-sec** counts no
-    further once the process has ended.
+    then runs the **finish-command**. The **pre-stop-hook** is skipped
+    then: it is for a process that is still there. A **reload-command**
+    runs with no *$MAINPID*. **runtime-max-sec** counts no further once
+    the process has ended.
 
     A **bgprocess** service may then have neither **pid-file** nor
     **guess-main-pid**: it is started when its launcher has succeeded.

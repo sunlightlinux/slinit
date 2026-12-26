@@ -114,16 +114,18 @@ func (ss *ServiceSet) reloadSignalOne(svc Service) (ReloadOutcome, error) {
 }
 
 // goesOnWithoutMain reports whether svc is up with its main process gone
-// (exit-type = cgroup). With signal-process-only a signal has nobody to go
-// to then.
+// (exit-type = cgroup, remain-after-exit). A signal may have nobody to go to
+// then.
 func (ss *ServiceSet) goesOnWithoutMain(svc Service) bool {
-	ps, ok := svc.(*ProcessService)
-	if !ok {
-		return false
-	}
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
-	return ps.state.Load() == StateStarted && ps.pid <= 0 && ps.drain != nil
+	switch s := svc.(type) {
+	case *ProcessService:
+		return s.state.Load() == StateStarted && s.pid <= 0 && (s.drain != nil || s.exited != nil)
+	case *BGProcessService:
+		return s.state.Load() == StateStarted && s.exited
+	}
+	return false
 }
 
 // reloadPost ends a reload that reached the service with its
