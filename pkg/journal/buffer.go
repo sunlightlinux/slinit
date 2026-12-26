@@ -3,6 +3,7 @@ package journal
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -511,6 +512,37 @@ func (q QueryFilter) isEmpty() bool {
 		q.Namespace == "" &&
 		q.BootID == "" &&
 		len(q.Matches) == 0
+}
+
+// FieldsUsed returns the names of the journal fields Match looks at, besides
+// the times: a reader can judge an entry by an Event with these alone.
+func (q QueryFilter) FieldsUsed() []string {
+	var out []string
+	add := func(used bool, names ...string) {
+		for _, n := range names {
+			if used && !slices.Contains(out, n) {
+				out = append(out, n)
+			}
+		}
+	}
+	add(len(q.Units) > 0, "_SLINIT_UNIT")
+	add(len(q.UserUnits) > 0, "_SLINIT_UNIT", "_SLINIT_USER_UNIT", "_PID", "_TRANSPORT")
+	add(q.hasMinPriority() || q.PriorityFrom > 0, "PRIORITY")
+	add(len(q.Transports) > 0, "_TRANSPORT")
+	add(len(q.Identifiers) > 0 || len(q.ExcludeIdentifiers) > 0, "SYSLOG_IDENTIFIER", "_SLINIT_UNIT", "_COMM")
+	add(q.GrepPattern != "", "MESSAGE")
+	add(q.InvocationID != "", "SLINIT_INVOCATION_ID")
+	add(q.Namespace != "", "_NAMESPACE")
+	add(q.BootID != "", "_BOOT_ID")
+	for _, group := range q.Matches {
+		for _, term := range group {
+			name, _, _ := strings.Cut(term, "=")
+			add(true, name)
+			// Root's ids count only beside a _PID (withPid).
+			add(name == "_UID" || name == "_GID", "_PID")
+		}
+	}
+	return out
 }
 
 // TimesAndBootOnly reports whether the filter asks for nothing but Since,

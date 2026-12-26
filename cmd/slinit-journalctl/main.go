@@ -2106,7 +2106,7 @@ func iterJournalFile(path string, fn func(*journal.Event) bool) error {
 	jf := &journalFile{path: path}
 	jf.open(false)
 	defer jf.close()
-	return jf.each(nil, true, func(r entryRef) bool { return fn(r.e) })
+	return jf.each(nil, nil, true, func(r entryRef) bool { return fn(r.e) })
 }
 
 // runHeaderDump prints metadata about a --file source: for a binary
@@ -2337,7 +2337,7 @@ func (s *fileSet) boots(byID map[string]*bootRange) error {
 	return s.each(nil, func(_ string, r entryRef) bool {
 		addToBoot(byID, r.boot, r.mts, r.ts)
 		return false
-	}, false, nil)
+	}, nil, false, nil)
 }
 
 // selectFromSet is runFromSet's selection: the entries of the files that
@@ -2386,7 +2386,7 @@ func selectFromSet(set *fileSet, opts options) ([]entryRef, error) {
 			}
 			seq++
 			return false
-		}, false, nil)
+		}, nil, false, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -2470,7 +2470,11 @@ func selectFromSet(set *fileSet, opts options) ([]entryRef, error) {
 	whole := opts.limit <= 0
 	visiting := whole && opts.visit != nil
 	needEntry := visiting || !filter.TimesAndBootOnly()
-	err = set.each(skip, pick, needEntry, func(r entryRef) {
+	var look *journalbin.Look
+	if !filter.TimesAndBootOnly() {
+		look = &journalbin.Look{Fields: filter.FieldsUsed(), Match: filter.Match}
+	}
+	err = set.each(skip, pick, look, needEntry, func(r entryRef) {
 		if r.e != nil && !filter.Match(r.e) {
 			return
 		}

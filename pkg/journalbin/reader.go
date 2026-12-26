@@ -253,6 +253,13 @@ type EntryInfo struct {
 // first. The fields of an entry are most of the cost of reading it: they
 // are read, and fn called, only for those pick says true for.
 func (r *Reader) IterPicked(pick func(EntryInfo) bool, fn func(EntryInfo, *journal.Event) bool) error {
+	return r.IterLooked(pick, nil, fn)
+}
+
+// IterLooked is IterPicked that, when look is not nil, judges each ENTRY
+// picked by the few fields look names before it reads them all (look.go).
+// fn is called for those look.Match says true for.
+func (r *Reader) IterLooked(pick func(EntryInfo) bool, look *Look, fn func(EntryInfo, *journal.Event) bool) error {
 	// Bounded by the file size we saw at Open. If a writer is
 	// concurrently appending, we simply won't see events past our
 	// initial read horizon — the reader semantics match what
@@ -272,6 +279,10 @@ func (r *Reader) IterPicked(pick func(EntryInfo) bool, fn func(EntryInfo, *journ
 	hdrBuf := make([]byte, ObjectHeaderSize)
 	var boot [16]byte
 	info := EntryInfo{BootID: encodeUUIDHex(boot[:])}
+	var quick *looker
+	if look != nil {
+		quick = newLooker(r, look)
+	}
 	off := uint64(HeaderSize)
 	for off < fileSize {
 		if _, err := r.src.ReadAt(hdrBuf, int64(off)); err != nil {
@@ -315,7 +326,7 @@ func (r *Reader) IterPicked(pick func(EntryInfo) bool, fn func(EntryInfo, *journ
 			if oh.Size < minEntryObjectSize {
 				return fmt.Errorf("journalbin: entry at %d size %d too small for fixed part", off, oh.Size)
 			}
-			if pick != nil {
+			if pick != nil || quick != nil {
 				rt, mono, b, err := r.entryKeyAt(off)
 				if err != nil {
 					return err
@@ -324,7 +335,15 @@ func (r *Reader) IterPicked(pick func(EntryInfo) bool, fn func(EntryInfo, *journ
 					boot, info.BootID = b, encodeUUIDHex(b[:])
 				}
 				info.Offset, info.Ts, info.Mts = off, int64(rt)*1000, int64(mono)*1000
-				if !pick(info) {
+				if pick != nil && !pick(info) {
+					off = next
+					continue
+				}
+			}
+			if quick != nil {
+				if ok, err := quick.passes(info, oh.Size); err != nil {
+					return err
+				} else if !ok {
 					off = next
 					continue
 				}
@@ -333,7 +352,7 @@ func (r *Reader) IterPicked(pick func(EntryInfo) bool, fn func(EntryInfo, *journ
 			if err != nil {
 				return err
 			}
-			if pick == nil {
+			if pick == nil && quick == nil {
 				info = EntryInfo{Offset: off, Ts: evt.Ts, Mts: evt.Mts, BootID: evt.BootID}
 			}
 			if !fn(info, evt) {
@@ -461,23 +480,35 @@ func (r *Reader) dataPayload(off uint64) (string, error) {
 // KEY=value payload bytes (without the leading DATA header + hash
 // chain metadata).
 func (r *Reader) readDataPayloadAt(off uint64) ([]byte, error) {
-	if err := r.checkBounds(off, ObjectHeaderSize); err != nil {
+	payloadLen, err := r.dataPayloadLen(off, make([]byte, ObjectHeaderSize))
+	if err != nil || payloadLen == 0 {
 		return nil, err
 	}
-	hdrBuf := make([]byte, ObjectHeaderSize)
+	payload := make([]byte, payloadLen)
+	if _, err := r.src.ReadAt(payload, int64(off)+int64(dataFixedPart)); err != nil {
+		return nil, fmt.Errorf("journalbin: read data payload at %d: %w", off, err)
+	}
+	return payload, nil
+}
+
+// dataPayloadLen checks the DATA object at off and returns the length of its
+// payload. hdrBuf, of ObjectHeaderSize bytes, is scratch.
+func (r *Reader) dataPayloadLen(off uint64, hdrBuf []byte) (uint64, error) {
+	if err := r.checkBounds(off, ObjectHeaderSize); err != nil {
+		return 0, err
+	}
 	if _, err := r.src.ReadAt(hdrBuf, int64(off)); err != nil {
-		return nil, fmt.Errorf("journalbin: read data header at %d: %w", off, err)
+		return 0, fmt.Errorf("journalbin: read data header at %d: %w", off, err)
 	}
 	oh, err := DecodeObjectHeader(hdrBuf)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	if oh.Type != ObjectData {
-		return nil, fmt.Errorf("journalbin: expected DATA at %d, got %s", off, oh.Type)
+		return 0, fmt.Errorf("journalbin: expected DATA at %d, got %s", off, oh.Type)
 	}
-	const dataFixed = ObjectHeaderSize + 8 + 8 + 8 + 8 + 8 + 8
-	if oh.Size < dataFixed {
-		return nil, fmt.Errorf("journalbin: DATA at %d size %d < fixed %d", off, oh.Size, dataFixed)
+	if oh.Size < dataFixedPart {
+		return 0, fmt.Errorf("journalbin: DATA at %d size %d < fixed %d", off, oh.Size, dataFixedPart)
 	}
 	// Guard the whole [off, off+oh.Size) window before trusting the
 	// declared size to allocate — the item's dataOff comes from an
@@ -487,17 +518,9 @@ func (r *Reader) readDataPayloadAt(off uint64) ([]byte, error) {
 	// "makeslice: len out of range" (FuzzJournalBinaryOpenReader
 	// find, seed c959fdb198755a8a).
 	if err := r.checkBounds(off, oh.Size); err != nil {
-		return nil, err
+		return 0, err
 	}
-	payloadLen := oh.Size - dataFixed
-	if payloadLen == 0 {
-		return nil, nil
-	}
-	payload := make([]byte, payloadLen)
-	if _, err := r.src.ReadAt(payload, int64(off)+int64(dataFixed)); err != nil {
-		return nil, fmt.Errorf("journalbin: read data payload at %d: %w", off, err)
-	}
-	return payload, nil
+	return oh.Size - dataFixedPart, nil
 }
 
 // applyKV takes a "KEY=value" string from a DATA payload and

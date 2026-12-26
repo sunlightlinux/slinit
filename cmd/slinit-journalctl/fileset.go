@@ -156,8 +156,10 @@ func (s *fileSet) Close() {
 // each calls fn with the entries of the file pick says true for (all of
 // them when it is nil), in the order they were written, until fn returns
 // false. With decode false the refs of a binary file name the entry's
-// place and do not hold it.
-func (jf *journalFile) each(pick func(entryRef) bool, decode bool, fn func(entryRef) bool) error {
+// place and do not hold it. look, when not nil, spares a binary file's
+// entries that do not pass it from being decoded; fn still judges those of
+// other files itself.
+func (jf *journalFile) each(pick func(entryRef) bool, look *journalbin.Look, decode bool, fn func(entryRef) bool) error {
 	if jf.err != nil {
 		return jf.err
 	}
@@ -168,14 +170,14 @@ func (jf *journalFile) each(pick func(entryRef) bool, decode bool, fn func(entry
 		if once.err != nil {
 			return once.err
 		}
-		return once.each(pick, true, func(r entryRef) bool {
+		return once.each(pick, look, true, func(r entryRef) bool {
 			r.bin = nil // closed after this pass; r.e is all there is
 			return fn(r)
 		})
 	}
 	if jf.bin != nil {
 		stop := false
-		return jf.bin.IterPicked(func(k journalbin.EntryInfo) bool {
+		return jf.bin.IterLooked(func(k journalbin.EntryInfo) bool {
 			ref := entryRef{ts: k.Ts, mts: k.Mts, boot: k.BootID, bin: jf.bin, off: k.Offset}
 			if stop || pick != nil && !pick(ref) {
 				return false
@@ -185,7 +187,7 @@ func (jf *journalFile) each(pick func(entryRef) bool, decode bool, fn func(entry
 				return false
 			}
 			return true
-		}, func(k journalbin.EntryInfo, e *journal.Event) bool {
+		}, look, func(k journalbin.EntryInfo, e *journal.Event) bool {
 			return fn(entryRef{ts: k.Ts, mts: k.Mts, boot: k.BootID, e: e, bin: jf.bin, off: k.Offset})
 		})
 	}
@@ -215,7 +217,7 @@ func (jf *journalFile) each(pick func(entryRef) bool, decode bool, fn func(entry
 // journalctl does. It used to fail the query, so that after one power cut
 // in the middle of a write the older boots could not be shown at all. The
 // error is returned when no file gave a single entry.
-func (s *fileSet) each(skip map[string]bool, pick func(string, entryRef) bool, decode bool, fn func(entryRef)) error {
+func (s *fileSet) each(skip map[string]bool, pick func(string, entryRef) bool, look *journalbin.Look, decode bool, fn func(entryRef)) error {
 	seen := false
 	var bad []*journalFile
 	var errs []error
@@ -226,7 +228,7 @@ func (s *fileSet) each(skip map[string]bool, pick func(string, entryRef) bool, d
 		err := jf.each(func(r entryRef) bool {
 			seen = true
 			return pick(jf.path, r)
-		}, decode, func(r entryRef) bool {
+		}, look, decode, func(r entryRef) bool {
 			fn(r)
 			return true
 		})

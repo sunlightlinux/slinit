@@ -367,6 +367,13 @@ verified with `git tag -v`.
 - **Loading a service description looks at the disk three times less**, 17
   system calls instead of 20, and takes 10 % less CPU time.
 
+- **`slinit-journalctl` with a filter is two to five times faster on a
+  large journal.** `-u`, `-p`, `-t`, `-g`, `--facility` and `FIELD=VALUE`
+  read every entry of the journal with all its fields and then dropped most
+  of them. They now read the few fields the filter asks for first. `-u` on a
+  journal of 900 MB with 2 million entries: 1.3 s of CPU time, was 6.7 s;
+  `-g`: 3.5 s, was 7.6 s.
+
 - **Many services with `conflicts`, `part-of`, `upholds` or
   `stop-propagated-from` start and stop faster.** At the start or stop of
   any service slinit went through all that declare the relation, to find
