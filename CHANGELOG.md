@@ -209,6 +209,9 @@ verified with `git tag -v`.
   `PrepareForShutdown(true)`, the signal that says it is over never
   came: NetworkManager kept the network down until the next suspend. The
   next slinit-logind now sends it.
+- **slinit-logind: `ReleaseSession` takes `""`, `self` and `auto`** for
+  the caller's own session, as systemd-logind and elogind do and as the
+  other calls that name a session already did. It answered AccessDenied.
 
 ### Performance
 

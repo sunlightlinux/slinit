@@ -679,7 +679,19 @@ func (m *manager) moveLeader(scope string, pid uint32) bool {
 // the bus naming it and the lookup; systemd asks for a pidfd instead. So
 // the session must also be the caller's user's own: a reused pid can then
 // only release a session of the same user.
+//
+// "", "self" and "auto" name the caller's own session, never its user's
+// display session: that one is not the caller's to release.
 func (m *manager) ReleaseSession(sender dbus.Sender, id string) *dbus.Error {
+	switch id {
+	case "", "self", "auto":
+		own, ok := callerOwnSession(m, sender)
+		if !ok {
+			return dbus.NewError("org.freedesktop.login1.NoSessionForPID",
+				[]any{"Caller does not belong to any known session"})
+		}
+		id = own.ID
+	}
 	if err := m.authorize(sender, noGoodUser, "ReleaseSession"); err != nil {
 		own, ok := callerOwnSession(m, sender)
 		uid, uerr := senderUID(m, sender)

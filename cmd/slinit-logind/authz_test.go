@@ -388,3 +388,42 @@ func TestSelfLingerViaPolkit(t *testing.T) {
 		t.Errorf("bob's linger by alice: %v (asked %s)", err, asked)
 	}
 }
+
+// ReleaseSession takes "", "self" and "auto" for the caller's own session,
+// and only for that one: "auto" does not reach the user's display session
+// from outside any, for root neither.
+func TestReleaseSessionOfTheCallersOwn(t *testing.T) {
+	m := usersBus(t)
+	var c1 SessionRecord
+	if !readJSON(sessionFile("c1"), &c1) {
+		t.Fatal("no c1")
+	}
+	orig := callerOwnSession
+	t.Cleanup(func() { callerOwnSession = orig })
+	inside := false
+	callerOwnSession = func(*manager, dbus.Sender) (SessionRecord, bool) { return c1, inside }
+
+	for _, name := range []string{"", "self", "auto"} {
+		if err := m.ReleaseSession(alice, name); err == nil || err.Name != "org.freedesktop.login1.NoSessionForPID" {
+			t.Errorf("ReleaseSession(%q) from outside a session: %v, want NoSessionForPID", name, err)
+		}
+		if !fileExists(sessionFile("c1")) {
+			t.Fatalf("ReleaseSession(%q) from outside a session released c1", name)
+		}
+	}
+	inside = true
+	for _, name := range []string{"", "self", "auto"} {
+		if err := m.ReleaseSession(bob, name); !denied(err) {
+			t.Errorf("ReleaseSession(%q) by another user: %v, want AccessDenied", name, err)
+		}
+		if err := m.ReleaseSession(alice, name); err != nil {
+			t.Errorf("ReleaseSession(%q) from inside c1: %v", name, err)
+		}
+		if fileExists(sessionFile("c1")) {
+			t.Errorf("ReleaseSession(%q) left c1", name)
+		}
+		if err := writeJSONAtomic(sessionFile("c1"), c1); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
