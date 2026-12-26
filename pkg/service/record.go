@@ -7058,6 +7058,14 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 		// slinitctl is-failed racy because it can sample mid-iteration.
 		sr.restartLimitExhausted = wantedRestart && !forRestart
 	forceHandled:
+		// On its way down already, to start again: a restart asked for, or a
+		// start that came after the stop. A dependency that goes down
+		// meanwhile (ForcedStop) does not call that off, and the start
+		// waits for it.
+		if !wantedRestart && sr.state.Load() == StateStopping && sr.desired.Load() == StateStarted &&
+			(sr.startExplicit || sr.restarting && !sr.restartOff) {
+			forRestart = true
+		}
 	}
 
 	// If we won't restart, release explicit activation

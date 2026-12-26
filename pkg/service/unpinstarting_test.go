@@ -1,6 +1,9 @@
 package service
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 // A stop asked of a start-pinned service is put off until the pin goes.
 // Unpin carried it out only for a STARTED service, so a service pinned
@@ -343,4 +346,55 @@ func TestDependencyRestartDuringAStart(t *testing.T) {
 	wantState(t, app, StateStopped)
 	set.StopAllServices(ShutdownPoweroff)
 	wantActive(t, set, 0)
+}
+
+// A dependency restarted, or gone by itself, while a dependent is on the stop
+// half of its own restart does not call off the start to come. It did,
+// unless the dependent has a restart setting.
+func TestDependencyRestartDuringARestart(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		for _, how := range []string{"restart", "stop, start"} {
+			for _, dep := range []string{"restart", "crash"} {
+				t.Run(fmt.Sprintf("held %v/%s/%s", held, how, dep), func(t *testing.T) {
+					set, _ := newTestSet()
+					svcs := addTestSvcs(t, set, "db", "app", "boot")
+					db, app, boot := svcs[0], svcs[1], svcs[2]
+					db.SetAutoRestart(RestartAlways)
+					app.autoStop = false
+					if err := set.AddDependency(app, db, DepRegular); err != nil {
+						t.Fatal(err)
+					}
+					if err := set.AddDependency(boot, app, DepWaitsFor); err != nil {
+						t.Fatal(err)
+					}
+					set.StartService(db)
+					if held {
+						set.StartService(boot)
+					} else {
+						set.StartService(app)
+					}
+					if how == "restart" {
+						set.RestartService(app)
+					} else {
+						set.StopService(app)
+						set.StartService(app)
+					}
+					wantState(t, app, StateStopping)
+					if dep == "restart" {
+						set.RestartService(db)
+					} else {
+						crashSvc(set, db)
+					}
+					stoppedNow(set, app)
+					wantState(t, db, StateStarted)
+					wantState(t, app, StateStarted)
+					wantCounts(t, app, 2, 1)
+					wantCounts(t, db, 2, 1)
+					app.autoStop = true
+					set.StopAllServices(ShutdownPoweroff)
+					wantActive(t, set, 0)
+				})
+			}
+		}
+	}
 }

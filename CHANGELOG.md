@@ -372,6 +372,11 @@ verified with `git tag -v`.
   up, and without a `restart` setting it stayed down. What only it had
   wanted, the restarted service included, went down with it. It restarts
   now, as a dependent that is up does.
+- **A restart is not called off by a dependency that restarts, or dies,
+  meanwhile.** While a service was on the stop half of its own restart
+  (`slinitctl restart`, or a stop and a start), the restart of a hard
+  dependency, or its crash, took back the start to come. Without a `restart`
+  setting the service stayed down. It now starts once the dependency is up.
 
 ## [4.24.2] — 2026-12-26
 
