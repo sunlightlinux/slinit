@@ -236,8 +236,16 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 					if cm.Header.Level == unix.SOL_SOCKET && cm.Header.Type == unix.SCM_PIDFD {
 						if len(cm.Data) >= 4 {
 							fd := int(int32(binary.NativeEndian.Uint32(cm.Data[:4])))
-							pidfdPID = pidfdPid(fd)
-							unix.Close(fd)
+							if fd >= 0 {
+								pidfdPID, msg.SenderGone = pidfdInfo(fd)
+								unix.Close(fd)
+							} else {
+								// The kernel had no pidfd to give and says why:
+								// EINVAL (ESRCH on some kernels) when the sender
+								// has been reaped, EMFILE when slinit is short
+								// of descriptors.
+								msg.SenderGone = fd == -int(unix.EINVAL) || fd == -int(unix.ESRCH)
+							}
 						}
 						continue
 					}
@@ -376,9 +384,17 @@ func PidfdID(pid int) (id uint64, ok bool) {
 	return id, err == nil
 }
 
-// pidfdPid reads the pid a pidfd refers to from /proc/self/fdinfo; 0
-// when it cannot be read or the process is gone (the kernel shows -1).
+// pidfdPid reads the pid a pidfd refers to; 0 when it cannot be read or
+// the process is gone.
 func pidfdPid(fd int) int {
+	pid, _ := pidfdInfo(fd)
+	return pid
+}
+
+// pidfdInfo reads the pid a pidfd refers to from /proc/self/fdinfo. gone
+// says that the process has been reaped (the kernel shows -1), pid 0
+// without it that the file could not be read.
+func pidfdInfo(fd int) (pid int, gone bool) {
 	var b []byte
 	// Taken as unknown for want of a descriptor, the check of the pid in
 	// the credentials against it would be skipped.
@@ -387,18 +403,18 @@ func pidfdPid(fd int) int {
 		return err
 	})
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	for _, line := range strings.Split(string(b), "\n") {
 		if v, ok := strings.CutPrefix(line, "Pid:"); ok {
 			pid, err := strconv.Atoi(strings.TrimSpace(v))
 			if err != nil || pid <= 0 {
-				return 0
+				return 0, pid == -1
 			}
-			return pid
+			return pid, false
 		}
 	}
-	return 0
+	return 0, false
 }
 
 // notifySender decides who sent a notify message from the pid in its
@@ -408,7 +424,8 @@ func pidfdPid(fd int) int {
 // CAP_SYS_ADMIN may choose. When both are there and disagree, the
 // message speaks for a process that did not send it, and is dropped
 // (ok false). Without a live pidfd (a kernel before 6.5, or a sender
-// already gone) the credentials are all there is.
+// already gone) the credentials are all there is; SenderGone tells the
+// handler that their pid may be another process's by now.
 func notifySender(credPID, pidfdPID int) (pid int, ok bool) {
 	switch {
 	case pidfdPID > 0 && credPID != 0 && pidfdPID != credPID:

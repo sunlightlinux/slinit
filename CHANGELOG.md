@@ -26,6 +26,11 @@ verified with `git tag -v`.
 
 ### Security
 
+- **`sd_notify`: a message from a sender that is gone is not taken for
+  that of the process which has its pid now.** The kernel says when the
+  sender of a message had been reaped before slinit read it (Linux 6.5);
+  its pid alone decided until now, and a pid can be given out again. The
+  last message of a main process that has exited still counts.
 - **`slinit-localed`: checking a locale starts at most one process at a
   time.** `SetLocale` looks each locale up in the output of `locale -a`
   before polkit is asked, as systemd-localed validates first too, and ran

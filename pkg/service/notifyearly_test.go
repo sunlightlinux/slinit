@@ -2,6 +2,7 @@ package service
 
 import (
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -42,5 +43,34 @@ func TestNotifyBeforeThePIDIsKnown(t *testing.T) {
 	set.queueMu.Unlock()
 	if got := svc.Record().NotifyStatus(); got != "up" {
 		t.Errorf("status %q, want no change", got)
+	}
+}
+
+// A sender that is gone cannot be the process that has its pid now: the
+// message is not the main process's, also when that one was started while
+// the message waited.
+func TestNotifyFromAReusedPID(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "svc")
+	set.AddService(svc)
+	send := func(pid int, status string) {
+		svc.Record().OnNotify(process.NotifyMessage{SenderPID: pid, SenderGone: true, HasStatus: true, Status: status}, nil)
+	}
+
+	svc.pidPublished.Store(int64(os.Getpid()))
+	send(os.Getpid(), "reused")
+	if got := svc.Record().NotifyStatus(); got != "" {
+		t.Errorf("status %q taken from a sender that is gone, whose pid is in use", got)
+	}
+
+	// The main process's last message, read after it was reaped, counts.
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	svc.pidPublished.Store(int64(cmd.Process.Pid))
+	send(cmd.Process.Pid, "last")
+	if got := svc.Record().NotifyStatus(); got != "last" {
+		t.Errorf("status %q, want the main process's last one", got)
 	}
 }

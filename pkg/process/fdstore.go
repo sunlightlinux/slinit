@@ -395,6 +395,9 @@ type NotifyMessage struct {
 	// SenderPID is the sending process, from the SCM_CREDENTIALS the
 	// kernel attaches (SO_PASSCRED); 0 when the message carried none.
 	SenderPID int
+	// SenderGone says the sender had been reaped when the message was
+	// read: a process that has SenderPID now is another one.
+	SenderGone bool
 	// FDsLost says not all the descriptors sent with the message arrived:
 	// slinit had none left, or takes none now (FDCloser.Busy).
 	FDsLost bool
