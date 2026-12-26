@@ -366,14 +366,15 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
       character, or invalid UTF-8, is written in the format's binary
       form — the key, a newline, its length as a little-endian 64-bit
       integer, the value, a newline (since 4.0.3). Each entry begins
-      with **__CURSOR**, which **--cursor** takes (since 4.25.0)
+      with **__CURSOR**, which **--cursor** takes, and the JSON modes
+      and **verbose** have it too (since 4.25.0)
 
 **--output-fields=**\ *A*,*B*,*C*
 :   Restrict verbose/export/JSON output to the named field keys, named
     as **-o export** prints them (**MESSAGE**, **_PID**, ...). **-o cat**
     prints their values, one a line, in place of the message (since
-    4.21.0). The JSON modes keep the timestamps and the boot ID whatever the list, as
-    journalctl's do.
+    4.21.0). The JSON modes keep the cursor, the timestamps and the boot
+    ID whatever the list, as journalctl's do.
 
 ## Display modifiers
 

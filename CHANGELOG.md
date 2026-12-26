@@ -129,6 +129,9 @@ verified with `git tag -v`.
   `--fss-key` or `--verify-key`. With `--user`, or an empty argument to an
   option that says what is read (`--verify --file="$UNSET"`), it is an
   error.
+- **`slinit-journalctl -o json`** and the other JSON modes print
+  **`__CURSOR`** in each entry, as journalctl's do, and `-o verbose` prints
+  it as a field: what `--cursor` and `--after-cursor` take.
 
 ### Fixed
 

@@ -113,3 +113,26 @@ func TestNoFullKeepsCombiningMarks(t *testing.T) {
 		}
 	}
 }
+
+// So do the entries of the JSON modes, whatever --output-fields says, and
+// -o verbose, where it is a field.
+func TestJSONCursor(t *testing.T) {
+	e := mkEvent()
+	want := formatCursor(refOf(e))
+	for _, ro := range []renderOpts{{}, {outputFields: map[string]bool{"MESSAGE": true}}} {
+		for _, f := range []outputFormat{fmtJSON, fmtJSONPretty} {
+			var out bytes.Buffer
+			if err := render(&out, f, e, ro); err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil || got["__CURSOR"] != want {
+				t.Errorf("%s: %v, %v, want %q", f, got["__CURSOR"], err, want)
+			}
+		}
+	}
+	var out bytes.Buffer
+	if err := render(&out, fmtVerbose, e, renderOpts{}); err != nil || !strings.Contains(out.String(), "    __CURSOR="+want+"\n") {
+		t.Errorf("verbose: %v\n%s", err, out.String())
+	}
+}

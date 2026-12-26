@@ -5328,6 +5328,7 @@ func renderJSON(out io.Writer, e *jsonEvent) error {
 // emergency priority, and the user and the group ID of root. Here nil is
 // the absent one.
 type jsonEvent struct {
+	Cursor           string            `json:"__CURSOR"`
 	Ts               int64             `json:"ts"`
 	Mts              int64             `json:"mts"`
 	Bts              int64             `json:"bts,omitempty"`
@@ -5353,7 +5354,7 @@ type jsonEvent struct {
 // jsonView is e as the JSON modes print it. Under --output-fields it has
 // only the fields named, by the names -o export and -o verbose print
 // them, besides the timestamps and the boot ID, which journalctl's JSON
-// keeps whatever the list (__REALTIME_TIMESTAMP, __MONOTONIC_TIMESTAMP,
+// keeps whatever the list (__CURSOR, __REALTIME_TIMESTAMP, __MONOTONIC_TIMESTAMP,
 // __BOOTTIME_TIMESTAMP if known, _BOOT_ID).
 func (ro renderOpts) jsonView(e *journal.Event) *jsonEvent {
 	v := &jsonEvent{
@@ -5363,6 +5364,7 @@ func (ro renderOpts) jsonView(e *journal.Event) *jsonEvent {
 		Comm: e.Comm, Exe: e.Exe, Cmdline: e.Cmdline,
 		BootID: e.BootID, MachineID: e.MachineID, Hostname: e.Hostname, UserUnit: e.UserUnit,
 	}
+	v.Cursor = formatCursor(refOf(e))
 	if n := e.UIDNum(); n >= 0 {
 		v.Uid = &n
 	}
@@ -5445,6 +5447,7 @@ func renderVerbose(out io.Writer, e *journal.Event, ro renderOpts) error {
 	// Timestamp header line — human-readable + machine-readable.
 	fmt.Fprintf(out, "%s [%d.%09d]\n",
 		formatTime(e.Ts, timeISO, ro.utc), e.Ts/1_000_000_000, e.Ts%1_000_000_000)
+	writeFieldFiltered(out, ro, "__CURSOR", formatCursor(refOf(e)))
 	writeFieldFiltered(out, ro, "TS_NSEC", strconv.FormatInt(e.Ts, 10))
 	writeFieldFiltered(out, ro, "MTS_NSEC", strconv.FormatInt(e.Mts, 10))
 	if e.Bts > 0 {

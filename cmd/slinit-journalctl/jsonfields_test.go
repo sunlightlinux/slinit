@@ -45,7 +45,7 @@ func TestOutputFieldsRestrictJSON(t *testing.T) {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		want := []string{"_boot_id", "_pid", "fields", "msg", "mts", "ts"}
+		want := []string{"__CURSOR", "_boot_id", "_pid", "fields", "msg", "mts", "ts"}
 		if !reflect.DeepEqual(keys, want) {
 			t.Errorf("%s: keys %q, want %q", f, keys, want)
 		}
@@ -73,12 +73,12 @@ func TestJSONKeepsZeroes(t *testing.T) {
 		e    *journal.Event
 		want string
 	}{
-		{"root", all, root, `{"ts":1,"mts":0,"msg":"m","prio":0,"_pid":7,"_uid":0,"_gid":0}`},
-		{"user", all, &journal.Event{Ts: 1, Prio: 6, Pid: 7, Uid: 1000, Gid: 100}, `{"ts":1,"mts":0,"prio":6,"_pid":7,"_uid":1000,"_gid":100}`},
-		{"no process", all, &journal.Event{Ts: 1, Prio: 6}, `{"ts":1,"mts":0,"prio":6}`},
-		{"one field", only("MESSAGE"), root, `{"ts":1,"mts":0,"msg":"m"}`},
-		{"the ID alone", only("_UID"), root, `{"ts":1,"mts":0,"_uid":0}`},
-		{"the group and priority", only("_GID,PRIORITY"), root, `{"ts":1,"mts":0,"prio":0,"_gid":0}`},
+		{"root", all, root, `{"__CURSOR":"s=1;b=","ts":1,"mts":0,"msg":"m","prio":0,"_pid":7,"_uid":0,"_gid":0}`},
+		{"user", all, &journal.Event{Ts: 1, Prio: 6, Pid: 7, Uid: 1000, Gid: 100}, `{"__CURSOR":"s=1;b=","ts":1,"mts":0,"prio":6,"_pid":7,"_uid":1000,"_gid":100}`},
+		{"no process", all, &journal.Event{Ts: 1, Prio: 6}, `{"__CURSOR":"s=1;b=","ts":1,"mts":0,"prio":6}`},
+		{"one field", only("MESSAGE"), root, `{"__CURSOR":"s=1;b=","ts":1,"mts":0,"msg":"m"}`},
+		{"the ID alone", only("_UID"), root, `{"__CURSOR":"s=1;b=","ts":1,"mts":0,"_uid":0}`},
+		{"the group and priority", only("_GID,PRIORITY"), root, `{"__CURSOR":"s=1;b=","ts":1,"mts":0,"prio":0,"_gid":0}`},
 	} {
 		for format, frame := range map[outputFormat]string{
 			fmtJSON: "%s\n", fmtJSONSSE: "data: %s\n\n", fmtJSONSeq: "\x1e%s\n", fmtJSONPretty: "",
@@ -109,7 +109,7 @@ func TestJSONEventHasEveryField(t *testing.T) {
 		}
 		return
 	}
-	if got, want := tags(jsonEvent{}), tags(journal.Event{}); !slices.Equal(got, want) {
+	if got, want := tags(jsonEvent{}), append([]string{"__CURSOR"}, tags(journal.Event{})...); !slices.Equal(got, want) {
 		t.Errorf("jsonEvent has %q, journal.Event %q", got, want)
 	}
 	e := &journal.Event{}
@@ -128,6 +128,7 @@ func TestJSONEventHasEveryField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	want = append([]byte(`{"__CURSOR":"`+formatCursor(refOf(e))+`",`), want[1:]...)
 	var out bytes.Buffer
 	if err := render(&out, fmtJSON, e, buildRenderOpts(options{})); err != nil || strings.TrimSpace(out.String()) != string(want) {
 		t.Errorf("%v, got %s, want %s", err, out.String(), want)
