@@ -205,3 +205,40 @@ func TestUnpinStoppedServiceLeavesActiveCount(t *testing.T) {
 	set.StopAllServices(ShutdownPoweroff)
 	assertAllStopped(t, set, dep, svc)
 }
+
+// A pinned service whose dependency failed to start again is stopped at the
+// unpin. The dependency had been told to restart while this service, whose
+// start cannot be interrupted, was starting; it ran on without it.
+func TestUnpinStopsAfterDependencyFailedToRestart(t *testing.T) {
+	set, _ := newTestSet()
+	app := newTestSvc(t, set, "app")
+	app.autoStart = false
+	set.AddService(app)
+	db := &settleSvc{}
+	db.ServiceRecord = *NewServiceRecord(db, set, "db", TypeProcess)
+	set.AddService(db)
+	if err := set.AddDependency(app, db, DepRegular); err != nil {
+		t.Fatal(err)
+	}
+	set.StartService(app)
+	wantState(t, app, StateStarting)
+	set.MarkRestartingService(db)
+	set.StopService(db)
+	set.StartService(db)
+	set.StartServiceUnlessShuttingDown(app, true)
+	set.WithGraphLock(func() { app.Started(); set.processQueuesLocked() })
+	wantState(t, app, StateStarted)
+	if st := db.State(); st != StateStopping {
+		t.Fatalf("db is %v, want STOPPING", st)
+	}
+	db.failNext = true
+	set.WithGraphLock(func() { db.end(1); set.processQueuesLocked() })
+	wantState(t, app, StateStarted)
+	if st := db.State(); st != StateStopped {
+		t.Fatalf("db is %v, want STOPPED", st)
+	}
+
+	set.UnpinService(app)
+	wantState(t, app, StateStopped)
+	wantActive(t, set, 0)
+}

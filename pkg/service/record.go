@@ -6306,6 +6306,14 @@ func (sr *ServiceRecord) followStoppingDependency() bool {
 			continue
 		}
 		dr := dep.To.Record()
+		// It came up while the pin was set, and the dependency, starting
+		// again, failed: that let go of this service (cancelDependentsStart),
+		// which could not be told to stop.
+		if st == StateStarted && dep.DepType != DepMilestone && !dep.HoldingAcq &&
+			dr.startFailed && dr.staysDown() && !sr.IsStartPinned() {
+			sr.stopFollowing(ReasonDepFailed)
+			return true
+		}
 		if st == StateStarting {
 			if !dep.WaitingOn || !dr.staysDown() {
 				continue
@@ -6317,17 +6325,23 @@ func (sr *ServiceRecord) followStoppingDependency() bool {
 			sr.stopReason = ReasonDepRestart
 			sr.doStop(true)
 		} else {
-			sr.stopReason = ReasonNormal
-			sr.wantStopped()
-			if sr.startExplicit {
-				sr.startExplicit = false
-				sr.Release(false)
-			}
-			sr.doStop(false)
+			sr.stopFollowing(ReasonNormal)
 		}
 		return true
 	}
 	return false
+}
+
+// stopFollowing stops the service for good, for why, as a dependency of it
+// is down for good. Caller holds queueMu.
+func (sr *ServiceRecord) stopFollowing(why StoppedReason) {
+	sr.stopReason = why
+	sr.wantStopped()
+	if sr.startExplicit {
+		sr.startExplicit = false
+		sr.Release(false)
+	}
+	sr.doStop(false)
 }
 
 // staysDown reports whether the service was stopped for good, or is being,

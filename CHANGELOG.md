@@ -342,6 +342,10 @@ verified with `git tag -v`.
   was not: another `stops-last` service had required the same one and its
   start failed in the shutdown, or a dependency came back from its
   `restart-delay` then and started what it waits for.
+- **An unpinned service no longer runs on without a dependency that failed.**
+  Where a hard dependency was restarted and could not start again while the
+  service was pinned started, `slinitctl unpin` left the service STARTED
+  without it. It is stopped then, as it is where the dependency had died.
 
 ## [4.24.2] — 2026-12-26
 
