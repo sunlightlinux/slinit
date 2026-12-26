@@ -96,25 +96,36 @@ func (w *exitWatch) wait() (status syscall.WaitStatus, known bool) {
 	// the waitid below still waits for the child to exit: correct, just
 	// with a thread held.
 	_ = rc.Read(func(fd uintptr) bool { return pidfdReadable(int(fd)) })
-	var si siginfoChild
-	var werr error
-	ctlErr := rc.Control(func(fd uintptr) {
-		// The fd is non-blocking, so waitid answers EAGAIN rather than
-		// waiting if the child has not exited; after a successful Read
-		// that cannot happen, but block rather than guess if it does.
-		for {
+	for delay := time.Millisecond; ; delay = min(2*delay, heldExitMaxDelay) {
+		var si siginfoChild
+		var werr error
+		ctlErr := rc.Control(func(fd uintptr) {
+			// The fd is non-blocking, so waitid answers EAGAIN rather than
+			// waiting if there is nothing to collect. Where the poller
+			// failed us that is a child still running: wait for its exit.
 			werr = waitidPidfd(int(fd), &si, unix.WEXITED)
-			if werr != syscall.EAGAIN {
-				return
+			if werr == syscall.EAGAIN && !pidfdReadable(int(fd)) {
+				pidfdPollBlocking(int(fd))
+				werr = waitidPidfd(int(fd), &si, unix.WEXITED)
 			}
-			pidfdPollBlocking(int(fd))
+		})
+		if ctlErr != nil || werr != nil && werr != syscall.EAGAIN {
+			return 0, false
 		}
-	})
-	if ctlErr != nil || werr != nil {
-		return 0, false
+		if werr == nil {
+			return si.waitStatus(), true
+		}
+		// The child is dead, and a tracer (a debugger, strace) has not
+		// waited for it yet: until it has, or ends, the kernel keeps the
+		// status from the parent. The pidfd is readable all the while, so
+		// a poll does not wait for that: look again now and then.
+		time.Sleep(delay)
 	}
-	return si.waitStatus(), true
 }
+
+// heldExitMaxDelay is the longest time between two looks at a dead child
+// that its tracer holds, and so how late its end can be noticed after that.
+const heldExitMaxDelay = 250 * time.Millisecond
 
 // pidfdReadable reports whether the pidfd's process has exited.
 func pidfdReadable(fd int) bool {

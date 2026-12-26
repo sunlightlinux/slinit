@@ -395,6 +395,11 @@ verified with `git tag -v`.
   to end. This needs Linux 5.4 (a pidfd that can be waited on); with an
   older kernel it is as before.
 
+- **slinit no longer uses a whole CPU while a debugger holds a service's
+  dead process.** The kernel gives the exit status to the tracer first, and
+  until the tracer took it slinit asked for it without a pause. It asks at
+  most every quarter of a second now.
+
 ## [4.24.2] — 2026-12-26
 
 No change to slinit or to any of its programs: one test fix on top of
