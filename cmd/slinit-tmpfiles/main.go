@@ -56,6 +56,7 @@ import (
 
 	"github.com/sunlightlinux/slinit/internal/confdir"
 	"github.com/sunlightlinux/slinit/internal/safepath"
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 	"golang.org/x/sys/unix"
 )
 
@@ -618,7 +619,7 @@ func otherLines(all []entry) func(string) bool {
 		if isGlob(e.path) {
 			// Simplified as systemd's path_simplify does every path:
 			// /tmp//foo* is /tmp/foo*.
-			for _, g := range expandBraces(e.path) {
+			for _, g := range posixglob.ExpandBraces(e.path) {
 				g = linePath(g)
 				prefix := g
 				if i := strings.IndexAny(g, `*?[\`); i >= 0 {

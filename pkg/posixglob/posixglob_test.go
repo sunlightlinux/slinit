@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -99,5 +100,32 @@ func TestGlobHiddenAndTrailingSlash(t *testing.T) {
 	}
 	if got := Glob("/"); !slices.Equal(got, []string{"/"}) {
 		t.Errorf("Glob(/) = %q", got)
+	}
+}
+
+// Braces as glibc's GLOB_BRACE; a match of two alternatives comes once.
+func TestGlobBrace(t *testing.T) {
+	d := t.TempDir()
+	for _, n := range []string{"a", "b", ".c", "ab"} {
+		if err := os.WriteFile(filepath.Join(d, n), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(d)
+	for _, c := range []struct {
+		pattern string
+		want    []string
+	}{
+		{"{b,a,x}", []string{"a", "b"}},
+		{"a{,b}", []string{"a", "ab"}},
+		{"{a,?}", []string{"a", "b"}},
+		{"{x,{.c,y}}", []string{".c"}},
+		{"{a", nil},
+		{`\{a,b}`, nil},
+		{strings.Repeat("{a,b}", 30), nil},
+	} {
+		if got := GlobBrace(c.pattern); !slices.Equal(got, c.want) {
+			t.Errorf("GlobBrace(%.20q) = %q, want %q", c.pattern, got, c.want)
+		}
 	}
 }

@@ -25,7 +25,7 @@ func TestExpandBraces(t *testing.T) {
 		"/{b}/{c,d}":    {"/b/c", "/b/d"},
 	}
 	for in, want := range cases {
-		if got := expandBraces(in); !reflect.DeepEqual(got, want) {
+		if got := posixglob.ExpandBraces(in); !reflect.DeepEqual(got, want) {
 			t.Errorf("expandBraces(%q) = %q, want %q", in, got, want)
 		}
 	}
@@ -100,7 +100,7 @@ func TestExpandBracesBounded(t *testing.T) {
 	if got := expandGlob("/x/" + strings.Repeat("{a,b}", 30) + "*"); got != nil {
 		t.Errorf("an exploding brace pattern matched %d paths", len(got))
 	}
-	if n := len(expandBraces(strings.Repeat("{a,b}", 30))); n > 2*maxBraceExpansions {
+	if n := len(posixglob.ExpandBraces(strings.Repeat("{a,b}", 30))); n > 2*posixglob.MaxBraceExpansions {
 		t.Errorf("expansion went to %d patterns", n)
 	}
 }
@@ -113,7 +113,7 @@ func FuzzGlobPattern(f *testing.F) {
 		if len(s) > 256 {
 			return
 		}
-		pats := expandBraces(s)
+		pats := posixglob.ExpandBraces(s)
 		if len(pats) == 0 {
 			t.Fatalf("expandBraces(%q) gave nothing", s)
 		}

@@ -320,7 +320,7 @@ func evalRaw(ctx context.Context, p Predicate, prep func(*exec.Cmd)) (bool, stri
 		}
 		return true, ""
 	case PredPathExistsGlob:
-		if len(posixglob.Glob(p.Param)) == 0 {
+		if len(posixglob.GlobBrace(p.Param)) == 0 {
 			return false, fmt.Sprintf("glob %q matched nothing", p.Param)
 		}
 		return true, ""

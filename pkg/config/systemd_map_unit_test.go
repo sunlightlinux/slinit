@@ -333,8 +333,9 @@ func TestSystemdConditionKinds(t *testing.T) {
 		// Paths with a twist.
 		{name: "glob", lines: "ConditionPathExistsGlob=/dev/tpm*", want: []string{"condition-path-exists-glob = /dev/tpm*"}},
 		{name: "glob leading wildcard", lines: "ConditionPathExistsGlob=/etc/foo.d/*.conf",
-			want: []string{"condition-path-exists-glob = /etc/foo.d/*.conf"}, warn: "NOTE:dot"},
-		{name: "glob brace", lines: "ConditionPathExistsGlob=/dev/{a,b}", warn: "WARN:{a,b}"},
+			want: []string{"condition-path-exists-glob = /etc/foo.d/*.conf"}},
+		{name: "glob brace", lines: "ConditionPathExistsGlob=/dev/{a,b}", want: []string{"condition-path-exists-glob = /dev/{a,b}"}},
+		{name: "glob negated set", lines: "AssertPathExistsGlob=!/dev/tty[!0-9]*", want: []string{"assert-path-exists-glob = !/dev/tty[!0-9]*"}},
 		{name: "dir not empty", lines: "ConditionDirectoryNotEmpty=/etc/foo.d", want: []string{"condition-directory-not-empty = /etc/foo.d"}},
 		{name: "dir not empty, assertion", lines: "AssertDirectoryNotEmpty=!/etc/foo.d", want: []string{"assert-directory-not-empty = !/etc/foo.d"}},
 		{name: "mount point", lines: "ConditionPathIsMountPoint=/sys/fs/bpf", want: []string{"condition-path-is-mount-point = /sys/fs/bpf"}},

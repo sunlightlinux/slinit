@@ -88,7 +88,7 @@ var sdConditionKinds = map[string]sdCondKind{
 	"KernelCommandLine": {pred: "kernel-command-line"},
 	"Virtualization":    {pred: "virtualization", conv: sdCondVirtualization},
 
-	"PathExistsGlob":         {pred: "path-exists-glob", path: true, conv: sdCondGlob},
+	"PathExistsGlob":         {pred: "path-exists-glob", path: true},
 	"PathIsSymbolicLink":     {pred: "path-is-symbolic-link", path: true},
 	"PathIsReadWrite":        {pred: "path-is-read-write", path: true},
 	"PathIsSocket":           {pred: "path-is-socket", path: true},
@@ -479,23 +479,6 @@ func sdCondVirtualization(v string, negate bool) ([]sdPred, []SystemdWarning, er
 		return nil, nil, errors.New("slinit's virtualization check also takes a KVM guest that DMI calls QEMU for \"qemu\", where systemd says \"kvm\"")
 	}
 	return nil, nil, fmt.Errorf("slinit's virtualization check cannot tell %q the way systemd does", v)
-}
-
-// sdCondGlob: systemd's glob(3) takes braces and "[!...]"; Go's does
-// neither, and its "*" also matches a leading dot, which glob(3) does
-// not.
-var sdGlobLeadingWild = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(^|/)[*?\[]`) })
-
-func sdCondGlob(v string, negate bool) ([]sdPred, []SystemdWarning, error) {
-	if strings.Contains(v, "{") || strings.Contains(v, "[!") {
-		return nil, nil, errors.New("slinit's glob has no {a,b} or [!...] forms")
-	}
-	var warns []SystemdWarning
-	if sdGlobLeadingWild().MatchString(v) {
-		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
-			"path-exists-glob %s: slinit's wildcard also matches names that begin with a dot, which systemd's does not", v)})
-	}
-	return sdOne(v, negate), warns, nil
 }
 
 // sdArchNames are systemd's architecture names, mapped to the names

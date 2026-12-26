@@ -130,6 +130,12 @@ verified with `git tag -v`.
   after 15 seconds, also where `socket-keepalive = yes` asks for the
   kernel's (two hours by default, as the manual says). Connections of a
   service without `socket-keepalive` keep what they had.
+- **`ConditionPathExistsGlob=` of a unit takes braces and `[!...]`**, as
+  systemd's does (`/dev/{tpm0,tpmrm0}`), and so does
+  `condition-path-exists-glob`. The converter left such a condition out
+  with a warning, so the service started without it, and refused the unit
+  for an `AssertPathExistsGlob=`. It also said that slinit's `*` matches
+  hidden names, which has not been so for some time.
 
 ## [4.24.2] — 2026-12-26
 

@@ -5737,7 +5737,9 @@ form):
 :   *path* exists (any file type, symlinks followed).
 
 **\*-path-exists-glob**=*pattern*
-:   *pattern* matches at least one filesystem entry.
+:   *pattern* matches at least one filesystem entry, as **glob**(3) reads
+    it: *[!a]* negates and a leading dot is matched only by a dot. Braces
+    name alternatives, */dev/tpm{0,rm0}* (since 4.25.0).
 
 **\*-path-is-directory**=*path*
 :   *path* exists and is a directory.

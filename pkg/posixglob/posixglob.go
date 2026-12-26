@@ -209,3 +209,90 @@ func unquote(c string) string {
 	}
 	return b.String()
 }
+
+// GlobBrace is Glob with glibc's GLOB_BRACE, as systemd reads
+// ConditionPathExistsGlob= and PathExistsGlob=. A pattern of more than
+// MaxBraceExpansions alternatives matches nothing.
+func GlobBrace(pattern string) []string {
+	pats := ExpandBraces(pattern)
+	switch {
+	case len(pats) == 1:
+		return Glob(pats[0])
+	case len(pats) > MaxBraceExpansions:
+		return nil
+	}
+	var out []string
+	for _, p := range pats {
+		out = append(out, Glob(p)...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// ExpandBraces is glibc's GLOB_BRACE: a{b,c}d is abd and acd, nested
+// braces expanded in turn, and any balanced pair expands, {b} to b and {}
+// to nothing; an unbalanced brace is literal. A backslash quotes the next
+// character. (Checked against glibc's glob(3).)
+func ExpandBraces(p string) []string {
+	return expandBracesN(p, 0)
+}
+
+// MaxBraceExpansions bounds a pattern's brace expansion, which grows as the
+// product of its alternatives: thirty {a,b} are a billion patterns, and
+// a boot must not spend itself on one. ExpandBraces stops a little past it.
+const MaxBraceExpansions = 4096
+
+func expandBracesN(p string, have int) []string {
+	open := -1
+	depth := 0
+	for i := 0; i < len(p); i++ {
+		switch p[i] {
+		case '\\':
+			i++
+		case '{':
+			if depth == 0 {
+				open = i
+			}
+			depth++
+		case '}':
+			if depth == 0 {
+				continue
+			}
+			depth--
+			if depth != 0 {
+				continue
+			}
+			var out []string
+			for _, a := range splitTopCommas(p[open+1 : i]) {
+				out = append(out, expandBracesN(p[:open]+a+p[i+1:], have+len(out))...)
+				if have+len(out) > MaxBraceExpansions {
+					return out // over the cap: the caller refuses the pattern
+				}
+			}
+			return out
+		}
+	}
+	return []string{p}
+}
+
+// splitTopCommas splits s on the commas outside nested braces.
+func splitTopCommas(s string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '{':
+			depth++
+		case '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, s[start:])
+}

@@ -111,6 +111,10 @@ func TestPredicatePathExistsGlob(t *testing.T) {
 	if ok {
 		t.Error("glob without matches: expected !ok")
 	}
+	ok, _ = (Predicate{Kind: PredPathExistsGlob, Param: filepath.Join(dir, "{none,match}-[!2]")}).Evaluate()
+	if !ok {
+		t.Error("a pattern with braces and a negated set, as systemd reads it: expected ok")
+	}
 }
 
 // --- CheckPredicates outcome tests ---

@@ -38,9 +38,9 @@ func isGlob(p string) bool { return strings.ContainsAny(p, "*?[") }
 func expandGlob(p string) []string {
 	seen := map[string]bool{}
 	var out []string
-	pats := expandBraces(p)
-	if len(pats) > maxBraceExpansions {
-		fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s: braces expand to more than %d patterns; using none\n", p, maxBraceExpansions)
+	pats := posixglob.ExpandBraces(p)
+	if len(pats) > posixglob.MaxBraceExpansions {
+		fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s: braces expand to more than %d patterns; using none\n", p, posixglob.MaxBraceExpansions)
 		return nil
 	}
 	for _, pat := range pats {
@@ -59,74 +59,6 @@ func expandGlob(p string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// expandBraces is glibc's GLOB_BRACE: a{b,c}d is abd and acd, nested
-// braces expanded in turn, and any balanced pair expands, {b} to b and {}
-// to nothing; an unbalanced brace is literal. A backslash quotes the next
-// character. (Checked against glibc's glob(3).)
-func expandBraces(p string) []string {
-	return expandBracesN(p, 0)
-}
-
-// maxBraceExpansions bounds a line's brace expansion, which grows as the
-// product of its alternatives: thirty {a,b} are a billion patterns, and
-// a boot must not spend itself on one line.
-const maxBraceExpansions = 4096
-
-func expandBracesN(p string, have int) []string {
-	open := -1
-	depth := 0
-	for i := 0; i < len(p); i++ {
-		switch p[i] {
-		case '\\':
-			i++
-		case '{':
-			if depth == 0 {
-				open = i
-			}
-			depth++
-		case '}':
-			if depth == 0 {
-				continue
-			}
-			depth--
-			if depth != 0 {
-				continue
-			}
-			var out []string
-			for _, a := range splitTopCommas(p[open+1 : i]) {
-				out = append(out, expandBracesN(p[:open]+a+p[i+1:], have+len(out))...)
-				if have+len(out) > maxBraceExpansions {
-					return out // over the cap: the caller refuses the line
-				}
-			}
-			return out
-		}
-	}
-	return []string{p}
-}
-
-// splitTopCommas splits s on the commas outside nested braces.
-func splitTopCommas(s string) []string {
-	var parts []string
-	depth, start := 0, 0
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '\\':
-			i++
-		case '{':
-			depth++
-		case '}':
-			depth--
-		case ',':
-			if depth == 0 {
-				parts = append(parts, s[start:i])
-				start = i + 1
-			}
-		}
-	}
-	return append(parts, s[start:])
 }
 
 // unquoteGlob drops the backslashes quoting characters in a literal
