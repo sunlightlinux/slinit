@@ -139,3 +139,100 @@ func TestInMountTable(t *testing.T) {
 		t.Error("answered without a table")
 	}
 }
+
+// The table is not read again for each service, and a mount or an unmount is
+// seen at once all the same: by the next question, with the runtime's poller
+// busy beside it.
+func TestSlowMountTableIsKept(t *testing.T) {
+	if !nstest.AsRoot(t, nstest.Opts{Mount: true}) {
+		return
+	}
+	if !nstest.Inside() {
+		t.Skip("mounts only in a user namespace of its own")
+	}
+	dir := t.TempDir()
+	dev, err := unix.Open("/dev/fuse", unix.O_RDWR|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Skipf("no FUSE here: %v", err)
+	}
+	defer unix.Close(dev)
+	stop := make(chan struct{})
+	defer close(stop)
+	for range 4 {
+		go func() {
+			for {
+				select {
+				case <-stop:
+					return
+				case <-time.After(200 * time.Microsecond):
+				}
+			}
+		}()
+	}
+	slow := func() bool {
+		mt := readSlowMountTable()
+		return mt != nil && mt.mayNotAnswerAt(dir+"/x")
+	}
+	if slow() {
+		t.Skip("the test's directory is on a file system that may not answer")
+	}
+	for i := range 20 {
+		if err := unix.Mount("gone", dir, "fuse", 0, fmt.Sprintf("fd=%d,rootmode=40000,user_id=0,group_id=0", dev)); err != nil {
+			if i == 0 {
+				t.Skipf("cannot mount FUSE here: %v", err)
+			}
+			// A connection serves one mount: the rest is seen with it.
+			break
+		}
+		if !slow() {
+			t.Fatalf("mount %d is not seen", i)
+		}
+		if err := unix.Unmount(dir, unix.MNT_DETACH); err != nil {
+			t.Fatal(err)
+		}
+		if slow() {
+			t.Fatalf("unmount %d is not seen", i)
+		}
+	}
+	// Kept: the same open file answers, until a mount of any type.
+	slowTable.Lock()
+	kept, read := slowTable.fd, slowTable.read
+	slowTable.Unlock()
+	if kept == 0 {
+		t.Fatal("no table is kept")
+	}
+	readSlowMountTable()
+	if time.Since(read) < slowTableMaxAge && slowTable.read != read {
+		t.Error("the table was read again with no change to it")
+	}
+	if err := unix.Mount("t", dir, "tmpfs", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Unmount(dir, unix.MNT_DETACH)
+	readSlowMountTable()
+	if slowTable.read == read {
+		t.Error("the table was not read again after a mount")
+	}
+	// A /proc that reports nothing: read again after a while.
+	read = slowTable.read
+	slowTable.read = slowTable.read.Add(-slowTableMaxAge)
+	readSlowMountTable()
+	if !slowTable.read.After(read) {
+		t.Error("an old table was used")
+	}
+}
+
+// A file that is not the kernel's table does not report changes, and is read
+// each time.
+func TestSlowMountTableOfAPlainFile(t *testing.T) {
+	swapVar(t, &mountTablePath, filepath.Join(t.TempDir(), "mountinfo"))
+	const root = "21 1 8:1 / / rw - ext4 /dev/sda1 rw\n"
+	for i, table := range []string{root, root + "22 21 0:5 / /srv rw - nfs srv:/x rw\n", root} {
+		if err := os.WriteFile(mountTablePath, []byte(table), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := readSlowMountTable() != nil, i == 1; got != want {
+			t.Errorf("table %d: slow %v, want %v", i, got, want)
+		}
+	}
+}

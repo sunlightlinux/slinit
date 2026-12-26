@@ -271,6 +271,15 @@ verified with `git tag -v`.
   in 4.24 had taken the records past the next size the allocator has. slinit
   with 5000 services: 131 MB resident, was 140 MB (125 MB with 4.23.1).
 
+- **Starting services costs less where many file systems are mounted.** For
+  each service with a log file, an environment file, a working directory or
+  another path outside `/usr`, slinit read the whole mount table, twice if
+  it has a condition on a path, to see whether the path may be on a server
+  that does not answer. It keeps what it read now, and asks the kernel
+  whether the table has changed. 500 services on a machine with 300 mounts:
+  82 ms of CPU time to boot, was 152 ms. With 5000 services slinit also has
+  12 % less memory afterwards.
+
 ## [4.24.2] — 2026-12-26
 
 No change to slinit or to any of its programs: one test fix on top of

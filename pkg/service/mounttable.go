@@ -8,6 +8,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/pkg/fstab"
 	"github.com/sunlightlinux/slinit/pkg/mounts"
@@ -34,12 +38,16 @@ func readMountTable() *mountTable {
 		return nil
 	}
 	defer f.Close()
+	return parseMountTable(f)
+}
 
+// parseMountTable reads the table from r, or returns nil.
+func parseMountTable(r io.Reader) *mountTable {
 	t := &mountTable{children: make(map[string][]tableMount)}
 	ids := make(map[string]bool)
 	// One space ends a field. Other white space the kernel leaves as it is,
 	// in a name too, and an overlay's line may be of any length.
-	br := bufio.NewReader(f)
+	br := bufio.NewReader(r)
 	for {
 		line, err := br.ReadString('\n')
 		if fields := strings.Split(line, " "); len(fields) >= 5 {
@@ -70,20 +78,92 @@ func readMountTable() *mountTable {
 	return t
 }
 
+// slowTableMaxAge bounds the use of a table the kernel has reported no change
+// to, for a /proc that reports none (a sandbox with one of its own).
+const slowTableMaxAge = time.Second
+
+// slowTable is the last answer of readSlowMountTable and the open table it was
+// read from, which the kernel says of whether it has changed since. Most
+// services have a path to ask about, and a table with some hundred mounts
+// takes longer to read than the rest of a start takes.
+var slowTable struct {
+	sync.Mutex
+	path  string
+	fd    int // 0: no answer is kept
+	read  time.Time
+	table *mountTable // never written to
+}
+
 // readSlowMountTable is readMountTable, or nil when no mount is of a type
 // that may not answer: most often, and told without building the tree.
 func readSlowMountTable() *mountTable {
-	b, err := os.ReadFile(mountTablePath)
+	c := &slowTable
+	c.Lock()
+	defer c.Unlock()
+	if c.fd != 0 {
+		// The kernel reports a change once for each open file, to the poll
+		// that asks first: so this is no os.File, which the runtime polls.
+		// A report means a new open, since the open file also keeps the
+		// root directory it was opened under.
+		pfd := []unix.PollFd{{Fd: int32(c.fd), Events: unix.POLLPRI}}
+		n, err := unix.Poll(pfd, 0)
+		if n == 0 && err == nil && c.path == mountTablePath && time.Since(c.read) < slowTableMaxAge {
+			return c.table
+		}
+		unix.Close(c.fd)
+		c.fd, c.table = 0, nil
+	}
+
+	fd, err := unix.Open(mountTablePath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil
 	}
-	for len(b) > 0 {
+	read := time.Now()
+	b, err := readAllFd(fd)
+	if err != nil {
+		unix.Close(fd)
+		return nil
+	}
+	t := slowMountTable(b)
+	var fs unix.Statfs_t
+	if fd == 0 || unix.Fstatfs(fd, &fs) != nil || fs.Type != unix.PROC_SUPER_MAGIC {
+		unix.Close(fd) // not a file that reports its changes
+		return t
+	}
+	c.path, c.fd, c.read, c.table = mountTablePath, fd, read, t
+	return t
+}
+
+// readAllFd reads fd to its end.
+func readAllFd(fd int) ([]byte, error) {
+	b := make([]byte, 0, 8<<10)
+	for {
+		n, err := unix.Read(fd, b[len(b):cap(b)])
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			return b, nil
+		}
+		if b = b[:len(b)+n]; len(b) == cap(b) {
+			b = slices.Grow(b, len(b))
+		}
+	}
+}
+
+// slowMountTable is the table b holds, or nil when no mount in it is of a
+// type that may not answer.
+func slowMountTable(b []byte) *mountTable {
+	for rest := b; len(rest) > 0; {
 		var line []byte
-		line, b, _ = bytes.Cut(b, []byte("\n"))
-		_, rest, _ := bytes.Cut(line, []byte(" - "))
-		fstype, _, _ := bytes.Cut(rest, []byte(" "))
+		line, rest, _ = bytes.Cut(rest, []byte("\n"))
+		_, after, _ := bytes.Cut(line, []byte(" - "))
+		fstype, _, _ := bytes.Cut(after, []byte(" "))
 		if mounts.MayNotAnswer(string(fstype)) {
-			return readMountTable()
+			return parseMountTable(bytes.NewReader(b))
 		}
 	}
 	return nil
