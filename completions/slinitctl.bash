@@ -38,7 +38,7 @@ _slinitctl_command_flags() {
         reload-or-restart) echo "-q --quiet --no-block --no-wait --pin -f --force" ;;
         reset-failed) echo "--all" ;;
         restart) echo "--no-wait --pin -f --force --ignore-unstarted -q --quiet --no-block" ;;
-        run) echo "-u --unit --description --type --service-type -r --remain-after-exit --wait -G --collect -q --quiet --slice --nice -E --setenv --run-as --uid --gid --working-directory -d --same-dir --on-active --on-calendar -p --property" ;;
+        run) echo "-u --unit --description --type --service-type -r --remain-after-exit --wait -G --collect -q --quiet --slice --nice -E --setenv --run-as --uid --gid --working-directory -d --same-dir --on-active --on-calendar --on-boot --on-startup --on-unit-active --on-unit-inactive --on-clock-change --on-timezone-change --timer-property --path-property -p --property" ;;
         set-property) echo "--runtime" ;;
         show) echo "-p --property -P --value -l --long --full" ;;
         shutdown) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;

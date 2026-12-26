@@ -118,6 +118,14 @@ verified with `git tag -v`.
   `PathExistsGlob=` with a wildcard becomes it (`/run/jobs/*.req`,
   braces too). It was left out with a warning, so the service was never
   started by it. `TRIGGER_PATH` is the file that matched.
+- **`slice-setting`**, a limit of the slice a service is in, over all its
+  services together: `slice-setting = db.slice memory.max 4G`.
+- **`slinitctl run` has systemd-run's timer and path options**:
+  `--on-boot`, `--on-startup`, `--on-unit-active`, `--on-unit-inactive`,
+  `--on-clock-change`, `--on-timezone-change`, `--timer-property=` and
+  `--path-property=` (`--path-property=PathChanged=/etc/foo -- reload-foo`).
+  There were only `--on-calendar` and `--on-active`, and the others were
+  taken for the command to run.
 
 ### Changed
 

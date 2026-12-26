@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -86,6 +87,87 @@ func SystemdProperties(props []string) ([]string, []SystemdWarning, error) {
 		}
 	}
 	return out, warns, nil
+}
+
+// SystemdTriggerProperties maps [Timer] and [Path] assignments, as
+// systemd-run's --timer-property and --path-property take them, to the
+// slinit settings of the service they start, as the loader reads a service's
+// .timer and .path units. scripted says how the service runs its command,
+// which decides how a path runs it again. A line the loader would leave out
+// is an error, as is a timer or a path unit that would start nothing.
+func SystemdTriggerProperties(scripted bool, timer, path []string) ([]string, []SystemdWarning, error) {
+	dir, err := os.MkdirTemp("", "slinit-props.")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer os.RemoveAll(dir)
+	service := "[Service]\nExecStart=/bin/true\n"
+	if scripted {
+		service += "Type=oneshot\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, "run.service"), []byte(service), 0o600); err != nil {
+		return nil, nil, err
+	}
+	for _, u := range []struct {
+		file, section string
+		lines         []string
+	}{{"run.timer", "Timer", timer}, {"run.path", "Path", path}} {
+		if len(u.lines) == 0 {
+			continue
+		}
+		text := "[" + u.section + "]\n"
+		for _, l := range u.lines {
+			if k, _, ok := strings.Cut(l, "="); !ok || k == "" || strings.ContainsAny(l, "\n\r") {
+				return nil, nil, fmt.Errorf("property %q is not NAME=VALUE", l)
+			}
+			text += endLine(l) + "\n"
+		}
+		if err := os.WriteFile(filepath.Join(dir, u.file), []byte(text), 0o600); err != nil {
+			return nil, nil, err
+		}
+	}
+	cfg, all, err := convertServiceUnit(&SystemdConfig{properties: true}, filepath.Join(dir, "run.service"), nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	var warns []SystemdWarning
+	started := 0
+	for _, w := range all {
+		msg, own := strings.CutPrefix(w.Msg, "run.timer: ")
+		if !own {
+			msg, own = strings.CutPrefix(w.Msg, "run.path: ")
+		}
+		switch {
+		case w.Level == "NOTE" && (strings.HasPrefix(w.Msg, "run.timer read: ") || strings.HasPrefix(w.Msg, "run.path read: ")):
+			started++ // finishTriggerUnit: it has something to start the service at
+		case w.Level == "WARN" && own:
+			return nil, nil, errors.New(msg)
+		case own:
+			warns = append(warns, SystemdWarning{w.Level, msg})
+		}
+	}
+	if len(timer) > 0 {
+		started--
+	}
+	if len(path) > 0 {
+		started--
+	}
+	if started < 0 {
+		return nil, nil, errors.New("the timer or path options name no time, and no path, to start the command at")
+	}
+	var lines []string
+	for _, kv := range cfg.mapped {
+		k, add := strings.CutSuffix(kv.key, "+")
+		if !strings.HasPrefix(k, "start-on-") && k != "manual" {
+			continue
+		}
+		op := " = "
+		if add {
+			op = " += "
+		}
+		lines = append(lines, k+op+kv.value)
+	}
+	return lines, warns, nil
 }
 
 // baselineKeys are the slinit keys a bare unit converts to, by the

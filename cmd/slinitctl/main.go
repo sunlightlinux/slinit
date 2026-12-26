@@ -1286,6 +1286,14 @@ var runOpts = []cmdOpt{
 	{names: "-d, --same-dir", help: "Run in the current directory"},
 	{names: "--on-active", arg: "DURATION", help: "Start it after DURATION"},
 	{names: "--on-calendar", arg: "SPEC", help: "Start it at the times SPEC names"},
+	{names: "--on-boot", arg: "DURATION", help: "Start it DURATION after the boot"},
+	{names: "--on-startup", arg: "DURATION", help: "The same: slinit starts with the boot"},
+	{names: "--on-unit-active", arg: "DURATION", help: "Start it again DURATION after each start"},
+	{names: "--on-unit-inactive", arg: "DURATION", help: "Start it again DURATION after each end"},
+	{names: "--on-clock-change", help: "Start it when the clock is set"},
+	{names: "--on-timezone-change", help: "Start it when the time zone changes"},
+	{names: "--timer-property", arg: "NAME=VALUE", help: "A [Timer] setting, RandomizedDelaySec=1min (repeatable)"},
+	{names: "--path-property", arg: "NAME=VALUE", help: "A [Path] setting, PathChanged=/etc/foo (repeatable)"},
 	{names: "-p, --property", arg: "KEY=VALUE", help: "Any service setting (repeatable)"},
 }
 
@@ -4611,6 +4619,9 @@ var runArgEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", "$$")
 //	                           before exec'ing the target. Wraps the
 //	                           argv in /bin/sh -c 'sleep N && exec …'
 //	                           (systemd-run --on-active).
+//	  --on-boot DURATION, --on-unit-active DURATION, --timer-property,
+//	  --path-property ...      systemd-run's other timer and path options:
+//	                           load only (runtrigger.go)
 //	  --on-calendar SPEC       systemd-run's timer form: load only, the
 //	                           description's start-on-calendar runs it
 //	  --working-directory DIR  working-dir (absolute); --same-dir, -d:
@@ -4658,6 +4669,7 @@ func cmdRun(conn net.Conn, args []string) error {
 		uid, gid    string   // --uid / --gid, systemd-run's spelling of --run-as
 		serviceType string   // --service-type, systemd-run's Type=
 		remain      bool     // -r / --remain-after-exit
+		triggers    runTriggers
 	)
 	// Simple front-loaded flag parser. The `--` sentinel separates
 	// slinitctl's own flags from the command to execute; anything after
@@ -4825,6 +4837,11 @@ func cmdRun(conn net.Conn, args []string) error {
 			}
 			properties = append(properties, v)
 		default:
+			if ok, err := triggers.take(args[i], takeVal); err != nil {
+				return err
+			} else if ok {
+				continue
+			}
 			goto commandStart
 		}
 	}
@@ -4880,6 +4897,15 @@ commandStart:
 	extra, err := runExtraLines(&runAs, uid, gid, workDir, onCalendar, onActive, waitStarted || collect)
 	if err != nil {
 		return err
+	}
+	if triggers.given() {
+		lines, err := triggers.lines(svcType == "scripted", onCalendar, onActive, waitStarted || collect, os.Stderr)
+		if err != nil {
+			return err
+		}
+		// start-on-calendar among them, with the timer's properties.
+		extra = slices.DeleteFunc(extra, func(l string) bool { return strings.HasPrefix(l, "start-on-calendar = ") })
+		extra = append(extra, lines...)
 	}
 	for _, kv := range properties {
 		if !strings.Contains(kv, "=") {
@@ -4963,12 +4989,16 @@ commandStart:
 	// `slinitctl run` block until the transient unit finished, which
 	// for a scripted one means until the command exits — the opposite
 	// of the fire-and-forget this is for.
-	if onCalendar != "" {
+	if onCalendar != "" || triggers.given() {
 		// systemd-run --on-calendar runs nothing now: it sets up a timer.
 		// Loading the description arms its start-on-calendar.
 		if _, err := loadServiceHandle(conn, unitName); err != nil {
 			cleanupOnErr()
 			return fmt.Errorf("run: load '%s': %w", unitName, err)
+		}
+		if onCalendar == "" {
+			info("Transient unit '%s' loaded (%s); it starts when its timer or path does.\n", unitName, path)
+			return nil
 		}
 		next := "never"
 		if spec, err := service.ParseCalendar(onCalendar); err == nil {

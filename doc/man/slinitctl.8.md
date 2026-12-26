@@ -395,6 +395,22 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
       time *SPEC* names (the next one is printed). *SPEC* is checked
       with the daemon's own parser first. Cannot be combined with
       **\--on-active**, **\--wait** or **\--collect**.
+    - **\--on-boot** *DURATION*, **\--on-startup** *DURATION*,
+      **\--on-unit-active** *DURATION*, **\--on-unit-inactive**
+      *DURATION*, **\--on-clock-change**, **\--on-timezone-change**,
+      **\--timer-property** *KEY*=*VAL* (all since 4.25.0) —
+      systemd-run's other timer options: the description is only loaded,
+      with **start-on-boot-sec** and the like, as a *.timer* unit with
+      those lines gives them. They go together, and with
+      **\--on-calendar**, which **\--timer-property**
+      (*RandomizedDelaySec=10min*, *Persistent=yes*) applies to as well. Not
+      with **\--on-active**, whose timer form is
+      **\--timer-property=OnActiveSec=***DURATION*.
+    - **\--path-property** *KEY*=*VAL* (since 4.25.0) — systemd-run's:
+      the command runs when a path does something, as with a *.path* unit
+      of that line (*PathChanged=/etc/foo*, *PathExistsGlob=/run/jobs/\**);
+      repeatable. With **\--service-type=oneshot** a changed path runs it
+      again each time.
     - **\--working-directory** *DIR* — **working-dir =** *DIR*; *DIR*
       must be absolute. **\--same-dir**, **-d**: the directory
       **slinitctl** runs in, as systemd-run's.

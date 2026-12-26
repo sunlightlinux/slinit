@@ -30,9 +30,9 @@ func claimRunName(conn net.Conn, name, path string, searched []string) error {
 			return fmt.Errorf("the transient service '%s' of an earlier run is %s: stop it first, or choose another name (with --collect it is unloaded once it ends)", name, state)
 		}
 		// Stopped, but waiting: its command would never run.
-		for _, k := range []string{"OnCalendar", "MonotonicNextElapseTimestamp", "OnClockChange", "OnTimezoneChange"} {
+		for _, k := range []string{"OnCalendar", "MonotonicNextElapseTimestamp", "OnClockChange", "OnTimezoneChange", "StartOnPath"} {
 			if show[k] != "" {
-				return fmt.Errorf("the transient service '%s' of an earlier run has a timer that is to start it (slinitctl list-timers): unload it first (slinitctl unload %s), or choose another name", name, name)
+				return fmt.Errorf("the transient service '%s' of an earlier run has a timer or a path that is to start it (slinitctl list-timers, list-paths): unload it first (slinitctl unload %s), or choose another name", name, name)
 			}
 		}
 		return unloadService(conn, name, unloadPatience)
