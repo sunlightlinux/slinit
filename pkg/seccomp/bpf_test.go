@@ -28,18 +28,17 @@ func TestCompileAllowMode(t *testing.T) {
 		t.Errorf("insn[0] should load arch, got %+v", prog[0])
 	}
 
-	// Find the trailing default ret. With allow-mode + default KILL,
-	// the last instruction must return SECCOMP_RET_KILL_PROCESS.
+	// The last instruction answers a call no table has (unknownENOSYS).
 	last := prog[len(prog)-1]
-	if last.Code != bpfRET|bpfK || Action(last.K) != ActionKill {
-		t.Errorf("trailing ret should be KILL, got code=0x%x k=0x%x",
+	if last.Code != bpfRET|bpfK || Action(last.K) != ErrnoAction(unix.ENOSYS) {
+		t.Errorf("trailing ret should be ENOSYS, got code=0x%x k=0x%x",
 			last.Code, last.K)
 	}
 
 	// Per-syscall hit count: one ALLOW return per allowed syscall —
 	// read and write, plus the @default set every allowlist admits —
-	// and two KILL returns (the trailing default + arch reject), three
-	// on x86-64, which also kills x32 calls.
+	// and KILL returns for the arch reject, on x86-64 the x32 calls, and
+	// the default, once per run of numbers in the table.
 	var allowCount, killCount int
 	for _, in := range prog {
 		if in.Code != bpfRET|bpfK {
@@ -55,8 +54,8 @@ func TestCompileAllowMode(t *testing.T) {
 	if want := len(f.SortedSyscallNumbers()); allowCount != want {
 		t.Errorf("expected %d ALLOW returns (one per syscall), got %d", want, allowCount)
 	}
-	if want := 2 + x32Kills(); killCount != want {
-		t.Errorf("expected %d KILL returns (arch + default + x32), got %d", want, killCount)
+	if want := 2 + x32Kills(); killCount < want {
+		t.Errorf("expected at least %d KILL returns (arch + default + x32), got %d", want, killCount)
 	}
 }
 

@@ -109,7 +109,7 @@ func TestDefaultHasRISCVCalls(t *testing.T) {
 			t.Errorf("call %d is refused (%#x)", nr, got)
 		}
 	}
-	if got := runBPF(t, prog, 244); got != ActionKill {
+	if got := runBPF(t, prog, 244); got != ErrnoAction(unix.ENOSYS) {
 		t.Errorf("244, no syscall, answers %#x", got)
 	}
 }

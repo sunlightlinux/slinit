@@ -61,6 +61,17 @@ verified with `git tag -v`.
   gives. An allow-list from which a later `~` line takes part of
   `@default` was refused too, and is now converted.
 
+### Changed
+
+- **An allow-list `system-call-filter` answers a system call newer than
+  slinit's table with `ENOSYS`** instead of `system-call-error-number`
+  (by default, a kill). A new C library tries new calls and falls back
+  when the kernel has none, so a service filtered with
+  `@system-service` was killed at the first such try; systemd answers
+  `ENOSYS` too. The call is refused either way. Compatibility: only a
+  service that relied on being killed for a call slinit has no name for
+  sees a difference.
+
 ## [4.24.2] — 2026-12-26
 
 No change to slinit or to any of its programs: one test fix on top of

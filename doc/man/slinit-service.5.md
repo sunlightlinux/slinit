@@ -3228,6 +3228,12 @@ without it.
     right before the service's **execve**(2), so it filters the
     service and not the setup slinit-runner does for it.
 
+    A system call newer than slinit's table cannot be named in a list. An
+    allowlist answers it with *ENOSYS*, as a kernel without the call does,
+    so that a C library that tries it falls back; since 4.25.0, as in
+    systemd. Before, it took the action of any other refused call, and the
+    default one killed the service. A denylist lets such a call through.
+
     An **io_uring**(7) request does the work of a system call without
     making one, so a seccomp filter never sees it. Where the kernel can
     filter io_uring (Linux 7.0 and later), every io_uring operation that

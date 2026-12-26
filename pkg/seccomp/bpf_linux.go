@@ -5,6 +5,7 @@ package seccomp
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -76,7 +77,8 @@ func x32Reject() []unix.SockFilter {
 //     RET <default> (deny mode). A syscall in f.Refusals returns its
 //     own action in both.
 //  6. RET <default-action> (everything else): KILL in allow mode,
-//     ALLOW in deny mode.
+//     ALLOW in deny mode. In allow mode a number the native table does
+//     not hold gets ENOSYS instead (unknownENOSYS).
 //
 // f.LogSyscalls are not part of this program: CompileLog builds them
 // as a filter of their own.
@@ -224,12 +226,45 @@ func Compile(f *Filter) ([]unix.SockFilter, error) {
 	}
 
 	// 5. Trailing default action.
-	prog = append(prog, retInsn(defaultAction))
+	if f.Mode == ModeAllow && defaultAction != ActionAllow && defaultAction != ActionLog {
+		prog = append(prog, unknownENOSYS(defaultAction)...)
+	} else {
+		prog = append(prog, retInsn(defaultAction))
+	}
 
 	if len(prog) > 4096 {
 		return nil, fmt.Errorf("seccomp: program exceeds 4096 instructions (got %d)", len(prog))
 	}
 	return prog, nil
+}
+
+// unknownENOSYS ends an allow-list, with nr in A: a syscall of the native
+// table gets refuse, any other number ENOSYS. A call newer than the table
+// cannot be in anybody's list, and the C library tries such calls and
+// falls back when the kernel answers that it has none; killed for the
+// try, the service died after an upgrade of the C library. systemd
+// answers the same for what is not in its @known set
+// (seccomp-util.c, override_default_action).
+func unknownENOSYS(refuse Action) []unix.SockFilter {
+	nrs := make([]int, 0, len(native.calls))
+	for _, c := range native.calls {
+		nrs = append(nrs, c.nr)
+	}
+	sort.Ints(nrs)
+	var prog []unix.SockFilter
+	for i := 0; i < len(nrs); {
+		j := i
+		for j+1 < len(nrs) && nrs[j+1] <= nrs[j]+1 {
+			j++
+		}
+		// Within [first, last] refuse; below or above, go on.
+		prog = append(prog,
+			unix.SockFilter{Code: bpfJMP | bpfJGE | bpfK, K: uint32(nrs[i]), Jt: 0, Jf: 2},
+			unix.SockFilter{Code: bpfJMP | bpfJGE | bpfK, K: uint32(nrs[j]) + 1, Jt: 1, Jf: 0},
+			retInsn(refuse))
+		i = j + 1
+	}
+	return append(prog, retInsn(ErrnoAction(unix.ENOSYS)))
 }
 
 // CompileLog builds the system-call-log filter: a native syscall in
