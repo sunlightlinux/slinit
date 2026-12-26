@@ -124,30 +124,42 @@ func deviceTree(devs []seatDevice) []string {
 	if len(devs) == 0 {
 		return []string{"└─(none)"}
 	}
-	var out []string
-	for len(devs) > 0 {
-		// What hangs off the first follows it, though a name such as
-		// "input3-x" may sort in between.
-		d := devs[0]
-		var under, rest []seatDevice
-		for _, o := range devs[1:] {
-			if strings.HasPrefix(o.syspath, d.syspath+"/") {
-				under = append(under, o)
-			} else {
-				rest = append(rest, o)
+	// What each device hangs off is the nearest path above its own that is
+	// a device too, which the sorting has put before it, though not always
+	// right before: a name such as "input3-x" may come in between.
+	top := len(devs)
+	under := make([][]int, len(devs)+1) // what hangs off each, and off none
+	at := make(map[string]int, len(devs))
+	for i, d := range devs {
+		parent := top
+		for p := d.syspath; parent == top; {
+			cut := strings.LastIndexByte(p, '/')
+			if cut < 0 {
+				break
+			}
+			p = p[:cut]
+			if j, ok := at[p]; ok {
+				parent = j
 			}
 		}
-		branch, stem := "├─", "│ "
-		if len(rest) == 0 {
-			branch, stem = "└─", "  "
+		under[parent] = append(under[parent], i)
+		// Two numbers of one path: the first has what is below.
+		if _, ok := at[d.syspath]; !ok {
+			at[d.syspath] = i
 		}
-		out = append(out, branch+d.syspath, stem+d.label)
-		if len(under) > 0 {
-			for _, l := range deviceTree(under) {
-				out = append(out, stem+l)
-			}
-		}
-		devs = rest
 	}
+	out := make([]string, 0, 2*len(devs))
+	var draw func(indent string, devices []int)
+	draw = func(indent string, devices []int) {
+		for n, i := range devices {
+			branch, stem := "├─", "│ "
+			if n == len(devices)-1 {
+				branch, stem = "└─", "  "
+			}
+			out = append(out, indent+branch+devs[i].syspath, indent+stem+devs[i].label)
+			draw(indent+stem, under[i])
+		}
+	}
+	draw("", under[top])
 	return out
 }

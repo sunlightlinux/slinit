@@ -1,9 +1,14 @@
 package main
 
 import (
+	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 // No test reads the host's devices.
@@ -86,5 +91,116 @@ func TestSeatStatusDevices(t *testing.T) {
 	}
 	if got := seatDevices("seat1"); len(got) != 1 || got[0].label != `input:input9 "Other"` {
 		t.Errorf("seat1 has %q", got)
+	}
+}
+
+// deviceTreeByFilter draws the tree the plain way, going through all the
+// devices left for each: what deviceTree has to come to.
+func deviceTreeByFilter(devs []seatDevice) []string {
+	if len(devs) == 0 {
+		return []string{"└─(none)"}
+	}
+	var out []string
+	for len(devs) > 0 {
+		d := devs[0]
+		var under, rest []seatDevice
+		for _, o := range devs[1:] {
+			if strings.HasPrefix(o.syspath, d.syspath+"/") {
+				under = append(under, o)
+			} else {
+				rest = append(rest, o)
+			}
+		}
+		branch, stem := "├─", "│ "
+		if len(rest) == 0 {
+			branch, stem = "└─", "  "
+		}
+		out = append(out, branch+d.syspath, stem+d.label)
+		if len(under) > 0 {
+			for _, l := range deviceTreeByFilter(under) {
+				out = append(out, stem+l)
+			}
+		}
+		devs = rest
+	}
+	return out
+}
+
+// devicesAt makes devices of paths, sorted as seatDevices sorts them.
+func devicesAt(paths []string) []seatDevice {
+	paths = slices.Sorted(slices.Values(paths))
+	devs := make([]seatDevice, len(paths))
+	for i, p := range paths {
+		devs[i] = seatDevice{p, fmt.Sprint("label ", i)}
+	}
+	return devs
+}
+
+func TestDeviceTreeSameAsByFilter(t *testing.T) {
+	check := func(what string, paths []string) {
+		t.Helper()
+		devs := devicesAt(paths)
+		if got, want := deviceTree(devs), deviceTreeByFilter(devs); !slices.Equal(got, want) {
+			t.Fatalf("%s: %q:\n%s\nwant:\n%s", what, paths, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	check("none", nil)
+	check("names in between", []string{"/s/a/b", "/s/a/b/c", "/s/a/b-c", "/s/a/b-c/d", "/s/a/bc", "/s/a/b.c", "/s/a/b/c/d"})
+	// Without their parent "/s/a", "/s/a-x" goes before "/s/a/b".
+	check("no parent", []string{"/s/a/b", "/s/a-x", "/s/a/b/c", "/s/a0"})
+	check("one path twice", []string{"/s/a", "/s/a", "/s/a/b", "/s/a/b", "/s/a/b/c", "/s/a-b"})
+
+	rnd := rand.New(rand.NewSource(1))
+	names := []string{"a", "b", "b-c", "bc", "b.c", "b!c", "b0", "ab"}
+	for range 5000 {
+		var paths []string
+		depth, chance := 1+rnd.Intn(8), rnd.Intn(4)
+		for range rnd.Intn(40) {
+			p := "/sys"
+			for range 1 + rnd.Intn(depth) {
+				p += "/" + names[rnd.Intn(len(names))]
+				if rnd.Intn(4) < chance {
+					paths = append(paths, p) // a parent, more or less often
+				}
+			}
+			paths = append(paths, p)
+		}
+		check("random", paths)
+	}
+}
+
+// Every device was compared with all those not drawn yet: 20,000 on one seat
+// took 22 seconds.
+func TestDeviceTreeCostLinear(t *testing.T) {
+	const n = 1000
+	cost := func(n int, path func(int) string) time.Duration {
+		paths := make([]string, n)
+		for i := range paths {
+			paths[i] = path(i)
+		}
+		devs := devicesAt(paths)
+		begin := time.Now()
+		if got := len(deviceTree(devs)); got != 2*n {
+			t.Fatalf("%d lines for %d devices", got, n)
+		}
+		return time.Since(begin)
+	}
+	for what, path := range map[string]func(int) string{
+		"side by side": func(i int) string { return fmt.Sprintf("/sys/devices/d%06d", i) },
+		"four under each": func(i int) string {
+			if i%5 == 0 {
+				return fmt.Sprintf("/sys/devices/d%06d", i)
+			}
+			return fmt.Sprintf("/sys/devices/d%06d/input/input%d", i-i%5, i)
+		},
+	} {
+		small, big := time.Duration(1<<62), time.Duration(1<<62)
+		for range 7 {
+			small = min(small, cost(n, path))
+			big = min(big, cost(4*n, path))
+		}
+		if ratio := float64(big) / float64(small); ratio > 9 {
+			t.Errorf("%s: 4 times the devices cost %.1f times the tree, want about 4", what, ratio)
+		}
 	}
 }
