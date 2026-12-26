@@ -43,6 +43,14 @@ verified with `git tag -v`.
   `-t kernel`, or searched the message for `dracut:`, needs `-t dracut`.
 - **A syslog message that names another process than its sender keeps that
   pid**, in `SYSLOG_PID` (`logger --id=77`, a relay). It was dropped.
+- **A `.socket` unit's `BindToDevice=` is followed**
+  (`socket-bind-to-device`). It was left out with a warning, and the
+  port was open on every interface instead of the one named. Compat: a
+  service whose socket unit names an interface that does not exist when
+  the service starts does not start now (`socket-bind-to-device eth1:
+  no such device`), where it listened everywhere; systemd waits for the
+  interface and then does not open the socket either. To have it back,
+  give the unit a drop-in with `BindToDevice=*`.
 
 ### Added
 
@@ -59,8 +67,6 @@ verified with `git tag -v`.
   or as a shell pattern (`--file='/mnt/log/2026-12-*.journal'`), as in
   journalctl. They are read as one journal; `--verify` and `--header`
   report each. The last `--file` used to replace the others silently.
-### Added
-
 - **slinit-logind: the log level can be changed while it runs.** It
   serves `org.freedesktop.LogControl1`, as systemd-logind and elogind do,
   and the Varlink `io.systemd.service.GetLogLevel` and `SetLogLevel`,
@@ -137,20 +143,6 @@ verified with `git tag -v`.
   `--path-property=` (`--path-property=PathChanged=/etc/foo -- reload-foo`).
   There were only `--on-calendar` and `--on-active`, and the others were
   taken for the command to run.
-
-### Changed
-
-- **A `.socket` unit's `BindToDevice=` is followed**
-  (`socket-bind-to-device`). It was left out with a warning, and the
-  port was open on every interface instead of the one named. Compat: a
-  service whose socket unit names an interface that does not exist when
-  the service starts does not start now (`socket-bind-to-device eth1:
-  no such device`), where it listened everywhere; systemd waits for the
-  interface and then does not open the socket either. To have it back,
-  give the unit a drop-in with `BindToDevice=*`.
-
-### Fixed
-
 - **`socket-accept`: a connection has the keepalive of its listener.**
   slinit-inetd gave every TCP connection Go's own keepalive, a probe
   after 15 seconds, also where `socket-keepalive = yes` asks for the
