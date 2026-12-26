@@ -439,7 +439,7 @@ func TestRunnerUnreadableOnce(t *testing.T) {
 func TestRunnerKnows(t *testing.T) {
 	defer func(f func(string) (io.ReadCloser, error)) { openRunner = f }(openRunner)
 	const part = 64 << 10
-	word := "SLINIT_A_WORD"
+	word, absent := "SLINIT_A_WORD", "SLINIT_NOT" // word is the longest: what is kept of a part just does for it
 	for _, size := range []int{0, 5, part - 1, part, part + 1, 3*part + 7} {
 		for _, at := range []int{0, 1, part - len(word), part - len(word) + 1, part - 1, part, part + 1, 2*part - 5, size - len(word)} {
 			if at < 0 || at+len(word) > size {
@@ -449,7 +449,7 @@ func TestRunnerKnows(t *testing.T) {
 			copy(b[at:], word)
 			for name, r := range map[string]io.Reader{"whole": bytes.NewReader(b), "one byte": iotest.OneByteReader(bytes.NewReader(b))} {
 				openRunner = func(string) (io.ReadCloser, error) { return io.NopCloser(r), nil }
-				got, err := runnerKnows("x", "SLINIT_NOT_THERE", word)
+				got, err := runnerKnows("x", absent, word)
 				if err != nil || got[0] || !got[1] {
 					t.Errorf("size %d, word at %d, %s: %v, %v", size, at, name, got, err)
 				}
