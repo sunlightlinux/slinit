@@ -86,10 +86,10 @@ Arguments that are not options are matches, as in **journalctl**(1)
     first 15 bytes, as the kernel keeps them) and **_EXE=** of its
     interpreter unless that is a symlink. A device node adds
     **KERNEL_DEVICE=** of the device and of each one it is on (a
-    partition's disk, its controller), and **_BOOT_ID=** of the current
-    boot, as a later one may give the numbers to other devices (since
-    4.25.0; before, it was refused). Not with **--root**, **--image** or
-    **-M**.
+    partition's disk, its controller), **_TRANSPORT=kernel**, as any
+    sender can add that field, and **_BOOT_ID=** of the current boot, as a
+    later one may give the numbers to other devices (since 4.25.0; before,
+    it was refused). Not with **--root**, **--image** or **-M**.
 
 The fields and their values are those **-o export** prints: **PRIORITY**
 (the number, **PRIORITY=3**, not **err**), **MESSAGE**,

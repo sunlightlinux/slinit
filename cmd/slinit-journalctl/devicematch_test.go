@@ -48,7 +48,7 @@ func TestDeviceMatches(t *testing.T) {
 		"KERNEL_DEVICE=b104:1", "KERNEL_DEVICE=+block:cciss/c0d0p1",
 		"KERNEL_DEVICE=+block:cciss/c0d0", "KERNEL_DEVICE=b104:0",
 		"KERNEL_DEVICE=+scsi:0:0:0:0", "KERNEL_DEVICE=+pci:0000:00:1f.2",
-		"_BOOT_ID=" + testBoot1,
+		"_TRANSPORT=kernel", "_BOOT_ID=" + testBoot1,
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("%q, %v\nwant %q", got, err, want)

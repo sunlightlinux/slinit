@@ -1340,7 +1340,8 @@ var sysfsRoot = "/sys"
 // logged in this boot for the device or for one it is on, such as the disk
 // of a partition and the controller of a disk. Each is named in
 // KERNEL_DEVICE by its number (b8:1) or, without one, by its subsystem and
-// name (+scsi:0:0:0:0). A later boot can give the numbers to others.
+// name (+scsi:0:0:0:0). A later boot can give the numbers to others. Only the
+// kernel's own entries match: any sender can add a KERNEL_DEVICE field.
 func deviceMatches(d *deviceNode) ([]string, error) {
 	kind, class := "c", "char"
 	if d.block {
@@ -1375,6 +1376,7 @@ func deviceMatches(d *deviceNode) ([]string, error) {
 			}
 		}
 	}
+	terms = append(terms, "_TRANSPORT="+string(journal.TransportKernel))
 	if boot := readCurrentBootID(); boot != "" {
 		terms = append(terms, "_BOOT_ID="+boot)
 	}
