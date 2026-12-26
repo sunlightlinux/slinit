@@ -250,6 +250,9 @@ verified with `git tag -v`.
   `slinit-mount` has the commands they run (`mount`, `umount`, `swapon`,
   `swapoff`, `automount`).
 
+- **`start-on-path-limit`**, how often watched paths may start a service,
+  and a path unit's `TriggerLimitBurst=` and `TriggerLimitIntervalSec=`
+  become it. The limit was always 200 in 2 seconds.
 - **`start-on-calendar-wake`** wakes a suspended machine for the
   service's calendar times; a timer's `WakeSystem=yes` becomes it, where a
   note said that nothing wakes the machine.
@@ -272,9 +275,10 @@ verified with `git tag -v`.
   `.mount` unit in a unit directory describes now starts that unit first,
   and does not start when it fails. A mask on the mount unit, or a slinit
   description of its name, keeps it out.
-- **Settings of `.timer` units that were left out with a warning now
-  act** (`WakeSystem=yes`, every `OnBootSec=` and `OnActiveSec=` line; see
-  Added). Compat: a timer with
+- **Settings of `.timer` and `.path` units that were left out with a
+  warning now act** (`WakeSystem=yes`, every `OnBootSec=` and
+  `OnActiveSec=` line, `TriggerLimitBurst=` and
+  `TriggerLimitIntervalSec=`; see Added). Compat: a timer with
   `WakeSystem=yes` wakes a suspended machine; a drop-in with
   `WakeSystem=no` has it as it was.
 - **A `.socket` unit's `BindToDevice=` is followed**

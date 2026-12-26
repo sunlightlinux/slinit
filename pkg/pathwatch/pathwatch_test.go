@@ -833,6 +833,29 @@ func TestTriggerLimit(t *testing.T) {
 	}
 }
 
+// A registration's own limit, and none at all.
+func TestTriggerLimitOfItsOwn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "marker")
+	if err := os.WriteFile(path, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		limit Limit
+		want  int32
+	}{{Limit{3, time.Hour}, 3}, {Limit{Burst: -1}, 301}} {
+		w := newWatcher(t)
+		var fired atomic.Int32
+		r, err := w.RegisterLimited("x", []Spec{{path, TriggerExists}}, tc.limit, func(Spec) { fired.Add(1) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		rearmLoop(t, r, 300)
+		if got := fired.Load(); got != tc.want {
+			t.Errorf("%+v: fired %d times, want %d", tc.limit, got, tc.want)
+		}
+	}
+}
+
 // TestTriggerLimitReset: once the limit is hit the entry stays down
 // through Rearm until ResetLimit (the service started by other means).
 func TestTriggerLimitReset(t *testing.T) {

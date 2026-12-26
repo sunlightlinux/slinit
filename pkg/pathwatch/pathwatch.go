@@ -142,6 +142,14 @@ type Registration struct {
 	limitStart time.Time // start of the current interval
 	limitCount int       // fires in it
 	limited    bool      // limit hit: Rearm leaves the registration fired
+	limit      Limit     // set by Register alone
+}
+
+// Limit is how often a registration may fire: Burst times in Interval. The
+// zero Limit is systemd's default, and a Burst below 0 none at all.
+type Limit struct {
+	Burst    int
+	Interval time.Duration
 }
 
 // spec is one watched path of a registration.
@@ -284,10 +292,18 @@ func New(logger Logger) (*Watcher, error) {
 // (the watch limit, a permission) is logged and retried every second.
 // Several registrations may watch the same path.
 func (w *Watcher) Register(name string, specs []Spec, fn func(Spec)) (*Registration, error) {
+	return w.RegisterLimited(name, specs, Limit{}, fn)
+}
+
+// RegisterLimited is Register with a trigger limit of its own.
+func (w *Watcher) RegisterLimited(name string, specs []Spec, limit Limit, fn func(Spec)) (*Registration, error) {
+	if limit == (Limit{}) {
+		limit = Limit{triggerLimitBurst, triggerLimitInterval}
+	}
 	if len(specs) == 0 {
 		return nil, errors.New("no path to watch")
 	}
-	r := &Registration{w: w, name: name, fn: fn}
+	r := &Registration{w: w, name: name, fn: fn, limit: limit}
 	seen := make(map[Spec]bool)
 	for _, sp := range specs {
 		if !filepath.IsAbs(sp.Path) {
@@ -878,15 +894,15 @@ func (w *Watcher) fire(s *spec) {
 	}
 	r.fired = true
 	now := time.Now()
-	if now.Sub(r.limitStart) > triggerLimitInterval {
+	if now.Sub(r.limitStart) > r.limit.Interval {
 		r.limitStart = now
 		r.limitCount = 0
 	}
-	if r.limitCount >= triggerLimitBurst {
+	if r.limit.Burst >= 0 && r.limitCount >= r.limit.Burst {
 		r.limited = true
 		w.mu.Unlock()
 		w.logger.Warn("pathwatch: %s: %s %q: trigger limit hit (%d in %v), refusing further activation until the service is started or reloaded",
-			r.name, s.trigger, s.name(), triggerLimitBurst, triggerLimitInterval)
+			r.name, s.trigger, s.name(), r.limit.Burst, r.limit.Interval)
 		return
 	}
 	r.limitCount++

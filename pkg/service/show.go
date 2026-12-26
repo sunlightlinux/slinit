@@ -597,6 +597,12 @@ func RenderShow(s Service) string {
 		if sr.startOnPathRerun {
 			p("StartOnPathRerun", "yes")
 		}
+		switch l := sr.startOnPathLimit; {
+		case l.Burst < 0:
+			p("StartOnPathLimit", "no")
+		case l.Burst > 0:
+			p("StartOnPathLimit", fmt.Sprintf("%d/%v", l.Burst, l.Interval))
+		}
 		if sr.startOnPathMkdir != 0 {
 			p("MakeDirectory", "yes")
 			p("DirectoryMode", fmt.Sprintf("%04o", sr.startOnPathMkdir))

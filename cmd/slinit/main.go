@@ -1622,7 +1622,7 @@ func main() {
 			var reg *pathwatch.Registration
 			var err error
 			registered := make(chan struct{}) // reg is set
-			reg, err = pathWatcher.Register(name, specs, func(spec pathwatch.Spec) {
+			reg, err = pathWatcher.RegisterLimited(name, specs, pathwatch.Limit(svc.Record().StartOnPathLimit()), func(spec pathwatch.Spec) {
 				// The whole body goes on a goroutine, not just the
 				// start. pathwatch calls fire() -> fn() synchronously,
 				// from three places that must not run arbitrary work:

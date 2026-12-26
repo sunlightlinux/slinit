@@ -567,6 +567,8 @@ type ServiceRecord struct {
 	startOnPaths []StartOnPathSpec
 	// startOnPathMkdir: start-on-path-make-directory's mode, 0 for none.
 	startOnPathMkdir uint32
+	// startOnPathLimit: start-on-path-limit, zero for the default.
+	startOnPathLimit PathLimit
 	// start-on-path-rerun, its last runs, and whether the stop being
 	// reported is the one between two runs (pathrerun.go).
 	startOnPathRerun bool
@@ -4195,6 +4197,13 @@ type StartOnPathSpec struct {
 	Trigger int
 }
 
+// PathLimit is start-on-path-limit, a pathwatch.Limit: Burst starts in
+// Interval, zero for the default and a Burst below 0 for no limit.
+type PathLimit struct {
+	Burst    int
+	Interval time.Duration
+}
+
 // pathTriggerGlob is pathwatch.TriggerExistsGlob.
 const pathTriggerGlob = 5
 
@@ -4216,6 +4225,12 @@ func (sr *ServiceRecord) SetStartOnPaths(specs []StartOnPathSpec) {
 // SetStartOnPathMkdir records start-on-path-make-directory's mode (0 for
 // none).
 func (sr *ServiceRecord) SetStartOnPathMkdir(mode uint32) { sr.startOnPathMkdir = mode }
+
+// SetStartOnPathLimit records start-on-path-limit.
+func (sr *ServiceRecord) SetStartOnPathLimit(l PathLimit) { sr.startOnPathLimit = l }
+
+// StartOnPathLimit returns it.
+func (sr *ServiceRecord) StartOnPathLimit() PathLimit { return sr.startOnPathLimit }
 
 // StartOnPathMkdir returns it.
 func (sr *ServiceRecord) StartOnPathMkdir() uint32 { return sr.startOnPathMkdir }

@@ -5376,6 +5376,14 @@ a second service naming a path another one watched got no watch).
     **PathChanged=** and **PathModified=** paths is read with **yes**.
     **slinitctl show** reports it as *StartOnPathRerun*.
 
+**start-on-path-limit**=*burst*/*interval*|**no** (since 4.25.0)
+:   How often the watched paths may start the service: *burst* times in
+    *interval* (*5/1m*). At the limit they start it no more, with a
+    warning, until it is started some other way or reloaded. The default is
+    *200/2s*. **no** sets no limit: a service that leaves its path as it
+    was then starts over and over. systemd's **TriggerLimitBurst=** and
+    **TriggerLimitIntervalSec=** of a path unit.
+
 **start-on-path-make-directory**=**yes**|**no**|*mode* (since 4.15.0)
 :   Creates the directories the **start-on-path-changed**,
     **start-on-path-modified** and **start-on-directory-not-empty**

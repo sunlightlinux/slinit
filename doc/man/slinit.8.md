@@ -804,7 +804,7 @@ service). Both re-arm alike: the path is checked again when the
 service stops, so a file still there starts it again, under the same
 trigger limit, 200 starts in 2 seconds, which is systemd's default
 (another **TriggerLimitIntervalSec=** or **TriggerLimitBurst=** is
-reported). As in systemd, **PathChanged=** and **PathModified=** fire for
+**start-on-path-limit**, since 4.25.0). As in systemd, **PathChanged=** and **PathModified=** fire for
 a change of the metadata too (**touch**, **chmod**; since 4.23.0).
 A **Type=oneshot** service without **RemainAfterExit=yes**
 whose paths are all **PathChanged=** or **PathModified=** gets

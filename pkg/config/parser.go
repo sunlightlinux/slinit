@@ -576,6 +576,8 @@ type ServiceDescription struct {
 	// the watched directories with (MakeDirectory=, DirectoryMode=); 0
 	// creates none.
 	StartOnPathMkdir uint32
+	// StartOnPathLimit: start-on-path-limit, zero for the default.
+	StartOnPathLimit service.PathLimit
 	// StartOnPathRerun: start-on-path-rerun, the paths run a scripted
 	// service's finished job again.
 	StartOnPathRerun bool
@@ -4113,6 +4115,20 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return err
 		}
 		desc.StartOnPathRerun = b
+
+	case "start-on-path-limit":
+		v := strings.TrimSpace(value)
+		if b, err := parseBool(v); err == nil && !b {
+			desc.StartOnPathLimit = service.PathLimit{Burst: -1}
+			break
+		}
+		burst, interval, _ := strings.Cut(v, "/")
+		n, err := strconv.ParseUint(burst, 10, 31)
+		d, derr := time.ParseDuration(interval)
+		if err != nil || derr != nil || n == 0 || d <= 0 {
+			return fmt.Errorf("start-on-path-limit: want BURST/INTERVAL, 200/2s, or no (%q)", value)
+		}
+		desc.StartOnPathLimit = service.PathLimit{Burst: int(n), Interval: d}
 
 	case "start-on-path-make-directory":
 		// yes is systemd's default mode, 0755; no creates nothing; an

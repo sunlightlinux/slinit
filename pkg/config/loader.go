@@ -921,6 +921,7 @@ func (dl *DirLoader) dropConsumer(p service.Service) {
 func watchChanged(svc service.Service, desc *ServiceDescription) bool {
 	return !slices.Equal(svc.Record().StartOnPaths(), desc.StartOnPaths) ||
 		svc.Record().StartOnPathMkdir() != desc.StartOnPathMkdir ||
+		svc.Record().StartOnPathLimit() != desc.StartOnPathLimit ||
 		svc.Record().StartOnMount() != desc.StartOnMount
 }
 
@@ -3241,6 +3242,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetUmask(desc.Umask)
 	rec.SetStartOnPaths(desc.StartOnPaths)
 	rec.SetStartOnPathMkdir(desc.StartOnPathMkdir)
+	rec.SetStartOnPathLimit(desc.StartOnPathLimit)
 	rec.SetStartOnPathRerun(desc.StartOnPathRerun)
 	rec.SetAppArmor(desc.AppArmorLoad, desc.AppArmorSwitch)
 	rec.SetDebug(desc.Debug)

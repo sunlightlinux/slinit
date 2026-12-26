@@ -133,7 +133,7 @@ func TestSystemdPathRead(t *testing.T) {
 		},
 		{
 			name: "trigger limit elsewhere", path: "[Path]\nPathExists=/run/a\nTriggerLimitBurst=5\n",
-			trigger: 1, watch: "/run/a", manual: true, warn: []string{"TriggerLimitBurst=5 not carried"},
+			trigger: 1, watch: "/run/a", manual: true,
 		},
 		{
 			name: "a pattern of too many", path: "[Path]\nPathExists=/run/a\nPathExistsGlob=/run/{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}\n",
@@ -400,5 +400,34 @@ func TestSystemdPathOneshotRunsAgain(t *testing.T) {
 	// Without a path unit it says nothing.
 	if desc, _ := sockConvert(t, t.TempDir(), "[Service]\nType=oneshot\nExecStart=/bin/true\n"); desc.StartOnPathRerun {
 		t.Error("start-on-path-rerun without a path unit")
+	}
+}
+
+func TestSystemdPathTriggerLimit(t *testing.T) {
+	for set, want := range map[string]service.PathLimit{
+		"":                             {},
+		"TriggerLimitBurst=5":          {Burst: 5, Interval: 2 * time.Second},
+		"TriggerLimitIntervalSec=1min": {Burst: 200, Interval: time.Minute},
+		"TriggerLimitIntervalSec=infinity\nTriggerLimitBurst=9": {Burst: 9, Interval: 2 * time.Second},
+		"TriggerLimitBurst=0":                                     {Burst: -1},
+		"TriggerLimitIntervalSec=0":                               {Burst: -1},
+		"TriggerLimitBurst=5\nTriggerLimitBurst=":                 {},
+		"TriggerLimitBurst=5\nTriggerLimitBurst=x":                {Burst: 5, Interval: 2 * time.Second},
+		"TriggerLimitIntervalSec=7s\nTriggerLimitIntervalSec=bad": {Burst: 200, Interval: 7 * time.Second},
+	} {
+		dir := t.TempDir()
+		writeUnit(t, dir, "foo.path", "[Path]\nPathExists=/run/a\n"+set+"\n")
+		desc, warns := sockConvert(t, dir, sockSvc)
+		if desc.StartOnPathLimit != want {
+			t.Errorf("%q: %+v, want %+v", set, desc.StartOnPathLimit, want)
+		}
+		if bad := strings.Contains(set, "=x") || strings.Contains(set, "=bad"); sockWarned(warns, "; ignored") != bad {
+			t.Errorf("%q: warnings %v", set, warns)
+		}
+	}
+	for _, v := range []string{"5", "5/", "0/2s", "5/0s", "-1/2s", "yes", ""} {
+		if _, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nstart-on-path-limit = "+v+"\n"), "x", "x"); err == nil {
+			t.Errorf("start-on-path-limit = %q taken", v)
+		}
 	}
 }

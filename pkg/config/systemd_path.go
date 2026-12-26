@@ -2,12 +2,14 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/posixglob"
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // A service's .path unit.
@@ -69,7 +71,7 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 	name := tu.name
 	var specs []sdPathSpec
 	makeDir, dirMode := false, uint32(0o755) // systemd's default DirectoryMode=
-	limitNote := ""
+	limit := service.PathLimit{Burst: sdPathTriggerBurst, Interval: sdPathTriggerInterval}
 	for _, kv := range tu.keys {
 		key, val := kv[0], kv[1]
 		if _, isSpec := sdPathSpecs[key]; isSpec {
@@ -111,24 +113,36 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 			}
 		case "TriggerLimitIntervalSec":
 			us, ok := sdTimespanUsec(val)
-			if val != "" && (!ok || time.Duration(us)*time.Microsecond != sdPathTriggerInterval) {
-				limitNote = key + "=" + val
+			if val != "" && val != "infinity" && !ok {
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s is no time span; ignored", name, key, val)})
+				break
+			}
+			limit.Interval = usecDuration(us)
+			if val == "" || val == "infinity" { // systemd's "not set"
+				limit.Interval = sdPathTriggerInterval
 			}
 		case "TriggerLimitBurst":
-			if n, err := strconv.ParseUint(val, 10, 32); val != "" && (err != nil || n != sdPathTriggerBurst) {
-				limitNote = key + "=" + val
+			n, err := strconv.ParseUint(val, 10, 32)
+			if val == "" {
+				n, err = sdPathTriggerBurst, nil
 			}
+			if err != nil {
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s is no number; ignored", name, key, val)})
+				break
+			}
+			limit.Burst = int(min(n, math.MaxInt32))
 		default:
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: [Path] %s= is unknown; ignored", name, key)})
 		}
 	}
-	if limitNote != "" {
-		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
-			"%s: %s not carried: slinit's path trigger limit is systemd's default, %d starts in %v",
-			name, limitNote, sdPathTriggerBurst, sdPathTriggerInterval)})
-	}
 	if len(specs) == 0 {
 		return warns
+	}
+	switch {
+	case limit.Burst == 0 || limit.Interval == 0:
+		cfg.setMapped("start-on-path-limit", "no") // as systemd's ratelimit_below
+	case limit.Burst != sdPathTriggerBurst || limit.Interval != sdPathTriggerInterval:
+		cfg.setMapped("start-on-path-limit", fmt.Sprintf("%d/%v", limit.Burst, limit.Interval))
 	}
 	// Every path is carried: the first of each directive with "=",
 	// which replaces whatever the service file set, the rest with "+=".

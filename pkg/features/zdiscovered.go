@@ -447,6 +447,7 @@ var BuiltinDirectives = []string{
 	"start-on-path-changed",
 	"start-on-path-exists",
 	"start-on-path-exists-glob",
+	"start-on-path-limit",
 	"start-on-path-make-directory",
 	"start-on-path-modified",
 	"start-on-path-rerun",
