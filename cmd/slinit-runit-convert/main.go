@@ -408,13 +408,21 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 		return []warning{{"NOTE", "run is a program and not a script — it is the command"}}
 	}
 
-	checks, otherSV := svChecks(script)
+	checks, inBlock, otherSV := svChecks(script)
 	if otherSV != "" {
 		if w := svWarnings("run", script); len(w) > 0 {
 			warns = append(warns, w...)
 		} else {
 			warns = append(warns, warning{"NOTE", fmt.Sprintf(
 				"the script calls sv in %q — run with an sv that asks slinitctl", otherSV)})
+		}
+	}
+	// A script that also checks the service it is in is one several
+	// services run, and picks by name what to check.
+	shared := false
+	for _, raw := range strings.Split(script, "\n") {
+		if f := strings.Fields(raw); len(f) >= 3 && f[0] == "sv" && f[1] == "check" && f[2] == cfg.svcName {
+			shared = true
 		}
 	}
 	wrapped := func() string {
@@ -462,10 +470,21 @@ func analyzeRunScript(cfg *slinitConfig, script string) []warning {
 		}
 		if fields := strings.Fields(line); len(fields) >= 3 && fields[0] == "sv" && fields[1] == "check" &&
 			svNameRe.MatchString(fields[2]) {
-			dep := fields[2]
-			cfg.waitsFor = append(cfg.waitsFor, dep)
-			warns = append(warns, warning{"NOTE", fmt.Sprintf(
-				"`sv check %s` → auto-emitted `waits-for: %s`", dep, dep)})
+			// A service that waits for itself does not load. In a
+			// shared script a check in an if or case may be for
+			// another of its services: the sv of --with-sv asks then.
+			switch dep := fields[2]; {
+			case dep == cfg.svcName:
+				warns = append(warns, warning{"NOTE", fmt.Sprintf(
+					"`sv check %s` names the service itself: no `waits-for`", dep)})
+			case inBlock[n] && shared:
+				warns = append(warns, warning{"WARN", fmt.Sprintf(
+					"`sv check %s` is in a script shared between services: no `waits-for: %s` written — add it if the service needs %s", dep, dep, dep)})
+			default:
+				cfg.waitsFor = append(cfg.waitsFor, dep)
+				warns = append(warns, warning{"NOTE", fmt.Sprintf(
+					"`sv check %s` → auto-emitted `waits-for: %s`", dep, dep)})
+			}
 			sawComplexLogic = true
 			continue
 		}
@@ -715,9 +734,10 @@ var (
 
 // svChecks finds the lines of a run script that are such a check and
 // always run, by number, with the services they name. other is the first
-// line that calls sv in any other way.
-func svChecks(script string) (checks map[int][]string, other string) {
-	checks = map[int][]string{}
+// line that calls sv in any other way, and inBlock the lines that run
+// only as an if, case, loop, function or an earlier line says.
+func svChecks(script string) (checks map[int][]string, inBlock map[int]bool, other string) {
+	checks, inBlock = map[int][]string{}, map[int]bool{}
 	lines := strings.Split(script, "\n")
 	depth, balanced := 0, !strings.Contains(script, "<<")
 	continued := false
@@ -726,6 +746,7 @@ func svChecks(script string) (checks map[int][]string, other string) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+		inBlock[n] = depth > 0 || continued
 		m := svCheckRe.FindStringSubmatch(line)
 		switch {
 		case m != nil && depth == 0 && !continued:
@@ -751,11 +772,11 @@ func svChecks(script string) (checks map[int][]string, other string) {
 		// Not read well enough to say what is unconditional.
 		for n := range lines {
 			if checks[n] != nil {
-				return nil, strings.TrimSpace(lines[n])
+				return nil, inBlock, strings.TrimSpace(lines[n])
 			}
 		}
 	}
-	return checks, other
+	return checks, inBlock, other
 }
 
 // withoutChecks is the command that runs the script at path without its

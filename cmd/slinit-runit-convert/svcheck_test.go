@@ -117,3 +117,34 @@ func TestChecksAndTheInterpreter(t *testing.T) {
 		}
 	}
 }
+
+// The condition alone does not take the waits-for away: avahi checks dbus
+// only if it is enabled under runit, and needs it under slinit.
+func TestConditionalSvCheckStillWaits(t *testing.T) {
+	desc, _ := convertScriptOf(t, "#!/bin/sh\nif [ -e /var/service/dbus ]; then\n\tsv check dbus || exit 1\nfi\nexec /bin/true\n")
+	if !slices.Equal(desc.WaitsFor, []string{"dbus"}) {
+		t.Errorf("waits-for %v", desc.WaitsFor)
+	}
+}
+
+// Void's frr runs one script in every daemon's directory: the check of
+// another daemon is in an if, and the service's own name is one of them.
+// Written out as waits-for, zebra waited for itself and no frr service
+// loaded.
+func TestConditionalAndOwnSvCheck(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "zebra")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := "#!/bin/sh\nD=\"$(basename \"$PWD\")\"\nif [ \"$D\" = staticd ]; then\n\tsv check zebra\nelif [ \"$D\" != zebra ]; then\n\tsv check staticd\nfi\nsv check zebra || sleep 1\nsv check dbus || sleep 1\nexec /bin/true\n"
+	if err := os.WriteFile(filepath.Join(dir, "run"), []byte(run), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := convertService(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.waitsFor, []string{"dbus"}) {
+		t.Errorf("waits-for %v, want dbus alone", cfg.waitsFor)
+	}
+}

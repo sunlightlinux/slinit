@@ -34,7 +34,7 @@ Each svdir becomes a **process** service with **restart = yes**,
 | *log/run* | a companion service *name*-log with **consumer-of** *name*; **log-type = pipe** and **waits-for** *name*-log on the primary; with *log/down* the companion is **manual** and there is no **waits-for** |
 | *control/* **t h a i q k 1 2 p c** | **control-command-TERM** and so on (since 4.24.0); the signal is sent if the script fails, as **runsv** does |
 | *control/* **d u o x** | not mapped, with a warning |
-| `sv check DEP` in *run* | **waits-for: DEP**, and the check left out |
+| `sv check DEP` in *run* | **waits-for: DEP**, and the check left out; none is written for the service itself, nor for one inside an **if** of a script that also checks the service itself |
 
 The *interpreter* is the one on the script's `#!` line, with its
 argument (`#!/bin/sh -e`), as **runsv** executes the script; **/bin/sh**

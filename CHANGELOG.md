@@ -98,6 +98,11 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- `slinit-runit-convert` wrote `waits-for:` for an `sv check` of the
+  service itself: Void's frr runs one script for all its daemons, so
+  `zebra` waited for itself and none of the 18 frr services loaded. None
+  is written now, nor for a check inside an `if` of such a shared script,
+  which is named in a warning; the check still runs.
 - `slinit-openrc-convert` left out a script's platform `keyword`
   (`-docker`, `-lxc` and the like) with a note only `-verbose` prints, so
   the converted service started where OpenRC skips it. It warns and names
