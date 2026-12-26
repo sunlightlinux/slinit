@@ -125,3 +125,63 @@ func TestSoleNameChangeTime(t *testing.T) {
 		t.Errorf("fs.protected_hardlinks on: waited %d times", waits)
 	}
 }
+
+// The kernel takes a removed name off the inode, and sets the ctime, before a
+// lookup stops finding it. A remover that is held up in between leaves a name
+// that is there, one link and a ctime as old as one likes; that ends once it
+// is done, which reading the directory waits for.
+func TestSoleNameHalfRemoved(t *testing.T) {
+	oldStat, oldSettle, oldSleep := soleNameStat, soleNameSettle, soleNameSleep
+	t.Cleanup(func() { soleNameStat, soleNameSettle, soleNameSleep = oldStat, oldSettle, oldSleep })
+	soleNameSleep = func(time.Duration) {}
+	for _, c := range []struct {
+		name string
+		// what the name shows once the removal is complete
+		after func(st *unix.Stat_t) error
+		want  bool
+	}{
+		{"removed", func(*unix.Stat_t) error { return unix.ENOENT }, false},
+		{"replaced by another file", func(st *unix.Stat_t) error { st.Ino++; return nil }, false},
+		{"back, with two links", func(st *unix.Stat_t) error { st.Nlink = 2; return nil }, false},
+		{"back, and half removed again", func(st *unix.Stat_t) error {
+			st.Ctim = unix.NsecToTimespec(time.Now().UnixNano())
+			return nil
+		}, false},
+		{"nothing was removed", func(*unix.Stat_t) error { return nil }, true},
+	} {
+		dirfd, _, st := soleNameDir(t)
+		st.Ctim.Sec -= 100
+		settled := false
+		soleNameSettle = func(fd int) error {
+			settled = true
+			return oldSettle(fd)
+		}
+		soleNameStat = func(fd int, name string, cur *unix.Stat_t, flags int) error {
+			*cur = st
+			if settled {
+				return c.after(cur)
+			}
+			return nil
+		}
+		if got := SoleName(dirfd, "f", &st); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+
+	// It is the directory given that is read, and one that cannot be read
+	// settles nothing.
+	soleNameStat, soleNameSettle = oldStat, oldSettle
+	dirfd, dir, _ := soleNameDir(t)
+	if err := settleDir(dirfd); err != nil {
+		t.Error("settleDir:", err)
+	}
+	if err := os.Remove(filepath.Join(dir, "f")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := settleDir(dirfd); err == nil {
+		t.Error("settleDir read a directory that is gone")
+	}
+}

@@ -40,35 +40,70 @@ func soleNameMayWait(d time.Duration) bool {
 
 // Variables for the tests.
 var (
-	soleNameStat  = unix.Fstatat
-	soleNameSleep = time.Sleep
-	soleNameNow   = time.Now
-	soleNameClock = unix.ClockGettime
+	soleNameStat   = unix.Fstatat
+	soleNameSettle = settleDir
+	soleNameSleep  = time.Sleep
+	soleNameNow    = time.Now
+	soleNameClock  = unix.ClockGettime
 )
+
+// settleDir returns once every change to the names in dirfd (O_PATH will
+// do) that was under way when it was called is complete: the kernel makes,
+// renames and removes names with the directory locked, and reads its entries
+// under the same lock.
+func settleDir(dirfd int) error {
+	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC
+	fd, err := unix.Openat(dirfd, ".", flags|unix.O_NOATIME, 0)
+	if err == unix.EPERM { // another user's
+		fd, err = unix.Openat(dirfd, ".", flags, 0)
+	}
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	var buf [1024]byte
+	for {
+		if _, err = unix.Getdents(fd, buf[:]); err != unix.EINTR {
+			return err
+		}
+	}
+}
+
+// isSoleName looks name up in dirfd and reports whether it is there, the
+// inode st describes, and that has one link; cur is what it saw.
+func isSoleName(dirfd int, name string, st, cur *unix.Stat_t) bool {
+	return soleNameStat(dirfd, name, cur, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+		cur.Dev == st.Dev && cur.Ino == st.Ino && cur.Nlink == 1
+}
 
 // SoleName reports whether name in dirfd is, at one moment during the
 // call, the one and only name of the inode st describes, not a directory.
 //
 // The link count of an open descriptor does not say that: the name it was
 // opened by may be gone by then, and the one that is left be a file
-// elsewhere. Nor does looking the name up again, as names come and go
-// between any two looks. But a change of the names sets the inode's ctime:
-// with one that was not set while this looked, all it saw held at once. A
-// file changed that recently is looked at again a little later. (A ctime
+// elsewhere. Nor does looking the name up again. Names come and go between
+// two looks, and one look can find a name that is no longer counted: the
+// kernel takes a removed name, or one another file is renamed over, off the
+// inode first, and only then out of what a lookup finds.
+//
+// So it takes two looks, with settleDir between them, that see one link and
+// the same ctime, one older than the first look. A removal the first look
+// saw half of is complete by the second, which then finds no such name; and
+// for the name to be back, or for any other change of the names since the
+// first look began, the ctime would be a later one. (Making a name has no
+// such half: the link is counted before the name can be found.) A file
+// changed too recently to tell is looked at again a little later. A ctime
 // ahead of the clock, as at boot before the clock is set, is as good as an
-// old one.)
+// old one: a change made now would not leave it.
 func SoleName(dirfd int, name string, st *unix.Stat_t) bool {
 	const step = 5 * time.Millisecond
 	for waited := time.Duration(0); ; waited += step {
 		var from, to unix.Timespec
-		var cur unix.Stat_t
+		var cur, again unix.Stat_t
 		// The kernel sets a ctime by the coarse clock, or a later one.
 		if soleNameClock(unix.CLOCK_REALTIME_COARSE, &from) != nil ||
-			soleNameStat(dirfd, name, &cur, unix.AT_SYMLINK_NOFOLLOW) != nil ||
+			!isSoleName(dirfd, name, st, &cur) ||
 			soleNameClock(unix.CLOCK_REALTIME, &to) != nil {
-			return false
-		}
-		if cur.Dev != st.Dev || cur.Ino != st.Ino || cur.Nlink != 1 {
 			return false
 		}
 		ctime := unix.TimespecToNsec(cur.Ctim)
@@ -78,7 +113,12 @@ func SoleName(dirfd int, name string, st *unix.Stat_t) bool {
 			begin -= from.Nano() % int64(time.Second)
 		}
 		if ctime < begin || ctime > unix.TimespecToNsec(to) {
-			return true
+			if soleNameSettle(dirfd) != nil || !isSoleName(dirfd, name, st, &again) {
+				return false
+			}
+			if again.Ctim == cur.Ctim {
+				return true
+			}
 		}
 		if HardlinksProtected() {
 			return true // no such name can have been a user's: do not wait
