@@ -15,6 +15,9 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
+// noStateRoot is the stateRoot of a test that has not set one.
+const noStateRoot = "/dev/null/slinit-logind"
+
 // No test may reach the host's slinit: every call is recorded instead.
 // Nor schedule a stop that fires in the middle of another test: the
 // tests of the user manager set their own delay.
@@ -39,6 +42,9 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	userRuntimeRoot = rt
+	// Nor its records: a test without a stateRoot of its own has none,
+	// and what it writes goes nowhere, for root too.
+	stateRoot = noStateRoot
 	// Nor write the host's sleep modes: HibernateMode= has a default
 	// (platform shutdown), written before every hibernation. Stand-ins
 	// listing what a typical kernel offers.

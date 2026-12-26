@@ -203,6 +203,12 @@ verified with `git tag -v`.
   and release and was given its code. It now asks the kernel, as
   systemd-logind and elogind do (`EVIOCSMASK`, Linux 4.4), for the keys
   and switches that have an action only.
+- **slinit-logind: a sleep or shutdown cut short by a restart of the
+  daemon is withdrawn.** When slinit-logind ended between
+  `PrepareForSleep(true)` and the sleep, or after
+  `PrepareForShutdown(true)`, the signal that says it is over never
+  came: NetworkManager kept the network down until the next suspend. The
+  next slinit-logind now sends it.
 
 ### Performance
 

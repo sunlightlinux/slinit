@@ -232,13 +232,8 @@ func (m *manager) announceSleep(preparing bool) *sentTicket {
 	if m.conn == nil {
 		return nil
 	}
-	return m.emitCritical("sleep", preparing,
-		busSignal{dbus.ObjectPath(objPath), iface + ".PrepareForSleep", []any{preparing}},
-		busSignal{dbus.ObjectPath(objPath),
-			"org.freedesktop.DBus.Properties.PropertiesChanged",
-			[]any{iface,
-				map[string]dbus.Variant{"PreparingForSleep": dbus.MakeVariant(preparing)},
-				[]string{}}})
+	noteAnnounced(sleepNote, preparing)
+	return m.sendPrepareForSleep(preparing)
 }
 
 // awaitAnnounced waits, at most d, for a PrepareForSleep(true) or

@@ -151,6 +151,7 @@ func (m *manager) announceShutdown(preparing bool, kind string) *sentTicket {
 	if m.conn == nil {
 		return nil
 	}
+	noteAnnounced(shutdownNote, preparing)
 	obj := dbus.ObjectPath(objPath)
 	return m.emitCritical("shutdown", preparing,
 		busSignal{obj, iface + ".PrepareForShutdownWithMetadata", []any{preparing, shutdownMetadata(kind)}},

@@ -49,7 +49,7 @@ func asRoot(t *testing.T) dbus.Sender {
 func withSession(t *testing.T, id string, uid uint32) {
 	t.Helper()
 	orig := stateRoot
-	if stateRoot == "/run/slinit-logind" {
+	if stateRoot == noStateRoot {
 		stateRoot = t.TempDir()
 		t.Cleanup(func() { stateRoot = orig })
 	}

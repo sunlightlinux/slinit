@@ -1372,6 +1372,9 @@ func (m *manager) takeNames(adopted <-chan struct{}) error {
 	holdDevNotes(false)
 	m.sendDevNotes()
 
+	// Before the schedule is announced again below.
+	m.withdrawInterrupted()
+
 	// A shutdown PID 1 already has scheduled (by a slinit-logind that
 	// restarted since, or slinitctl shutdown) is announced at its time
 	// too: the handshake timer is this daemon's, so it is set again.
