@@ -50,8 +50,12 @@ OpenRC respawns a daemon only under **supervisor=supervise-daemon**,
 which is also the only supervisor that reads **respawn_\***;
 start-stop-daemon, the default, starts the daemon once and leaves it
 stopped when it exits. So such a script gets **restart = yes** and its
-**respawn_\*** values (where one is unset, slinit's own default
-applies, not supervise-daemon's), and any other gets **restart = no**,
+**respawn_\*** values. An unset **respawn_max** or **respawn_period**
+is written as supervise-daemon's default, 10 in 120 seconds (since
+4.25.0; before, slinit's own 3 in 10 seconds applied), durations with a
+unit (*500ms*, *2min*) are written in seconds, and **respawn_period=0**,
+which counts for as long as the supervisor runs, as *infinity*. An unset
+**respawn_delay** keeps slinit's own delay. Any other script gets **restart = no**,
 with a note when **respawn_\*** values were left out. In **depend()**, **need** becomes **depends-on**,
 and **want**, **use** and **after** become **waits-for**. slinit fails
 to load a service whose dependency does not exist, where OpenRC skips a missing **use**,

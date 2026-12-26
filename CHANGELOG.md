@@ -29,6 +29,12 @@ verified with `git tag -v`.
 - The test of the generated seccomp files no longer fails beside an old
   systemd checkout: a tree whose history lacks the commit `zgroups.go` was
   generated from is skipped instead of reported as a stale file.
+- `slinit-openrc-convert`: a `supervise-daemon` service that does not set
+  `respawn_max` or `respawn_period` was limited to slinit's 3 restarts in
+  10 seconds instead of OpenRC's 10 in 120. Both are now written out.
+  Durations with a unit (`respawn_period=2min`), which made the converted
+  file fail to load, are written in seconds, and `respawn_period=0` as
+  `infinity`. Files converted earlier are unchanged.
 
 ## [4.24.2] — 2026-12-26
 

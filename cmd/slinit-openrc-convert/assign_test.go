@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
 )
@@ -98,5 +99,41 @@ func TestUnmappedOpenrcVariablesWarn(t *testing.T) {
 		if !found {
 			t.Errorf("%s: no WARN naming it: %v", v, warns)
 		}
+	}
+}
+
+// A converted supervise-daemon service is limited as supervise-daemon
+// limits it: it got slinit's own 3 restarts in 10 seconds for what the
+// script leaves unset, a period with a unit made the file fail to load,
+// and a period of 0, which OpenRC counts for good, lifted the limit.
+func TestSuperviseRespawnLimit(t *testing.T) {
+	const head = "supervisor=supervise-daemon\ncommand=/usr/sbin/d\n"
+	for _, tc := range []struct {
+		name, vars string
+		count      int
+		interval   time.Duration
+		delay      time.Duration
+	}{
+		{"unset", "", 10, 120 * time.Second, 0},
+		{"max only", "respawn_max=4\n", 4, 120 * time.Second, 0},
+		{"period only", "respawn_period=60\n", 10, time.Minute, 0},
+		{"units", "respawn_period=2min\nrespawn_delay=500ms\n", 10, 2 * time.Minute, 500 * time.Millisecond},
+		{"period 0", "respawn_period=0\n", 10, 100 * 365 * 24 * time.Hour, 0},
+		{"unlimited", "respawn_max=0\n", 0, 120 * time.Second, 0},
+		{"not a value", "respawn_period=soon\nrespawn_max=lots\n", 10, 120 * time.Second, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			desc, out, _ := convertToDesc(t, head+tc.vars)
+			if desc.RestartLimitCount != tc.count {
+				t.Errorf("restart-limit-count = %d, want %d\n%s", desc.RestartLimitCount, tc.count, out)
+			}
+			// "period 0" asks for "no shorter than", the others for equality.
+			if got := desc.RestartInterval; got != tc.interval && (tc.name != "period 0" || got < tc.interval) {
+				t.Errorf("restart-limit-interval = %v, want %v\n%s", got, tc.interval, out)
+			}
+			if tc.delay != 0 && desc.RestartDelay != tc.delay {
+				t.Errorf("restart-delay = %v, want %v\n%s", desc.RestartDelay, tc.delay, out)
+			}
+		})
 	}
 }

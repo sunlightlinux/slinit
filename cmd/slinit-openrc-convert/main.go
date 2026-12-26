@@ -33,6 +33,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"unicode"
@@ -797,6 +798,7 @@ func parseOpenrcScript(cfg *slinitConfig, script, wrapper string) []warning {
 		// restart = yes.
 		if vars["supervisor"] == "supervise-daemon" {
 			cfg.restart = "yes"
+			warns = append(warns, superviseRespawn(cfg)...)
 		} else {
 			cfg.restart = "no"
 			var dropped []string
@@ -1093,6 +1095,93 @@ func emitSlinitFile(w io.Writer, c *slinitConfig) {
 	for _, d := range c.waitsFor {
 		fmt.Fprintf(w, "waits-for: %s\n", d)
 	}
+}
+
+// superviseRespawn writes the respawn limit supervise-daemon runs a
+// daemon under. slinit's own default is 3 restarts in 10 seconds,
+// supervise-daemon's is 10 in 120, so a value the script leaves unset
+// has to be written out; and supervise-daemon's durations take a unit
+// and mean "for the life of the supervisor" when the period is 0, neither
+// of which slinit reads the same way.
+func superviseRespawn(cfg *slinitConfig) []warning {
+	var warns []warning
+	var defaulted []string
+	bad := func(name, v, used string) {
+		warns = append(warns, warning{"WARN", fmt.Sprintf(
+			"%s=%q is not a value supervise-daemon accepts — %s used", name, v, used)})
+	}
+	if v := cfg.restartDelay; v != "" {
+		if secs, ok := openrcSeconds(v); ok {
+			cfg.restartDelay = secs
+		} else {
+			bad("respawn_delay", v, "slinit's default delay")
+			cfg.restartDelay = ""
+		}
+	}
+	if v := cfg.restartLimitCount; v != "" {
+		if n, err := strconv.Atoi(v); err != nil || n < 0 {
+			bad("respawn_max", v, superviseRespawnMax)
+			cfg.restartLimitCount = superviseRespawnMax
+		}
+	} else {
+		cfg.restartLimitCount = superviseRespawnMax
+		defaulted = append(defaulted, "respawn_max = "+superviseRespawnMax)
+	}
+	if v := cfg.restartLimitCounti; v != "" {
+		secs, ok := openrcSeconds(v)
+		switch {
+		case !ok:
+			bad("respawn_period", v, superviseRespawnPeriod+" seconds")
+			secs = superviseRespawnPeriod
+		case secs == "0":
+			secs = "infinity"
+		}
+		cfg.restartLimitCounti = secs
+	} else {
+		cfg.restartLimitCounti = superviseRespawnPeriod
+		defaulted = append(defaulted, "respawn_period = "+superviseRespawnPeriod)
+	}
+	if len(defaulted) > 0 {
+		warns = append(warns, warning{"NOTE", fmt.Sprintf(
+			"%s not set: supervise-daemon's default written out, slinit's own differs",
+			strings.Join(defaulted, ", "))})
+	}
+	return warns
+}
+
+// supervise-daemon's defaults (supervise-daemon.c; the period has been
+// 120 seconds since OpenRC ae3f7ad7a8, as in slinit-supervise-daemon).
+const (
+	superviseRespawnMax    = "10"
+	superviseRespawnPeriod = "120"
+)
+
+// openrcSeconds reads a duration as OpenRC's parse_duration does — a
+// whole number with an optional unit, seconds without one — and returns
+// it in seconds, the only form slinit takes.
+func openrcSeconds(v string) (string, bool) {
+	end := strings.IndexFunc(v, func(r rune) bool { return r < '0' || r > '9' })
+	if end < 0 {
+		end = len(v)
+	}
+	n, err := strconv.ParseInt(v[:end], 10, 64)
+	if err != nil {
+		return "", false
+	}
+	var unit float64
+	switch v[end:] {
+	case "ms", "miliseconds":
+		unit = 0.001
+	case "", "s", "sec", "seconds":
+		unit = 1
+	case "m", "min", "minutes":
+		unit = 60
+	case "h", "hour":
+		unit = 3600
+	default:
+		return "", false
+	}
+	return strconv.FormatFloat(float64(n)*unit, 'f', -1, 64), true
 }
 
 // assignNameRe matches the NAME= that starts an assignment word.
