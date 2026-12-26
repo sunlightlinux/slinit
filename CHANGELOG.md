@@ -164,6 +164,14 @@ verified with `git tag -v`.
   `manual = yes`, or did not, by the wrong one. `Also=` names the units
   `systemctl enable` would enable with this one, and a note says that
   `slinitctl enable` does not.
+### Security
+
+- **`slinit-localed`: checking a locale starts at most one process at a
+  time.** `SetLocale` looks each locale up in the output of `locale -a`
+  before polkit is asked, as systemd-localed validates first too, and ran
+  that program once for each variable of each call. It now runs once for a
+  request, calls that wait at the same time share a run, and one that
+  hangs is ended after 10 seconds.
 
 ## [4.24.2] — 2026-12-26
 

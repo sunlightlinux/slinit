@@ -8,6 +8,7 @@ package locale
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,7 +17,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/sunlightlinux/slinit/internal/shared"
 	"github.com/sunlightlinux/slinit/pkg/hostname"
 )
 
@@ -127,23 +131,50 @@ func normalizeCodeset(name string) string {
 	return name[:dot+1] + cs + mod
 }
 
-// InstalledLocales lists `locale -a`; nil when that cannot be run.
+// localeListTimeout ends a `locale -a` that hangs, which others wait for.
+const localeListTimeout = 10 * time.Second
+
+var localeList shared.Result[[]string]
+
+// InstalledLocales lists `locale -a`; nil when that cannot be run. Any user
+// can have slinit-localed ask, so there is one run at a time, for all who
+// wait for it.
 var InstalledLocales = func() []string {
-	out, err := exec.Command(LocaleBin, "-a").Output()
-	if err != nil {
-		return nil
-	}
-	return strings.Fields(string(out))
+	return localeList.Get(func() []string {
+		ctx, cancel := context.WithTimeout(context.Background(), localeListTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, LocaleBin, "-a")
+		cmd.WaitDelay = time.Second
+		out, err := cmd.Output()
+		if err != nil {
+			return nil
+		}
+		return strings.Fields(string(out))
+	})
 }
 
 // LocaleInstalled reports whether name is installed. "C" and "POSIX"
 // always are. When the list cannot be had, it says yes rather than refuse
 // every locale.
 func LocaleInstalled(name string) bool {
-	if name == "C" || name == "POSIX" || strings.HasPrefix(name, "C.") {
+	if alwaysInstalled(name) {
 		return true
 	}
-	all := InstalledLocales()
+	return localeIn(name, InstalledLocales())
+}
+
+// localeChecker is LocaleInstalled for several names, with the list read
+// once, when the first name needs it.
+func localeChecker() func(string) bool {
+	list := sync.OnceValue(func() []string { return InstalledLocales() })
+	return func(name string) bool { return alwaysInstalled(name) || localeIn(name, list()) }
+}
+
+func alwaysInstalled(name string) bool {
+	return name == "C" || name == "POSIX" || strings.HasPrefix(name, "C.")
+}
+
+func localeIn(name string, all []string) bool {
 	if all == nil {
 		return true
 	}
@@ -630,7 +661,7 @@ func (p X11Plan) Apply(warn func(string, ...any)) error {
 // the fallback map when LANG is given without it, merged with the current
 // settings. change is false when nothing would differ.
 func PlanLocale(items []string) (merged map[string]string, change bool, err error) {
-	next, err := ParseAssignments(items, LocaleInstalled)
+	next, err := ParseAssignments(items, localeChecker())
 	if err != nil {
 		return nil, false, err
 	}
