@@ -68,6 +68,9 @@ type verbArgs struct {
 	// system: --system was given after the command, accepted when the
 	// instance spoken to is the system one (main decides).
 	system bool
+	// quiet: -q or --quiet was given after a command that does not list
+	// it; systemctl takes it after any.
+	quiet bool
 }
 
 // systemctlNoOps are systemctl options that only shape its output, or
@@ -228,6 +231,8 @@ func checkOptions(command, typed string, args []string) (verbArgs, error) {
 			v.args = append(v.args, arg)
 		case noOp:
 			v.system = v.system || arg == "--system"
+		case (arg == "-q" || arg == "--quiet") && command != "run":
+			v.quiet = true
 		case arg == "--help" || arg == "-h":
 			return verbArgs{help: true}, nil
 		default:

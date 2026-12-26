@@ -200,3 +200,20 @@ func TestVerbOptionsBeforeTheCommand(t *testing.T) {
 		t.Errorf("--now status a: exit %d, %q", rc, errs)
 	}
 }
+
+// -q after a command without an option of its own, as systemctl takes it:
+// it was a usage error, so `enable --quiet x` in a package hook did
+// nothing.
+func TestQuietAfterAnyCommand(t *testing.T) {
+	set, conn := editTestDaemon(t)
+	sock := conn.RemoteAddr().String()
+	addEditTestService(set, "a", t.TempDir())
+	if _, out, _ := runMain(t, nil, sock, "unpin", "a"); out == "" {
+		t.Fatal("unpin says nothing, so it cannot show that -q silences it")
+	}
+	for _, args := range [][]string{{"unpin", "a", "-q"}, {"unpin", "--quiet", "a"}} {
+		if rc, out, errs := runMain(t, nil, sock, args...); rc != 0 || out != "" {
+			t.Errorf("%q: exit %d, %q %q; want a silent success", args, rc, out, errs)
+		}
+	}
+}

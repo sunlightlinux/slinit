@@ -64,6 +64,8 @@ func TestCheckOptions(t *testing.T) {
 		// systemd-update-helper: systemctl --no-reload disable --now --no-warn.
 		{"disable", []string{"--no-reload", "--now", "--no-warn", "a"}, "", []string{"--now", "a"}, nil},
 		{"reboot", []string{"--no-wall"}, "", []string{}, nil},
+		{"enable", []string{"--quiet", "a"}, "", []string{"a"}, nil},
+		{"reload-all", []string{"-q"}, "", []string{}, nil},
 		{"start", []string{"--no-pager", "a"}, "", []string{"a"}, nil},
 		{"status", []string{"--no-pager", "-l", "a"}, "", []string{"-l", "a"}, nil}, // -l is status's own
 		{"edit", []string{"--full", "a"}, "", nil, nil},                             // --full is edit's own

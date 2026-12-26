@@ -67,6 +67,9 @@ verified with `git tag -v`.
   which answered MethodNotImplemented. Root can turn on what `--debug`
   logs without a restart of the daemon. The levels are `info` and
   `debug`.
+- `slinitctl` takes `-q`/`--quiet` after every command but `run` (since
+  4.25.0): `enable --quiet`, `disable -q` or `daemon-reload -q` were
+  usage errors, and did nothing.
 
 ### Fixed
 

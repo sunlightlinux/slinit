@@ -232,6 +232,7 @@ doneFlags:
 		usageFatal("%s: --system after the command chooses nothing, and this slinitctl speaks to the user instance; put --system before the command", args[0])
 	}
 	cmdArgs = va.args
+	quietMode = quietMode || va.quiet
 	if msg := arityErrorN(command, cmdArgs, len(va.tail)); msg != "" {
 		usageFatal("%s", msg)
 	}

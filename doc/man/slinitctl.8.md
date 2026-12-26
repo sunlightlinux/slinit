@@ -74,7 +74,9 @@ with **-u**, or as a user without **-s**, it is refused. *command*
 **\--help** lists them. **list-unit-files** has a **\--no-legend** of
 its own, which leaves out its header and count (since 4.15.0). Options
 that choose what systemctl acts on stay usage errors where slinitctl
-has no meaning for them, with a word on what to type. **\--now**,
+has no meaning for them, with a word on what to type. **-q** and
+**\--quiet** are taken after every command but **run** (since 4.25.0), as
+before it: what reports a success is left out. **\--now**,
 **\--failed**, **\--state**, **\--type** (**-t**), **\--property** and
 **\--value** are taken before the command too (since 4.25.0), where
 systemctl users put them, and passed to it; with no command,
