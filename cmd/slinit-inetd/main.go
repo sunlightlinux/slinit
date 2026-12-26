@@ -41,6 +41,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/sunlightlinux/slinit/internal/lateexec"
 	"github.com/sunlightlinux/slinit/internal/util"
 )
@@ -240,6 +242,7 @@ func inheritedListeners() ([]net.Listener, error) {
 		if f == nil {
 			return nil, fmt.Errorf("fd %d is not valid", fd)
 		}
+		keepAlive := keepAliveOf(fd)
 		ln, err := net.FileListener(f)
 		// FileListener dups, so our own copy is finished with either way.
 		f.Close()
@@ -252,9 +255,51 @@ func inheritedListeners() ([]net.Listener, error) {
 		}
 		// tcp and unix stream listeners both arrive here; serve only
 		// needs net.Listener, so neither is special-cased.
+		if keepAlive.Enable {
+			ln = keepAliveListener{ln, keepAlive}
+		}
 		out = append(out, ln)
 	}
 	return out, nil
+}
+
+// keepAliveOf is the TCP keepalive the listener fd was given
+// (socket-keepalive and the three settings after it); not enabled when it
+// was given none, or is no TCP socket.
+func keepAliveOf(fd int) (c net.KeepAliveConfig) {
+	get := func(level, opt int) int {
+		v, err := unix.GetsockoptInt(fd, level, opt)
+		if err != nil {
+			return 0
+		}
+		return v
+	}
+	if get(unix.SOL_SOCKET, unix.SO_KEEPALIVE) == 0 || get(unix.SOL_SOCKET, unix.SO_PROTOCOL) != unix.IPPROTO_TCP {
+		return c
+	}
+	c.Idle = time.Duration(get(unix.SOL_TCP, unix.TCP_KEEPIDLE)) * time.Second
+	c.Interval = time.Duration(get(unix.SOL_TCP, unix.TCP_KEEPINTVL)) * time.Second
+	c.Count = get(unix.SOL_TCP, unix.TCP_KEEPCNT)
+	c.Enable = c.Idle > 0 && c.Interval > 0 && c.Count > 0
+	return c
+}
+
+// keepAliveListener gives each connection the keepalive its listener has. A
+// connection inherits it from the kernel, but Go's Accept then writes its own
+// (a probe every 15 seconds) over it.
+type keepAliveListener struct {
+	net.Listener
+	config net.KeepAliveConfig
+}
+
+func (l keepAliveListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if tc, ok := conn.(*net.TCPConn); ok && err == nil {
+		// A connection that is gone already takes no option; what serves
+		// it finds that out.
+		_ = tc.SetKeepAliveConfig(l.config)
+	}
+	return conn, err
 }
 
 // handler is how one listener's connections are served: the program,

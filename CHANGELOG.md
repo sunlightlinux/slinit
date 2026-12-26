@@ -111,6 +111,13 @@ verified with `git tag -v`.
 - **Kernel messages lost in a burst left no trace in the journal.** When
   the kernel overwrites records before they are read, a warning now says
   how many: "Missed N kernel messages".
+### Fixed
+
+- **`socket-accept`: a connection has the keepalive of its listener.**
+  slinit-inetd gave every TCP connection Go's own keepalive, a probe
+  after 15 seconds, also where `socket-keepalive = yes` asks for the
+  kernel's (two hours by default, as the manual says). Connections of a
+  service without `socket-keepalive` keep what they had.
 
 ## [4.24.2] — 2026-12-26
 
