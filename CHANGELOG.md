@@ -387,6 +387,14 @@ verified with `git tag -v`.
   was bob's own linger. From outside any login it is still the user the
   command runs as.
 
+### Fixed
+
+- **The end of a service could go unnoticed when it had not read its
+  `standard-input-data`** and had left a process behind that still has its
+  standard input open: slinit waited for that process to read the rest, or
+  to end. This needs Linux 5.4 (a pidfd that can be waited on); with an
+  older kernel it is as before.
+
 ## [4.24.2] — 2026-12-26
 
 No change to slinit or to any of its programs: one test fix on top of

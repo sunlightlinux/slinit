@@ -169,7 +169,16 @@ func TestExitWatchKeepsRealStatus(t *testing.T) {
 // when it is gone, for as long as something it left behind has the pipe. The
 // status PID 1's reaper collected does not wait for that.
 func TestExitDoesNotWaitForStdin(t *testing.T) {
-	defer reaperLoop()()
+	t.Run("reaper", func(t *testing.T) {
+		defer reaperLoop()()
+		exitWithStdinLeft(t)
+	})
+	// Without a reaper the pidfd's wait has the status each time, and nobody
+	// else does; the reaper is often the first and hides that.
+	t.Run("no reaper", exitWithStdinLeft)
+}
+
+func exitWithStdinLeft(t *testing.T) {
 	pid, ch, err := StartProcess(ExecParams{
 		ServiceName: "stdin-left",
 		Command:     []string{"/bin/sh", "-c", "exec 3<&0; sleep 1000 & exit 7"},
