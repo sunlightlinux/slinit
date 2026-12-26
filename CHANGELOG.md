@@ -787,6 +787,11 @@ verified with `git tag -v`.
   ended it was STARTED, with the dependency STARTING, for good where that
   waited for a service with `manual = yes`. It is started again now, after
   the dependency.
+- **The restart of a `prepared-by` service no longer stops its other
+  dependents for good.** With `restart-mode = direct` on that service,
+  another service that depends on it was stopped and stayed down without a
+  `restart` setting. It is restarted, as with a restart by a dependency or
+  by `part-of`.
 
 ## [4.24.2] — 2026-12-26
 

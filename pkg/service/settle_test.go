@@ -97,6 +97,7 @@ func TestDirectServiceRestartedWithAnotherRestartsItsDependents(t *testing.T) {
 	}{
 		{"part-of", func(s, x *testSvc) { s.Record().SetPartOf([]string{x.Name()}) }},
 		{"dependency", func(s, x *testSvc) { s.Record().AddDep(x, DepRegular) }},
+		{"prepared-by", func(s, x *testSvc) { x.Record().AddDep(s, DepPreparedBy) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			set, _ := newTestSet()

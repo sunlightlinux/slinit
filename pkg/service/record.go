@@ -5075,8 +5075,13 @@ func (sr *ServiceRecord) Stop(bringDown bool) {
 // pinned started: the pin refuses the stop, and the unpin would make up for
 // it, long after, as a forced stop.
 func (sr *ServiceRecord) Restart() bool {
+	return sr.restartAs(ReasonNormal)
+}
+
+// restartAs is Restart for the reason why.
+func (sr *ServiceRecord) restartAs(why StoppedReason) bool {
 	if sr.state.Load() == StateStarted && !sr.IsStartPinned() {
-		sr.stopReason = ReasonNormal
+		sr.stopReason = why
 		sr.forceStop = true
 		sr.doStop(true)
 		return true
@@ -6788,7 +6793,9 @@ func (sr *ServiceRecord) Stopped() {
 				if dep.To.State() == StateStarted { // else no restart
 					sr.passPartOfWave(dep.To.Record())
 				}
-				dep.To.Record().Restart()
+				// Not its own automatic restart, over which
+				// restart-mode = direct keeps its dependents.
+				dep.To.Record().restartAs(ReasonDepRestart)
 			}
 		}
 		// Honour restart-delay / restart-delay-step / restart-delay-cap
