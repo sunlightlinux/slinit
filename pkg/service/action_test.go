@@ -342,3 +342,43 @@ func TestSystemActionBeforeTheCallbackIsKept(t *testing.T) {
 		t.Fatal("the action fired before the callback was lost")
 	}
 }
+
+// A shutdown under way is not to be changed: a service that fails, or whose
+// start runs out of time, while everything stops asks for nothing. With
+// failure-action = reboot a poweroff, and with poweroff a soft reboot, would
+// end otherwise.
+func TestNoSystemActionDuringAShutdown(t *testing.T) {
+	for _, st := range []ShutdownType{ShutdownPoweroff, ShutdownReboot, ShutdownSoftReboot, ShutdownKexec} {
+		set, _ := newTestSet()
+		fired := captureActions(set)
+
+		up := NewInternalService(set, "up")
+		up.Record().SetFailureAction(ActionReboot)
+		up.Record().SetSuccessAction(ActionPoweroff)
+		set.AddService(up)
+		slow := newTestSvc(t, set, "slow") // in STARTING when the shutdown begins
+		slow.autoStart = false
+		slow.SetFailureAction(ActionReboot)
+		slow.SetJobTimeout(50 * time.Millisecond)
+		slow.SetJobTimeoutAction(ActionPoweroff, "")
+		set.AddService(slow)
+		set.StartService(up)
+		set.StartService(slow)
+
+		set.StopAllServices(st)
+		for _, r := range []struct {
+			reason StoppedReason
+			failed bool
+		}{{ReasonFailed, true}, {ReasonTimedOut, true}, {ReasonTerminated, false}} {
+			up.Record().stopReason, up.Record().startFailed = r.reason, r.failed
+			if a, _ := up.Record().chooseStoppedAction(false); a != ActionNone {
+				t.Errorf("%v: %v of a stopped service fires %v", st, r.reason, a)
+			}
+		}
+		select {
+		case f := <-fired:
+			t.Errorf("%v: fired %v", st, f.a)
+		case <-time.After(150 * time.Millisecond): // well past the job timeout
+		}
+	}
+}
