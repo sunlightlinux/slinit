@@ -131,10 +131,12 @@ removed all the same where the disk needs it.
 :   Store only events of *PRIORITY* or more severe: a name (**emerg**,
     **alert**, **crit**, **err**, **warning**, **notice**, **info**,
     **debug**) or 0 to 7 (since 4.25.0; systemd's `MaxLevelStore=`). The
-    default, **debug**, stores all. It is for a small or slow disk: the
-    others are still shown by **slinit-journalctl** for as long as slinit
-    has them in memory, and are gone after a reboot. What slinit writes at
-    the end of a shutdown follows it too.
+    default, **debug**, stores all. It is for a small or slow disk. Of the
+    others, those that came through slinit are still shown by
+    **slinit-journalctl** for as long as slinit has them in memory, and are
+    gone after a reboot. Those sent to this daemon itself, through
+    **-native-socket** or **-stdout-socket**, are not kept anywhere. What
+    slinit writes at the end of a shutdown follows it too.
 
 ## FSS sealing (binary only)
 

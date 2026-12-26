@@ -167,13 +167,14 @@ func (g *guardedSink) Handle(evt *journal.Event) error {
 	}
 	// One that is not to be stored is done with all the same: the marker
 	// goes on past it, or a boot that stored nothing would have none and
-	// PID 1 would not write the errors of its shutdown.
+	// PID 1 would not write the errors of its shutdown. Not past one that
+	// could not be stored, which PID 1 still has to write.
 	skip := g.maxLevel != nil && evt.Prio > *g.maxLevel
 	var err error
 	if !skip {
 		err = g.inner.Handle(evt)
 	}
-	if err == nil && evt.BootID != "" {
+	if err == nil && evt.BootID != "" && !(skip && g.lost.n != 0) {
 		g.lastBoot, g.lastMts = evt.BootID, evt.Mts
 	}
 	g.flushOnce.Do(func() {
