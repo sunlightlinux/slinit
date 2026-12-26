@@ -258,6 +258,10 @@ verified with `git tag -v`.
   Programs that ignore SIGTERM are killed five seconds later, and a
   daemon restarted within those seconds forgot them: they ran on, in no
   session. The next slinit-logind now stops them again.
+- **The end of a service could go unnoticed when it had not read its
+  `standard-input-data`** and had left a process behind that still has its
+  standard input open: slinit waited for that process to read the rest, or
+  to end.
 
 ### Performance
 
@@ -293,13 +297,6 @@ verified with `git tag -v`.
 - **The buffer of `log-type = buffer` grows with what is written to it.**
   Each service had all of its `log-buffer-size` (8 kB) from the start. slinit
   with 2000 such services that write nothing: 76.7 MB, was 79.7 MB.
-
-### Fixed
-
-- **The end of a service could go unnoticed when it had not read its
-  `standard-input-data`** and had left a process behind that still has its
-  standard input open: slinit waited for that process to read the rest, or
-  to end.
 
 ## [4.24.2] — 2026-12-26
 
