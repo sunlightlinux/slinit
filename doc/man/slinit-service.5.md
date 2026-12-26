@@ -3862,9 +3862,14 @@ kernel stacks filters and takes the most restrictive result.
 
     slinit has no slice units, so each service of a slice can bring its
     limits. They are written before the first of them starts, and again
-    when a start finds them changed or the cgroup gone; what is written
-    into the cgroup by hand meanwhile is left alone. A limit no longer
-    there is lifted by the next start that notices. A line for a slice the
+    when a start finds them changed or the cgroup a new one; what is
+    written into the cgroup by hand meanwhile is left alone. Where services
+    name different values for one file, that of the description loaded
+    last holds. A limit that no loaded service names any more is lifted by
+    the next start in the slice: after a change to a *.slice* unit,
+    **slinitctl reload** the services in it. A *memory.max* or
+    *memory.high* below what the slice's running services use is not
+    written, with a warning, until a start finds them using less or gone. A line for a slice the
     service is not in is ignored with a warning, as are all of them in a
     service with a **cgroup**; one the kernel refuses is logged and the
     service starts without it. The limits of a systemd unit's **Slice=**

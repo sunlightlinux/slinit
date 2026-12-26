@@ -27,6 +27,21 @@ slinitctl --system start test-653b >/dev/null 2>&1
 wait_for_service test-653b "STARTED" 10
 assert_eq "$(cat $top/pids.max 2>&1)" "70" "a value set by hand stays when another service starts"
 
+# The limit goes from the slice unit: the next start in the slice lifts it,
+# with test-653a running there.
+sed -i '/^MemoryMax=/d' /etc/systemd/system/test653.slice
+for s in test-653a test-653b; do
+    slinitctl --system reload $s >/dev/null 2>&1
+done
+slinitctl --system restart test-653b >/dev/null 2>&1
+wait_for_service test-653b "STARTED" 10
+_i=0
+while [ "$(cat $top/memory.max)" != max ] && [ $_i -lt 50 ]; do
+    sleep 0.2; _i=$((_i + 1))
+done
+assert_eq "$(cat $top/memory.max 2>&1)" "max" "a MemoryMax= taken out of the slice unit is lifted"
+assert_eq "$(cat $top/pids.max 2>&1)" "70" "and the value set by hand still stays"
+
 slinitctl --system stop test-653a >/dev/null 2>&1
 slinitctl --system stop test-653b >/dev/null 2>&1
 test_summary

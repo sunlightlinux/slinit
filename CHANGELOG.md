@@ -260,7 +260,10 @@ verified with `git tag -v`.
   nothing, without a word. They become `slice-setting` now, for the slices
   above as well. Compat: services that ran without such a limit have it
   from the first start in the slice after the upgrade. To go without, take
-  it out of the slice unit, or mask it.
+  it out of the slice unit, or mask it, and `slinitctl reload` the
+  services in the slice: the next start there lifts it. A `MemoryMax=` or
+  `MemoryHigh=` below what the slice's running services use waits, with a
+  warning, for a start that finds them using less.
 
 ### Fixed
 

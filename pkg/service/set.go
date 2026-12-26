@@ -76,7 +76,9 @@ type ServiceSet struct {
 	cgroupWriters map[string][]*ServiceRecord
 	// sliceStates: by cgroup, what was written into a slice's
 	// (slicelimits.go). Under queueMu.
-	sliceStates map[string]sliceState
+	sliceStates map[string]*sliceState
+	// sliceLoads counts the descriptions loaded with a slice-setting.
+	sliceLoads atomic.Uint64
 	// bootWait is what WhenBooted holds until then.
 	bootWaitMu sync.Mutex
 	bootWait   []func()
