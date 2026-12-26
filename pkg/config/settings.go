@@ -307,14 +307,15 @@ var KnownSettings = map[string]OperatorType{
 	"wants-mounts-for":                     OpEquals | OpPlusEqual,
 	"start-on-calendar":                    OpEquals | OpPlusEqual,
 	"start-on-calendar-persistent":         OpEquals,
+	"start-on-calendar-wake":               OpEquals,
 	"start-on-calendar-randomized-delay":   OpEquals,
 	"start-on-calendar-fixed-random-delay": OpEquals,
 	"start-on-calendar-randomized-offset":  OpEquals,
 	"start-on-clock-change":                OpEquals,
 	"start-on-timezone-change":             OpEquals,
-	"start-on-boot-sec":                    OpEquals,
+	"start-on-boot-sec":                    OpEquals | OpPlusEqual,
 	"start-on-unit-active-sec":             OpEquals,
-	"start-on-active-sec":                  OpEquals,
+	"start-on-active-sec":                  OpEquals | OpPlusEqual,
 	"start-on-unit-inactive-sec":           OpEquals,
 
 	// cpu affinity

@@ -394,6 +394,11 @@ type ServiceRecord struct {
 	// the timer was armed) and OnUnitInactiveSec= (from the service's
 	// last stop).
 	startOnActiveSec, startOnUnitInactiveSec time.Duration
+	// startOnBootMore / startOnActiveMore: the later times of
+	// start-on-boot-sec and start-on-active-sec, in order.
+	startOnBootMore, startOnActiveMore []time.Duration
+	// startOnCalendarWake: start-on-calendar-wake (wakealarm.go).
+	startOnCalendarWake bool
 	// devicePolicy / deviceAllow: the cgroup device filter, attached at
 	// each start (process.applyDeviceFilter).
 	devicePolicy string
@@ -2973,6 +2978,23 @@ func (sr *ServiceRecord) SetStartOnMonotonic(boot, active time.Duration) {
 // start-on-unit-active-sec.
 func (sr *ServiceRecord) StartOnMonotonic() (boot, active time.Duration) {
 	return sr.startOnBootSec, sr.startOnUnitActiveSec
+}
+
+// SetStartOnMore sets the times start-on-boot-sec and start-on-active-sec
+// have after their first, in order.
+func (sr *ServiceRecord) SetStartOnMore(boot, onActive []time.Duration) {
+	sr.startOnBootMore, sr.startOnActiveMore = boot, onActive
+}
+
+// SetStartOnCalendarWake sets start-on-calendar-wake.
+func (sr *ServiceRecord) SetStartOnCalendarWake(v bool) { sr.startOnCalendarWake = v }
+
+// StartOnCalendarWake reports start-on-calendar-wake.
+func (sr *ServiceRecord) StartOnCalendarWake() bool { return sr.startOnCalendarWake }
+
+// StartOnMore reports what SetStartOnMore set.
+func (sr *ServiceRecord) StartOnMore() (boot, onActive []time.Duration) {
+	return sr.startOnBootMore, sr.startOnActiveMore
 }
 
 // SetStartOnActiveSec sets start-on-active-sec.

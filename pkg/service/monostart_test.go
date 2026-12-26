@@ -224,3 +224,48 @@ func TestMonoFixedRandomDelay(t *testing.T) {
 	default:
 	}
 }
+
+// Several start-on-boot-sec: one start at each, the past ones together, and
+// none of them again.
+func TestMonoOnceAtEach(t *testing.T) {
+	more := []time.Duration{20, 30}
+	done := time.Duration(0)
+	for _, want := range []time.Duration{10, 20, 30, 0} {
+		next := onceNext(10, more, done)
+		if next != want {
+			t.Fatalf("after %d: next %d, want %d", done, next, want)
+		}
+		if next > 0 {
+			done = onceDone(10, more, done, next)
+		}
+	}
+	if d := onceDone(10, more, 0, 25); d != 20 {
+		t.Errorf("at 25 the last passed is %d, want 20", d)
+	}
+	if d := onceDone(10, more, 0, 5); d != 0 {
+		t.Errorf("at 5 one has passed: %d", d)
+	}
+	// A single one that has fired is over, whatever a reload made of it.
+	if n := onceNext(50, nil, 10); n != 0 {
+		t.Errorf("fires again at %d", n)
+	}
+	// Zero, unset: no time at all.
+	if n, d := onceNext(0, nil, 0), onceDone(0, nil, 0, 99); n != 0 || d != 0 {
+		t.Errorf("unset: next %d, done %d", n, d)
+	}
+
+	set, logger := newTestSet()
+	s, runs := monoJob(t, set, "more")
+	s.Record().SetStartOnMonotonic(time.Second, 0)
+	s.Record().SetStartOnMore([]time.Duration{time.Hour + time.Second, 3 * time.Hour}, nil)
+	m := NewMonoStarter(set, logger)
+	m.bootTime = time.Now().Add(-time.Hour)
+	defer endMono(t, set, m, s)
+	m.Add(s)
+	waitRuns(t, runs, 2, 10*time.Second)
+	at := make(chan time.Time, 1)
+	m.do(func() { next, _ := m.target("more"); at <- next })
+	if next := <-at; !next.Equal(m.bootTime.Add(3 * time.Hour)) {
+		t.Errorf("next at %v, want the third time", next)
+	}
+}

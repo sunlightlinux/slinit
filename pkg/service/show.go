@@ -662,6 +662,9 @@ func RenderShow(s Service) string {
 		if sr.startOnCalendarPersistent {
 			p("OnCalendarPersistent", "yes")
 		}
+		if sr.startOnCalendarWake {
+			p("OnCalendarWake", "yes")
+		}
 		if c := sr.services.calendar.Load(); c != nil {
 			if t := c.PendingRun(sr.serviceName); !t.IsZero() {
 				p("OnCalendarPendingTimestamp", t.Format(time.RFC3339))
@@ -692,12 +695,18 @@ func RenderShow(s Service) string {
 	}
 	if sr.startOnBootSec > 0 {
 		p("OnBootSec", sr.startOnBootSec.String())
+		if len(sr.startOnBootMore) > 0 {
+			p("OnBootSecMore", joinDurations(sr.startOnBootMore))
+		}
 	}
 	if sr.startOnUnitActiveSec > 0 {
 		p("OnUnitActiveSec", sr.startOnUnitActiveSec.String())
 	}
 	if sr.startOnActiveSec > 0 {
 		p("OnActiveSec", sr.startOnActiveSec.String())
+		if len(sr.startOnActiveMore) > 0 {
+			p("OnActiveSecMore", joinDurations(sr.startOnActiveMore))
+		}
 	}
 	if sr.startOnUnitInactiveSec > 0 {
 		p("OnUnitInactiveSec", sr.startOnUnitInactiveSec.String())
@@ -1082,4 +1091,12 @@ var startupShowKeys = map[string]string{
 	"memory.high": "StartupMemoryHigh", "memory.low": "StartupMemoryLow",
 	"memory.max": "StartupMemoryMax", "memory.swap.max": "StartupMemorySwapMax",
 	"cpuset.cpus": "StartupAllowedCPUs", "cpuset.mems": "StartupAllowedMemoryNodes",
+}
+
+func joinDurations(ds []time.Duration) string {
+	out := make([]string, len(ds))
+	for i, d := range ds {
+		out[i] = d.String()
+	}
+	return strings.Join(out, " ")
 }

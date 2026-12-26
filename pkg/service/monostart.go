@@ -14,7 +14,8 @@ import (
 //
 //   - start-on-boot-sec: once, that long after the kernel booted (at
 //     once if that is past when the service loads, as a timer started
-//     late elapses at once);
+//     late elapses at once). It may name several times, as
+//     start-on-active-sec below may: once at each;
 //   - start-on-unit-active-sec: that long after the service last
 //     started, again and again. The last start is the later of the
 //     service's own (an operator's counts: a start re-arms the timer)
@@ -50,25 +51,25 @@ type MonoStarter struct {
 
 	// The goroutine's own.
 	timers   map[string]*time.Timer
-	bootDone map[string]bool      // start-on-boot-sec has fired
-	lastFire map[string]time.Time // the last start this timer made
-	heard    map[Service]bool     // services listened to for their starts
+	bootDone map[string]time.Duration // the last start-on-boot-sec that has fired
+	lastFire map[string]time.Time     // the last start this timer made
+	heard    map[Service]bool         // services listened to for their starts
 	now      func() time.Time
 	bootTime time.Time
 	fires    int // elapses acted on, for tests
 
 	// armedAt is when start-on-active-sec was first armed for the
-	// service, and activeDone that it has fired: both outlive a reload,
+	// service, and activeDone the last that has fired: both outlive a reload,
 	// as bootDone does.
 	armedAt    map[string]time.Time
-	activeDone map[string]bool
+	activeDone map[string]time.Duration
 }
 
 // NewMonoStarter returns a running starter for the services of ss.
 func NewMonoStarter(ss *ServiceSet, logger ServiceLogger) *MonoStarter {
 	m := &MonoStarter{set: ss, logger: logger, wake: make(chan struct{}, 1), done: make(chan struct{}),
-		timers: map[string]*time.Timer{}, bootDone: map[string]bool{},
-		armedAt: map[string]time.Time{}, activeDone: map[string]bool{}, lastFire: map[string]time.Time{},
+		timers: map[string]*time.Timer{}, bootDone: map[string]time.Duration{},
+		armedAt: map[string]time.Time{}, activeDone: map[string]time.Duration{}, lastFire: map[string]time.Time{},
 		heard: map[Service]bool{}, now: time.Now, bootTime: kernelBootTime()}
 	crashguard.Go("service.NewMonoStarter/run", m.run)
 	return m
@@ -215,7 +216,9 @@ func (m *MonoStarter) Close() { close(m.done) }
 type monoConf struct {
 	boot, active, delay time.Duration
 	onActive, inactive  time.Duration // start-on-active-sec, start-on-unit-inactive-sec
-	fixed               bool          // start-on-calendar-fixed-random-delay
+	bootMore            []time.Duration
+	onActiveMore        []time.Duration
+	fixed               bool // start-on-calendar-fixed-random-delay
 	started             time.Time
 	// inactiveSince is when the service went inactive, zero if it has
 	// not or is not now: it is STOPPED (its last stop), or a scripted job
@@ -246,9 +249,39 @@ func (m *MonoStarter) conf(svc Service) monoConf {
 			inactiveSince = r.startedTime
 		}
 	}
-	return monoConf{boot: r.startOnBootSec, active: r.startOnUnitActiveSec, delay: r.startOnCalendarDelay,
+	return monoConf{bootMore: r.startOnBootMore, onActiveMore: r.startOnActiveMore, boot: r.startOnBootSec, active: r.startOnUnitActiveSec, delay: r.startOnCalendarDelay,
 		onActive: r.startOnActiveSec, inactive: r.startOnUnitInactiveSec, fixed: r.startOnCalendarFixedDelay,
 		started: r.startedTime, running: running, inactiveSince: inactiveSince}
+}
+
+// onceNext is the next of the times first and more, in order, a timer that
+// fires once at each has to fire at; done is the last it has fired at. 0
+// for none: a single one is over once it has fired, whatever a reload has
+// made of it since.
+func onceNext(first time.Duration, more []time.Duration, done time.Duration) time.Duration {
+	if done == 0 {
+		return first
+	}
+	for _, d := range more {
+		if d > done {
+			return d
+		}
+	}
+	return 0
+}
+
+// onceDone is the last of the times that is not after since, what has
+// passed of them; done where none is.
+func onceDone(first time.Duration, more []time.Duration, done, since time.Duration) time.Duration {
+	if first > 0 && first <= since {
+		done = max(done, first)
+	}
+	for _, d := range more {
+		if d <= since {
+			done = max(done, d)
+		}
+	}
+	return done
 }
 
 // target is the next time name's timers name, or zero.
@@ -259,8 +292,8 @@ func (m *MonoStarter) target(name string) (time.Time, monoConf) {
 	}
 	c := m.conf(s)
 	var target time.Time
-	if c.boot > 0 && !m.bootDone[name] {
-		target = m.bootTime.Add(c.boot)
+	if d := onceNext(c.boot, c.bootMore, m.bootDone[name]); d > 0 {
+		target = m.bootTime.Add(d)
 	}
 	earliest := func(t time.Time) {
 		if target.IsZero() || t.Before(target) {
@@ -276,8 +309,8 @@ func (m *MonoStarter) target(name string) (time.Time, monoConf) {
 			earliest(base.Add(c.active))
 		}
 	}
-	if at := m.armedAt[name]; c.onActive > 0 && !m.activeDone[name] && !at.IsZero() {
-		earliest(at.Add(c.onActive))
+	if at, d := m.armedAt[name], onceNext(c.onActive, c.onActiveMore, m.activeDone[name]); d > 0 && !at.IsZero() {
+		earliest(at.Add(d))
 	}
 	if c.inactive > 0 && !c.inactiveSince.IsZero() {
 		base := c.inactiveSince
@@ -336,11 +369,13 @@ func (m *MonoStarter) fired(name string, t *time.Timer, target time.Time) {
 		return
 	}
 	_, c := m.target(name)
-	if c.boot > 0 && !m.bootTime.Add(c.boot).After(now) {
-		m.bootDone[name] = true
+	if d := onceDone(c.boot, c.bootMore, m.bootDone[name], now.Sub(m.bootTime)); d > 0 {
+		m.bootDone[name] = d
 	}
-	if at := m.armedAt[name]; c.onActive > 0 && !at.IsZero() && !at.Add(c.onActive).After(now) {
-		m.activeDone[name] = true
+	if at := m.armedAt[name]; !at.IsZero() {
+		if d := onceDone(c.onActive, c.onActiveMore, m.activeDone[name], now.Sub(at)); d > 0 {
+			m.activeDone[name] = d
+		}
 	}
 	m.lastFire[name] = now
 	m.fires++

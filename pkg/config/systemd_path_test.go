@@ -300,11 +300,10 @@ func TestEveryTriggerDirectiveIsClassified(t *testing.T) {
 // loss; AccuracySec= and DeferReactivation=yes are met as they are.
 func TestSystemdTimerNotCarriedReasons(t *testing.T) {
 	dir := t.TempDir()
-	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=daily\nAccuracySec=1h\nWakeSystem=yes\nRemainAfterElapse=no\n"+
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=daily\nAccuracySec=1h\nRemainAfterElapse=no\n"+
 		"DeferReactivation=yes\n")
 	_, warns := sockConvert(t, dir, sockSvc)
-	for _, w := range []string{"WakeSystem=yes not carried: slinit's timers do not wake a suspended machine",
-		"RemainAfterElapse=no not carried: slinit has no timer unit to unload"} {
+	for _, w := range []string{"RemainAfterElapse=no not carried: slinit has no timer unit to unload"} {
 		if !sockWarned(warns, w) {
 			t.Errorf("no warning containing %q: %v", w, warns)
 		}

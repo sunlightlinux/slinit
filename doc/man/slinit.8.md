@@ -782,9 +782,11 @@ itself, which is in that window. **DeferReactivation=yes** is what
 slinit does for every calendar: a time that comes while the job still
 runs is not started, and the next is the expression's next; without
 it systemd starts the job again as soon as it ends, which slinit does
-not. **WakeSystem=yes** is reported: slinit's timers do not wake a
-suspended machine, and a time that passed while it slept starts the
-service when it resumes. **RemainAfterElapse=no** is reported: slinit
+not. **WakeSystem=yes** is **start-on-calendar-wake** (since 4.25.0), for the
+**OnCalendar=** times; without it a time that passed while the machine
+slept starts the service when it resumes. Several **OnBootSec=** or
+**OnActiveSec=** lines start it once at each (since 4.25.0; before, the
+earliest alone counted). **RemainAfterElapse=no** is reported: slinit
 has no timer unit to unload once its last time has passed.
 
 A service's path unit is read with it as well (since 4.14.0):

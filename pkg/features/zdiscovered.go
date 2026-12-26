@@ -440,6 +440,7 @@ var BuiltinDirectives = []string{
 	"start-on-calendar-persistent",
 	"start-on-calendar-randomized-delay",
 	"start-on-calendar-randomized-offset",
+	"start-on-calendar-wake",
 	"start-on-clock-change",
 	"start-on-directory-not-empty",
 	"start-on-mount",

@@ -186,6 +186,7 @@ var provenanceTable = []Feature{
 	{Name: "wants-mounts-for", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "at each start, log a /etc/fstab mount on the way to the path that is not mounted, and start anyway (WantsMountsFor=)"},
 	{Name: "start-on-clock-change", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "start the service when the wall clock is set (a timer's OnClockChange=)"},
 	{Name: "start-on-timezone-change", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "start the service when the time zone changes (a timer's OnTimezoneChange=)"},
+	{Name: "start-on-calendar-wake", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "wake the machine from suspend for the calendar time (a timer's WakeSystem=)"},
 	{Name: "start-on-calendar-persistent", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "catch up a calendar time missed while down (a timer's Persistent=)"},
 	{Name: "start-on-calendar", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "start the service at the times a calendar expression names (a timer's OnCalendar=)"},
 	{Name: "reload-command", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "run by slinitctl reload-signal in the service's context, $MAINPID set (ExecReload=)"},

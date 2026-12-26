@@ -463,6 +463,8 @@ type ServiceDescription struct {
 	StartOnCalendarMore []string
 	// StartOnCalendarPersistent: catch up a time missed while down.
 	StartOnCalendarPersistent bool
+	// StartOnCalendarWake: wake the machine from suspend for it.
+	StartOnCalendarWake bool
 	// StartOnCalendarRandomizedDelay: each start up to this much later.
 	StartOnCalendarRandomizedDelay time.Duration
 	// StartOnCalendarFixedRandomDelay: that delay the same every time
@@ -481,6 +483,9 @@ type ServiceDescription struct {
 	// armed, and from the service's last stop (OnActiveSec=,
 	// OnUnitInactiveSec=).
 	StartOnActiveSec, StartOnUnitInactiveSec time.Duration
+	// StartOnBootMore / StartOnActiveMore: the later times `+=` gave
+	// start-on-boot-sec and start-on-active-sec, in order.
+	StartOnBootMore, StartOnActiveMore []time.Duration
 
 	// Socket activation
 	SocketPath  string   // primary socket path (first socket-listen)
@@ -3889,9 +3894,9 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		}
 		switch setting {
 		case "start-on-boot-sec":
-			desc.StartOnBootSec = d
+			desc.StartOnBootSec, desc.StartOnBootMore = addTime(op, desc.StartOnBootSec, desc.StartOnBootMore, d)
 		case "start-on-active-sec":
-			desc.StartOnActiveSec = d
+			desc.StartOnActiveSec, desc.StartOnActiveMore = addTime(op, desc.StartOnActiveSec, desc.StartOnActiveMore, d)
 		default:
 			// Below a second it would start a job without pause, a
 			// failing one included: refused.
@@ -3935,6 +3940,12 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("start-on-calendar-persistent: %w", err)
 		}
 		desc.StartOnCalendarPersistent = b
+	case "start-on-calendar-wake":
+		b, err := parseBool(value)
+		if err != nil {
+			return fmt.Errorf("start-on-calendar-wake: %w", err)
+		}
+		desc.StartOnCalendarWake = b
 	case "start-on-calendar":
 		v := strings.TrimSpace(value)
 		if v != "" {
@@ -5588,3 +5599,19 @@ func validateIOPrio(v string) error {
 // tries each alternative on every name in the directory, at the load and for
 // each new name.
 const maxPathGlobPatterns = 64
+
+// addTime is start-on-boot-sec or start-on-active-sec after a line with d:
+// the earliest time and the later ones, in order. "=" replaces them all,
+// "+=" adds one that is not there yet; 0 is none.
+func addTime(op OperatorType, first time.Duration, more []time.Duration, d time.Duration) (time.Duration, []time.Duration) {
+	if op != OpPlusEqual || first == 0 {
+		return d, nil
+	}
+	all := append([]time.Duration{first}, more...)
+	if d == 0 || slices.Contains(all, d) {
+		return first, more
+	}
+	all = append(all, d)
+	slices.Sort(all)
+	return all[0], all[1:]
+}

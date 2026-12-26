@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
@@ -74,13 +76,14 @@ type CalendarStarter struct {
 	// was behind when it was armed (no battery-backed one): the last
 	// start, once the clock is set (rearmLocked).
 	ahead map[string]time.Time
+	wake  wakeAlarm
 }
 
 // NewCalendarStarter returns a starter for the services of ss.
 func NewCalendarStarter(ss *ServiceSet, logger ServiceLogger) *CalendarStarter {
 	c := &CalendarStarter{set: ss, logger: logger, timers: map[string]*time.Timer{}, nominal: map[string]time.Time{},
 		stopped: map[string]stoppedRun{}, timings: map[string]calTiming{},
-		specs: map[string]*CalendarSpec{}, bases: map[string]time.Time{}, onChange: map[string]clockTriggers{}, ran: map[string]time.Time{}, ahead: map[string]time.Time{}}
+		specs: map[string]*CalendarSpec{}, bases: map[string]time.Time{}, onChange: map[string]clockTriggers{}, ran: map[string]time.Time{}, ahead: map[string]time.Time{}, wake: wakeAlarm{fd: -1}}
 	c.zone.Store(time.Local)
 	c.now = func() time.Time { return time.Now().In(c.zone.Load()) }
 	ss.calendar.Store(c)
@@ -104,10 +107,11 @@ type calTiming struct {
 	fixed  bool          // start-on-calendar-fixed-random-delay
 	offset time.Duration // start-on-calendar-randomized-offset
 	due    time.Time     // when the armed timer elapses, its delay in (PendingRun)
+	wake   bool          // start-on-calendar-wake (wakealarm.go)
 }
 
 func calTimingOf(r *ServiceRecord) calTiming {
-	return calTiming{delay: r.startOnCalendarDelay, fixed: r.startOnCalendarFixedDelay, offset: r.startOnCalendarOffset}
+	return calTiming{delay: r.startOnCalendarDelay, fixed: r.startOnCalendarFixedDelay, offset: r.startOnCalendarOffset, wake: r.startOnCalendarWake}
 }
 
 // jitter is the delay for this time.
@@ -364,6 +368,7 @@ func (c *CalendarStarter) Remove(name string) {
 	delete(c.specs, name)
 	delete(c.bases, name)
 	delete(c.ahead, name)
+	c.wakeLocked()
 }
 
 // armMissedLocked starts the service at once for missed, a time the
@@ -397,6 +402,11 @@ func (c *CalendarStarter) Close() {
 	for n, t := range c.timers {
 		t.Stop()
 		delete(c.timers, n)
+	}
+	c.wakeLocked()
+	if c.wake.fd >= 0 {
+		unix.Close(c.wake.fd)
+		c.wake.fd = -1
 	}
 }
 
@@ -448,6 +458,7 @@ func (c *CalendarStarter) armFromLocked(name string, spec *CalendarSpec, from, n
 		// The timer that fired last, if any, has made its run.
 		delete(c.timers, name)
 		delete(c.nominal, name)
+		c.wakeLocked()
 		return
 	}
 	// Up to delay later. The time after it is the expression's next
@@ -476,6 +487,7 @@ func (c *CalendarStarter) armFromLocked(name string, spec *CalendarSpec, from, n
 	c.timings[name] = armed
 	c.specs[name] = spec
 	c.bases[name] = from
+	c.wakeLocked()
 }
 
 // ClockChanged arms every calendar timer again after the wall clock was

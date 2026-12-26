@@ -937,6 +937,7 @@ func (d *ServiceDescription) calendarExprs() []string {
 func timersChanged(svc service.Service, desc *ServiceDescription) bool {
 	return !slices.Equal(svc.Record().StartOnCalendarExprs(), desc.calendarExprs()) ||
 		svc.Record().StartOnCalendarPersistent() != desc.StartOnCalendarPersistent ||
+		svc.Record().StartOnCalendarWake() != desc.StartOnCalendarWake ||
 		svc.Record().StartOnCalendarRandomizedDelay() != desc.StartOnCalendarRandomizedDelay ||
 		svc.Record().StartOnCalendarFixedRandomDelay() != desc.StartOnCalendarFixedRandomDelay ||
 		svc.Record().StartOnCalendarRandomizedOffset() != desc.StartOnCalendarRandomizedOffset ||
@@ -951,7 +952,9 @@ func clockTriggersChanged(svc service.Service, desc *ServiceDescription) bool {
 
 func monotonicChanged(svc service.Service, desc *ServiceDescription) bool {
 	boot, active := svc.Record().StartOnMonotonic()
+	bootMore, activeMore := svc.Record().StartOnMore()
 	return boot != desc.StartOnBootSec || active != desc.StartOnUnitActiveSec ||
+		!slices.Equal(bootMore, desc.StartOnBootMore) || !slices.Equal(activeMore, desc.StartOnActiveMore) ||
 		svc.Record().StartOnActiveSec() != desc.StartOnActiveSec ||
 		svc.Record().StartOnUnitInactiveSec() != desc.StartOnUnitInactiveSec
 }
@@ -3488,12 +3491,14 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetEnvFileSystemd(desc.EnvFileSystemd)
 	_ = rec.SetStartOnCalendar(desc.StartOnCalendar, desc.StartOnCalendarMore...) // checked by the parser
 	rec.SetStartOnCalendarPersistent(desc.StartOnCalendarPersistent)
+	rec.SetStartOnCalendarWake(desc.StartOnCalendarWake)
 	rec.SetStartOnCalendarRandomizedDelay(desc.StartOnCalendarRandomizedDelay)
 	rec.SetStartOnCalendarFixedRandomDelay(desc.StartOnCalendarFixedRandomDelay)
 	rec.SetStartOnCalendarRandomizedOffset(desc.StartOnCalendarRandomizedOffset)
 	rec.SetStartOnClockChange(desc.StartOnClockChange, desc.StartOnTimezoneChange)
 	rec.SetStartOnMonotonic(desc.StartOnBootSec, desc.StartOnUnitActiveSec)
 	rec.SetStartOnActiveSec(desc.StartOnActiveSec)
+	rec.SetStartOnMore(desc.StartOnBootMore, desc.StartOnActiveMore)
 	rec.SetStartOnUnitInactiveSec(desc.StartOnUnitInactiveSec)
 	rec.SetGuessMainPID(desc.GuessMainPID)
 	rec.SetSELinuxContext(desc.SELinuxContext)

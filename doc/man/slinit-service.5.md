@@ -5148,6 +5148,8 @@ a second service naming a path another one watched got no watch).
     **scripted** job is run again, as for **start-on-calendar**.
     systemd's **OnBootSec=** (and **OnStartupSec=**, which for PID 1 is
     the same).
+    Several times, with **start-on-boot-sec +=** *duration* (since
+    4.25.0), start the service once at each.
 
 **start-on-unit-active-sec**=*duration* (since 4.1.0)
 :   Start the service *duration* after it last started, again and
@@ -5166,6 +5168,7 @@ a second service naming a path another one watched got no watch).
     finished **scripted** job is run again, as for **start-on-calendar**.
     systemd's **OnActiveSec=**, which counts from the activation of the
     timer unit.
+    Several times, with **+=** (since 4.25.0), start it once at each.
 
 **start-on-unit-inactive-sec**=*duration* (since 4.15.0)
 :   Start the service *duration* after it last stopped, again and
@@ -5202,6 +5205,13 @@ a second service naming a path another one watched got no watch).
     a job at the same instant. The next time is the expression's next after the late
     start, as systemd reckons from the last trigger. systemd's
     **RandomizedDelaySec=**.
+
+**start-on-calendar-wake**=*yes*|*no* (since 4.25.0)
+:   Wake the machine from suspend for the times **start-on-calendar**
+    names. It takes a clock that can (*CLOCK_REALTIME_ALARM*, an RTC) and
+    *CAP_WAKE_ALARM*; without them an error is logged once and the service
+    starts when the machine is awake again. systemd's **WakeSystem=**.
+    Default: *no*.
 
 **start-on-calendar-persistent**=*yes*|*no* (since 4.1.0)
 :   Record each calendar start (in */var/lib/slinit/cron/calendar/*\

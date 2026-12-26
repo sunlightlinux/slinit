@@ -1,6 +1,11 @@
 package config
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
 
 // Lines systemd ignores in a trigger unit leave what was set before them.
 func TestSystemdTimerBadLines(t *testing.T) {
@@ -20,7 +25,7 @@ func TestSystemdTimerBadLines(t *testing.T) {
 		{"OnCalendar=daily\nRandomizedDelaySec=1h\nRandomizedDelaySec=0\n", true, "0s", false, ""},
 		{"OnCalendar=daily\nPersistent=yes\nPersistent=\n", true, "0s", true, "Persistent="},
 		{"OnCalendar=daily\nPersistent=yes\nPersistent=no\n", true, "0s", false, ""},
-		{"OnCalendar=daily\nOnBootSec=1m\nOnBootSec=2m\n", true, "0s", false, "slinit keeps the earliest"},
+		{"OnCalendar=daily\nOnBootSec=1m\nOnBootSec=2m\n", true, "0s", false, ""},
 	} {
 		dir := t.TempDir()
 		writeUnit(t, dir, "foo.timer", "[Timer]\n"+c.timer)
@@ -63,5 +68,55 @@ func TestSystemdPathBadLines(t *testing.T) {
 	desc, warns := sockConvert(t, dir, sockSvc)
 	if !desc.ManualStart || !sockWarned(warns, "MakeDirectory=x is no boolean") || !sockWarned(warns, "Unit= names no unit") {
 		t.Errorf("foo.path not read: %v", warns)
+	}
+}
+
+// Each OnBootSec= and OnActiveSec= elapses once; the earliest alone was
+// kept. Of several intervals the shortest is the one that ever elapses.
+func TestSystemdTimerSeveralTimes(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnBootSec=1h\nOnBootSec=5min\nOnStartupSec=2h\nOnBootSec=5min\n"+
+		"OnActiveSec=30s\nOnActiveSec=10s\nOnUnitActiveSec=1h\nOnUnitActiveSec=20min\n")
+	desc, warns := sockConvert(t, dir, sockSvc)
+	if desc.StartOnBootSec != 5*time.Minute || !slices.Equal(desc.StartOnBootMore, []time.Duration{time.Hour, 2 * time.Hour}) {
+		t.Errorf("start-on-boot-sec %v %v", desc.StartOnBootSec, desc.StartOnBootMore)
+	}
+	if desc.StartOnActiveSec != 10*time.Second || !slices.Equal(desc.StartOnActiveMore, []time.Duration{30 * time.Second}) {
+		t.Errorf("start-on-active-sec %v %v", desc.StartOnActiveSec, desc.StartOnActiveMore)
+	}
+	if desc.StartOnUnitActiveSec != 20*time.Minute || sockWarned(warns, "one of several") {
+		t.Errorf("start-on-unit-active-sec %v, %v", desc.StartOnUnitActiveSec, warns)
+	}
+}
+
+func TestSystemdTimerWakeSystem(t *testing.T) {
+	for timer, want := range map[string]struct{ wake, note bool }{
+		"OnCalendar=daily\nWakeSystem=yes\n":                {true, false},
+		"OnCalendar=daily\nWakeSystem=yes\nWakeSystem=no\n": {false, false},
+		"OnCalendar=daily\nOnBootSec=1h\nWakeSystem=yes\n":  {true, true},
+		"OnUnitActiveSec=1h\nWakeSystem=yes\n":              {false, true},
+	} {
+		dir := t.TempDir()
+		writeUnit(t, dir, "foo.timer", "[Timer]\n"+timer)
+		desc, warns := sockConvert(t, dir, sockSvc)
+		if desc.StartOnCalendarWake != want.wake || sockWarned(warns, "WakeSystem=yes wakes") != want.note {
+			t.Errorf("%q: wake %v, %v", timer, desc.StartOnCalendarWake, warns)
+		}
+	}
+}
+
+func TestStartOnTimesAdd(t *testing.T) {
+	desc, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nstart-on-boot-sec = 1h\nstart-on-boot-sec += 10m\n"+
+		"start-on-boot-sec += 1h\nstart-on-boot-sec += 0\nstart-on-active-sec += 5s\nstart-on-active-sec += 9s\n"), "x", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.StartOnBootSec != 10*time.Minute || !slices.Equal(desc.StartOnBootMore, []time.Duration{time.Hour}) ||
+		desc.StartOnActiveSec != 5*time.Second || !slices.Equal(desc.StartOnActiveMore, []time.Duration{9 * time.Second}) {
+		t.Errorf("boot %v %v, active %v %v", desc.StartOnBootSec, desc.StartOnBootMore, desc.StartOnActiveSec, desc.StartOnActiveMore)
+	}
+	desc, err = Parse(strings.NewReader("type = process\ncommand = /bin/true\nstart-on-boot-sec = 1h\nstart-on-boot-sec += 10m\nstart-on-boot-sec = 3h\n"), "x", "x")
+	if err != nil || desc.StartOnBootSec != 3*time.Hour || desc.StartOnBootMore != nil {
+		t.Errorf("replaced: %v %v, %v", desc.StartOnBootSec, desc.StartOnBootMore, err)
 	}
 }
