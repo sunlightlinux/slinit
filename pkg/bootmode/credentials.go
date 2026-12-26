@@ -104,7 +104,9 @@ func SystemCredentials(src CredentialSources, warn func(msg string)) []Credentia
 }
 
 // importWanted reads systemd.import_credentials=, true when missing or no
-// boolean. The last one counts; one with rd. is for an initrd only.
+// boolean. The last value counts, and the bare option, true on its own, does
+// not take back one before it (systemd's proc_cmdline_get_bool). One with rd.
+// is for an initrd only.
 func importWanted(words []cmdlineWord, initrd bool) bool {
 	last := "yes"
 	for _, w := range words {
@@ -112,8 +114,8 @@ func importWanted(words []cmdlineWord, initrd bool) bool {
 		if key != "systemd.import-credentials" || rd && !initrd {
 			continue
 		}
-		if last = w.value; !w.hasValue {
-			last = "yes"
+		if w.hasValue {
+			last = w.value
 		}
 	}
 	switch strings.ToLower(last) {

@@ -178,6 +178,7 @@ func TestSystemCredentialsSwitchedOff(t *testing.T) {
 		{key + "=junk", false, all},
 		{key + "=no " + key + "=yes", false, all},
 		{key + "=yes " + key + "=no", false, ""},
+		{key + "=no " + key, false, ""},
 		{"rd." + key + "=no", false, all},
 		{"rd." + key + "=no", true, ""},
 	} {
