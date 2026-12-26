@@ -272,6 +272,15 @@ braces expand to more than 4096 patterns matches nothing. For **r** and
 once removed the whole system (systemd#5644), and a glob there is
 reported and not expanded.
 
+While *fs.protected\_hardlinks* is 0, a file with more than one hard link is
+not changed by any line. In a directory that another user owns, or that is
+group- or other-writable, the name in the line must also be the file's one
+name at that moment (since 4.25.0). A file that is written to without a pause
+cannot be told: it is looked at again for up to 2 seconds, 5 seconds in any
+one minute for all files, and then its line fails with *its names changed
+while it was looked at*. With *fs.protected\_hardlinks* at 1, as most
+distributions set it, none of this applies.
+
 # OPTIONS
 
 **\--dirs** *DIRS*

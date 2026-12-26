@@ -77,8 +77,7 @@ func openFileFor(path string, flags int, perm, self uint32, sole bool) (int, err
 	// directory only root (or self) can write, an administrator's own,
 	// keeps working.
 	var dst, st unix.Stat_t
-	if unix.Fstat(pfd, &dst) == nil &&
-		(dst.Uid != 0 && dst.Uid != self || dst.Mode&0o022 != 0) &&
+	if unix.Fstat(pfd, &dst) == nil && othersCanWrite(&dst, self) &&
 		unix.Fstat(fd, &st) == nil && st.Mode&unix.S_IFMT != unix.S_IFDIR &&
 		(st.Nlink > 1 || sole && !SoleName(pfd, name, &st)) && !HardlinksProtected() {
 		unix.Close(fd)
@@ -91,6 +90,18 @@ func openFileFor(path string, flags int, perm, self uint32, sole bool) (int, err
 				"(owner %d, mode %#o; fs.protected_hardlinks is off)", st.Nlink, dst.Uid, dst.Mode&0o7777)}
 	}
 	return fd, nil
+}
+
+// OthersCanWrite reports whether anybody but root and self can make and
+// remove names in the directory dirfd is open on: another user owns it, or
+// it is group- or other-writable. Also when it cannot be looked at.
+func OthersCanWrite(dirfd int, self uint32) bool {
+	var st unix.Stat_t
+	return unix.Fstat(dirfd, &st) != nil || othersCanWrite(&st, self)
+}
+
+func othersCanWrite(dir *unix.Stat_t, self uint32) bool {
+	return dir.Uid != 0 && dir.Uid != self || dir.Mode&0o022 != 0
 }
 
 // afterOpenHook, when set, runs right after openFileFor opened a file: the

@@ -41,6 +41,12 @@ emptying a directory — act on that one inode, so a user who owns the
 parent directory cannot swap the entry for a symlink between the check
 and the change. This needs */proc* mounted (since 3.7.0).
 
+While *fs.protected\_hardlinks* is 0, a file with more than one hard link is
+not changed, and in a directory that another user owns, or that is group- or
+other-writable, *PATH* must be the file's one name at that moment (since
+4.25.0). A file that is written to without a pause cannot be told, and is
+refused after 2 seconds.
+
 **-d**, **--directory**
 :   Ensure *PATH* is a directory; create it if necessary. Parent
     directories are not created and must already exist. A new directory

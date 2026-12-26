@@ -1558,12 +1558,16 @@ func checkHardlink(st *unix.Stat_t, path string) error {
 // checkHardlinkAt is checkHardlink for an inode that was opened as name in
 // dirfd. The link count alone is not enough there: a name removed between
 // the open and the stat is no longer counted, and the file is then another
-// one's by its only name left.
+// one's by its only name left. In a directory only root (or the user this
+// runs as) can write nobody else removes one, and that is most lines': to
+// look there would only cost time, up to a refusal under /sys, where a file's
+// change time is that of the first look at it.
 func checkHardlinkAt(dirfd int, name string, st *unix.Stat_t, path string) error {
 	if err := checkHardlink(st, path); err != nil {
 		return err
 	}
-	if st.Mode&unix.S_IFMT == unix.S_IFDIR || safepath.SoleName(dirfd, name, st) || safepath.HardlinksProtected() {
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR || !safepath.OthersCanWrite(dirfd, uint32(os.Geteuid())) ||
+		safepath.SoleName(dirfd, name, st) || safepath.HardlinksProtected() {
 		return nil
 	}
 	return fmt.Errorf("%s: its names changed while it was looked at; not changing it while fs.protected_hardlinks is off", path)

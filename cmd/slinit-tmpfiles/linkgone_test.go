@@ -13,7 +13,8 @@ import (
 )
 
 // A file whose name in the line goes between the open and the look at it has
-// one name left, elsewhere, and is not changed, whatever kind the line is.
+// one name left, elsewhere, and is not changed, whatever kind the line is,
+// in a directory others can write.
 func TestNameGoneBeforeTheLook(t *testing.T) {
 	savedProt, savedStat := safepath.HardlinksProtected, fstat
 	t.Cleanup(func() { safepath.HardlinksProtected, fstat = savedProt, savedStat })
@@ -34,6 +35,9 @@ func TestNameGoneBeforeTheLook(t *testing.T) {
 		{"h", entry{kind: "h", arg: "+d"}},
 	} {
 		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o777); err != nil {
+			t.Fatal(err)
+		}
 		other, name := filepath.Join(t.TempDir(), "other"), filepath.Join(dir, "name")
 		if err := os.WriteFile(other, []byte("keep"), 0o600); err != nil {
 			t.Fatal(err)
@@ -65,5 +69,45 @@ func TestNameGoneBeforeTheLook(t *testing.T) {
 		if fi, err := os.Stat(other); err != nil || fi.Mode() != 0o600 {
 			t.Errorf("%s: the other file is now %v (%v)", c.name, fi.Mode(), err)
 		}
+	}
+}
+
+// Every file of a tree like /sys has the change time of the look at it.
+// Nobody else can write its directories, so none has to be looked at again
+// later, and all of them are done.
+func TestTreeOfFilesJustChanged(t *testing.T) {
+	savedProt, savedStat := safepath.HardlinksProtected, fstat
+	t.Cleanup(func() { safepath.HardlinksProtected, fstat = savedProt, savedStat })
+	safepath.HardlinksProtected = func() bool { return false }
+	dir := t.TempDir()
+	const files = 1100
+	for i := 0; i < files; i++ {
+		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fstat = func(fd int, st *unix.Stat_t) error {
+		if err := unix.Fstat(fd, st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+			return err
+		}
+		if err := safepath.Fchmod(fd, st.Mode&0o7777); err != nil {
+			return err
+		}
+		return unix.Fstat(fd, st)
+	}
+	if err := apply(entry{kind: "Z", path: dir, mode: 0o755, uid: -1, gid: -1}); err != nil {
+		t.Error(err)
+	}
+	done := 0
+	for i := 0; i < files; i++ {
+		if fi, err := os.Stat(filepath.Join(dir, strconv.Itoa(i))); err == nil && fi.Mode() == 0o755 {
+			done++
+		}
+	}
+	if done != files {
+		t.Errorf("%d of %d files done", done, files)
 	}
 }
