@@ -325,3 +325,49 @@ func TestRemainAfterExitReload(t *testing.T) {
 		})
 	}
 }
+
+// A stop that comes while the end of the process is being handled, after it
+// was found that the service is to stay started, ends what the process left
+// as any stop does: also what ignores the stop signal.
+func TestRemainAfterExitStopAsTheProcessEnds(t *testing.T) {
+	worker := exec.Command("/bin/sh", "-c", "trap '' TERM; echo; while :; do sleep 0.05; done")
+	ready, err := worker.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	watchdog := make(chan struct{})
+	set, svc, main, done, empty := cgroupWithWorker(t, worker, func(s *ProcessService) {
+		s.SetCommand(trappingMain(t, filepath.Dir(s.command[1]), "TERM:exit 0"))
+		s.SetExitType(ExitTypeMain)
+		s.SetRemainAfterExit(true)
+		s.Flags.KillAllOnStop = true
+		s.inittabID, s.inittabLine = "t1", "tty1"
+		s.services.OnUtmpClear = func(string, string) {}
+	})
+	if _, err := ready.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	set.WithGraphLock(func() { svc.watchdogStop = watchdog })
+
+	// handleChildExit closes watchdogStop in its first turn under the lock;
+	// between that and the second it queues the utmp record.
+	set.utmpQ.mu.Lock()
+	_ = syscall.Kill(main, syscall.SIGTERM)
+	<-watchdog
+	set.StopService(svc)
+	st := svc.State()
+	set.utmpQ.mu.Unlock()
+	if st != StateStopping {
+		t.Fatalf("state = %v within the stop, want STOPPING", st)
+	}
+	select {
+	case ws := <-done:
+		if ws.Signal() != syscall.SIGKILL {
+			t.Errorf("the process left in the cgroup ended with %v, want SIGKILL", ws)
+		}
+	case <-time.After(10 * time.Second):
+		t.Errorf("the service is %v, and the process left in its cgroup is alive", svc.State())
+	}
+	empty()
+	mustReachState(t, svc, StateStopped)
+}

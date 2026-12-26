@@ -4677,21 +4677,24 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	s.stopWatchdogWatcherLocked()
 	s.services.queueMu.Unlock()
 
-	if !flags.SignalProcessOnly && killMode != KillModeProcess && !outlived {
-		if adopted {
-			for _, g := range sweep {
-				process.KillGroupMembers(g.id, g.session)
+	killLeft := func() {
+		if !flags.SignalProcessOnly && killMode != KillModeProcess && !outlived {
+			if adopted {
+				for _, g := range sweep {
+					process.KillGroupMembers(g.id, g.session)
+				}
+			} else {
+				process.KillProcessGroup(exit.PID)
 			}
-		} else {
-			process.KillProcessGroup(exit.PID)
+		}
+
+		// Kill entire cgroup tree to clean up any orphaned processes, but for
+		// those of a service that stays started: its stop ends them.
+		if flags.KillAllOnStop && !remains {
+			s.killCgroupTree(syscall.SIGKILL)
 		}
 	}
-
-	// Kill entire cgroup tree to clean up any orphaned processes, but for
-	// those of a service that stays started: its stop ends them.
-	if flags.KillAllOnStop && !remains {
-		s.killCgroupTree(syscall.SIGKILL)
-	}
+	killLeft()
 
 	// Clear utmp entry
 	if inittabID != "" || inittabLine != "" {
@@ -4700,6 +4703,16 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 
 	s.services.queueMu.Lock()
 	defer s.services.queueMu.Unlock()
+
+	if remains && !s.remainsAfterLocked(exit) {
+		// A stop has begun since: this is the end of a process that is
+		// being stopped, and what was spared above goes with it.
+		remains = false
+		outlived = outlived && s.outlivesMainLocked()
+		s.services.queueMu.Unlock()
+		killLeft()
+		s.services.queueMu.Lock()
+	}
 
 	s.execPending = false
 
