@@ -83,6 +83,13 @@ verified with `git tag -v`.
 - **A syslog message that names another process than its sender keeps that
   pid**, in `SYSLOG_PID` (`logger --id=77`, a relay). It was dropped.
 
+### Added
+
+- **`slinit-journalctl --file` takes several files**: given more than once,
+  or as a shell pattern (`--file='/mnt/log/2026-12-*.journal'`), as in
+  journalctl. They are read as one journal; `--verify` and `--header`
+  report each. The last `--file` used to replace the others silently.
+
 ### Fixed
 
 - **`slinit-journalctl --verify --directory` always failed on a sealed

@@ -142,7 +142,8 @@ type options struct {
 	reverse     bool             // -r — newest first
 	follow      bool             // -f — subscribe for new events after backlog
 	kernelOnly  bool             // -k / --dmesg — Transport=kernel only
-	sourceFile  string           // --file=PATH — read from a JSONL file instead of the control socket
+	sourceFile  string           // --file=PATH — read from a journal file instead of the control socket
+	files       []string         // every --file, patterns expanded; sourceFile is the first
 	listBoots   bool             // --list-boots — print boot index and exit
 	bootID      string           // --boot [ID] — restrict to boot ID (empty = current)
 	bootSet     bool             // sentinel: --boot was present (with or without ID)
@@ -434,11 +435,11 @@ func parseArgs(args []string) (options, error) {
 			if len(args) < 2 {
 				return opts, errors.New("--file requires an argument")
 			}
-			opts.sourceFile = args[1]
+			opts.addFiles(args[1])
 			args = args[2:]
 
 		case strings.HasPrefix(a, "--file="):
-			opts.sourceFile = strings.TrimPrefix(a, "--file=")
+			opts.addFiles(strings.TrimPrefix(a, "--file="))
 			args = args[1:]
 
 		case a == "--list-boots":
@@ -1021,6 +1022,37 @@ func parseArgs(args []string) (options, error) {
 		return opts, errors.New("--lines=+N is unsupported when --reverse or --follow is specified")
 	}
 	return opts, nil
+}
+
+// addFiles takes one --file, which may be given several times and be a
+// shell pattern, as journalctl's. A pattern that matches nothing is a name:
+// opening it gives the error. A second --file used to replace the first
+// without a word.
+func (o *options) addFiles(arg string) {
+	names := []string{arg}
+	if _, err := os.Lstat(arg); err != nil {
+		if m, err := filepath.Glob(arg); err == nil {
+			// Not the sidecars a "*" takes in, nor a file twice.
+			if m = journalFilesOf(m); len(m) > 0 {
+				names = m
+			}
+		}
+	}
+	for _, n := range names {
+		if !slices.Contains(o.files, n) {
+			o.files = append(o.files, n)
+		}
+	}
+	sortJournalFiles(o.files)
+	o.sourceFile = o.files[0]
+}
+
+// fileList is the files of --file.
+func (o *options) fileList() []string {
+	if len(o.files) > 0 {
+		return o.files
+	}
+	return []string{o.sourceFile}
 }
 
 // wireUnits is the -u and --user-unit names as the request carries
@@ -1825,7 +1857,7 @@ func runQuery(opts options) error {
 			return errors.New("--file and --follow are mutually exclusive (file-follow lands with Phase 3)")
 		}
 		if opts.headerDump {
-			return runHeaderDump(opts, os.Stdout)
+			return runHeaderDumps(opts.fileList(), opts, os.Stdout)
 		}
 		if opts.fieldName != "" {
 			return runFieldValues(opts, os.Stdout)
@@ -1845,7 +1877,11 @@ func runQuery(opts options) error {
 			return errors.New("--directory and --follow are mutually exclusive")
 		}
 		if opts.headerDump {
-			return runHeaderDumps(opts, os.Stdout)
+			files, err := directoryFiles(opts)
+			if err != nil {
+				return err
+			}
+			return runHeaderDumps(files, opts, os.Stdout)
 		}
 		if opts.fieldName != "" {
 			return runFieldValues(opts, os.Stdout)
@@ -2118,12 +2154,8 @@ func runHeaderDump(opts options, out io.Writer) error {
 	return nil
 }
 
-// runHeaderDumps is --header with --directory: one block per file.
-func runHeaderDumps(opts options, out io.Writer) error {
-	files, err := directoryFiles(opts)
-	if err != nil {
-		return err
-	}
+// runHeaderDumps is --header for journal files: one block per file.
+func runHeaderDumps(files []string, opts options, out io.Writer) error {
 	for i, f := range files {
 		if i > 0 {
 			fmt.Fprintln(out)
@@ -2579,23 +2611,29 @@ func journalFilesUnder(dir string) ([]string, error) {
 		if info.IsDir() {
 			return nil
 		}
-		name := info.Name()
-		if strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".jsonl.gz") ||
-			strings.HasSuffix(name, ".slj") || strings.HasSuffix(name, ".journal") {
-			files = append(files, path)
-		}
+		files = append(files, path)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	return journalFilesOf(files), nil
+}
+
+// journalFilesOf is those of files whose names say that they are journal
+// files, in the order they were written.
+func journalFilesOf(files []string) []string {
+	files = slices.DeleteFunc(files, func(f string) bool {
+		return !strings.HasSuffix(f, ".jsonl") && !strings.HasSuffix(f, ".jsonl.gz") &&
+			!strings.HasSuffix(f, ".slj") && !strings.HasSuffix(f, ".journal")
+	})
 	names := make(map[string]bool, len(files))
 	for _, f := range files {
 		names[f] = true
 	}
 	files = slices.DeleteFunc(files, func(f string) bool { return decompressedTwin(f, names) })
 	sortJournalFiles(files)
-	return files, nil
+	return files
 }
 
 // defaultPidFile returns opts.pidFile if the operator set it,
@@ -3435,7 +3473,7 @@ func eachSelected(opts options, fn func(*journal.Event)) error {
 // was not given.
 func selectEvents(opts options) ([]entryRef, error) {
 	if opts.sourceFile != "" {
-		set, err := openFileSet(func() ([]string, error) { return []string{opts.sourceFile}, nil }, false, opts.quiet)
+		set, err := openFileSet(func() ([]string, error) { return opts.fileList(), nil }, false, opts.quiet)
 		if err != nil {
 			return nil, err
 		}
@@ -3836,9 +3874,12 @@ func looksLikeBootSpec(s string) bool {
 // compressed in v1 (see pkg/journalbin/compress design note).
 func runFromFile(opts options) error {
 	if opts.verify {
+		if len(opts.files) > 1 {
+			return runVerifyFiles(opts.files, opts)
+		}
 		return runVerify(opts)
 	}
-	return runFromFiles([]string{opts.sourceFile}, opts, os.Stdout)
+	return runFromFiles(opts.fileList(), opts, os.Stdout)
 }
 
 // isBinaryJournal peeks the first 8 bytes of path and reports whether
@@ -3858,20 +3899,25 @@ func isBinaryJournal(path string) bool {
 	return buf == journalbin.Magic
 }
 
-// runVerifyDir is runVerify for each binary journal file under
-// opts.directory. Every file is checked and reported; the result is an
-// error when any failed.
+// runVerifyDir is runVerifyFiles for the binary journal files under
+// opts.directory.
 func runVerifyDir(opts options) error {
 	files, err := directoryFiles(opts)
 	if err != nil {
 		return err
 	}
-	checked, failed := 0, 0
+	files = slices.DeleteFunc(files, func(f string) bool { return !strings.HasSuffix(f, ".journal") })
+	if len(files) == 0 {
+		return fmt.Errorf("no binary journal files under %s", directoryOf(opts))
+	}
+	return runVerifyFiles(files, opts)
+}
+
+// runVerifyFiles is runVerify for each of files. Every file is checked and
+// reported; the result is an error when any failed.
+func runVerifyFiles(files []string, opts options) error {
+	failed := 0
 	for _, f := range files {
-		if !strings.HasSuffix(f, ".journal") {
-			continue
-		}
-		checked++
 		o := opts
 		o.sourceFile = f
 		if err := runVerify(o); err != nil {
@@ -3879,11 +3925,8 @@ func runVerifyDir(opts options) error {
 			fmt.Fprintf(os.Stderr, "slinit-journalctl: %s: %v\n", f, err)
 		}
 	}
-	if checked == 0 {
-		return fmt.Errorf("no binary journal files under %s", directoryOf(opts))
-	}
 	if failed > 0 {
-		return fmt.Errorf("verify: %d of %d files failed", failed, checked)
+		return fmt.Errorf("verify: %d of %d files failed", failed, len(files))
 	}
 	return nil
 }
@@ -5531,6 +5574,7 @@ Flags:
       --cursor-file=FILE      Load cursor from FILE at start, persist updated cursor at end
       --show-cursor           Print "-- cursor: s=..;b=.." line after output
   -i, --file=PATH             Read a journal file (binary or JSONL; magic-detected; .gz auto-decompress)
+                              Several, or a shell pattern, are read as one journal
   -D, --directory=DIR         Iterate every *.jsonl / *.jsonl.gz / *.slj under DIR
       --root=PATH             Prefix applied to filesystem paths (--directory, --disk-usage default)
       --verify                Walk FSS TAG chain on --file (binary only); needs --fss-key

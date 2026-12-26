@@ -294,7 +294,10 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 
 **-i**, **--file=**\ *PATH*
 :   Read a specific journal file (binary or JSONL; magic-detected;
-    **.gz** auto-decompress).
+    **.gz** auto-decompress). *PATH* may be a shell pattern and the option
+    may be given several times: all the files are read as one journal, as
+    with **--directory**, and **--verify** and **--header** report each
+    (since 4.25.0; before, the last **--file** replaced the others).
 
 **-D**, **--directory=**\ *DIR*
 :   Read every *\*.jsonl* / *\*.jsonl.gz* / *\*.journal* /
