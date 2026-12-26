@@ -443,6 +443,8 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
       the transient description + .env sidecar. A scripted unit,
       which stays STARTED after its command has finished, is stopped
       at that point (since 4.0.3; before, it was waited for for ever).
+      A *process* one with **-r** is not: it is there to be kept, so
+      **\--collect** waits until something stops it.
       No cap; Ctrl-C is the escape hatch. systemd-run's **\--collect**
       only unloads the unit once it has stopped, even after a failure,
       and does not wait.

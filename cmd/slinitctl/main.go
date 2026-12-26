@@ -5094,7 +5094,8 @@ commandStart:
 			// --collect: keep polling until STOPPED. A scripted unit
 			// reaches STARTED when its command has finished and stays
 			// there, so it never stops on its own: stop it once, as
-			// its run is over.
+			// its run is over. Not a process one with -r: that was
+			// asked to stay until somebody stops it.
 			if svcType == "scripted" && !stopIssued {
 				if err := cmdStop(conn, unitName, false, false, false, true); err != nil {
 					return fmt.Errorf("run: --collect: stop '%s': %w", unitName, err)
