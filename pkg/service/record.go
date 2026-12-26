@@ -5774,6 +5774,13 @@ func (sr *ServiceRecord) initiateStart() {
 	sr.gaveUp = false
 	sr.takeNextEnv()
 	loops := sr.startsTooOften()
+	// A start is underway, so the service is no longer parked on a
+	// restart-delay timer — whether this start IS that restart or took
+	// it over. Before the conflicting services are stopped: that can stop
+	// a dependency too (part-of), which would call off a restart it finds
+	// pending, and the start that went on all the same was then unwanted
+	// and STARTING for good.
+	sr.restartPending = false
 	if !loops {
 		sr.services.stopConflicting(sr.self)
 	}
@@ -5785,11 +5792,8 @@ func (sr *ServiceRecord) initiateStart() {
 	if members {
 		sr.services.propagatePartOfRestart(sr.self, wave)
 	}
-	// A start is underway, so the service is no longer parked on a
-	// restart-delay timer — whether this start IS that restart or took
-	// it over. The state leaves STOPPED just below, which is also what
-	// makes a timer that still fires bow out harmlessly.
-	sr.restartPending = false
+	// The state leaves STOPPED just below, which is also what makes a
+	// restart-delay timer that still fires bow out harmlessly.
 	sr.releasedStop = false
 	sr.startEnded = false
 	sr.stopRestartAsked = false

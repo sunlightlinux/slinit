@@ -380,6 +380,10 @@ verified with `git tag -v`.
 - **`slinitctl release` of a service that is already stopping does nothing.**
   It stopped the service once more, and that took along a dependent that was
   only waiting to start again after it.
+- **A service with a restart delay no longer hangs when its restart stops a
+  service it conflicts with.** Where that stop took one of its own
+  dependencies along (`part-of`), the restart was called off half-way, and
+  the service stayed STARTING.
 
 ## [4.24.2] — 2026-12-26
 

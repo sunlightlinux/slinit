@@ -431,3 +431,38 @@ func TestStopPropagatedAndChainedRestartsAStartingService(t *testing.T) {
 	set.StopAllServices(ShutdownPoweroff)
 	wantActive(t, set, 0)
 }
+
+// A service that comes back from its restart delay stops what it conflicts
+// with. Where that stops a dependency of it too (part-of), the restart was
+// called off half-way, and the service stayed STARTING for good.
+func TestConflictStopsADependencyOfARestart(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "old", "helper")
+	old, helper := svcs[0], svcs[1]
+	x := &settleSvc{cfg: settleCfg{delay: true, slowDown: true}}
+	x.ServiceRecord = *NewServiceRecord(x, set, "x", TypeProcess)
+	set.AddService(x)
+	x.SetConflicts([]string{"old"})
+	helper.SetPartOf([]string{"old"})
+	if err := set.AddDependency(x, helper, DepRegular); err != nil {
+		t.Fatal(err)
+	}
+	set.StartService(helper)
+	set.StartService(x)
+	set.StartService(old) // stops x
+	set.StartService(x)   // to start again once it is down
+	set.WithGraphLock(func() { x.end(0); set.processQueuesLocked() })
+	if !x.delayed {
+		t.Fatal("x has no restart delay")
+	}
+	wantState(t, old, StateStarted)
+	set.WithGraphLock(func() { x.step() }) // the delay runs out
+	wantState(t, old, StateStopped)
+	wantState(t, helper, StateStarted)
+	if st := x.State(); st != StateStarted {
+		t.Errorf("x is %v, want STARTED", st)
+	}
+	x.cfg.slowDown = false
+	set.StopAllServices(ShutdownPoweroff)
+	wantActive(t, set, 0)
+}
