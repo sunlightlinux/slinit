@@ -85,6 +85,29 @@ func (g *sliceRig) start(what string, r *ServiceRecord, refuse string, want ...s
 	}
 }
 
+// settle lets go of the lock until no write is under way.
+func (g *sliceRig) settle() {
+	g.t.Helper()
+	busy := func() bool {
+		for _, st := range g.set.sliceStates {
+			for _, v := range st.values {
+				if v.writing {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for end := time.Now().Add(10 * time.Second); busy(); {
+		if time.Now().After(end) {
+			g.t.Fatal("a write does not end")
+		}
+		g.set.queueMu.Unlock()
+		time.Sleep(time.Millisecond)
+		g.set.queueMu.Lock()
+	}
+}
+
 const (
 	sliceTop = "a.slice "
 	sliceIn  = "a.slice/a-b.slice "
@@ -171,11 +194,15 @@ func TestSliceSettingsUnderRunningServices(t *testing.T) {
 	wrote := make(chan string, 8)
 	old := writeStartupCgroup
 	writeStartupCgroup = func(dir string, s process.CgroupSetting) error {
-		if g.set.queueMu.TryLock() {
-			g.set.queueMu.Unlock()
-		} else {
-			t.Errorf("%s written under the lock", s.File)
+		// The test itself holds the lock now and then: a writer that has it
+		// never gets it.
+		for end := time.Now().Add(10 * time.Second); !g.set.queueMu.TryLock(); time.Sleep(100 * time.Microsecond) {
+			if time.Now().After(end) {
+				t.Errorf("%s written under the lock", s.File)
+				return nil
+			}
 		}
+		g.set.queueMu.Unlock()
 		wrote <- strings.TrimPrefix(dir, g.root+"/") + " " + s.File + "=" + s.Value
 		return nil
 	}
@@ -184,27 +211,9 @@ func TestSliceSettingsUnderRunningServices(t *testing.T) {
 	g.file("a.slice/memory.current", "314572800\n")
 	g.file("a.slice/memory.max", "max\n")
 
-	// settle lets go of the lock until no write is under way.
 	settle := func() (got []string) {
 		t.Helper()
-		g.set.queueMu.Unlock()
-		defer g.set.queueMu.Lock()
-		for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
-			g.set.queueMu.Lock()
-			busy := false
-			for _, st := range g.set.sliceStates {
-				for _, v := range st.values {
-					busy = busy || v.writing
-				}
-			}
-			g.set.queueMu.Unlock()
-			if !busy {
-				break
-			}
-			if time.Now().After(end) {
-				t.Fatal("a write does not end")
-			}
-		}
+		g.settle()
 		for len(wrote) > 0 {
 			got = append(got, <-wrote)
 		}
@@ -240,6 +249,78 @@ func TestSliceSettingsUnderRunningServices(t *testing.T) {
 	got := settle()
 	if last := slices.DeleteFunc(got, func(s string) bool { return !strings.Contains(s, "memory.max") }); len(last) == 0 || last[len(last)-1] != sliceTop+"memory.max=3G" {
 		t.Errorf("two starts: %q, want 3G to be the last", got)
+	}
+}
+
+// While a write off the lock takes its time, starts go on and do not write
+// the key a second time. What they want instead is written after it, also
+// the lift of the limit. A write that ends when the slice's cgroup is
+// another one by then does not count for the new one.
+func TestSliceSettingsDuringAWrite(t *testing.T) {
+	g := newSliceRig(t)
+	begun, end := make(chan string, 20), make(chan struct{}, 20)
+	old := writeStartupCgroup
+	writeStartupCgroup = func(_ string, s process.CgroupSetting) error {
+		begun <- s.File + "=" + s.Value
+		<-end
+		return nil
+	}
+	defer func() { writeStartupCgroup = old }()
+	populate := func() {
+		g.file("a.slice/cgroup.events", "populated 1\n")
+		g.file("a.slice/memory.current", "100\n")
+		g.file("a.slice/memory.max", "max\n")
+	}
+	populate()
+	next := func(want string) {
+		t.Helper()
+		g.set.queueMu.Unlock()
+		defer g.set.queueMu.Lock()
+		select {
+		case got := <-begun:
+			if got != want {
+				t.Errorf("wrote %s, want %s", got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s is not written", want)
+		}
+	}
+
+	a, b := g.service("a", sliceTop+"memory.max=1G"), g.service("b")
+	g.start("a", a, "")
+	next("memory.max=1G")
+	for range 5 {
+		g.start("b meanwhile", b, "")
+	}
+	a.SetSliceSettings(nil)
+	g.start("nobody names the limit any more", b, "")
+	if len(begun) != 0 {
+		t.Error("a second writer")
+	}
+	end <- struct{}{}
+	next("memory.max=max")
+	end <- struct{}{}
+	g.settle()
+	if v := g.set.sliceStates[g.root+"/a.slice"].values; len(v) != 0 {
+		t.Errorf("kept after the lift: %v", v)
+	}
+
+	a.SetSliceSettings(sliceSets(sliceTop + "memory.max=2G"))
+	g.start("a", a, "")
+	next("memory.max=2G")
+	if err := os.Rename(g.root+"/a.slice", g.root+"/gone"); err != nil {
+		t.Fatal(err)
+	}
+	g.mkdir("a.slice/a-b.slice")
+	populate()
+	g.start("a in the new cgroup", a, "")
+	next("memory.max=2G")
+	end <- struct{}{}
+	end <- struct{}{}
+	g.settle()
+	g.start("a again", a, "")
+	if v := g.set.sliceStates[g.root+"/a.slice"].values; len(v) != 1 || len(begun) != 0 {
+		t.Errorf("%d values kept, %d more writes", len(v), len(begun))
 	}
 }
 
