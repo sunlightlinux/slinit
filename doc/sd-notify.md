@@ -68,7 +68,7 @@ Of a message longer than 4096 bytes, the lines that are whole in the first
 | `MAINPIDFDID=…` | with `MAINPID=`: the pidfd inode id (`st_ino`) of that process; a pid that has passed to another process is refused. On a kernel without such ids (before 6.9) and on 32-bit systems it is not checked | 4.23.0 |
 | `MAINPIDFD=1` | the process of the one pidfd sent with the message becomes the main process, under the rules of `MAINPID=`, which it goes before | 4.23.0 |
 | `NOTIFYACCESS=…` | sets `notify-access` until the next start (see *Who may send*) | 4.14.0 |
-| `FDPOLL=0` | ignored: slinit does not poll stored descriptors | — |
+| `FDPOLL=0` | with `FDSTORE=1`: keep the descriptor even when its other end is gone. Without it, one that poll(2) reports `POLLHUP` or `POLLERR` for makes room in a full store; systemd drops it at once | 4.25.0 |
 | `EXIT_STATUS=…` | ignored, as systemd ignores it from a service (it is for a manager telling its container's manager how it ended); the service's exit status is the one its main process exits with | — |
 | `VARLINKERROR=…` | ignored | — |
 | `X_*` | ignored, as systemd does with keys it does not know | — |

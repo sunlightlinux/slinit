@@ -508,6 +508,14 @@ what tells you the oldest slinit your configuration will run on. See
     that changes *N* applies at once; what the store holds beyond a
     lower *N* is closed, the newest first (both since 4.22.0).
 
+    A full store takes a new fd in place of one whose other end is gone
+    (a closed connection, a pipe nobody reads) unless that was stored
+    with `FDPOLL=0`, and else refuses it (since 4.25.0).
+
+    The store is emptied into the process that starts: one that wants an
+    fd kept for the run after its own stores it again. systemd keeps it in
+    the store as well.
+
     The store lives in slinit's memory and goes with it, but for a soft
     reboot with **file-descriptor-store-preserve**. `0` (default) disables the
     feature; an unconfigured service has no `$NOTIFY_SOCKET`.

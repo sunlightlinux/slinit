@@ -587,6 +587,10 @@ verified with `git tag -v`.
   stored descriptors again after `slinitctl softreboot`, as under systemd.
   They were closed, so an upgrade of slinit by a soft reboot refused the
   clients of every service for as long as it took.
+- **`FDPOLL=0`** from sd_notify is honoured. A full fd store gives the
+  place of a descriptor whose other end is gone to a new one; the new one
+  was refused, so a daemon that stores its clients' connections could keep
+  none of the live ones after a while.
 
 ### Changed
 

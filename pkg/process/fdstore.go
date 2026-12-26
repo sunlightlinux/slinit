@@ -23,6 +23,9 @@ import (
 type FDStoreEntry struct {
 	Name string
 	File *os.File
+	// NoPoll is FDPOLL=0: the descriptor is kept even once its other end
+	// is gone (see dropEnded).
+	NoPoll bool
 }
 
 // FDStore holds the file descriptors a service has stashed via the
@@ -88,11 +91,45 @@ func (s *FDStore) Add(e FDStoreEntry) error {
 		}
 	}
 	if len(s.entries) >= s.max {
+		s.dropEnded()
+	}
+	if len(s.entries) >= s.max {
 		s.closer.Close(e.File)
 		return fmt.Errorf("fd-store full (max=%d)", s.max)
 	}
 	s.entries = append(s.entries, e)
 	return nil
+}
+
+// dropEnded drops the entries whose other end is gone, a connection that
+// was closed or a pipe nobody reads: poll(2) says POLLHUP or POLLERR of
+// them, and systemd drops one as soon as it does. Here they only make room
+// in a full store. Not those stored with FDPOLL=0. Called with mu held.
+func (s *FDStore) dropEnded() {
+	pfds := make([]unix.PollFd, len(s.entries))
+	for i, e := range s.entries {
+		pfds[i].Fd = -1 // poll skips it
+		if e.File != nil && !e.NoPoll {
+			pfds[i].Fd = int32(e.File.Fd())
+		}
+	}
+	n, err := unix.Poll(pfds, 0)
+	for err == unix.EINTR {
+		n, err = unix.Poll(pfds, 0)
+	}
+	if n <= 0 {
+		return
+	}
+	kept := s.entries[:0]
+	for i, e := range s.entries {
+		if pfds[i].Revents&(unix.POLLHUP|unix.POLLERR) != 0 {
+			s.closer.Close(e.File)
+			continue
+		}
+		kept = append(kept, e)
+	}
+	clear(s.entries[len(kept):])
+	s.entries = kept
 }
 
 // Remove closes and drops every entry whose name match accepts, and
@@ -296,6 +333,7 @@ type NotifyMessage struct {
 	FDStoreWipe    string
 	HasFDStoreWipe bool
 	FDName         string
+	FDNoPoll       bool // FDPOLL=0
 	Watchdog       bool
 	// Status is STATUS=; HasStatus tells an empty one, which clears the
 	// text shown, from none at all.
@@ -398,6 +436,8 @@ func ParseNotifyMessage(body []byte) NotifyMessage {
 			m.FDStoreRemove = string(val) == "1"
 		case "FDSTOREWIPE":
 			m.FDStoreWipe, m.HasFDStoreWipe = string(val), true
+		case "FDPOLL":
+			m.FDNoPoll = string(val) == "0"
 		case "FDNAME":
 			m.FDName = string(val)
 		case "WATCHDOG":

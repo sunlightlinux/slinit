@@ -1921,7 +1921,7 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 				sr.serviceName)
 		}
 		for _, f := range fds {
-			if err := sr.fdStore.Add(process.FDStoreEntry{Name: name, File: f}); err != nil {
+			if err := sr.fdStore.Add(process.FDStoreEntry{Name: name, File: f, NoPoll: msg.FDNoPoll}); err != nil {
 				sr.services.logger.Error(
 					"Service '%s': fd-store rejected fd %s: %v",
 					sr.serviceName, f.Name(), err)

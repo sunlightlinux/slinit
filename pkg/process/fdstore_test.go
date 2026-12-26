@@ -370,3 +370,54 @@ func TestParseNotifyMessageSpelling(t *testing.T) {
 		}
 	}
 }
+
+// A connection that was closed does not keep a live one out of a full
+// store, unless it was stored with FDPOLL=0. A regular file has no other
+// end.
+func TestFDStoreMakesRoomFromEnded(t *testing.T) {
+	s := NewFDStore(3)
+	pair := func() (*os.File, *os.File) {
+		t.Helper()
+		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, b := os.NewFile(uintptr(fds[0]), "a"), os.NewFile(uintptr(fds[1]), "b")
+		t.Cleanup(func() { a.Close(); b.Close() })
+		return a, b
+	}
+	names := func() (n string) {
+		for _, e := range s.Entries() {
+			n += e.Name + " "
+		}
+		return n
+	}
+	add := func(name string, f *os.File, noPoll, want bool) {
+		t.Helper()
+		if err := s.Add(FDStoreEntry{Name: name, File: f, NoPoll: noPoll}); (err == nil) != want {
+			t.Errorf("Add(%s): %v; store: %s", name, err, names())
+		}
+	}
+	gone, gonePeer := pair()
+	pinned, pinnedPeer := pair()
+	live1, _ := pair()
+	live2, _ := pair()
+	add("gone", gone, false, true)
+	add("file", makeTempFile(t, "f"), false, true)
+	add("pinned", pinned, true, true)
+	add("live1", live1, false, false) // nothing has ended yet
+	gonePeer.Close()
+	pinnedPeer.Close()
+	live3, _ := pair()
+	add("live2", live2, false, true)
+	add("live3", live3, false, false)
+	if got := names(); got != "file pinned live2 " {
+		t.Errorf("store: %s", got)
+	}
+	if m := ParseNotifyMessage([]byte("FDSTORE=1\nFDPOLL=0")); !m.FDNoPoll {
+		t.Error("FDPOLL=0 not read")
+	}
+	if m := ParseNotifyMessage([]byte("FDSTORE=1\nFDPOLL=1")); m.FDNoPoll {
+		t.Error("FDPOLL=1 read as 0")
+	}
+}

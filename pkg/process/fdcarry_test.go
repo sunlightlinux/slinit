@@ -26,7 +26,7 @@ func TestCarryFDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	fd, err := CarryFDs(map[string][]FDStoreEntry{"web": {{Name: "a", File: r}, {Name: "b", File: w}}})
+	fd, err := CarryFDs(map[string][]FDStoreEntry{"web": {{Name: "a", File: r}, {Name: "b", File: w, NoPoll: true}}})
 	if err != nil || fd < 3 {
 		t.Fatalf("CarryFDs = %d, %v", fd, err)
 	}
@@ -43,7 +43,7 @@ func TestCarryFDs(t *testing.T) {
 		t.Error("the list is still open")
 	}
 	got := stores["web"]
-	if len(stores) != 1 || len(got) != 2 || got[0].Name != "a" || got[1].Name != "b" {
+	if len(stores) != 1 || len(got) != 2 || got[0].Name != "a" || got[1].Name != "b" || got[0].NoPoll || !got[1].NoPoll {
 		t.Fatalf("stores = %v", stores)
 	}
 	for _, e := range got {
@@ -94,7 +94,7 @@ func TestTakeCarriedFDsRefuses(t *testing.T) {
 		t.Errorf("a file that is no list was closed: %v", err)
 	}
 	// A list with numbers that are not to be taken.
-	list, err := carryList([]carriedFD{{"s", "std", 1}, {"s", "gone", 1 << 20}})
+	list, err := carryList([]carriedFD{{"s", "std", 1, false}, {"s", "gone", 1 << 20, false}})
 	if err != nil {
 		t.Fatal(err)
 	}

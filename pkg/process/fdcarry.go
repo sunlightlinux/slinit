@@ -21,6 +21,7 @@ type carriedFD struct {
 	Service string `json:"service"`
 	Name    string `json:"name"`
 	FD      int    `json:"fd"`
+	NoPoll  bool   `json:"no_poll,omitempty"`
 }
 
 const carrySeals = unix.F_SEAL_SEAL | unix.F_SEAL_SHRINK | unix.F_SEAL_GROW | unix.F_SEAL_WRITE
@@ -41,7 +42,7 @@ func CarryFDs(stores map[string][]FDStoreEntry) (int, error) {
 				errs = append(errs, fmt.Errorf("service '%s': stored fd %q: %w", svc, e.Name, err))
 				continue
 			}
-			list = append(list, carriedFD{svc, e.Name, fd})
+			list = append(list, carriedFD{svc, e.Name, fd, e.NoPoll})
 		}
 	}
 	if len(list) == 0 {
@@ -121,7 +122,7 @@ func TakeCarriedFDs(fd int) (map[string][]FDStoreEntry, error) {
 			errs = append(errs, fmt.Errorf("service '%s': stored fd %q: %w", c.Service, c.Name, err))
 			continue
 		}
-		stores[c.Service] = append(stores[c.Service], FDStoreEntry{Name: c.Name, File: file})
+		stores[c.Service] = append(stores[c.Service], FDStoreEntry{Name: c.Name, File: file, NoPoll: c.NoPoll})
 	}
 	return stores, errors.Join(errs...)
 }
