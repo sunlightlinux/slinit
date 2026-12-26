@@ -684,6 +684,9 @@ var sessionSignals = []introspect.Signal{
 // D-Bus lookup — pam_close_session's ReleaseSession would then get a
 // NoSuchSession spam despite the file being present.
 func (m *manager) rehydrateObjects() {
+	if m.conn == nil {
+		return
+	}
 	files, _ := filepath.Glob(filepath.Join(stateRoot, "sessions", "*.json"))
 	for _, f := range files {
 		var rec SessionRecord

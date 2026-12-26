@@ -53,6 +53,11 @@ type Property struct {
 // /run/slinit-logind/sessions/<id>.json. Superset of the wire
 // Session tuple — carries the extra metadata operator queries and
 // per-object interfaces would need.
+//
+// A field keeps its type for good: a record outlives the daemon, into the
+// next version or, on a downgrade, an earlier one, and one with a field of
+// another type is dropped with its live session (mendRecords). Something
+// that needs another type gets a new name.
 type SessionRecord struct {
 	ID          string `json:"id"`
 	UserID      uint32 `json:"user_id"`
@@ -117,7 +122,8 @@ func (rec *SessionRecord) leaderPIDFDID() uint64 {
 	return 0
 }
 
-// UserRecord is /run/slinit-logind/users/<uid>.json.
+// UserRecord is /run/slinit-logind/users/<uid>.json. Its fields keep their
+// types too (SessionRecord).
 type UserRecord struct {
 	UID         uint32 `json:"uid"`
 	Name        string `json:"name"`

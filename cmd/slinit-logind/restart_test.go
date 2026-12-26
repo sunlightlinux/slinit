@@ -12,7 +12,7 @@ import (
 
 // What a slinit-logind restarted within the boot makes of the sessions
 // and scopes the last one left in /run and /sys/fs/cgroup:
-// reapDeadSessions then sweepOrphanScopes, as main runs them.
+// adoptSessions, as main calls it.
 
 // restartRoots gives the test its own session records, cgroup root and
 // scope reaper, as sessionRoots does, with a session counter at 9.
@@ -22,9 +22,12 @@ func restartRoots(t *testing.T) *manager {
 	if err := os.WriteFile(filepath.Join(stateRoot, "next-session-id"), []byte("9\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	orig := compatRoot
+	compatRoot = t.TempDir()
 	m := &manager{}
 	m.scopes = testReaper(t, &fakeCgroup{})
 	t.Cleanup(func() {
+		defer func() { compatRoot = orig }()
 		for _, id := range []string{"c1", "c2", "c3", "c4"} {
 			m.stopLeaderWatch(id)
 		}
@@ -54,11 +57,6 @@ func deadLeader(t *testing.T) uint32 {
 	return uint32(cmd.Process.Pid)
 }
 
-func (m *manager) restartForTest() {
-	m.reapDeadSessions()
-	m.sweepOrphanScopes()
-}
-
 // A session whose leader died while no slinit-logind ran is ended at
 // the start, and its scope, which a process of the session still
 // holds, is removed once that process goes (elogind's "live orphaned"
@@ -74,7 +72,7 @@ func TestRestartLeaderGoneAliveAndLeftoverScope(t *testing.T) {
 	live := makeScope(t, sessionCgroupRoot, "c2", true)
 	leftover := makeScope(t, sessionCgroupRoot, "c7", false)
 
-	m.restartForTest()
+	m.adoptSessions()
 
 	if fileExists(sessionFile("c1")) {
 		t.Error("session c1 kept although its leader is gone")
@@ -117,7 +115,7 @@ func TestRestartLeaderPIDReused(t *testing.T) {
 	scope := makeScope(t, sessionCgroupRoot, "c3", false)
 	writeLeaderRecord(t, "c4", stranger, ino) // the stranger is this one's leader
 
-	m.restartForTest()
+	m.adoptSessions()
 
 	if fileExists(sessionFile("c3")) {
 		t.Error("session c3 kept: its leader's number is another process's now")
@@ -181,7 +179,7 @@ func TestRestartFinishesStoppingAScope(t *testing.T) {
 
 	terminateGrace = 50 * time.Millisecond
 	next := &manager{scopes: testReaper(t, &fakeCgroup{})}
-	next.restartForTest()
+	next.adoptSessions()
 	select {
 	case <-c1done:
 	case <-time.After(10 * time.Second):

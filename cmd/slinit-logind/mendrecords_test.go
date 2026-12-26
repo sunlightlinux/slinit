@@ -4,15 +4,16 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/godbus/dbus/v5"
+
+	"github.com/sunlightlinux/slinit/internal/dbustest"
 )
 
 // The start of main over the records: what cannot be used goes, with the
 // record sd-login reads, and what can stays as it is.
 func TestRestartWithUnusableRecords(t *testing.T) {
 	m := restartRoots(t)
-	orig := compatRoot
-	compatRoot = t.TempDir()
-	t.Cleanup(func() { compatRoot = orig })
 	put := func(path, text string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -76,5 +77,39 @@ func TestRestartWithoutTheUserRecord(t *testing.T) {
 	var u UserRecord
 	if !readJSON(userFile(4242), &u) || u.UID != 4242 {
 		t.Errorf("user of session c1: %+v, want uid 4242", u)
+	}
+}
+
+// The start of the daemon mends the records before it puts them on the bus:
+// no object for a session that cannot be used, and one for the user of a
+// session whose own record was lost.
+func TestStartMendsTheRecordsFirst(t *testing.T) {
+	leader := liveLeader(t) // before the roots: killed after its watch has stopped
+	m := restartRoots(t)
+	addr := dbustest.PrivateBus(t)
+	m.conn = busConn(t, addr)
+	writeLeaderRecord(t, "c1", leader, 0)
+	if err := os.WriteFile(sessionFile("c2"), []byte(`{"id":"c9","user_id":4242}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m.adoptSessions()
+
+	if fileExists(sessionFile("c2")) {
+		t.Error("the record of c2, which cannot be used, is still there")
+	}
+	client := busConn(t, addr)
+	onBus := func(p dbus.ObjectPath, ifc string) error {
+		var all map[string]dbus.Variant
+		return client.Object(m.conn.Names()[0], p).Call("org.freedesktop.DBus.Properties.GetAll", 0, ifc).Store(&all)
+	}
+	if err := onBus(sessionPath("c1"), sessionIface); err != nil {
+		t.Errorf("session c1: %v", err)
+	}
+	if err := onBus(userPath(4242), userIface); err != nil {
+		t.Errorf("the user of session c1: %v", err)
+	}
+	if err := onBus(sessionPath("c9"), sessionIface); err == nil {
+		t.Error("the unusable record of c2 is on the bus as c9")
 	}
 }

@@ -1316,21 +1316,13 @@ func main() {
 	if vtHandling {
 		m.startVTSignals()
 	}
-	mendRecords()
-	m.rehydrateObjects()
+	m.adoptSessions()
 
 	// The lid/power-key watcher and the idle loop (reload.go): each a
 	// no-op unless configured, so a machine with no logind.conf holds no
 	// input descriptors and polls nothing.
 	m.startWatchers()
 	m.prepareAutoVTs()
-	// Session state lives in /run, so it outlives us. Drop whatever
-	// belongs to a leader that is already gone, and watch the leaders
-	// that are still alive.
-	m.reapDeadSessions()
-	refuseOrphanDevices()
-	// And the scopes of sessions that are already gone.
-	m.sweepOrphanScopes()
 	// Ensure the always-on seat0 object exists so `loginctl seat-status`
 	// works out of the box.
 	m.ensureSeat("seat0")
@@ -1348,6 +1340,19 @@ func main() {
 	if code := m.serve(calls, func() error { return m.takeNames(adopted) }); code != 0 {
 		os.Exit(code)
 	}
+}
+
+// adoptSessions takes over the sessions and users the last slinit-logind
+// left. Session state lives in /run, so it outlives the daemon.
+func (m *manager) adoptSessions() {
+	mendRecords() // first, so that nothing is exported for a bad record
+	m.rehydrateObjects()
+	// Drop whatever belongs to a leader that is already gone, and watch
+	// the leaders that are still alive.
+	m.reapDeadSessions()
+	refuseOrphanDevices()
+	// And the scopes of sessions that are already gone.
+	m.sweepOrphanScopes()
 }
 
 // takeNames is the end of the start: the bus names, and what needs them.
