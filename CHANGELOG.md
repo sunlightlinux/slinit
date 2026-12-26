@@ -739,6 +739,15 @@ verified with `git tag -v`.
   under systemd; `ExecStartPre=+` runs it outside. A file converted
   earlier is not affected.
 
+### Fixed
+
+- **A start that takes back the stop of an `exit-type = cgroup` service
+  whose main process has ended keeps its run as it is.** Asked for while
+  the stop still waited for a dependent, it was taken for the start of a
+  new run: a milestone that had been stopped since was started again, and
+  the `stop-command` and `finish-command` no longer found the
+  `$TRIGGER_*` and `$MONITOR_*` variables of the run they ended.
+
 ## [4.24.2] — 2026-12-26
 
 No change to slinit or to any of its programs: one test fix on top of

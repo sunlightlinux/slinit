@@ -566,3 +566,32 @@ func TestReloadOfADrainingServiceWithNobodyToSignal(t *testing.T) {
 	empty()
 	mustReachState(t, svc, StateStopped)
 }
+
+// A start that takes back a stop still waiting for a dependent keeps such a
+// service's run, and does not start its milestones for another.
+func TestStopOfADrainingServiceTakenBack(t *testing.T) {
+	worker := exec.Command("sleep", "60")
+	var stone *ProcessService
+	set, svc, main, _, empty := cgroupWithWorker(t, worker, func(s *ProcessService) {
+		stone = NewProcessService(s.services, "stone")
+		stone.SetCommand([]string{"/bin/sleep", "60"})
+		s.services.AddService(stone)
+		s.AddDep(stone, DepMilestone)
+	})
+	if err := syscall.Kill(main, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitUnder(t, set, "the wait for the cgroup", func() bool { return svc.drain != nil })
+	stopWithin(t, set, stone, 5*time.Second)
+	release := stopHeldByDependent(t, set, svc)
+	set.StartService(svc)
+	if st := svc.State(); st != StateStarted {
+		t.Errorf("state = %v, want STARTED", st)
+	}
+	if st := stone.State(); st != StateStopped {
+		t.Errorf("the milestone is %v, want STOPPED as before", st)
+	}
+	release()
+	empty()
+	stopWithin(t, set, stone, 5*time.Second)
+}

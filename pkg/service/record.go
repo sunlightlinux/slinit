@@ -5750,7 +5750,7 @@ func (sr *ServiceRecord) doStart() {
 			sr.startBeforeStop(wasDesired)
 			return
 		}
-		runs := sr.self.PID() > 0 || sr.upWithoutProcess()
+		runs := sr.runGoesOn()
 		interrupt := sr.CanInterruptStop()
 		if wasDesired == StateStopped && (sr.startFailed ||
 			!(interrupt && runs) && (!sr.restarting || sr.restartOff)) {
@@ -6204,8 +6204,15 @@ func (sr *ServiceRecord) undoRun() {
 // confirm; a "no" declared the service STOPPED with its process running.
 // Caller holds queueMu.
 func (sr *ServiceRecord) runGoesOn() bool {
-	if ps, ok := sr.self.(*ProcessService); ok && ps.drain != nil {
-		return true // exit-type = cgroup, its main process gone
+	switch s := sr.self.(type) {
+	case *ProcessService:
+		if s.drain != nil || s.exited != nil {
+			return true // exit-type = cgroup or remain-after-exit, its main process gone
+		}
+	case *BGProcessService:
+		if s.exited {
+			return true
+		}
 	}
 	return sr.self.PID() > 0 || sr.upWithoutProcess()
 }

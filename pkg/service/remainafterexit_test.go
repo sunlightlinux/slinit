@@ -35,6 +35,34 @@ func waitExited(t *testing.T, set *ServiceSet, svc Service) {
 	}
 }
 
+// exitedKinds are the two types that remain-after-exit is for.
+var exitedKinds = []string{"process", "bgprocess"}
+
+// newExited is a service of that type which stays started once its command,
+// which writes "run" to log, has ended. Its reload-command writes "reload"
+// and the $MAINPID it finds, its stop-command "stop" and the $TRIGGER_PATH.
+func newExited(set *ServiceSet, kind, log string) Service {
+	sh := func(script string) []string { return []string{"/bin/sh", "-c", script + " >> " + log} }
+	run, reload, stop := sh("echo run"), sh("echo reload$MAINPID"), sh("echo stop$TRIGGER_PATH")
+	var svc Service
+	if kind == "process" {
+		p := NewProcessService(set, "s")
+		p.SetCommand(run)
+		p.SetReloadCommand(reload)
+		p.SetStopCommand(stop)
+		svc = p
+	} else {
+		b := NewBGProcessService(set, "s")
+		b.SetCommand(run)
+		b.SetReloadCommand(reload)
+		b.SetStopCommand(stop)
+		svc = b
+	}
+	svc.Record().SetRemainAfterExit(true)
+	set.AddService(svc)
+	return svc
+}
+
 func wordsIn(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -222,6 +250,49 @@ func TestRemainAfterExitForkingStopEndsTheCgroup(t *testing.T) {
 				t.Fatal(err)
 			}
 			mustReachState(t, svc, StateStopped)
+		})
+	}
+}
+
+// A start that takes back a stop still waiting for a dependent keeps the run
+// whose process has ended: nothing is spawned, so confirm-spawn asks nothing;
+// the milestones are not started again; and the run is still told what
+// started it.
+func TestRemainAfterExitStopTakenBack(t *testing.T) {
+	for _, kind := range exitedKinds {
+		t.Run(kind, func(t *testing.T) {
+			set, _ := newTestSet()
+			log := filepath.Join(t.TempDir(), "log")
+			svc := newExited(set, kind, log)
+			stone := addTestSvcs(t, set, "stone")[0]
+			svc.Record().AddDep(stone, DepMilestone)
+			set.StartOnPath(svc, "/x", func() {})
+			waitExited(t, set, svc)
+			set.StopService(stone)
+			mustReachState(t, stone, StateStopped)
+
+			release := stopHeldByDependent(t, set, svc)
+			asked := 0
+			set.WithGraphLock(func() {
+				set.OnConfirmSpawn = func(name string) bool {
+					if name == "s" {
+						asked++
+					}
+					return name != "s"
+				}
+			})
+			set.StartService(svc)
+			if st := svc.State(); st != StateStarted || asked != 0 {
+				t.Errorf("state = %v, asked %d times; want STARTED, not asked", st, asked)
+			}
+			if st := stone.State(); st != StateStopped {
+				t.Errorf("the milestone is %v, want STOPPED as before", st)
+			}
+			release()
+			stopWithin(t, set, svc, 5*time.Second)
+			if got := wordsIn(t, log); got != "run stop/x" {
+				t.Errorf("ran %q, want %q", got, "run stop/x")
+			}
 		})
 	}
 }
