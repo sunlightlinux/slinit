@@ -1306,7 +1306,7 @@ var runOpts = []cmdOpt{
 	{names: "--description", arg: "TEXT", help: "Its description"},
 	{names: "--type", arg: "TYPE", help: "process (the default) or scripted"},
 	{names: "--service-type", arg: "TYPE", help: "systemd-run's: simple and exec are process, oneshot is scripted"},
-	{names: "-r, --remain-after-exit", help: "With --service-type=oneshot (scripted): it stays started, as scripted always does"},
+	{names: "-r, --remain-after-exit", help: "Keep it started after its command has ended (a scripted one always is)"},
 	{names: "--wait", help: "Wait until it has started (scripted: finished); not systemd-run's wait for the end"},
 	{names: "-G, --collect", help: "Wait until it stops, then unload it; systemd-run's only unloads, without waiting"},
 	{names: "-q, --quiet", help: "Print nothing but errors"},
@@ -4923,11 +4923,6 @@ commandStart:
 	default:
 		return usagef("run: --type must be process or scripted, got %q", svcType)
 	}
-	if remain && svcType != "scripted" {
-		// systemd-run -r keeps a simple service active after its process
-		// exits; a process service stops when it does.
-		return usagef("run: -r/--remain-after-exit needs --service-type=oneshot (scripted), which stays started after its command finishes")
-	}
 	if unitName == "" {
 		var randbuf [4]byte
 		if _, err := rand.Read(randbuf[:]); err != nil {
@@ -4971,6 +4966,9 @@ commandStart:
 		return usagef("run: %v", err)
 	}
 	properties = append(properties, extra...)
+	if remain && svcType == "process" { // a scripted one stays started anyway
+		properties = append(properties, "remain-after-exit = yes")
+	}
 	if slice == "" && hasCgroupLine(properties) {
 		slice = "system.slice"
 	}

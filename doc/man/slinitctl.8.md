@@ -376,10 +376,11 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
       set up), and so are *notify*, *notify-reload*, *dbus* and *idle*.
       Unlike a systemd *oneshot*, a scripted service stays started once
       its command has finished.
-    - **-r**, **\--remain-after-exit** — with *oneshot* (*scripted*)
-      only, where it changes nothing: a scripted service stays started
-      after its command finishes. A *process* service stops when its
-      process does, so **-r** is refused for it.
+    - **-r**, **\--remain-after-exit** — keep the service started once
+      its command has ended without a failure, until it is stopped
+      (**remain-after-exit** = *yes*; since 4.25.0, before, refused). With
+      **\--slice** what the command leaves running goes on until then
+      too. A scripted service stays started anyway.
     - **-q**, **\--quiet** — print nothing but errors.
     - **\--slice** *NAME* — cgroup slice.
     - **\--nice** *N* — nice value (int).

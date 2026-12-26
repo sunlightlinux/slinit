@@ -111,6 +111,8 @@ verified with `git tag -v`.
   `GuessMainPID=no`, no `PIDFile=`) did not start at all. Compatibility:
   such a converted unit now stays started until it is stopped, and is
   given `slice = system.slice` for its own cgroup, as in systemd.
+  `slinitctl run -r` gives it to a `process` service, for which it was
+  refused.
 
 - **`sandbox-hooks = yes`** runs `pre-start-command`,
   `post-start-command`, `pre-stop-hook`, `control-command-*` and

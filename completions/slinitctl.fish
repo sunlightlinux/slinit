@@ -253,7 +253,7 @@ complete -c slinitctl -n "__fish_seen_subcommand_from run" -s u -l unit -r -d 'T
 complete -c slinitctl -n "__fish_seen_subcommand_from run" -l description -r -d 'Its description'
 complete -c slinitctl -n "__fish_seen_subcommand_from run" -l type -r -d 'process (the default) or scripted'
 complete -c slinitctl -n "__fish_seen_subcommand_from run" -l service-type -r -d 'systemd-runs: simple and exec are process, oneshot is scripted'
-complete -c slinitctl -n "__fish_seen_subcommand_from run" -s r -l remain-after-exit -d 'With --service-type=oneshot (scripted): it stays started, as scripted always does'
+complete -c slinitctl -n "__fish_seen_subcommand_from run" -s r -l remain-after-exit -d 'Keep it started after its command has ended (a scripted one always is)'
 complete -c slinitctl -n "__fish_seen_subcommand_from run" -l wait -d 'Wait until it has started (scripted: finished); not systemd-runs wait for the end'
 complete -c slinitctl -n "__fish_seen_subcommand_from run" -s G -l collect -d 'Wait until it stops, then unload it; systemd-runs only unloads, without waiting'
 complete -c slinitctl -n "__fish_seen_subcommand_from run" -s q -l quiet -d 'Print nothing but errors'
