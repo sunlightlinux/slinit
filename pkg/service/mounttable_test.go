@@ -169,12 +169,25 @@ func TestSlowMountTableIsKept(t *testing.T) {
 			}
 		}()
 	}
-	slow := func() bool {
+	// Asked of the table and not with mayNotAnswerAt, which looks at the
+	// path: with a table that is out of date, into the mount made below,
+	// which never answers.
+	listed := func() bool {
 		mt := readSlowMountTable()
-		return mt != nil && mt.mayNotAnswerAt(dir+"/x")
+		if mt == nil {
+			return false
+		}
+		for _, ms := range mt.children {
+			for _, m := range ms {
+				if m.at == dir && m.fstype == "fuse" {
+					return true
+				}
+			}
+		}
+		return false
 	}
-	if slow() {
-		t.Skip("the test's directory is on a file system that may not answer")
+	if listed() {
+		t.Fatal("a mount is listed before it is made")
 	}
 	for i := range 20 {
 		if err := unix.Mount("gone", dir, "fuse", 0, fmt.Sprintf("fd=%d,rootmode=40000,user_id=0,group_id=0", dev)); err != nil {
@@ -184,13 +197,13 @@ func TestSlowMountTableIsKept(t *testing.T) {
 			// A connection serves one mount: the rest is seen with it.
 			break
 		}
-		if !slow() {
+		if !listed() {
 			t.Fatalf("mount %d is not seen", i)
 		}
 		if err := unix.Unmount(dir, unix.MNT_DETACH); err != nil {
 			t.Fatal(err)
 		}
-		if slow() {
+		if listed() {
 			t.Fatalf("unmount %d is not seen", i)
 		}
 	}
