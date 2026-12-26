@@ -443,3 +443,46 @@ func TestUnpinOfAServiceWantedAgain(t *testing.T) {
 	wantState(t, db, StateStopped)
 	wantActive(t, set, 0)
 }
+
+// A start that took back its put-off stop can come up with a dependency still
+// waiting for its own. The service is then restarted after that dependency. It
+// was up without it, for good where only an operator starts what that waits for.
+func TestStartedWhileItsDependencyWaits(t *testing.T) {
+	for _, pinned := range []bool{false, true} {
+		t.Run(fmt.Sprint("pinned ", pinned), func(t *testing.T) {
+			set, _ := newTestSet()
+			svcs := addTestSvcs(t, set, "gate", "db", "app")
+			gate, db, app := svcs[0], svcs[1], svcs[2]
+			gate.SetManualStart(true)
+			app.autoStart = false
+			for _, d := range [][2]*testSvc{{db, gate}, {app, db}} {
+				if err := set.AddDependency(d[0], d[1], DepRegular); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set.StartService(gate)
+			set.StartService(app)
+			set.StopService(gate)
+			wantState(t, app, StateStarting)
+			set.StartServiceUnlessShuttingDown(app, pinned)
+			wantState(t, gate, StateStopped)
+			wantState(t, db, StateStarting)
+			app.autoStart = true
+			startedNow(set, app)
+			if pinned {
+				wantState(t, app, StateStarted)
+				set.UnpinService(app)
+			}
+			wantState(t, app, StateStarting)
+			wantCounts(t, app, 1, 1)
+
+			set.StartService(gate)
+			for _, s := range svcs {
+				wantState(t, s, StateStarted)
+			}
+			wantCounts(t, app, 2, 1)
+			set.StopAllServices(ShutdownPoweroff)
+			wantActive(t, set, 0)
+		})
+	}
+}

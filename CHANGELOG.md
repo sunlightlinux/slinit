@@ -780,6 +780,13 @@ verified with `git tag -v`.
   capability or a system call the unit gives up, fails now as it does
   under systemd; `ExecStartPre=+` runs it outside. A file converted
   earlier is not affected.
+- **A service could be up while a dependency of it was still waiting to
+  start.** A scripted service was running its start command, one of the
+  services below its dependency was stopped, and a start of the scripted
+  service took back the stop that this made for it. Once its command had
+  ended it was STARTED, with the dependency STARTING, for good where that
+  waited for a service with `manual = yes`. It is started again now, after
+  the dependency.
 
 ## [4.24.2] — 2026-12-26
 

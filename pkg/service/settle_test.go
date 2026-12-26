@@ -48,8 +48,8 @@ func TestReleaseCallsOffTheStartItsRequireQueued(t *testing.T) {
 }
 
 // s, up still, is starting again with its dependency when that fails; app,
-// whose start could not be interrupted, is up by then. s waits for app to
-// stop, and app is told to.
+// whose start could not be interrupted, came up by then, and waits for s to
+// start again. Neither is left up.
 func TestFailedDependencyOfAServiceThatIsUpStopsItsDependents(t *testing.T) {
 	set, _ := newTestSet()
 	svcs := addTestSvcs(t, set, "dep", "s", "app", "other")
@@ -70,7 +70,7 @@ func TestFailedDependencyOfAServiceThatIsUpStopsItsDependents(t *testing.T) {
 	wantState(t, dep, StateStopping)
 	wantState(t, s, StateStarting)
 	startedNow(set, app)
-	wantState(t, app, StateStarted)
+	wantState(t, app, StateStarting)
 	dep.autoStart = false
 	stoppedNow(set, other)
 	wantState(t, dep, StateStarting)

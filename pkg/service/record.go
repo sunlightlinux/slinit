@@ -6406,7 +6406,8 @@ func (sr *ServiceRecord) Started() {
 // there for good, and this service would run without it. It does what
 // stopDependents would have done had the start been interruptible:
 // restart with a dependency that is restarting, stop with one that is
-// stopping for good. It reports whether it found one.
+// stopping for good. One that waits for a dependency of its own, down
+// meanwhile, is as good as restarting. It reports whether it found one.
 //
 // A start pin puts the stop off (doStop), so the unpin calls this again
 // (Unpin, the dept-pin recompute in DoPropagation): forgotten there, the
@@ -6435,6 +6436,14 @@ func (sr *ServiceRecord) followStoppingDependency() bool {
 			if !dep.WaitingOn || !dr.staysDown() {
 				continue
 			}
+		} else if dep.DepType != DepMilestone && dr.state.Load() == StateStarting &&
+			dr.waitingForDeps && !dr.checkDepsStarted() {
+			// Its stop was taken back when what it depends on had gone
+			// already, and it waits for that, which may never come.
+			// This service starts again after it.
+			sr.stopReason = ReasonDepRestart
+			sr.doStop(true)
+			return true
 		} else if dr.state.Load() != StateStopping || !dr.waitingForDeps {
 			continue
 		}
