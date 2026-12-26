@@ -1,6 +1,9 @@
 package service
 
 import (
+	"fmt"
+	"math/rand"
+	"slices"
 	"testing"
 	"time"
 )
@@ -62,6 +65,11 @@ func TestRelationNamersFollowTheSet(t *testing.T) {
 	set.AddService(late)
 	late.SetPartOf([]string{"x"}) // after it is in the set
 	check("late part of x", late)
+	set.RemoveService(late)
+	set.RemoveService(m3)
+	if r := set.relNamers[relPartOf]; len(r.of) != 0 || len(r.in) != 0 {
+		t.Errorf("kept for services that are gone: %v, %v", r.of, r.in)
+	}
 }
 
 // A conflict reaches the other side whichever declares it, by an alias
@@ -105,5 +113,110 @@ func TestConflictsBothSidesAndAlias(t *testing.T) {
 				t.Errorf("b %v after a's start, want stopped: %v", b.State(), c.stops)
 			}
 		})
+	}
+}
+
+// Where every service declares a relation, a start or a stop looks at those
+// that name it, not at all that name somebody.
+func TestRelationsCostLinearWhereAllDeclareOne(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		set  func(rec *ServiceRecord, i int)
+	}{
+		{"conflicts", func(rec *ServiceRecord, i int) { rec.SetConflicts([]string{fmt.Sprintf("not%d", i)}) }},
+		{"part-of", func(rec *ServiceRecord, i int) { rec.SetPartOf([]string{fmt.Sprintf("not%d", i)}) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ratio := costRatio(1000, func(n int) time.Duration {
+				set, _ := newTestSet()
+				all := make([]Service, n)
+				for i := range all {
+					all[i] = NewInternalService(set, fmt.Sprintf("s%d", i))
+					c.set(all[i].Record(), i)
+					set.AddService(all[i])
+				}
+				begin := time.Now()
+				for _, s := range all {
+					set.StartService(s)
+				}
+				for _, s := range all {
+					set.StopService(s)
+				}
+				return time.Since(begin)
+			})
+			if ratio > 9 {
+				t.Errorf("4 times the services cost %.1f times the start and stop, want about 4", ratio)
+			}
+		})
+	}
+}
+
+// Who names a service is what a look at every list says, each once,
+// whatever has changed between two questions: lists, aliases, services
+// coming, going and replaced, and records made for one that are not in the
+// set yet, or never come to it.
+func TestRelationNamersAgreeWithTheScan(t *testing.T) {
+	rnd := rand.New(rand.NewSource(7))
+	names := []string{"a", "b", "c", "d", "e", "x", "y", "z"} // the last three only as aliases
+	found, none := 0, 0
+	for g := range 300 {
+		set, _ := newTestSet()
+		lists := func(s Service) {
+			var l []string
+			for range rnd.Intn(4) {
+				l = append(l, names[rnd.Intn(len(names))])
+			}
+			s.Record().SetPartOf(l)
+		}
+		for step := range 60 {
+			name := names[rnd.Intn(5)]
+			s := set.FindService(name, false)
+			switch op := rnd.Intn(9); {
+			case op <= 1:
+				nu := NewInternalService(set, name)
+				if rnd.Intn(3) == 0 {
+					nu.Record().SetProvides(names[rnd.Intn(len(names))])
+				}
+				lists(nu)
+				if r, there := set.records[name]; there && op == 0 {
+					set.ReplaceService(r, nu)
+				} else {
+					set.AddService(nu)
+				}
+			case op == 2:
+				lists(NewInternalService(set, name)) // a reload that fails
+			case s == nil:
+			case op == 3:
+				set.RemoveService(s)
+			case op <= 5:
+				lists(s)
+			default:
+				set.RegisterAlias(names[rnd.Intn(len(names))], s)
+			}
+			for _, svc := range set.ListServices() {
+				var want, got []string
+				for n, s := range set.records {
+					if s != svc && set.namesLocked(s.Record().partOf, svc) != "" {
+						want = append(want, n)
+					}
+				}
+				for _, s := range set.partOfMembers(svc) {
+					got = append(got, s.Name())
+				}
+				slices.Sort(want)
+				slices.Sort(got)
+				if !slices.Equal(got, want) {
+					t.Fatalf("set %d, step %d: %s is named by %v, the scan says %v", g, step, svc.Name(), got, want)
+				}
+				if len(want) > 0 {
+					found++
+				} else {
+					none++
+				}
+			}
+		}
+	}
+	if found < 2000 || none < 2000 {
+		t.Fatalf("%d named, %d not: the test looks at one answer only", found, none)
 	}
 }

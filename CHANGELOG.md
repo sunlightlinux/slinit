@@ -367,6 +367,14 @@ verified with `git tag -v`.
 - **Loading a service description looks at the disk three times less**, 17
   system calls instead of 20, and takes 10 % less CPU time.
 
+- **Many services with `conflicts`, `part-of`, `upholds` or
+  `stop-propagated-from` start and stop faster.** At the start or stop of
+  any service slinit went through all that declare the relation, to find
+  those that name this one. It finds them by the name now. The shutdown of
+  4000 services that are part of one takes 9 ms of CPU time, was 1.9 s; the
+  boot of 4000 that each declare a conflict 135 ms, was 957 ms. With a few
+  dozen such services there is nothing to notice.
+
 - **Stopping many `dynamic-user` services with a `state-directory` (or a
   cache, logs or runtime one) no longer takes the square of their number.**
   Before each closes its directory slinit asks whether another service uses

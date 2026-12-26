@@ -34,7 +34,7 @@ func (ss *ServiceSet) upholdOnStarted(svc Service) {
 func (ss *ServiceSet) upheldByActive(name string) bool {
 	ss.mu.RLock()
 	defer ss.mu.RUnlock()
-	for n := range ss.relNamers[relUpholds] {
+	for n := range ss.relNamers[relUpholds].of[name] {
 		s := ss.records[n]
 		if s != nil && n != name && s.State() == StateStarted && slices.Contains(s.Record().upholds, name) {
 			return true

@@ -93,9 +93,9 @@ type ServiceSet struct {
 	// partOfGen numbers part-of restart waves (partof.go).
 	partOfGen uint64
 	// relNamers holds, per by-name relation, the names of the services
-	// that declare it, so a start or stop looks at those and not at
-	// every record (relations.go). Under mu.
-	relNamers [relationCount]map[string]struct{}
+	// that declare it, by whom they name, so a start or stop looks at
+	// those and not at every record (relations.go). Under mu.
+	relNamers [relationCount]relationNamers
 	// onFailureQueue holds on-failure starts until the queues are
 	// drained (onfailure.go).
 	onFailureQueue []onFailureStart

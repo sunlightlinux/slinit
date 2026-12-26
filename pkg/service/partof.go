@@ -13,27 +13,27 @@ package service
 // nothing to the dependency graph (no start, no order, no edge a client
 // sees).
 
-// namesLocked reports whether list names svc: by its own name, or by an
-// alias the set resolves to it (a systemd alias symlink the loader
-// followed, a provides), as a by-name relation to dbus.service means
-// dbus-broker when that is what dbus loads. A name that is a loaded
+// namesLocked returns what list names svc by, "" when it does not: the
+// first entry that is its own name, or an alias the set resolves to it (a
+// systemd alias symlink the loader followed, a provides), as a by-name
+// relation to dbus.service means dbus-broker when that is what dbus loads. A name that is a loaded
 // service's own is that service, as FindService resolves it: an alias
 // of the same name (a provides) does not match too. Caller holds mu
 // (read).
-func (ss *ServiceSet) namesLocked(list []string, svc Service) bool {
+func (ss *ServiceSet) namesLocked(list []string, svc Service) string {
 	name := svc.Name()
 	for _, n := range list {
 		if n == name {
-			return true
+			return n
 		}
 		if _, real := ss.records[n]; real {
 			continue
 		}
 		if a, ok := ss.aliases[n]; ok && a == svc {
-			return true
+			return n
 		}
 	}
-	return false
+	return ""
 }
 
 // partOfMembers returns the loaded services that name svc in part-of.
