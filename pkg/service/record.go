@@ -4917,6 +4917,9 @@ func (sr *ServiceRecord) CanInterruptStop() bool {
 	if h, ok := sr.self.(interface{ stopHasProcess() bool }); ok && h.stopHasProcess() {
 		return false
 	}
+	if sr.runAnew && sr.hasExited() {
+		return false // a new run is asked for (wantNewRun), after this stop
+	}
 	return sr.waitingForDeps && !sr.forceStop && !sr.restarting && !stateHookBusy(sr.self)
 }
 
@@ -6249,7 +6252,7 @@ func (sr *ServiceRecord) keepRun() bool {
 // before. That one is still there to undo should the start not get that
 // far. Caller holds queueMu.
 func (sr *ServiceRecord) wantNewRun() {
-	if sr.recordType == TypeScripted && sr.state.Load() == StateStopping {
+	if (sr.recordType == TypeScripted || sr.hasExited()) && sr.state.Load() == StateStopping {
 		sr.runAnew = true
 	}
 }

@@ -448,3 +448,44 @@ func TestRemainAfterExitWhileTheStopWaitsCgroup(t *testing.T) {
 		})
 	}
 }
+
+// A timer or a watched path that finds the service on its way down, its
+// process gone, gets its run, once the stop has ended.
+func TestRemainAfterExitNewRunWhileStopping(t *testing.T) {
+	spec, err := ParseCalendar("daily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range exitedKinds {
+		for name, tc := range map[string]struct {
+			fire func(*ServiceSet, Service) bool
+			want string
+		}{
+			"timer": {(*ServiceSet).calendarFire, "run stop run stop"},
+			"path": {func(set *ServiceSet, svc Service) bool {
+				set.StartOnPath(svc, "/y", func() {})
+				return true
+			}, "run stop run stop/y"},
+		} {
+			t.Run(kind+", "+name, func(t *testing.T) {
+				set, _ := newTestSet()
+				log := filepath.Join(t.TempDir(), "log")
+				svc := newExited(set, kind, log)
+				set.WithGraphLock(func() { svc.Record().startOnCalendar = spec })
+				set.StartService(svc)
+				waitExited(t, set, svc)
+				release := stopHeldByDependent(t, set, svc)
+				if !tc.fire(set, svc) {
+					t.Fatal("not taken")
+				}
+				release()
+				waitUntil(t, "the new run", func() bool { return wordsIn(t, log) == "run stop run" })
+				waitExited(t, set, svc)
+				stopWithin(t, set, svc, 5*time.Second)
+				if got := wordsIn(t, log); got != tc.want {
+					t.Errorf("ran %q, want %q", got, tc.want)
+				}
+			})
+		}
+	}
+}
