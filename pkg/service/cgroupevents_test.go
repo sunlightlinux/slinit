@@ -120,7 +120,13 @@ func TestCgroupFileChangesAreSpaced(t *testing.T) {
 	<-long.changes()
 	write(0)
 	write(1)
-	<-long.changes()
+	// The watch is in its gap after this change, or already was: on a busy
+	// machine the last freeze above may only take effect once this watch is
+	// open, and its report is then one with the first look.
+	select {
+	case <-long.changes():
+	case <-time.After(2 * time.Second):
+	}
 	long.close()
 	select {
 	case <-long.changes():

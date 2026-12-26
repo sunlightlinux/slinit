@@ -489,6 +489,10 @@ same code with that test corrected.
 
 ### Tests
 
+- Two tests no longer fail on a busy machine: the one of a slow sync at
+  shutdown allows its writer more time between checks, and the one of
+  spaced cgroup reports no longer waits for ever for a report that was
+  one with the first.
 - **`pkg/control`: `TestUnloadAfterAnotherClientHasEnded` failed once on
   the GitHub runner** (round 221 of 300, on the v4.24.1 cut). Its client
   is in the test's own process, and it ended by closing its socket; a

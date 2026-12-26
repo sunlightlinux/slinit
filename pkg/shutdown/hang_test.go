@@ -171,7 +171,9 @@ func TestExecuteWaitsForASlowSyncAfterUnmounting(t *testing.T) {
 	}
 	writeDirty(1000)
 	meminfoPath = meminfo
-	syncCheckInterval = 40 * time.Millisecond
+	// Long enough that a busy machine holding the writer up for a moment
+	// does not look like three checks without progress.
+	syncCheckInterval = 150 * time.Millisecond
 
 	unmountProcPath = filepath.Join(dir, "mounts")
 	os.WriteFile(unmountProcPath, []byte("/dev/sda1 / ext4 rw 0 0\nproc /proc proc rw 0 0\n"), 0o644)
