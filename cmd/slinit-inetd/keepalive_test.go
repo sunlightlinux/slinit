@@ -2,6 +2,7 @@ package main
 
 import (
 	"net"
+	"os"
 	"testing"
 	"time"
 
@@ -74,5 +75,53 @@ func TestConnectionKeepsTheListenersKeepAlive(t *testing.T) {
 	}
 	if c := keepAliveOf(pair[0]); c.Enable {
 		t.Errorf("a Unix socket has the TCP keepalive %+v", c)
+	}
+}
+
+// An MPTCP listener, which Go makes where the kernel has it, was taken for
+// no TCP one, and its connections had Go's 15 seconds.
+func TestConnectionKeepsTheKeepAliveOfAnMPTCPListener(t *testing.T) {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, unix.IPPROTO_MPTCP)
+	if err != nil {
+		t.Skipf("no MPTCP here: %v", err)
+	}
+	f := os.NewFile(uintptr(fd), "mptcp")
+	defer f.Close()
+	if err := unix.Bind(fd, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Skipf("no loopback: %v", err)
+	}
+	if err := unix.Listen(fd, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_KEEPALIVE, 1); err != nil {
+		t.Fatal(err)
+	}
+	timed := unix.SetsockoptInt(fd, unix.SOL_TCP, unix.TCP_KEEPIDLE, 77) == nil
+	config := keepAliveOf(fd)
+	if !config.Enable || timed && config.Idle != 77*time.Second {
+		t.Fatalf("read %+v from the listener (times settable: %v)", config, timed)
+	}
+	base, err := net.FileListener(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Close()
+	peer, err := net.Dial("tcp", base.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	conn, err := keepAliveListener{base, config}.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	cf, err := conn.(*net.TCPConn).File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cf.Close()
+	if v, err := unix.GetsockoptInt(int(cf.Fd()), unix.SOL_TCP, unix.TCP_KEEPIDLE); err == nil && v == 15 {
+		t.Errorf("the connection has Go's keepalive time, %d s; the listener's is %v", v, config.Idle)
 	}
 }

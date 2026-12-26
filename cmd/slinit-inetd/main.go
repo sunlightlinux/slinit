@@ -274,13 +274,26 @@ func keepAliveOf(fd int) (c net.KeepAliveConfig) {
 		}
 		return v
 	}
-	if get(unix.SOL_SOCKET, unix.SO_KEEPALIVE) == 0 || get(unix.SOL_SOCKET, unix.SO_PROTOCOL) != unix.IPPROTO_TCP {
+	if get(unix.SOL_SOCKET, unix.SO_KEEPALIVE) == 0 {
 		return c
 	}
-	c.Idle = time.Duration(get(unix.SOL_TCP, unix.TCP_KEEPIDLE)) * time.Second
-	c.Interval = time.Duration(get(unix.SOL_TCP, unix.TCP_KEEPINTVL)) * time.Second
-	c.Count = get(unix.SOL_TCP, unix.TCP_KEEPCNT)
-	c.Enable = c.Idle > 0 && c.Interval > 0 && c.Count > 0
+	// Go listens with MPTCP where the kernel has it, slinit's listeners
+	// included.
+	if p := get(unix.SOL_SOCKET, unix.SO_PROTOCOL); p != unix.IPPROTO_TCP && p != unix.IPPROTO_MPTCP {
+		return c
+	}
+	// A kernel that does not tell a time of an MPTCP socket does not let
+	// Go's Accept set one either: -1 leaves what the connection inherited.
+	or := func(n int) int {
+		if n <= 0 {
+			return -1
+		}
+		return n
+	}
+	c.Idle = time.Duration(or(get(unix.SOL_TCP, unix.TCP_KEEPIDLE))) * time.Second
+	c.Interval = time.Duration(or(get(unix.SOL_TCP, unix.TCP_KEEPINTVL))) * time.Second
+	c.Count = or(get(unix.SOL_TCP, unix.TCP_KEEPCNT))
+	c.Enable = true
 	return c
 }
 

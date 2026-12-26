@@ -164,7 +164,8 @@ verified with `git tag -v`.
   taken for the command to run.
 - **`socket-accept`: a connection has the keepalive of its listener.**
   slinit-inetd gave every TCP connection Go's own keepalive, a probe
-  after 15 seconds, also where `socket-keepalive = yes` asks for the
+  after 15 seconds, on an MPTCP listener too (what slinit opens where
+  the kernel has it), also where `socket-keepalive = yes` asks for the
   kernel's (two hours by default, as the manual says). Connections of a
   service without `socket-keepalive` keep what they had.
 - **`ConditionPathExistsGlob=` of a unit takes braces and `[!...]`**, as
