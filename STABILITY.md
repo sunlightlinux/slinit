@@ -332,6 +332,44 @@ Changes this policy would not have allowed:
   had not, and because a service with a network of its own saw the host's
   interfaces.
 
+- **v4.0.7 brought what 4.1 to 4.24 fixed onto the LTS line, in one
+  patch, and not all of it is a security fix.** It has 43 entries
+  under *Security*, 267 under *Fixed* and 2 under *Changed*, taken
+  from `main` in eight batches on 2026-12-25 and 2026-12-26; it adds no
+  directive, option, command or flag. Most of what a working setup can
+  notice comes with a security fix, which the [Exceptions](#exceptions)
+  allow: a sandbox path follows only root's links, `/` is refused as a
+  sandbox mount, a `dynamic-user` start is refused on a directory
+  another running service uses, and so on. These do not, and by this
+  policy they belonged in a minor:
+
+  - a value from `env-dir` or an environment generator replaces an
+    earlier entry of the same name, and an env-file is limited to 1 MiB;
+  - `failure-action` fires for a boot service that cannot be started,
+    where it was dropped in silence, so `reboot` there reboots at
+    every boot;
+  - a `start` whose hard dependency is on its way down brings the
+    dependency up again, and a stop waits for a dependent that came up
+    meanwhile;
+  - a reload that changes `cgroup` or `slice` of a running service
+    takes effect at the next start;
+  - a service on a `tty-path` no longer waits for the line's carrier;
+  - a start without `dynamic-user` takes over a directory owned by a
+    UID of the pool, an administrator's account in that range included.
+
+  They shipped on 4.0.x because each removes a fault from the line
+  people run. The release's first
+  paragraphs are a *Compat* note that lists them with the security
+  changes, and say what was not tried before the cut: the changes to
+  the end of a shutdown had run in tests and virtual machines only.
+  Bringing 310 fixes at once had its own cost, found before the cut
+  and not after: one fix of the first batch came without the commit
+  that later corrected it on `main` and left setuid and setgid on a
+  file whose owner a tmpfiles line changed, and another broke a start
+  that hides `/proc` under `protect-system`. A search of `main` for
+  the later corrections of every fix brought found both, and both
+  were closed. That search is now part of bringing a fix to the line.
+
 - **v4.0.3 and v4.0.4 carried behaviour changes onto the LTS line, in
   patches, on purpose.** Both followed audits of the whole tree. 4.0.3
   has 23 entries under *Changed* and 4.0.4 has 13: each fixes a fault,
