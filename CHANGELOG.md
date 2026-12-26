@@ -71,6 +71,18 @@ verified with `git tag -v`.
   `ENOSYS` too. The call is refused either way. Compatibility: only a
   service that relied on being killed for a call slinit has no name for
   sees a difference.
+### Changed
+
+- **What a process writes to `/dev/kmsg` is logged under its own name.**
+  `dracut: Mounted root` was an entry of `kernel` with that whole text; it
+  is now one of `dracut` with the message `Mounted root`, and the pid of
+  `name[123]:` is in `SYSLOG_PID` and in the short output, as in
+  systemd-journald. The kernel's own messages are as before. Such an entry
+  is still found by `-k` and `-u kernel`; a script that looked for it with
+  `-t kernel`, or searched the message for `dracut:`, needs `-t dracut`.
+- **A syslog message that names another process than its sender keeps that
+  pid**, in `SYSLOG_PID` (`logger --id=77`, a relay). It was dropped.
+
 ### Fixed
 
 - **`slinit-journalctl --verify --directory` always failed on a sealed
@@ -84,6 +96,14 @@ verified with `git tag -v`.
   could not be verified that day.** The current file went on with seals in
   it and a header that says it has none. It is now rotated, and a sealed
   one started.
+- **Kernel messages with a backslash or a letter that is not ASCII were
+  shown as `\x5c` or `\xc3\xa9`** (USB product names, for example). The
+  kernel escapes them in `/dev/kmsg`; the journal now undoes that, in the
+  message and in `KERNEL_DEVICE` / `KERNEL_SUBSYSTEM`, as
+  systemd-journald does. Bytes that are not UTF-8 stay escaped.
+- **Kernel messages lost in a burst left no trace in the journal.** When
+  the kernel overwrites records before they are read, a warning now says
+  how many: "Missed N kernel messages".
 
 ## [4.24.2] — 2026-12-26
 

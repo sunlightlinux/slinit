@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"strconv"
@@ -217,7 +218,7 @@ func (r *SyslogReader) handle(data, oob []byte) {
 		return
 	}
 
-	evt := ParseSyslog(data)
+	evt := parseSyslog(data, int(cred.Pid))
 	if evt == nil {
 		return
 	}
@@ -369,7 +370,18 @@ func procIdentity(pid int) (comm, exe string) {
 // it is the sender's clock, and the event is stamped on arrival.
 //
 // Returns nil for a message that is empty once whitespace is trimmed.
-func ParseSyslog(data []byte) *Event {
+func ParseSyslog(data []byte) *Event { return parseSyslog(data, 0) }
+
+// SyslogPIDField is the pid a message says it is from, in "name[123]: ".
+// It is the sender's word; _PID is the kernel's.
+const SyslogPIDField = "SYSLOG_PID"
+
+// parseSyslog is ParseSyslog for a message of the process sender. A pid in
+// the message that is not that one is kept in SYSLOG_PID: logger --id and
+// what logs for others name another process there. systemd-journald keeps
+// each; one that only repeats _PID would be a map for every message in the
+// ring PID 1 holds.
+func parseSyslog(data []byte, sender int) *Event {
 	s := strings.TrimRight(string(data), " \t\r\n\x00")
 	s = strings.TrimLeft(s, " \t\r\n")
 
@@ -378,7 +390,7 @@ func ParseSyslog(data []byte) *Event {
 		pri, s = p, rest
 	}
 	s = skipSyslogTimestamp(s)
-	ident, s := parseSyslogIdent(s)
+	ident, pid, s := parseSyslogIdent(s)
 	if s == "" {
 		return nil
 	}
@@ -388,7 +400,18 @@ func ParseSyslog(data []byte) *Event {
 	if fac := pri >> 3; fac != 0 {
 		e.Fields = FacilityFields(fac)
 	}
+	if pid != "" && pid != strconv.Itoa(sender) {
+		e.Fields = withSyslogPID(e.Fields, pid)
+	}
 	return e
+}
+
+// withSyslogPID is fields, which may be a shared map, with SYSLOG_PID.
+func withSyslogPID(fields map[string]string, pid string) map[string]string {
+	out := make(map[string]string, len(fields)+1)
+	maps.Copy(out, fields)
+	out[SyslogPIDField] = pid
+	return out
 }
 
 // facilityFields holds one read-only Fields map per facility a <PRI> of
@@ -467,31 +490,34 @@ func skipSyslogTimestamp(s string) string {
 // parseSyslogIdent splits off a leading "IDENT:" or "IDENT[PID]:" word.
 // The word runs to the first whitespace and must end in ':'; otherwise
 // the message has no identifier and is returned whole. The bracketed pid
-// is the sender's claim and is not kept: the kernel's is. One space after
-// the colon is the separator and is dropped.
-func parseSyslogIdent(s string) (string, string) {
+// is the sender's claim, "" when it is no pid. One space after the colon
+// is the separator and is dropped.
+func parseSyslogIdent(s string) (ident, pid, rest string) {
 	end := strings.IndexAny(s, " \t\n")
 	if end < 0 {
 		end = len(s)
 	}
 	word := s[:end]
 	if len(word) < 2 || word[len(word)-1] != ':' {
-		return "", s
+		return "", "", s
 	}
-	ident := word[:len(word)-1]
+	ident = word[:len(word)-1]
 	if strings.HasSuffix(ident, "]") {
 		if open := strings.LastIndexByte(ident, '['); open >= 0 {
+			if n, err := strconv.ParseInt(ident[open+1:len(ident)-1], 10, 32); err == nil && n > 0 {
+				pid = strconv.FormatInt(n, 10)
+			}
 			ident = ident[:open]
 		}
 	}
-	rest := s[end:]
+	rest = s[end:]
 	if rest != "" {
 		rest = rest[1:]
 	}
 	// An identifier longer than a file name is more likely a message
 	// that happens to contain a colon than a program's name.
 	if ident == "" || len(ident) > 255 {
-		return "", rest
+		return "", pid, rest
 	}
-	return ident, rest
+	return ident, pid, rest
 }

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -39,7 +40,8 @@ const KmsgPath = "/dev/kmsg"
 //   - MICROSECONDS is monotonic time since boot × 1000
 //   - FLAG is 'c' for a message continued to next line, '-' otherwise
 //   - The header's own KEY=VALUE pairs are not used.
-//   - MESSAGE is the free-form log text.
+//   - MESSAGE is the free-form log text, with what is not printable
+//     ASCII in it, and a backslash, as \xNN (kmsgUnescape).
 //   - The lines after it that start with a space are the record's
 //     dictionary, what the driver attached with dev_printk():
 //     SUBSYSTEM=pci, DEVICE=+pci:0000:04:00.0. They belong to the
@@ -52,6 +54,9 @@ type KmsgReader struct {
 	file    *os.File
 	stop    chan struct{}
 	done    chan struct{}
+
+	// next is the number the next record should have, 0 before the first.
+	next uint64
 }
 
 // NewKmsgReader opens /dev/kmsg for reading. Returns an error if the
@@ -119,7 +124,11 @@ func (r *KmsgReader) Run(ctx context.Context) {
 		}
 
 		if scanner.Scan() {
-			for _, evt := range parseKmsgRecords(scanner.Text()) {
+			chunk := scanner.Text()
+			if n := r.missed(chunk); n > 0 {
+				_ = r.emitter.Emit(kmsgMissedEvent(n))
+			}
+			for _, evt := range parseKmsgRecords(chunk) {
 				_ = r.emitter.Emit(evt)
 			}
 			continue
@@ -159,6 +168,71 @@ func (r *KmsgReader) Run(ctx context.Context) {
 			scanner = newKmsgScanner(r.file)
 		}
 	}
+}
+
+// missed is how many records were overwritten between the last chunk and
+// this one, by the kernel's numbers of them, and takes note of this one's.
+// What was gone before the first record read is not counted: after a soft
+// reboot that is most of the uptime's.
+func (r *KmsgReader) missed(chunk string) (n uint64) {
+	for line := range strings.SplitSeq(chunk, "\n") {
+		if line == "" || line[0] == ' ' || line[0] == '\t' {
+			continue
+		}
+		header, _, ok := strings.Cut(line, ";")
+		parts := strings.SplitN(header, ",", 3)
+		if !ok || len(parts) < 3 {
+			continue
+		}
+		seq, err := strconv.ParseUint(parts[1], 10, 64)
+		if err != nil || seq == math.MaxUint64 {
+			continue
+		}
+		if r.next != 0 && seq > r.next {
+			n += seq - r.next
+		}
+		r.next = seq + 1
+	}
+	return n
+}
+
+// messageJournalMissed is SD_MESSAGE_JOURNAL_MISSED, the MESSAGE_ID
+// systemd-journald says the same with.
+const messageJournalMissed = "e9bf28e6e834481bb6f48f548ad13606"
+
+func kmsgMissedEvent(n uint64) *Event {
+	return &Event{
+		Msg:              fmt.Sprintf("Missed %d kernel messages", n),
+		Prio:             PriorityWarning,
+		SyslogIdentifier: "slinit",
+		Fields:           map[string]string{"MESSAGE_ID": messageJournalMissed},
+	}
+}
+
+// kmsgUnescape undoes the \xNN the kernel writes in /dev/kmsg for a
+// backslash, a control character and every byte that is not ASCII, as
+// systemd-journald does. A NUL stays as it was written, and so does the
+// whole text when the bytes are no UTF-8: the journal's way to the disk
+// has no place for those, and the escapes say more than a U+FFFD.
+func kmsgUnescape(s string) string {
+	if !strings.Contains(s, `\x`) {
+		return s
+	}
+	b := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) && s[i+1] == 'x' {
+			if v, err := strconv.ParseUint(s[i+2:i+4], 16, 8); err == nil && v != 0 {
+				b = append(b, byte(v))
+				i += 3
+				continue
+			}
+		}
+		b = append(b, s[i])
+	}
+	if !utf8.Valid(b) {
+		return s
+	}
+	return string(b)
 }
 
 // kmsgRetryable reports whether Run reads on after a read error. EPIPE
@@ -268,7 +342,7 @@ func parseKmsgRecords(chunk string) []*Event {
 			}
 			cur.Fields, own = f, true
 		}
-		cur.Fields[name] = val
+		cur.Fields[name] = kmsgUnescape(val)
 	}
 	return out
 }
@@ -313,13 +387,21 @@ func parseKmsgLine(line string) *Event {
 	// older than what was written before it.
 	_ = parts[2]
 
-	return &Event{
-		Msg:       msg,
+	e := &Event{
 		Prio:      sev,
 		Transport: TransportKernel,
 		Unit:      "kernel",
 		Fields:    FacilityFields(fac),
 	}
+	if fac != 0 {
+		// A process wrote it, as "dracut: ..." or "name[123]: ...".
+		var pid string
+		if e.SyslogIdentifier, pid, msg = parseSyslogIdent(msg); pid != "" {
+			e.Fields = withSyslogPID(e.Fields, pid)
+		}
+	}
+	e.Msg = kmsgUnescape(msg)
+	return e
 }
 
 // Kernel timestamps are stored in these fields (microseconds) next to

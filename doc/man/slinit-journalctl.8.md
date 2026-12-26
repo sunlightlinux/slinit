@@ -99,7 +99,10 @@ driver logged for a device carries **KERNEL_SUBSYSTEM** and
 **KERNEL_DEVICE**, what systemd-journald records as
 **_KERNEL_SUBSYSTEM** and **_KERNEL_DEVICE**
 (**KERNEL_SUBSYSTEM=pci**), and the STARTED event of a start that a
-condition skipped carries the reason in **SLINIT_START_SKIPPED**. The names
+condition skipped carries the reason in **SLINIT_START_SKIPPED**. A message
+that says it is from another process than the one that sent it, as
+**logger --id** has it, carries that pid in **SYSLOG_PID**, and so does one
+written to */dev/kmsg* that names a pid (since 4.25.0). The names
 **-o verbose** and **--fields** use instead of export's, **UNIT**,
 **TRANSPORT**, **TS_NSEC**, **MTS_NSEC** and **BTS_NSEC**, are not export's: they
 match only a field of that name an entry's sender set, which export
@@ -218,7 +221,11 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 
 **-k**, **--dmesg**
 :   Show only kernel (kmsg) events. slinit reads */dev/kmsg* directly
-    from boot start.
+    from boot start. What a process wrote there is among them, under the
+    name it gave (**dracut: ...**, **udevd[312]: ...**) (since 4.25.0;
+    before, as **kernel** with the name in the message). When the kernel
+    overwrote messages before they were read, an entry of **slinit** says
+    how many (since 4.25.0); **-k** does not show it.
 
 **-m**, **--merge**
 :   Accepted for parity; no-op on slinit's single-source setup.

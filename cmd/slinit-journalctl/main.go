@@ -4907,6 +4907,10 @@ func renderShort(out io.Writer, e *journal.Event, tf timeFormat, ro renderOpts) 
 		// Slinit-internal event without a target PID → no bracket.
 	case e.Pid > 0:
 		pidPart = fmt.Sprintf("[%d]", e.Pid)
+	case e.Fields[journal.SyslogPIDField] != "":
+		// What was written to /dev/kmsg: the writer's word, as in
+		// journalctl.
+		pidPart = "[" + ro.displayField(e.Fields[journal.SyslogPIDField]) + "]"
 	}
 	var prefix string
 	if ro.noHostname {
