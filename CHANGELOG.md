@@ -247,8 +247,17 @@ verified with `git tag -v`.
   unit mounts, unmounts and remounts; a swap unit runs swapon and swapoff;
   an automount unit mounts at the first access and unmounts after
   `TimeoutIdleSec=`. The name has to be the escaped path, as in systemd.
+  One that was started as a dependency stays up when what needed it stops
+  or crashes, as in systemd: only a stop of the unit itself, or the
+  shutdown, unmounts it. Something mounted there before by hand is taken
+  as the mount, and treated the same.
   `slinit-mount` has the commands they run (`mount`, `umount`, `swapon`,
   `swapoff`, `automount`).
+
+- **`stop-when-unneeded = never`**: the service stays up when the last
+  service that needs it lets go of it, where slinit stops one that only a
+  dependency had started. `.mount`, `.automount` and `.swap` units have it,
+  unless they say `StopWhenUnneeded=yes`.
 
 - **`slinitctl preset` and `preset-all`** enable or disable services as
   systemd's `system-preset/*.preset` files say, for package scriptlets

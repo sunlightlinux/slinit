@@ -222,6 +222,24 @@ func TestMountUnitsOnTheWay(t *testing.T) {
 	}
 }
 
+// What pulled a unit in lets go of it: the mount stays. A unit may ask for
+// the other.
+func TestMountUnitStaysWhenReleased(t *testing.T) {
+	dl, _ := mountLoader(t, map[string]string{
+		"srv-a.mount":     "[Mount]\nWhat=tmpfs\n",
+		"srv-a.automount": "[Automount]\n",
+		"srv-b.mount":     "[Unit]\nStopWhenUnneeded=no\n[Mount]\nWhat=tmpfs\n",
+		"srv-c.mount":     "[Unit]\nStopWhenUnneeded=yes\n[Mount]\nWhat=tmpfs\n",
+		"srv-s.swap":      "[Swap]\nWhat=/srv/s\n",
+		"u.service":       "[Unit]\nRequiresMountsFor=/srv/a\n[Service]\nExecStart=/bin/true\n",
+	}, nil)
+	for name, want := range map[string]bool{"srv-a.mount": true, "srv-a.automount": true, "srv-b.mount": true, "srv-c.mount": false, "srv-s.swap": true, "u": false} {
+		if d := mountDesc(t, dl, name); d.NeverUnneeded != want || d.StopWhenUnneeded != (name == "srv-c.mount") {
+			t.Errorf("%s: never %v, stop-when-unneeded %v", name, d.NeverUnneeded, d.StopWhenUnneeded)
+		}
+	}
+}
+
 // A slinit description, a mask and a .service of the very name keep
 // their places.
 func TestMountUnitNames(t *testing.T) {

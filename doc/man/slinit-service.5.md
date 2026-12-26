@@ -1494,10 +1494,16 @@ error. Repeat the line for several targets.
     (e.g. `dbus`, `journald`). **slinitctl \--force stop** overrides
     it.
 
-**stop-when-unneeded**=*yes*|*no*
+**stop-when-unneeded**=*yes*|*no*|*never*
 :   When *yes*, the service stops as soon as no dependent needs it
-    anymore. Mirrors systemd's **StopWhenUnneeded=**. Default *no*
-    (the service stays up until explicitly stopped or shutdown).
+    anymore. Mirrors systemd's **StopWhenUnneeded=**. Default *no*: a
+    service that was started by name stays up until it is stopped or the
+    system shuts down; one that only a dependency started stops when the
+    last service that holds it stops. With *never* (since 4.25.0) that one
+    stays up too, as every unit does in systemd: it goes on as if started
+    by name. The services of **.mount**, **.automount** and **.swap** units
+    have *never*, so that a filesystem is not unmounted because a service
+    on it stopped.
     Combine with soft dependencies to build cache-style services
     that spin up on first demand and evaporate when idle.
 

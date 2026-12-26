@@ -24,10 +24,29 @@ mount -o remount,size=3m /srv/t655-tmp
 timeout 20 slinitctl --system reload-signal "$T" 2>&1
 assert_contains "$(mnt /srv/t655-tmp)" "size=1024k" "a reload remounts with the unit's Options="
 
+# The service that needed it stops: the mount and its files stay.
 timeout 20 slinitctl --system stop test-655 2>&1
+wait_for_service test-655 STOPPED 10
+assert_service_state "$T" STARTED "the mount unit stays up when its dependent stops"
+assert_exit_code "test -d /srv/t655-tmp/data" 0 "and the files on it are there"
 timeout 20 slinitctl --system stop "$T" 2>&1
 wait_for_service "$T" STOPPED 10
-assert_eq "$(mnt /srv/t655-tmp)" "" "the stop unmounted it"
+assert_eq "$(mnt /srv/t655-tmp)" "" "the stop of the unit itself unmounted it"
+
+# Mounted by hand before the service starts: neither its start nor its
+# stop touches that.
+mount -t tmpfs mine /srv/t655-tmp
+echo precious > /srv/t655-tmp/file
+timeout 20 slinitctl --system start test-655 2>&1
+assert_service_state "$T" STARTED "the unit takes what is mounted already"
+timeout 20 slinitctl --system stop test-655 2>&1
+wait_for_service test-655 STOPPED 10
+assert_contains "$(mnt /srv/t655-tmp)" "mine /srv/t655-tmp" "a mount made by hand stays when the dependent stops"
+assert_eq "$(mnt /srv/t655-tmp | wc -l)" "1" "with nothing mounted over it"
+assert_eq "$(cat /srv/t655-tmp/file)" "precious" "and its file is there"
+timeout 20 slinitctl --system stop "$T" 2>&1
+wait_for_service "$T" STOPPED 10
+assert_eq "$(mnt /srv/t655-tmp)" "" "a stop of the unit unmounts it"
 sed -i 's/size=1m/size=2m/' "/etc/systemd/system/$T"
 timeout 20 slinitctl --system reload "$T" 2>&1
 timeout 20 slinitctl --system start "$T" 2>&1

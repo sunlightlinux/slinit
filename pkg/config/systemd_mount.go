@@ -275,6 +275,12 @@ func convertMountUnit(cfg *SystemdConfig, abs, unit string, unitDirs []string) (
 	if err := m.verify(unit); err != nil {
 		return nil, nil, err
 	}
+	// systemd stops no unit because what pulled it in has stopped. slinit
+	// stops any service then, but here that would unmount a filesystem that
+	// is in use, or that was mounted by hand before.
+	if v, _ := cfg.hasMapped("stop-when-unneeded"); v != "yes" {
+		cfg.setMapped("stop-when-unneeded", "never")
+	}
 	switch m.suffix {
 	case ".mount":
 		m.mountService(cfg)

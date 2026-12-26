@@ -41,6 +41,15 @@ stop-when-unneeded = yes
 	if !desc.StopWhenUnneeded {
 		t.Error("stop-when-unneeded = yes did not stick")
 	}
+	for v, want := range map[string]bool{"never": true, "never\nstop-when-unneeded = no": false} {
+		desc, err := parseServiceContent("type = process\ncommand = /bin/true\nstop-when-unneeded = "+v+"\n", "")
+		if err != nil || desc.StopWhenUnneeded || desc.NeverUnneeded != want {
+			t.Errorf("%q: never is %v, want %v (%v)", v, desc.NeverUnneeded, want, err)
+		}
+	}
+	if _, err := parseServiceContent("type = process\ncommand = /bin/true\nstop-when-unneeded = maybe\n", ""); err == nil {
+		t.Error("stop-when-unneeded = maybe taken")
+	}
 }
 
 // TestParseRestartRandomizedDelay covers both duration and negative

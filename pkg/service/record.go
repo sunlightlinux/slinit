@@ -156,6 +156,9 @@ type ServiceRecord struct {
 	// no dependent is holding it up AND the operator hasn't explicitly
 	// started it. Checked in dependentStopped after the usual bookkeeping.
 	stopWhenUnneeded bool
+	// stop-when-unneeded = never: the last dependent that lets go leaves
+	// the service up (stayWhenReleased).
+	neverUnneeded bool
 
 	// upstart-style "normal exit": exit codes / signals that count as
 	// success, suppressing respawn even when autoRestart=RestartAlways.
@@ -2767,6 +2770,7 @@ func (sr *ServiceRecord) SetManualStart(v bool)               { sr.manualStart =
 func (sr *ServiceRecord) SetRefuseManualStart(v bool)         { sr.refuseManualStart = v }
 func (sr *ServiceRecord) SetRefuseManualStop(v bool)          { sr.refuseManualStop = v }
 func (sr *ServiceRecord) SetStopWhenUnneeded(v bool)          { sr.stopWhenUnneeded = v }
+func (sr *ServiceRecord) SetNeverUnneeded(v bool)             { sr.neverUnneeded = v }
 
 func (sr *ServiceRecord) SetNormalExitCodes(c []int) { sr.normalExitCodes = c }
 
@@ -5261,8 +5265,27 @@ func (sr *ServiceRecord) dropDelayedNote() {
 	}
 }
 
+// stayWhenReleased has a service with stop-when-unneeded = never go on when
+// its last holder lets go: the hold becomes its explicit activation, as in
+// leaveStarting, so that a stop of the service itself and the shutdown end
+// it as any service started by hand. Not one that is to stop already, or
+// has not begun to start; and not a release by the service's own end
+// (Release without issueStop). Reports whether it took the hold.
+func (sr *ServiceRecord) stayWhenReleased() bool {
+	st := sr.state.Load()
+	if !sr.neverUnneeded || sr.requiredBy != 1 || sr.startExplicit || sr.services.IsShuttingDown() ||
+		sr.desired.Load() != StateStarted || (st != StateStarted && st != StateStarting) {
+		return false
+	}
+	sr.startExplicit = true
+	return true
+}
+
 // Release decrements the required_by count and triggers stop if appropriate.
 func (sr *ServiceRecord) Release(issueStop bool) {
+	if issueStop && sr.stayWhenReleased() {
+		return
+	}
 	sr.requiredBy--
 	if sr.requiredBy == 0 {
 		// A start that a Require queued, and that has not run yet, was

@@ -724,7 +724,10 @@ runs **swapon**(8) and **swapoff**(8) with its **Priority=** and
 **Options=**. An automount unit is a daemon, **slinit-mount**(8), that
 mounts what the *.mount* unit of its name says at the first access and
 unmounts it after **TimeoutIdleSec=**; the service of the *.mount* unit
-stays stopped then. As in systemd the unit's name has to be its path
+stays stopped then. One of these that was started as a dependency stays up
+when what needed it stops or crashes: only a stop of its own, or the
+shutdown, unmounts it (**stop-when-unneeded = never**, see
+**slinit-service**(5)). As in systemd the unit's name has to be its path
 (**systemd-escape -p \--suffix=mount** */srv/my-data* is
 *srv-my\x2ddata.mount*), or the unit is refused, and so is one for */* or
 an API filesystem such as */dev/shm*. The mount units on the way to

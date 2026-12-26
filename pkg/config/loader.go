@@ -3206,6 +3206,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetRefuseManualStart(desc.RefuseManualStart)
 	rec.SetRefuseManualStop(desc.RefuseManualStop)
 	rec.SetStopWhenUnneeded(desc.StopWhenUnneeded)
+	rec.SetNeverUnneeded(desc.NeverUnneeded)
 	rec.SetNormalExitCodes(desc.NormalExitCodes)
 	rec.SetRestartForceExitCodes(desc.RestartForceExitCodes)
 	rec.SetRestartForceExitSignals(desc.RestartForceExitSignals)

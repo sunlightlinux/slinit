@@ -239,6 +239,9 @@ type ServiceDescription struct {
 	// StopWhenUnneeded (systemd): auto-stop when the last dependent falls
 	// away and no explicit hold is in place. Complement of manual=yes.
 	StopWhenUnneeded bool
+	// NeverUnneeded is stop-when-unneeded = never: the service stays up
+	// when the last dependent lets go of it.
+	NeverUnneeded bool
 	// upstart-style "normal exit": exit codes / signals that count as
 	// success and suppress respawn even with restart=yes. Empty means
 	// "use the built-in defaults" (code 0 + admin signals like SIGTERM
@@ -2427,11 +2430,15 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		}
 		desc.RefuseManualStop = b
 	case "stop-when-unneeded":
+		if value == "never" {
+			desc.StopWhenUnneeded, desc.NeverUnneeded = false, true
+			break
+		}
 		b, err := parseBool(value)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w, or never", err)
 		}
-		desc.StopWhenUnneeded = b
+		desc.StopWhenUnneeded, desc.NeverUnneeded = b, false
 	case "normal-exit":
 		codes, sigs, err := parseNormalExit(value)
 		if err != nil {
