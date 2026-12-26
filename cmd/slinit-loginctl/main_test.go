@@ -158,6 +158,43 @@ func TestHelpVerb(t *testing.T) {
 	}
 }
 
+// -p NAME=VALUE shows the property only with that value, as loginctl's.
+func TestShowPropertyWithValue(t *testing.T) {
+	b := newFakeBus()
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-p", "Seat=seat0"}, "Seat=seat0\n"},
+		{[]string{"-p", "Seat=seat1"}, ""},
+		{[]string{"-P", "Seat=seat0"}, "seat0\n"},
+		{[]string{"-P", "Seat=seat1"}, ""},
+		{[]string{"-p", "Seat=seat"}, ""},
+		{[]string{"-p", "User=1000", "-p", "VTNr=3", "-p", "Leader=1"}, "User=1000\nVTNr=3\n"},
+		{[]string{"-p", "Active=1", "-p", "Remote=off", "-p", "IdleHint=yes"}, "Active=yes\nRemote=no\n"},
+		{[]string{"-p", "Active=maybe"}, ""},
+		{[]string{"-p", "Display="}, "Display=\n"},
+		{[]string{"-p", "Seat="}, ""},
+		// The plain name goes first, then the first value given.
+		{[]string{"-p", "Seat=seat1", "-p", "Seat"}, "Seat=seat0\n"},
+		{[]string{"-p", "Seat=seat1", "-p", "Seat=seat0"}, ""},
+		// Names before the comma, the value all after the "=".
+		{[]string{"-p", "Id,Seat=seat0"}, "Id=c2\nSeat=seat0\n"},
+		{[]string{"-p", "Id,Seat=seat0,seat1"}, "Id=c2\n"},
+	} {
+		if got := run(t, b, append([]string{"show-session", "c2"}, tc.args...)...); got != tc.want {
+			t.Errorf("%q: %q, want %q", tc.args, got, tc.want)
+		}
+	}
+	// A list is shown whatever it holds, a value with no text form never.
+	if got := run(t, b, "show-user", "1000", "-p", "Sessions=c9"); got != "Sessions=c7 c2\n" {
+		t.Errorf("a list with a value: %q", got)
+	}
+	if got := run(t, b, "show-session", "-p", "PreparingForShutdownWithMetadata=[unprintable]"); got != "" {
+		t.Errorf("a map with a value: %q", got)
+	}
+}
+
 // The tables match systemd 262's loginctl byte for byte: numbers right-
 // aligned, ids sorted as strings, and the footer always plural.
 func TestListOutput(t *testing.T) {

@@ -133,11 +133,7 @@ func parseArgs(argv []string) (options, error) {
 			if err != nil {
 				return opts, err
 			}
-			for _, p := range strings.Split(v, ",") {
-				if p != "" {
-					opts.property = append(opts.property, p)
-				}
-			}
+			opts.property = append(opts.property, propertyNames(v)...)
 			continue
 		}
 		if v, ok, err := flagValue(argv, &i, a, "", "-P"); ok {
@@ -305,6 +301,23 @@ func parseArgs(argv []string) (options, error) {
 	return opts, nil
 }
 
+// propertyNames splits what -p was given: names separated by commas, the
+// last of which may be NAME=VALUE. The value is all that follows, commas
+// too.
+func propertyNames(s string) []string {
+	names, value, hasValue := strings.Cut(s, "=")
+	var out []string
+	for _, p := range strings.Split(names, ",") {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	if hasValue && !strings.HasSuffix(names, ",") && len(out) > 0 {
+		out[len(out)-1] += "=" + value
+	}
+	return out
+}
+
 // journalOutputs are the modes of -o, which slinit-journalctl takes.
 var journalOutputs = []string{
 	"short", "short-full", "short-iso", "short-iso-precise", "short-precise",
@@ -378,7 +391,7 @@ Options:
      --no-legend           Do not show the headers and footers
      --json=MODE           List as JSON: pretty, short or off
   -j                       Same as --json=pretty on a terminal, --json=short otherwise
-  -p --property=NAME       Show only properties by this name
+  -p --property=NAME       Show only properties by this name, or NAME=VALUE
      --value               When showing properties, only print the value
   -P NAME                  Equivalent to --value --property=NAME
   -a --all                 Show all properties, including empty ones

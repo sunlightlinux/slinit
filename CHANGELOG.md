@@ -109,6 +109,9 @@ verified with `git tag -v`.
   usage errors, and did nothing.
 - **`slinit-loginctl help`** prints the help, as loginctl's does. It was
   an unknown command.
+- **`slinit-loginctl -p NAME=VALUE`** (and `-P`) shows the property only
+  if it has that value, as loginctl's does. It showed nothing before,
+  whatever the value.
 
 ### Fixed
 

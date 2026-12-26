@@ -142,7 +142,11 @@ polkit, for a user, allows overriding it).
 
 **-p**, **--property**=*NAME*
 :   With a **show-** command, print only these properties. May be given
-    more than once, or as a comma-separated list.
+    more than once, or as a comma-separated list. *NAME*=*VALUE* prints
+    the property only if it has that value, as printed without the name
+    (since 4.25.0; it printed nothing before); for a boolean *1*, *true*
+    and *on* are *yes*. A list is printed whatever it holds, as loginctl
+    does, and everything after the *=* is the value, commas included.
 
 **--value**
 :   With a **show-** command, print the values without the names.

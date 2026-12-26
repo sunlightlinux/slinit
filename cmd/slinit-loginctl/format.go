@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -546,19 +547,19 @@ func showObject(w io.Writer, b login1, p dbus.ObjectPath, iface string, o option
 		names = append(names, k)
 	}
 	sort.Strings(names)
-	want := map[string]bool{}
-	for _, n := range o.property {
-		want[n] = true
-	}
 	for _, k := range names {
-		if len(want) > 0 && !want[k] {
+		wanted, expected := wantedProperty(o.property, k)
+		if !wanted {
 			continue
 		}
 		v := formatValue(k, props[k].Value())
+		if expected != nil && !hasValue(props[k].Value(), v, *expected) {
+			continue
+		}
 		// A string of several lines is named as unprintable, a type with
 		// no text form is left out, as in systemd.
 		_, isText := props[k].Value().(string)
-		if (v == "" || (v == unprintable && !isText)) && !o.all && len(want) == 0 {
+		if (v == "" || (v == unprintable && !isText)) && !o.all && len(o.property) == 0 {
 			continue
 		}
 		if o.value {
@@ -568,6 +569,49 @@ func showObject(w io.Writer, b login1, p dbus.ObjectPath, iface string, o option
 		}
 	}
 	return nil
+}
+
+// wantedProperty says whether -p asks for a property, all of them when it
+// was not given, and which value alone it is to be shown with, nil for any:
+// NAME goes before NAME=VALUE, and the first NAME=VALUE counts, as in
+// systemd's bus_message_print_all_properties.
+func wantedProperty(filter []string, name string) (wanted bool, expected *string) {
+	if len(filter) == 0 || slices.Contains(filter, name) {
+		return true, nil
+	}
+	for _, f := range filter {
+		if v, ok := strings.CutPrefix(f, name+"="); ok {
+			return true, &v
+		}
+	}
+	return false, nil
+}
+
+// hasValue says whether a property, shown as text, has the value -p asked
+// for. As in systemd, a boolean is compared as one, a list is shown whatever
+// it holds, and what has no text form has no value.
+func hasValue(v any, text, expected string) bool {
+	switch v.(type) {
+	case string:
+		return text == expected
+	case bool:
+		switch strings.ToLower(expected) {
+		case "1", "yes", "y", "true", "t", "on":
+			return text == "yes"
+		case "0", "no", "n", "false", "f", "off":
+			return text == "no"
+		}
+		return false
+	}
+	if text == unprintable {
+		return false
+	}
+	if x, ok := v.([]any); ok && len(x) == 2 { // a reference such as (so)
+		if _, ok := x[1].(dbus.ObjectPath); ok {
+			return text == expected
+		}
+	}
+	return reflect.ValueOf(v).Kind() == reflect.Slice || text == expected
 }
 
 // formatValue renders a property as systemd's show does: yes/no for
