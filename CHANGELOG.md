@@ -24,6 +24,26 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Changed
+
+- **An allow-list `system-call-filter` answers a system call newer than
+  slinit's table with `ENOSYS`** instead of `system-call-error-number`
+  (by default, a kill). A new C library tries new calls and falls back
+  when the kernel has none, so a service filtered with
+  `@system-service` was killed at the first such try; systemd answers
+  `ENOSYS` too. The call is refused either way. Compatibility: only a
+  service that relied on being killed for a call slinit has no name for
+  sees a difference.
+- **What a process writes to `/dev/kmsg` is logged under its own name.**
+  `dracut: Mounted root` was an entry of `kernel` with that whole text; it
+  is now one of `dracut` with the message `Mounted root`, and the pid of
+  `name[123]:` is in `SYSLOG_PID` and in the short output, as in
+  systemd-journald. The kernel's own messages are as before. Such an entry
+  is still found by `-k` and `-u kernel`; a script that looked for it with
+  `-t kernel`, or searched the message for `dracut:`, needs `-t dracut`.
+- **A syslog message that names another process than its sender keeps that
+  pid**, in `SYSLOG_PID` (`logger --id=77`, a relay). It was dropped.
+
 ### Added
 
 - `slinitctl mask --now` masks a service and then stops it, as
@@ -35,6 +55,10 @@ verified with `git tag -v`.
   `--property` and `--value` before the command too (since 4.25.0), as
   `systemctl` does: `slinitctl --failed`, `slinitctl --now disable x`.
   Each was `Unknown command`.
+- **`slinit-journalctl --file` takes several files**: given more than once,
+  or as a shell pattern (`--file='/mnt/log/2026-12-*.journal'`), as in
+  journalctl. They are read as one journal; `--verify` and `--header`
+  report each. The last `--file` used to replace the others silently.
 
 ### Fixed
 
@@ -60,38 +84,6 @@ verified with `git tag -v`.
   did not run at all; now the call is refused with the errno the unit
   gives. An allow-list from which a later `~` line takes part of
   `@default` was refused too, and is now converted.
-
-### Changed
-
-- **An allow-list `system-call-filter` answers a system call newer than
-  slinit's table with `ENOSYS`** instead of `system-call-error-number`
-  (by default, a kill). A new C library tries new calls and falls back
-  when the kernel has none, so a service filtered with
-  `@system-service` was killed at the first such try; systemd answers
-  `ENOSYS` too. The call is refused either way. Compatibility: only a
-  service that relied on being killed for a call slinit has no name for
-  sees a difference.
-### Changed
-
-- **What a process writes to `/dev/kmsg` is logged under its own name.**
-  `dracut: Mounted root` was an entry of `kernel` with that whole text; it
-  is now one of `dracut` with the message `Mounted root`, and the pid of
-  `name[123]:` is in `SYSLOG_PID` and in the short output, as in
-  systemd-journald. The kernel's own messages are as before. Such an entry
-  is still found by `-k` and `-u kernel`; a script that looked for it with
-  `-t kernel`, or searched the message for `dracut:`, needs `-t dracut`.
-- **A syslog message that names another process than its sender keeps that
-  pid**, in `SYSLOG_PID` (`logger --id=77`, a relay). It was dropped.
-
-### Added
-
-- **`slinit-journalctl --file` takes several files**: given more than once,
-  or as a shell pattern (`--file='/mnt/log/2026-12-*.journal'`), as in
-  journalctl. They are read as one journal; `--verify` and `--header`
-  report each. The last `--file` used to replace the others silently.
-
-### Fixed
-
 - **`slinit-journalctl --verify --directory` always failed on a sealed
   journal.** The `shutdown-*.journal` file, in which PID 1 writes what is
   logged after the journal daemon has stopped, had no seals. The daemon now
@@ -122,9 +114,6 @@ verified with `git tag -v`.
   become them, where a note said "not carried". The one that hurt was
   `FreeBind=yes`: a unit that listens on an address the network brings up
   later failed to start at boot.
-
-### Fixed
-
 - **`socket-accept`: a connection has the keepalive of its listener.**
   slinit-inetd gave every TCP connection Go's own keepalive, a probe
   after 15 seconds, also where `socket-keepalive = yes` asks for the
