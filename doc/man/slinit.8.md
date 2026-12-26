@@ -838,7 +838,9 @@ and **socket-timestamping**, the service's **NonBlocking=** becomes
 **AcceptFileDescriptors=**, **KeepAliveTimeSec=**,
 **KeepAliveIntervalSec=**, **KeepAliveProbes=**, **DeferAcceptSec=**,
 **IPTOS=**, **IPTTL=**, **Mark=**, **TCPCongestion=** and **PipeSize=**
-the setting of their name (**socket-free-bind** and so on; since 4.25.0), and **Symlinks=** becomes **socket-symlinks**, each
+the setting of their name (**socket-free-bind** and so on; since 4.25.0), **BindToDevice=** becomes
+**socket-bind-to-device** (since 4.25.0: the service does not start without
+the interface), and **Symlinks=** becomes **socket-symlinks**, each
 for its own unit's Unix socket or FIFO (since 4.14.0; since 4.24.0 also where the
 service has several), so a daemon written to be handed its sockets
 (**LISTEN_FDS**) is started with them. An **ExecStartPost=systemctl

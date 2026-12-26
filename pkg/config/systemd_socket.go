@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/sunlightlinux/slinit/pkg/bpfiface"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -649,6 +650,7 @@ type sdSocketOpts struct {
 	passCred, passSec, passPktInfo, keepAlive string
 	rcvbuf, sndbuf, backlog                   string
 	priority, timestamping                    string
+	device                                    string // BindToDevice=
 	freeBind, transparent, broadcast, noDelay string
 	passPIDFD, acceptFDs                      string // acceptFDs: "no" or ""
 	keepAliveTime, keepAliveIntvl             string
@@ -675,6 +677,7 @@ var sdSocketOptKeys = map[string]struct {
 	"Backlog":               {"socket-backlog", func(o *sdSocketOpts) *string { return &o.backlog }},
 	"Priority":              {"socket-priority", func(o *sdSocketOpts) *string { return &o.priority }},
 	"Timestamping":          {"socket-timestamping", func(o *sdSocketOpts) *string { return &o.timestamping }},
+	"BindToDevice":          {"socket-bind-to-device", func(o *sdSocketOpts) *string { return &o.device }},
 	"FreeBind":              {"socket-free-bind", func(o *sdSocketOpts) *string { return &o.freeBind }},
 	"Transparent":           {"socket-transparent", func(o *sdSocketOpts) *string { return &o.transparent }},
 	"Broadcast":             {"socket-broadcast", func(o *sdSocketOpts) *string { return &o.broadcast }},
@@ -1250,9 +1253,19 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 				// that needs the label has to set it itself.
 				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s not carried: slinit sets no extended attribute on its sockets", name, key, val)})
 			case "BindToDevice":
-				if val != "" {
-					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: BindToDevice=%s not carried: slinit cannot bind a socket to an interface; the port is open on every interface", name, val)})
+				// config_parse_socket_bindtodevice: "*" is none, and a
+				// value that names no interface leaves the last one.
+				if val == "" || val == "*" {
+					s.opts.device = ""
+					continue
 				}
+				v, w := expandSpecifiers(cfg, key, val)
+				warns = append(warns, w...)
+				if err := bpfiface.ValidName(v); err != nil {
+					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: BindToDevice=%s ignored, as systemd ignores it: %v", name, val, err)})
+					continue
+				}
+				s.opts.device = v
 			case "IPAddressDeny", "IPIngressFilterPath", "IPEgressFilterPath":
 				// systemd opens the sockets in the socket unit's cgroup
 				// and filters them there; the filter of the service's

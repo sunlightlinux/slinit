@@ -240,6 +240,20 @@ verified with `git tag -v`.
   `--path-property=` (`--path-property=PathChanged=/etc/foo -- reload-foo`).
   There were only `--on-calendar` and `--on-active`, and the others were
   taken for the command to run.
+
+### Changed
+
+- **A `.socket` unit's `BindToDevice=` is followed**
+  (`socket-bind-to-device`). It was left out with a warning, and the
+  port was open on every interface instead of the one named. Compat: a
+  service whose socket unit names an interface that does not exist when
+  the service starts does not start now (`socket-bind-to-device eth1:
+  no such device`), where it listened everywhere; systemd waits for the
+  interface and then does not open the socket either. To have it back,
+  give the unit a drop-in with `BindToDevice=*`.
+
+### Fixed
+
 - **`socket-accept`: a connection has the keepalive of its listener.**
   slinit-inetd gave every TCP connection Go's own keepalive, a probe
   after 15 seconds, on an MPTCP listener too (what slinit opens where

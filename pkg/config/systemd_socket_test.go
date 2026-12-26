@@ -566,7 +566,7 @@ func TestSystemdSocketOptions(t *testing.T) {
 	dir = t.TempDir()
 	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/a\nReceiveBuffer=3G\nBacklog=0\nKeepAlive=perhaps\n"+
 		"PassCredentials=yes\nPassCredentials=\nDirectoryMode=0999\nPriority=high\nTimestamping=ms\n"+
-		"BindToDevice=eth0\n")
+		"BindToDevice=a/b\n")
 	desc, warns = sockConvert(t, dir, sockSvc)
 	if desc.SocketOpts.ReceiveBuffer != 0 || desc.SocketOpts.Backlog != 0 || desc.SocketOpts.KeepAlive ||
 		desc.SocketOpts.PassCredentials || desc.SocketOpts.DirectoryModes != nil || desc.SocketOpts.Priority != 0 ||
@@ -575,8 +575,7 @@ func TestSystemdSocketOptions(t *testing.T) {
 	}
 	for _, w := range []string{"ReceiveBuffer=3G left out", "Backlog=0 left out", "KeepAlive=perhaps left out",
 		"DirectoryMode=0999 left out", "Priority=high left out", "Timestamping=ms left out",
-		// What slinit has no setting for is said, not skipped.
-		"BindToDevice=eth0 not carried"} {
+		"BindToDevice=a/b ignored"} {
 		if !sockWarned(warns, w) {
 			t.Errorf("no %q in %v", w, warns)
 		}
@@ -598,6 +597,10 @@ func TestSystemdSocketInetOptions(t *testing.T) {
 		{set: "AcceptFileDescriptors=no\nAcceptFileDescriptors=yes"},
 		{set: "KeepAliveTimeSec=2min\nKeepAliveIntervalSec=1500ms\nKeepAliveProbes=5\nDeferAcceptSec=7",
 			want: service.SocketOptions{KeepAliveTime: 120, KeepAliveInterval: 1, KeepAliveProbes: 5, DeferAccept: 7}},
+		{set: "BindToDevice=eth0", want: service.SocketOptions{BindToDevice: "eth0"}},
+		{set: "BindToDevice=eth-%p", want: service.SocketOptions{BindToDevice: "eth-foo"}},
+		{set: "BindToDevice=eth0\nBindToDevice=*"},
+		{set: "BindToDevice=eth0\nBindToDevice=a/b", want: service.SocketOptions{BindToDevice: "eth0"}, warn: "BindToDevice=a/b ignored"},
 		{set: "KeepAliveTimeSec=1day", warn: "KeepAliveTimeSec=1day left out"},
 		{set: "DeferAcceptSec=10ms"},
 		{set: "IPTOS=throughput\nIPTTL=0x10\nMark=0x2a", want: service.SocketOptions{IPTOS: 9, IPTTL: 17, Mark: 43}},

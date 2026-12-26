@@ -443,7 +443,7 @@ and **Backlog** the matching **socket-\*** options (since 4.25.0 also
 **FreeBind**, **Transparent**, **Broadcast**, **NoDelay**, **PassPIDFD**,
 **AcceptFileDescriptors**, **KeepAliveTimeSec**, **KeepAliveIntervalSec**,
 **KeepAliveProbes**, **DeferAcceptSec**, **IPTOS**, **IPTTL**, **Mark**,
-**TCPCongestion** and **PipeSize**), **MaxConnections**
+**TCPCongestion**, **PipeSize** and **BindToDevice**), **MaxConnections**
 and **MaxConnectionsPerSource** (with **Accept=yes**)
 **socket-max-connections** and **socket-max-connections-per-source**,
 and an **ExecStartPost=systemctl \--user set-environment** *VAR*=*VALUE*
