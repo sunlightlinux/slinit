@@ -48,6 +48,7 @@ var lookFilters = []journal.QueryFilter{
 	{MinPriority: -1, GrepPattern: "long"},
 	{MinPriority: -1, Matches: [][]string{{"FREE=1", "_PID=2"}, {"_SEQNUM=17"}}},
 	{MinPriority: 2, Units: []string{"svc1"}, GrepPattern: "message"},
+	{MinPriority: 4, BootID: testBootID},
 }
 
 // A Look gives the entries, and the error, that reading each one and asking
