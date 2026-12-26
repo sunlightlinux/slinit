@@ -188,9 +188,17 @@ func TestVerifyNeedsFilesAndFailsInDirectory(t *testing.T) {
 		})
 		return out, errOut, err
 	}
+	// Alone it is for the system's journal, here of a host that has none.
+	old := listBootsJournalDirs
+	listBootsJournalDirs = []string{t.TempDir()}
+	t.Cleanup(func() { listBootsJournalDirs = old })
 	if _, _, err := run(options{verify: true, socketPath: keyDir + "/none"}); err == nil ||
-		!strings.Contains(err.Error(), "--directory") {
+		!strings.Contains(err.Error(), "no binary journal files") {
 		t.Errorf("--verify with nothing to verify: %v", err)
+	}
+	listBootsJournalDirs = []string{good}
+	if out, _, err := run(options{verify: true, fssKeyPath: keyPath}); err != nil || !strings.Contains(out, "a.journal: OK") {
+		t.Errorf("--verify of the system's journal: %q, %v", out, err)
 	}
 	out, _, err := run(options{verify: true, directory: good, fssKeyPath: keyPath})
 	if err != nil || !strings.Contains(out, "a.journal: OK") {

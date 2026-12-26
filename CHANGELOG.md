@@ -122,6 +122,8 @@ verified with `git tag -v`.
 - **`slinit-journald -max-level-store PRIORITY`** (systemd's
   `MaxLevelStore=`) stores only events of that priority or more severe.
   The default stores all, as before.
+- **`slinit-journalctl --verify` alone checks the system's journal**, as
+  journalctl does. It was an error without `--file` or `--directory`.
 
 ### Fixed
 

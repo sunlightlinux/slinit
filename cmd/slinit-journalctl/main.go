@@ -1846,7 +1846,10 @@ func runQuery(opts options) error {
 	// journal and exit 0, which a script took for a pass.
 	if opts.verify && opts.sourceFile == "" {
 		if opts.directory == "" {
-			return errors.New("--verify requires --file PATH or --directory DIR")
+			if opts.namespace != "" {
+				return errors.New("--verify of a namespace requires --file PATH or --directory DIR")
+			}
+			return runVerifySystem(opts, listBootsJournalDirs)
 		}
 		return runVerifyDir(opts)
 	}
@@ -3974,6 +3977,29 @@ func runVerifyDir(opts options) error {
 	files = slices.DeleteFunc(files, func(f string) bool { return !strings.HasSuffix(f, ".journal") })
 	if len(files) == 0 {
 		return fmt.Errorf("no binary journal files under %s", directoryOf(opts))
+	}
+	return runVerifyFiles(files, opts)
+}
+
+// runVerifySystem is runVerifyFiles for the system's journal, in dirs: the
+// persistent directory and the volatile one. A directory that is not there
+// is none; one that cannot be read is an error, as its files are not
+// verified.
+func runVerifySystem(opts options, dirs []string) error {
+	var files []string
+	for _, dir := range dirs {
+		if opts.root != "" {
+			dir = filepath.Join(opts.root, dir)
+		}
+		f, err := journalFilesUnder(dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		files = append(files, f...)
+	}
+	files = slices.DeleteFunc(files, func(f string) bool { return !strings.HasSuffix(f, ".journal") })
+	if len(files) == 0 {
+		return fmt.Errorf("no binary journal files under %s", strings.Join(dirs, " or "))
 	}
 	return runVerifyFiles(files, opts)
 }

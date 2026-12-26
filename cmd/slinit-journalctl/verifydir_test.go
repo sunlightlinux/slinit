@@ -44,3 +44,43 @@ func TestVerifyDirectoryWithShutdownTail(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// --verify alone is for the system's journal, which is in two directories,
+// one of which may not be there.
+func TestVerifySystemJournal(t *testing.T) {
+	root := t.TempDir()
+	keyPath := filepath.Join(root, "key")
+	key, err := journalbin.NewFSSKey(1795260000e6, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journalbin.SaveFSSKey(keyPath, key); err != nil {
+		t.Fatal(err)
+	}
+	opts := options{verify: true, root: root, fssKeyPath: keyPath}
+	dirs := []string{"/log", "/run"}
+	if err := runVerifySystem(opts, dirs); err == nil {
+		t.Error("no journal at all passed")
+	}
+	write := func(dir string, k *journalbin.FSSKey) {
+		t.Helper()
+		sink, err := journald.NewBinarySink(journald.BinarySinkOptions{Dir: dir, BootID: testBoot1, FSSKey: k})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sink.Handle(&journal.Event{BootID: testBoot1, Ts: 1795260900e9, Mts: 1e9, Msg: "m", Unit: "u"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := sink.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, "log"), key)
+	if err := runVerifySystem(opts, dirs); err != nil {
+		t.Error(err)
+	}
+	write(filepath.Join(root, "run"), nil)
+	if err := runVerifySystem(opts, dirs); err == nil {
+		t.Error("an unsealed file in the second directory passed")
+	}
+}
