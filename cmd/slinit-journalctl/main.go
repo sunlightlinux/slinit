@@ -5465,6 +5465,8 @@ func renderWithUnit(out io.Writer, e *journal.Event, ro renderOpts) error {
 	pid := shortDisplayPID(e)
 	if pid > 0 {
 		prefix += fmt.Sprintf("%s[%d]: ", ident, pid)
+	} else if said := e.Fields[journal.SyslogPIDField]; said != "" {
+		prefix += fmt.Sprintf("%s[%s]: ", ident, ro.displayField(said)) // as renderShort
 	} else {
 		prefix += fmt.Sprintf("%s: ", ident)
 	}
