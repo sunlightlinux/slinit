@@ -114,7 +114,7 @@ func (lb *LogBuffer) readLoop(pipeR *os.File, doneCh chan struct{}) {
 				if toAppend > remaining {
 					toAppend = remaining
 				}
-				lb.buf = append(lb.buf, tmp[:toAppend]...)
+				lb.addLocked(tmp[:toAppend])
 			}
 			// else: buffer full, discard (matches dinit proc-service.cc:267-278)
 			lb.mu.Unlock()
@@ -123,6 +123,17 @@ func (lb *LogBuffer) readLoop(pipeR *os.File, doneCh chan struct{}) {
 			return
 		}
 	}
+}
+
+// addLocked appends p, for which there is room. It grows buf itself: append
+// rounds up, to 75 MiB for a full buffer of 64 MiB. Caller holds lb.mu.
+func (lb *LogBuffer) addLocked(p []byte) {
+	if need := len(lb.buf) + len(p); need > cap(lb.buf) {
+		grown := make([]byte, len(lb.buf), min(max(need, 2*cap(lb.buf)), lb.bufMax))
+		copy(grown, lb.buf)
+		lb.buf = grown
+	}
+	lb.buf = append(lb.buf, p...)
 }
 
 // GetBuffer returns a copy of the current buffer contents.
@@ -161,7 +172,7 @@ func (lb *LogBuffer) AppendRestartMarker() {
 	if remaining < len(msg) {
 		return
 	}
-	lb.buf = append(lb.buf, msg...)
+	lb.addLocked([]byte(msg))
 }
 
 // WriteTestData writes data directly to the buffer (for testing only).

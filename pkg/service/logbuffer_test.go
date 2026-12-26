@@ -59,6 +59,29 @@ func TestLogBuffer_MaxSize(t *testing.T) {
 	}
 }
 
+// The memory of a full buffer is the limit, not what append makes of it.
+func TestLogBuffer_NoMoreMemoryThanTheLimit(t *testing.T) {
+	for _, limit := range []int{1, 100, 8192, 100000, 1 << 20} {
+		lb := NewLogBuffer(limit)
+		w, err := lb.CreatePipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		lb.StartReader()
+		line := []byte("a line of some service\n")
+		for n := 0; n < limit+len(line); n += len(line) {
+			if _, err := w.Write(line); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lb.CloseWriteEnd()
+		<-lb.doneCh
+		if len(lb.buf) != limit || cap(lb.buf) != limit {
+			t.Errorf("limit %d: %d bytes in %d", limit, len(lb.buf), cap(lb.buf))
+		}
+	}
+}
+
 func TestLogBuffer_Clear(t *testing.T) {
 	lb := NewLogBuffer(1024)
 
