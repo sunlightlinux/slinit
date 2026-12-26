@@ -603,6 +603,8 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 613 | journal-systemd-sockets | `slinit-journald --native-socket --stdout-socket` serves systemd-journald's client sockets (4.24.0): an entry in a datagram and one in a memfd are found by their fields, a stream's lines are entries with its identifier and priority, the sender is the kernel's word, a second daemon leaves both sockets alone, and they go with the daemon |
 | 614 | socket-unit-commands | the `ExecStartPre=-`, `ExecStartPost=` and `ExecStopPost=` of a socket unit (4.24.0) run as root around its socket, without the service's user and environment and not at a restart; a failing `socket-pre-start-command` fails the start, and a stop ends a `socket-post-start-command` that hangs |
 | 616 | bus-name-wait | `bus-name` on a real system bus: a service waits for a bus that comes later and is STARTED when its name appears, not before; its dependent waits as long; a name that never appears fails the start at `start-timeout` (4.24.0). Needs the bus image |
+| 617 | chained-restart-held | a service whose end both stops (`propagates-stop-to`) and starts (`chain-to`, `always-chain`) another one restarts it, also where a hard dependent or a `waits-for` holds that one (4.25.0) |
+| 618 | pinned-job-timeout | `job-timeout-sec` fails a start made with `start --pin`, and the pin goes with it (4.25.0) |
 | 652 | path-unit-glob | A `.path` unit's `PathExistsGlob=/run/test-652/*.{req,job}` (4.25.0): names that do not match start nothing, each file that does starts the service once with `TRIGGER_PATH` naming it, and `list-paths` shows the pattern |
 
 ## How It Works

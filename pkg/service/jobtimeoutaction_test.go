@@ -142,3 +142,46 @@ func TestJobTimeoutActionNotAfterAStop(t *testing.T) {
 	case <-time.After(500 * time.Millisecond):
 	}
 }
+
+// A start pin does not keep a start that has run out of its time: it fails,
+// and the pin goes with it, as for any start that fails. The pin of a
+// dependent that waits for it is no different. It stayed STARTING for good,
+// logged as failed.
+func TestJobTimeoutFailsAPinnedStart(t *testing.T) {
+	for _, how := range []string{"running", "waiting", "dependent"} {
+		t.Run(how, func(t *testing.T) {
+			set, _ := newTestSet()
+			sv := addTestSvcs(t, set, "slow", "app")
+			slow, app := sv[0], sv[1]
+			slow.autoStart = false
+			slow.interruptible = true
+			if err := set.AddDependency(app, slow, DepRegular); err != nil {
+				t.Fatal(err)
+			}
+			timed, pinned := slow, slow
+			switch how {
+			case "waiting":
+				timed, pinned = app, app
+			case "dependent":
+				pinned = app
+			}
+			timed.SetJobTimeout(100 * time.Millisecond)
+			set.StartServiceUnlessShuttingDown(pinned, true)
+			wantState(t, timed, StateStarting)
+			if got := waitState(t, timed, StateStopped, 10*time.Second); got != StateStopped {
+				t.Fatalf("%v long after its job timeout", got)
+			}
+			set.WithGraphLock(func() {
+				if !timed.IsFailed() || timed.stopReason != ReasonTimedOut {
+					t.Errorf("failed %v, reason %v", timed.IsFailed(), timed.stopReason)
+				}
+				if pinned.IsStartPinned() || slow.IsStartPinned() {
+					t.Error("still pinned")
+				}
+			})
+			set.StopService(slow)
+			wantState(t, app, StateStopped)
+			wantActive(t, set, 0)
+		})
+	}
+}

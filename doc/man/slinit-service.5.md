@@ -1871,7 +1871,8 @@ error. Repeat the line for several targets.
     Distinct from **start-timeout**, which times out only the start
     command; this covers the whole start, the wait for dependencies
     included (dependencies stuck in STARTING, a readiness notification
-    never received). A stop is bounded by **stop-timeout** only. `0`
+    never received). A start pinned with **start --pin** is failed too,
+    and loses the pin. A stop is bounded by **stop-timeout** only. `0`
     (default) disables. A *scripted* service whose start command has
     begun is stopped only once that command ends (its **start-timeout**
     still applies), unless it has **options** = *start-interruptible*,

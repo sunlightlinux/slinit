@@ -1,0 +1,4 @@
+type = process
+depends-on: hard-x
+command = /bin/sleep 6002
+restart = no

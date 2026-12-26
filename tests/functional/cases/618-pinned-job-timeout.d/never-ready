@@ -1,0 +1,8 @@
+type = process
+depends-on: system-init
+# It never says that it is ready, and only job-timeout-sec ends the start.
+command = /bin/sleep 6000
+ready-notification = pipefd:3
+start-timeout = 0
+job-timeout-sec = 2
+restart = no

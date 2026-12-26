@@ -1,0 +1,4 @@
+type = process
+waits-for: soft-x
+command = /bin/sleep 6002
+restart = no

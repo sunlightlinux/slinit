@@ -1,0 +1,8 @@
+type = process
+depends-on: system-init
+# Its end stops soft-x and starts it again: a restart.
+command = /bin/sleep 6000
+restart = no
+propagates-stop-to: soft-x
+chain-to = soft-x
+options = always-chain

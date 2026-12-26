@@ -1,0 +1,4 @@
+type = process
+depends-on: system-init
+command = /bin/sleep 6001
+restart = no

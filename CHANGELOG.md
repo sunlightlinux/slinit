@@ -350,6 +350,11 @@ verified with `git tag -v`.
   be read.** A `chain-to`, `on-failure` or `on-success` start waits for them
   where its service is not loaded. A stop asked for meanwhile
   dropped it, a release did not, and the service came up after it.
+- **`job-timeout-sec` and `job-running-timeout-sec` fail a pinned start
+  too.** With `slinitctl start --pin` the pin refused the stop: the log said
+  that the start failed, and the service stayed STARTING with no
+  timer left. So did one that a pinned service waited for. The start now
+  fails, and the pin goes with it, as at `start-timeout`.
 
 ## [4.24.2] — 2026-12-26
 

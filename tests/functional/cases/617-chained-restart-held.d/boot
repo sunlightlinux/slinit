@@ -1,0 +1,7 @@
+type = internal
+depends-on: system-init
+waits-for: hard-end
+waits-for: hard-app
+waits-for: soft-end
+waits-for: soft-app
+waits-for: test-runner
