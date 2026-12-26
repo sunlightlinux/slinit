@@ -133,6 +133,9 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 			unix.Close(fd)
 			return fail(err)
 		}
+		if afterStepHook != nil {
+			afterStepHook(comp)
+		}
 		var st unix.Stat_t
 		if err := unix.Fstat(child, &st); err != nil {
 			unix.Close(child)
@@ -155,6 +158,9 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 			unix.Close(fd)
 			fd, cur = child, st
 		case unix.S_IFLNK:
+			// The target of the link that was looked at, not of what has
+			// its name by now.
+			target, targetErr := readlinkat(child, "")
 			unix.Close(child)
 			if st.Uid != 0 && st.Uid != self && st.Uid != cur.Uid {
 				unix.Close(fd)
@@ -170,8 +176,13 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 			// user who can write two non-sticky directories can still move
 			// root's link from one to the other with rename(2); keeping
 			// links out of directories others can write is the admin's.
-			if trusted(st.Uid) && st.Nlink > 1 && cur.Mode&0o022 != 0 && !HardlinksProtected() {
+			if trusted(st.Uid) && cur.Mode&0o022 != 0 && !HardlinksProtected() &&
+				(st.Nlink > 1 || !soleNameAtOnce(fd, comp, &st)) {
 				unix.Close(fd)
+				if st.Nlink <= 1 {
+					return fail(refusal(descend, true,
+						"symlink %q changed its names while it was looked at (fs.protected_hardlinks is off)", comp))
+				}
 				return fail(refusal(descend, true,
 					"refusing symlink %q with %d hard links in a directory others can write (fs.protected_hardlinks is off)",
 					comp, st.Nlink))
@@ -183,10 +194,9 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 				unix.Close(fd)
 				return fail(unix.ELOOP)
 			}
-			target, err := readlinkat(fd, comp)
-			if err != nil {
+			if targetErr != nil {
 				unix.Close(fd)
-				return fail(err)
+				return fail(targetErr)
 			}
 			if filepath.IsAbs(target) {
 				unix.Close(fd)
@@ -258,6 +268,10 @@ var onFUSE = func(fd int) bool {
 func unsafeTransition(from, to, self uint32) bool {
 	return from != 0 && from != self && from != to
 }
+
+// afterStepHook, when set, runs right after chase opened a component: the
+// tests change its name there.
+var afterStepHook func(comp string)
 
 func readlinkat(dirfd int, name string) (string, error) {
 	buf := make([]byte, unix.PathMax)

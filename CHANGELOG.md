@@ -26,6 +26,11 @@ verified with `git tag -v`.
 
 ### Security
 
+- **A symlink in the path of a service's file, or of a `slinit-tmpfiles` or
+  `slinit-checkpath` one, is read as the link that was checked.** Its target
+  was read by its name again after the check of its owner. While
+  `fs.protected_hardlinks` is 0, one in a directory others can write must
+  also have no other name than that one.
 - **A service's `logfile`, `lock-file` and socket-unit files: the path must
   be the file's one name, in a directory others can write.** Only the number
   of its links was checked. Applies only while `fs.protected_hardlinks` is 0.

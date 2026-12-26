@@ -3,6 +3,7 @@ package safepath
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -221,5 +222,71 @@ func TestOpenFileForNameGone(t *testing.T) {
 		}
 		f.WriteString("line\n")
 		f.Close()
+	}
+}
+
+// A link is judged and read as the one that was opened, whatever has its
+// name a moment later; and with fs.protected_hardlinks off one whose name is
+// gone by then, in a directory others can write, is not followed.
+func TestLinkChangedWhileFollowed(t *testing.T) {
+	old := HardlinksProtected
+	defer func() { HardlinksProtected, afterStepHook = old, nil }()
+	self := uint32(os.Geteuid())
+	for _, c := range []struct {
+		name      string
+		protected bool
+		elsewhere bool // the link has a second name, in another directory
+		change    func(link, other string) error
+		want      string // the directory reached, "" for none
+	}{
+		{"nothing", false, false, func(string, string) error { return nil }, "first"},
+		{"replaced", true, false, func(link, other string) error {
+			if err := os.Symlink("second", other); err != nil {
+				return err
+			}
+			return os.Rename(other, link)
+		}, "first"},
+		{"removed", false, true, func(link, _ string) error { return os.Remove(link) }, ""},
+	} {
+		HardlinksProtected = func() bool { return c.protected }
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o777); err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range []string{"first", "second"} {
+			if err := os.Mkdir(filepath.Join(dir, d), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		link, other := filepath.Join(dir, "link"), filepath.Join(dir, "other")
+		if err := os.Symlink("first", link); err != nil {
+			t.Fatal(err)
+		}
+		if c.elsewhere {
+			if err := unix.Linkat(unix.AT_FDCWD, link, unix.AT_FDCWD, filepath.Join(t.TempDir(), "l"), 0); err != nil {
+				t.Skip(err)
+			}
+		}
+		changed := false
+		afterStepHook = func(comp string) {
+			if comp == "link" && !changed {
+				changed = true
+				if err := c.change(link, other); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		got := ""
+		if fd, _, err := OpenParentFor(filepath.Join(link, "f"), self); err == nil {
+			p, _ := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+			got = filepath.Base(p)
+			unix.Close(fd)
+		}
+		if !changed {
+			t.Fatalf("%s: the link was not opened", c.name)
+		}
+		if got != c.want {
+			t.Errorf("%s: reached %q, want %q", c.name, got, c.want)
+		}
 	}
 }
