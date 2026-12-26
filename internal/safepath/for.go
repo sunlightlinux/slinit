@@ -77,3 +77,27 @@ func OpenFileFor(path string, flags int, perm, self uint32) (int, error) {
 	}
 	return fd, nil
 }
+
+// WriteFileFor replaces the contents of the file at path, made with perm
+// if it is not there, opened as OpenFileFor opens it. The file is emptied
+// only once that has accepted it: O_TRUNC empties one that is then
+// refused. A FIFO nobody reads fails with ENXIO.
+func WriteFileFor(path string, data []byte, perm, self uint32) error {
+	fd, err := OpenFileFor(path, unix.O_WRONLY|unix.O_CREAT|unix.O_NONBLOCK, perm, self)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	if st, err := f.Stat(); err != nil {
+		return err
+	} else if st.Mode().IsRegular() { // a FIFO or a device cannot be cut
+		if err := f.Truncate(0); err != nil {
+			return err
+		}
+	}
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	return f.Close()
+}

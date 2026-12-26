@@ -26,6 +26,14 @@ verified with `git tag -v`.
 
 ### Security
 
+- **`slinit-start-stop-daemon`, `slinit-supervise-daemon`: a pidfile is
+  looked at before it is emptied.** `--make-pidfile` and the supervisor's
+  own files are now written under the rule slinit opens a service's
+  `log-file` by: a symlink in the path that a user could have planted, and
+  a file with more than one hard link in a directory others can write while
+  `fs.protected_hardlinks` is off, are refused and left as they are. The
+  supervisor then does not start; `slinit-start-stop-daemon` says so and
+  goes on without the pidfile, as with any it cannot write.
 - **`slinit-supervise-daemon`: `--user` with a numeric uid takes that
   user's group.** The uid was looked up as a name only, so without
   `--group` the daemon kept the caller's primary group, root's for a

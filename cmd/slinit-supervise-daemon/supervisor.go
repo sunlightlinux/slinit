@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/safepath"
 	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -526,27 +527,18 @@ func processAlive(pid int) bool {
 // the name resolved to, which pkg/service/bgprocess.go calls "an
 // arbitrary write primitive" where it opens service logs.
 //
-// A pre-existing symlink now fails with ELOOP rather than being
-// followed; a stale regular pid-file is still replaced, which is what
-// O_TRUNC is for. A FIFO nobody reads fails with ENXIO (O_NONBLOCK);
-// the open used to wait for a reader.
+// A symlink at path fails with ELOOP, and safepath refuses one on the way
+// that a user could have planted, and a hard link such a user could have
+// made to a file of root's; a stale regular pid-file is replaced. A FIFO
+// nobody reads fails with ENXIO; the open used to wait for a reader.
 func writePIDFile(path string, pid int) error {
 	return writeFileNoFollow(path, strconv.Itoa(pid)+"\n")
 }
 
-// writeFileNoFollow replaces path's contents, refusing a symlink as
-// writePIDFile explains.
+// writeFileNoFollow replaces path's contents, refusing what writePIDFile
+// explains.
 func writeFileNoFollow(path, content string) error {
-	f, err := os.OpenFile(path,
-		os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0644)
-	if err != nil {
-		return err
-	}
-	if _, err := f.WriteString(content); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
+	return safepath.WriteFileFor(path, []byte(content), 0o644, uint32(os.Geteuid()))
 }
 
 // superLogf writes verbose supervisor diagnostics to stderr, which is a
