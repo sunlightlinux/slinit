@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"math/bits"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -32,6 +34,7 @@ import (
 // cases but not for EVIOCGBIT, whose size is part of the request. Same
 // hand-rolled approach as the DRM master constants in syscalls_linux.go.
 const (
+	iocWrite     = 1
 	iocRead      = 2
 	iocNRShift   = 0
 	iocTypeShift = 8
@@ -41,6 +44,11 @@ const (
 
 func iocR(typ, nr, size uintptr) uintptr {
 	return (iocRead << iocDirShift) | (size << iocSizeShift) |
+		(typ << iocTypeShift) | (nr << iocNRShift)
+}
+
+func iocW(typ, nr, size uintptr) uintptr {
+	return (iocWrite << iocDirShift) | (size << iocSizeShift) |
 		(typ << iocTypeShift) | (nr << iocNRShift)
 }
 
@@ -402,8 +410,8 @@ func (w *buttonWatcher) run() {
 		// handles, at a priority below every event source, so what is
 		// queued is read first; here, after the events just read, and
 		// at most once a second (with a closed lid the loop wakes that often),
-		// since deciding "docked" reads sysfs, and a keyboard watched
-		// for its power key can wake the loop at typing speed.
+		// since deciding "docked" reads sysfs, and without an event mask
+		// (maskEvents) a keyboard wakes the loop at typing speed.
 		if time.Since(lastRecheck) >= time.Second {
 			lastRecheck = time.Now()
 			w.recheckLid()
@@ -496,6 +504,8 @@ const (
 	modAlt   = modLeftAlt | modRightAlt
 )
 
+var modifierKeys = []uint16{keyLeftShift, keyRightShift, keyLeftCtrl, keyRightCtrl, keyLeftAlt, keyRightAlt}
+
 func modifierOf(code uint16) uint8 {
 	switch code {
 	case keyLeftShift:
@@ -555,7 +565,7 @@ func (w *buttonWatcher) readModifiers(f *os.File) {
 		return
 	}
 	dev := int(f.Fd())
-	for _, code := range []uint16{keyLeftShift, keyRightShift, keyLeftCtrl, keyRightCtrl, keyLeftAlt, keyRightAlt} {
+	for _, code := range modifierKeys {
 		if bitSet(down, code) {
 			w.secureAttentionKey(dev, code, 1)
 		}
@@ -898,6 +908,7 @@ func (w *buttonWatcher) rescanDevices() []*os.File {
 				continue
 			}
 			w.held[p] = f
+			w.maskEvents(f)
 			w.readModifiers(f)
 		}
 		out = append(out, f)
@@ -931,28 +942,98 @@ func (w *buttonWatcher) rescanDevices() []*os.File {
 // conventional, not guaranteed, and a USB keyboard's power key lives on
 // a node called anything at all.
 func (w *buttonWatcher) interesting(f *os.File) bool {
-	// A dock switch is held too, so the lid's notion of docked comes
-	// from these devices' events rather than from opening every node.
-	if w.lidConfigured() && (hasEventCode(f, evSW, swLID) || hasEventCode(f, evSW, swDOCK)) {
-		return true
+	keys, switches := w.watched()
+	for _, code := range switches {
+		if hasEventCode(f, evSW, code) {
+			return true
+		}
 	}
-	if (w.cfg.PowerKey != actionIgnore || w.cfg.PowerKeyLongPress != actionIgnore) &&
-		(hasEventCode(f, evKey, keyPower) || hasEventCode(f, evKey, keyPower2)) {
-		return true
-	}
-	if (w.cfg.SuspendKey != actionIgnore || w.cfg.SuspendKeyLongPress != actionIgnore) && hasEventCode(f, evKey, keySleep) {
-		return true
-	}
-	if (w.cfg.HibernateKey != actionIgnore || w.cfg.HibernateKeyLongPress != actionIgnore) && hasEventCode(f, evKey, keySuspend) {
-		return true
-	}
-	if (w.cfg.RebootKey != actionIgnore || w.cfg.RebootKeyLongPress != actionIgnore) && hasEventCode(f, evKey, keyRestart) {
-		return true
-	}
-	if w.cfg.SecureAttentionKey != actionIgnore && hasEventCode(f, evKey, keyEsc) {
-		return true
+	for _, code := range keys {
+		if hasEventCode(f, evKey, code) {
+			return true
+		}
 	}
 	return false
+}
+
+// watched is the keys and switches that have an action.
+func (w *buttonWatcher) watched() (keys, switches []uint16) {
+	// A dock switch is held too, so the lid's notion of docked comes
+	// from these devices' events rather than from opening every node.
+	if w.lidConfigured() {
+		switches = []uint16{swLID, swDOCK}
+	}
+	for _, code := range []uint16{keyPower, keyPower2, keySleep, keySuspend, keyRestart} {
+		if k, _ := w.keyFor(code); k.short != actionIgnore || k.long != actionIgnore {
+			keys = append(keys, code)
+		}
+	}
+	if w.cfg.SecureAttentionKey != actionIgnore {
+		keys = append(keys, keyEsc)
+	}
+	return keys, switches
+}
+
+// maskEvents has the kernel queue for this descriptor only the events that
+// have an action, as systemd's button_set_mask does. A keyboard with a
+// power or sleep key, as most have, otherwise woke the daemon at every
+// key, and handed it everything typed. A kernel without the call sends all
+// of it, and handle ignores the rest.
+func (w *buttonWatcher) maskEvents(f *os.File) {
+	keys, switches := w.watched()
+	if w.cfg.SecureAttentionKey != actionIgnore {
+		keys = append(keys, modifierKeys...)
+	}
+	for _, m := range []struct {
+		typ   uint16
+		codes []uint16
+	}{
+		{evSyn, []uint16{evKey, evSW}}, // the event types; SYN itself always comes
+		{evKey, keys},
+		{evSW, switches},
+	} {
+		if err := setEventMask(f, m.typ, m.codes); err != nil {
+			if w.m != nil {
+				w.m.dbgf("%s: no event mask (%v): reading every event", f.Name(), err)
+			}
+			return
+		}
+	}
+}
+
+// inputMask is struct input_mask.
+type inputMask struct {
+	typ       uint32
+	codesSize uint32
+	codesPtr  uint64
+}
+
+var eviocsmask = iocW('E', 0x93, unsafe.Sizeof(inputMask{}))
+
+// eventBits is a bitmap of codes, in the longs the kernel has it in.
+func eventBits(codes []uint16) []uint {
+	set := make([]uint, evBitmapBytes/unsafe.Sizeof(uint(0)))
+	for _, c := range codes {
+		set[c/bits.UintSize] |= 1 << (c % bits.UintSize)
+	}
+	return set
+}
+
+// setEventMask limits the events of type typ that f gets to codes, via
+// EVIOCSMASK (Linux 4.4). For evSyn the codes are event types. A variable
+// for the tests, whose devices are FIFOs.
+var setEventMask = func(f *os.File, typ uint16, codes []uint16) error {
+	set := eventBits(codes)
+	// The kernel follows the pointer in the struct: neither may move.
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	pin.Pin(&set[0])
+	mask := inputMask{uint32(typ), evBitmapBytes, uint64(uintptr(unsafe.Pointer(&set[0])))}
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), eviocsmask,
+		uintptr(unsafe.Pointer(&mask))); errno != 0 {
+		return errno
+	}
+	return nil
 }
 
 func (w *buttonWatcher) lidConfigured() bool {

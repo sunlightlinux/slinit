@@ -197,6 +197,12 @@ verified with `git tag -v`.
   foreground, or has no seat, gets
   `org.freedesktop.login1.NotYourDevice` instead of `AccessDenied`, and
   a failed write `System.Error.EPROTO` instead of `Failed`.
+- **slinit-logind no longer reads every key typed when a power or sleep
+  key has an action.** Most keyboards have such a key, so with one of
+  the `Handle*Key=` settings on, the daemon was woken by each key press
+  and release and was given its code. It now asks the kernel, as
+  systemd-logind and elogind do (`EVIOCSMASK`, Linux 4.4), for the keys
+  and switches that have an action only.
 
 ## [4.24.2] — 2026-12-26
 
