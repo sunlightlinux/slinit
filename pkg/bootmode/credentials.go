@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 )
 
 // Credential is one system credential passed in from outside the system.
@@ -61,7 +63,7 @@ const (
 //     systemd.set_credential_binary=NAME:BASE64 on the kernel command line.
 //
 // systemd.import_credentials_filter= takes a comma-separated list of globs,
-// and only what matches one comes in from fw_cfg and SMBIOS. A credential
+// as fnmatch(3) reads them, and only what matches one comes in from fw_cfg and SMBIOS. A credential
 // that cannot be taken is given to warn, never its value, and left out.
 func SystemCredentials(src CredentialSources, warn func(msg string)) []Credential {
 	c := &credCollector{warn: warn, seen: map[string]bool{}}
@@ -73,7 +75,7 @@ func SystemCredentials(src CredentialSources, warn func(msg string)) []Credentia
 				continue
 			}
 			for _, g := range strings.Split(w.value, ",") {
-				if _, err := path.Match(g, ""); err != nil {
+				if _, err := path.Match(posixglob.Pattern(g), ""); err != nil {
 					// More than the filter would let pass must not come in.
 					warn(fmt.Sprintf("systemd.import_credentials_filter=%s: %v; no credential is taken from fw_cfg or SMBIOS", w.value, err))
 					c.refuse = true
@@ -138,7 +140,7 @@ func (c *credCollector) allowed(name string) bool {
 		return true
 	}
 	for _, g := range c.filter {
-		if ok, _ := path.Match(g, name); ok {
+		if ok, _ := path.Match(posixglob.Pattern(g), name); ok {
 			return true
 		}
 	}

@@ -117,6 +117,9 @@ func TestSystemCredentialsOrderAndFilter(t *testing.T) {
 		{" systemd.import_credentials_filter=net.*", "net.x=fw@fw_cfg net.y=smb@SMBIOS a=cmd@kernel command line c=cmd@kernel command line"},
 		{" systemd.import_credentials_filter=b systemd.import_credentials_filter=a", "a=fw@fw_cfg b=smb@SMBIOS c=cmd@kernel command line"},
 		{" systemd.import_credentials_filter=b systemd.import_credentials_filter= systemd.import_credentials_filter=a", "a=fw@fw_cfg c=cmd@kernel command line"},
+		{" systemd.import_credentials_filter=[!an]*", "b=smb@SMBIOS a=cmd@kernel command line c=cmd@kernel command line"},
+		{" systemd.import_credentials_filter=[[:lower:]]", "a=fw@fw_cfg b=smb@SMBIOS c=cmd@kernel command line"},
+		{" systemd.import_credentials_filter=a,\\", "a=cmd@kernel command line c=cmd@kernel command line"}, // no pattern: refused
 		{" systemd.import_credentials_filter=[", "a=cmd@kernel command line c=cmd@kernel command line"},
 	} {
 		if got, _ := collected(CredentialSources{Cmdline: set + c.filter, FwCfgDir: fw, DMITable: dmi}); got != c.want {
