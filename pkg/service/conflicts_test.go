@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"syscall"
@@ -361,4 +362,72 @@ func TestStopPropagatedAndChainedRestarts(t *testing.T) {
 	set.StopService(by)
 	wantState(t, x, StateStarted)
 	wantCounts(t, x, 2, 1)
+}
+
+// So they are of one that another service holds too, whose stop has not begun
+// when the start comes. It stayed STOPPING, waiting for a hard dependent that
+// nothing had told to stop, or, held by a soft one only, stayed down.
+func TestStopPropagatedAndChainedRestartsAHeldService(t *testing.T) {
+	for _, dep := range []DependencyType{DepRegular, DepWaitsFor} {
+		for _, mode := range []RestartMode{RestartModeNormal, RestartModeDirect} {
+			t.Run(fmt.Sprintf("%v/%v", dep, mode), func(t *testing.T) {
+				set, _ := newTestSet()
+				svcs := addTestSvcs(t, set, "x", "app", "by")
+				x, app, by := svcs[0], svcs[1], svcs[2]
+				x.SetRestartMode(mode)
+				app.autoStop = false
+				by.SetStopPropagation([]string{"x"}, nil)
+				by.SetChainTo("x")
+				by.Flags.AlwaysChain = true
+				if err := set.AddDependency(app, x, dep); err != nil {
+					t.Fatal(err)
+				}
+				set.StartService(app)
+				set.StartService(by)
+				crashSvc(set, by)
+				if dep == DepRegular {
+					wantState(t, app, StateStopping)
+					app.autoStop = true
+					stoppedNow(set, app) // restarts with x
+					wantCounts(t, app, 2, 1)
+				}
+				wantState(t, x, StateStarted)
+				wantState(t, app, StateStarted)
+				wantCounts(t, x, 2, 1)
+				app.autoStop = true
+				set.StopAllServices(ShutdownPoweroff)
+				wantActive(t, set, 0)
+			})
+		}
+	}
+}
+
+// The same for one still starting: the start was lost where the service has
+// no restart of its own and nothing that requires it.
+func TestStopPropagatedAndChainedRestartsAStartingService(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "x", "app", "by", "slow")
+	x, app, by, slow := svcs[0], svcs[1], svcs[2], svcs[3]
+	slow.autoStart = false
+	by.SetStopPropagation([]string{"x"}, nil)
+	by.SetChainTo("x")
+	by.Flags.AlwaysChain = true
+	for _, d := range []struct {
+		from, to *testSvc
+		typ      DependencyType
+	}{{app, x, DepWaitsFor}, {x, slow, DepRegular}} {
+		if err := set.AddDependency(d.from, d.to, d.typ); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set.StartService(by)
+	set.StartService(slow)
+	set.StartService(app)
+	wantState(t, x, StateStarting)
+	crashSvc(set, by)
+	set.WithGraphLock(func() { slow.Started(); set.processQueuesLocked() })
+	wantState(t, x, StateStarted)
+	wantState(t, app, StateStarted)
+	set.StopAllServices(ShutdownPoweroff)
+	wantActive(t, set, 0)
 }

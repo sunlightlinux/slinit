@@ -325,6 +325,17 @@ verified with `git tag -v`.
   bob needs an administrator's authorization for that, where before it
   was bob's own linger. From outside any login it is still the user the
   command runs as.
+### Fixed
+
+- **A service whose end both stops and starts another one no longer leaves
+  that one STOPPING.** Where a service has `propagates-stop-to` and
+  `chain-to` with `always-chain` for the same service, its end is a
+  restart of it. That was so only of one that nothing else held. One that a
+  hard dependent held too stayed STOPPING until a shutdown, waiting for
+  the dependent, which nothing had told to stop; one that only a
+  `waits-for` held, or that was still starting, lost the start and stayed
+  down unless its own `restart` setting brought it back. Now the service
+  restarts in every case, and its hard dependents with it.
 
 ## [4.24.2] — 2026-12-26
 

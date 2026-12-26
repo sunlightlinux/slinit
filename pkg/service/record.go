@@ -5640,7 +5640,7 @@ func (sr *ServiceRecord) doStart() {
 					sr.services.AddPropQueue(sr.self)
 				}
 			}
-			sr.startBeforeStop()
+			sr.startBeforeStop(wasDesired)
 			return
 		}
 		runs := sr.self.PID() > 0 || sr.upWithoutProcess()
@@ -5720,9 +5720,21 @@ func (sr *ServiceRecord) requireAnew() {
 // one it conflicts with has just stopped, before that stop has begun. This
 // start is the later of the two and takes the stop back, as it does one that
 // waits for the dependents. The stop went on, as if for a restart of its own:
-// it told no dependent, and waited for them for good. Not for part-of and
-// propagates-stop: a start there asks for a restart. Caller holds queueMu.
-func (sr *ServiceRecord) startBeforeStop() {
+// it told no dependent, and waited for them for good.
+//
+// Where the stop came from part-of or propagates-stop, or from a dependency,
+// the start (a chain-to or on-success of the service that stopped, to the
+// same one) asks for a restart, as it does of a service that nothing else
+// holds, whose stop has begun by then. The stop is told so, as part-of's
+// restart is: it restarts the dependents, and what holds this service by a
+// soft dependency goes on holding it. Caller holds queueMu.
+func (sr *ServiceRecord) startBeforeStop(wasDesired ServiceState) {
+	if sr.propStop && !sr.conflictStop && wasDesired == StateStopped &&
+		!sr.forceStop && !sr.inUserRestart && !sr.IsStartPinned() {
+		sr.stopReason = ReasonDepRestart
+		sr.inUserRestart = true
+		return
+	}
 	if !sr.conflictStop || sr.state.Load() != StateStarted || sr.forceStop || sr.inUserRestart {
 		return
 	}
