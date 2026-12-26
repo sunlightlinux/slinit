@@ -81,14 +81,21 @@ var (
 		return unix.IoctlSetPointerInt(fd, wdiocSetTimeout, secs)
 	}
 	getTimeoutIoctl = func(fd int) (int, error) {
-		var v int32
-		_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), wdiocGetTimeout, uintptr(unsafe.Pointer(&v)))
-		if errno != 0 {
-			return 0, errno
-		}
-		return int(v), nil
+		return ioctlGetInt32(fd, wdiocGetTimeout)
 	}
 )
+
+// ioctlGetInt32 reads a C int. unix.IoctlGetInt passes a Go int, of which
+// the kernel fills the first four bytes: the upper half on a big-endian
+// 64-bit machine.
+func ioctlGetInt32(fd int, req uintptr) (int, error) {
+	var v int32
+	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), req, uintptr(unsafe.Pointer(&v)))
+	if errno != 0 {
+		return 0, errno
+	}
+	return int(v), nil
+}
 
 // Config configures a Feeder. Zero values trigger sensible defaults; see
 // Resolve.

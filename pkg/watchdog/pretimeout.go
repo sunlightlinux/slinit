@@ -17,7 +17,7 @@ var (
 		return unix.IoctlSetPointerInt(fd, wdiocSetPretimeout, secs)
 	}
 	getPretimeoutIoctl = func(fd int) (int, error) {
-		return unix.IoctlGetInt(fd, wdiocGetPretimeout)
+		return ioctlGetInt32(fd, wdiocGetPretimeout)
 	}
 	governorFile = func(f *os.File) (string, error) {
 		var st unix.Stat_t
