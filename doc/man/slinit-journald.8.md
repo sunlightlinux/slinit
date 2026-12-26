@@ -130,7 +130,10 @@ removed all the same where the disk needs it.
 **-fss-key** *FILE*
 :   FSS (Forward-Secure Sealing) key file for binary sealing. An
     empty string disables sealing (default). Mint a key with
-    **slinit-journalctl --setup-keys**.
+    **slinit-journalctl --setup-keys**. A current file that was begun
+    without a key is rotated as it is, unsealed, and a sealed one started
+    (since 4.25.0). The path is told to PID 1, which seals with the key
+    the *shutdown-\** file it writes (see **FILES**).
 
 **-fss-tag-every** *N*
 :   Seal a TAG every *N* entries (default 32). Higher = less TAG

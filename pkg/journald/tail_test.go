@@ -89,3 +89,108 @@ func TestWriteShutdownTailNothing(t *testing.T) {
 		t.Errorf("files created: %v", entries)
 	}
 }
+
+// The rest of a shutdown is sealed as journald's own files are, so that a
+// verify of the directory passes, and an altered one is told.
+func TestWriteShutdownTailSealed(t *testing.T) {
+	dir := t.TempDir()
+	key, err := journalbin.NewFSSKey(1795260000e6, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "key")
+	if err := journalbin.SaveFSSKey(keyPath, key); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "persisted")
+	want := PersistedMarker{BootID: "b1", Mts: 1e9, Dir: dir, Format: "binary", FSSKey: keyPath, TagEvery: 2}
+	if err := WritePersistedMarker(marker, want); err != nil {
+		t.Fatal(err)
+	}
+	m, err := ReadPersistedMarker(marker)
+	if err != nil || m != want {
+		t.Fatalf("read %+v, %v; want %+v", m, err, want)
+	}
+	if n, err := WriteShutdownTail(m, tailEvents("b1"), "b1", "mach", time.Unix(1795261000, 0)); err != nil || n != 5 {
+		t.Fatalf("wrote %d, %v; want 5", n, err)
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "shutdown-*.journal"))
+	if len(files) != 1 {
+		t.Fatalf("files %v", files)
+	}
+	res, err := journalbin.Verify(files[0], key)
+	if err != nil || !res.OK() || res.EntriesSealed != 5 || res.TagsChecked != 3 || res.UnsealedTailBytes != 0 {
+		t.Fatalf("verify: %+v, %v; want 5 entries under 3 seals", res, err)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	altered := strings.Replace(string(data), "MESSAGE=m4", "MESSAGE=x4", 1)
+	if altered == string(data) {
+		t.Fatal("the message is not in the file")
+	}
+	if err := os.WriteFile(files[0], []byte(altered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := journalbin.Verify(files[0], key); err == nil && res.OK() {
+		t.Error("an altered file verifies")
+	}
+}
+
+// Without the key the events are worth more than the seal: they are
+// written, and the caller is told.
+func TestWriteShutdownTailKeyMissing(t *testing.T) {
+	dir := t.TempDir()
+	m := PersistedMarker{BootID: "b1", Mts: 4e9, Dir: dir, Format: "binary", FSSKey: filepath.Join(dir, "no-key")}
+	n, err := WriteShutdownTail(m, tailEvents("b1"), "b1", "mach", time.Unix(1795261000, 0))
+	if n != 2 || err == nil || !strings.Contains(err.Error(), "not sealed") {
+		t.Fatalf("wrote %d, %v; want 2 and that they are not sealed", n, err)
+	}
+}
+
+// A file begun before sealing was turned on is rotated: sealed on, its
+// header still said unsealed and no verify could pass until the next day,
+// and its first seal would have covered what nothing had protected.
+func TestBinarySinkSealingTurnedOn(t *testing.T) {
+	dir := t.TempDir()
+	key, err := journalbin.NewFSSKey(1795260000e6, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := func(key *journalbin.FSSKey, ev *journal.Event) string {
+		t.Helper()
+		s, err := NewBinarySink(BinarySinkOptions{Dir: dir, FSSKey: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Handle(ev); err != nil {
+			t.Fatal(err)
+		}
+		path := s.CurrentPath()
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	evs := tailEvents("b1")
+	store(nil, evs[0])
+	for i := 1; i <= 2; i++ { // the second goes on in the first one's file
+		path := store(key, evs[i])
+		res, err := journalbin.Verify(path, key)
+		if err != nil || !res.OK() {
+			t.Fatalf("event %d: verify of %s: %+v, %v", i, path, res, err)
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.journal"))
+	mr, err := journalbin.OpenDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mr.Close()
+	n := 0
+	mr.Iter(func(*journal.Event) bool { n++; return true })
+	if n != 3 || len(files) < 2 {
+		t.Errorf("%d events in %v; want 3, the first in a file of its own", n, files)
+	}
+}

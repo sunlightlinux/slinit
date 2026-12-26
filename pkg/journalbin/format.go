@@ -368,4 +368,7 @@ var (
 	ErrHashMismatch = errors.New("journalbin: hash chain corruption (hash mismatch)")
 	ErrTagMismatch  = errors.New("journalbin: FSS tag mismatch (tamper or truncation)")
 	ErrDirty        = errors.New("journalbin: journal file was not closed (state online)")
+	// ErrUnsealed is a file with entries from before sealing was turned on,
+	// opened for appending with a key.
+	ErrUnsealed = errors.New("journalbin: journal file was begun without sealing")
 )

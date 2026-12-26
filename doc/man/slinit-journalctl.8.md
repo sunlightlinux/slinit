@@ -522,7 +522,9 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     **--fss-key**. With **--directory** every binary journal file under
     it is checked and reported, and the exit status is 1 when any fails
     (since 4.23.0). With neither it is an error; it used to print the
-    journal and exit 0.
+    journal and exit 0. A file without seals fails: that is one written
+    before sealing was turned on, and the *shutdown-\** files that a
+    release before 4.25.0 wrote, until they are vacuumed.
 
     Two things are checked, and one is reported but not checkable. Each
     TAG's HMAC is recomputed over the entry and data bytes it covers, so

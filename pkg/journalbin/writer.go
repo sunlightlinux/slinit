@@ -269,6 +269,15 @@ func NewWriterWithOptions(path string, opts WriterOptions) (*Writer, error) {
 			_ = f.Close()
 			return nil, fmt.Errorf("journalbin: %s: %w", path, ErrDirty)
 		}
+		// The first TAG would cover the entries written before there was
+		// a key, and vouch for what nothing had protected.
+		if opts.FSSKey != nil && existing.CompatFlags&CompatFlagSealed == 0 {
+			if existing.NEntries > 0 {
+				_ = f.Close()
+				return nil, fmt.Errorf("journalbin: %s: %w", path, ErrUnsealed)
+			}
+			existing.CompatFlags |= CompatFlagSealed
+		}
 		w.header = *existing
 		// TailObjectOffset points at the next append slot; if a prior
 		// writer crashed without updating it, we fall back to file size

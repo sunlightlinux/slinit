@@ -317,10 +317,11 @@ func (s *BinarySink) openCurrent() error {
 		fmt.Fprintf(os.Stderr, "slinit-journald: %s has no journal header (%v); kept as %s, starting a new file\n",
 			path, err, filepath.Base(aside))
 		w, err = open()
-	} else if errors.Is(err, journalbin.ErrDirty) || errors.Is(err, journalbin.ErrObjectBounds) {
-		// Today's file was not closed (the writer died), or is
-		// damaged where the writer would append. It is rotated as it
-		// is, under the name a rotation gives it, and a new file
+	} else if errors.Is(err, journalbin.ErrDirty) || errors.Is(err, journalbin.ErrObjectBounds) ||
+		errors.Is(err, journalbin.ErrUnsealed) {
+		// Today's file was not closed (the writer died), is damaged
+		// where the writer would append, or was begun before sealing
+		// was turned on. It is rotated as it is, under the name a rotation gives it, and a new file
 		// started.
 		aside := fmt.Sprintf("%s.%d.journal", path[:len(path)-len(".journal")], time.Now().UnixNano())
 		if rerr := os.Rename(path, aside); rerr != nil {

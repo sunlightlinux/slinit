@@ -71,6 +71,19 @@ verified with `git tag -v`.
   `ENOSYS` too. The call is refused either way. Compatibility: only a
   service that relied on being killed for a call slinit has no name for
   sees a difference.
+### Fixed
+
+- **`slinit-journalctl --verify --directory` always failed on a sealed
+  journal.** The `shutdown-*.journal` file, in which PID 1 writes what is
+  logged after the journal daemon has stopped, had no seals. The daemon now
+  tells PID 1 where its key is (`/run/slinit-journald.persisted`), and the
+  file is sealed with it. When the key cannot be read the events are
+  written unsealed and a warning says so. The unsealed files of earlier
+  releases still fail until they are vacuumed.
+- **`slinit-journald`: a journal that `-fss-key` was given for only later
+  could not be verified that day.** The current file went on with seals in
+  it and a header that says it has none. It is now rotated, and a sealed
+  one started.
 
 ## [4.24.2] — 2026-12-26
 

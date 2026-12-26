@@ -111,7 +111,10 @@ type guardedSink struct {
 	// fsync and on Close, so PID 1 can persist the rest of a shutdown
 	// itself (journald.PersistedMarker). Empty markerPath disables it;
 	// only the default namespace writes one.
+	// fssKey and tagEvery are how the files are sealed, for that rest.
 	format     string
+	fssKey     string
+	tagEvery   int
 	markerPath string
 	lastBoot   string
 	lastMts    int64
@@ -136,6 +139,7 @@ func (g *guardedSink) notePersisted() {
 	}
 	if err := journald.WritePersistedMarker(g.markerPath, journald.PersistedMarker{
 		BootID: g.lastBoot, Mts: g.lastMts, Dir: g.currentDir, Format: g.format,
+		FSSKey: g.fssKey, TagEvery: g.tagEvery,
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-journald: persisted marker: %v\n", err)
 	}
@@ -569,7 +573,12 @@ Flags:
 
 		case "binary":
 			var fssKey *journalbin.FSSKey
-			if *fssKeyPath != "" {
+			keyPath := *fssKeyPath
+			if keyPath != "" {
+				// PID 1 reads it too, from its own directory.
+				if abs, err := filepath.Abs(keyPath); err == nil {
+					keyPath = abs
+				}
 				k, err := journalbin.LoadFSSKey(*fssKeyPath)
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "slinit-journald: FSS key load: %v\n", err)
@@ -608,6 +617,8 @@ Flags:
 				namespace:   *namespace,
 				factory:     binaryFactory,
 				format:      "binary",
+				fssKey:      keyPath,
+				tagEvery:    *fssTagEvery,
 				markerPath:  markerPathFor(*namespace),
 			}
 			sink = guarded

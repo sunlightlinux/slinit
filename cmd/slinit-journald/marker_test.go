@@ -16,7 +16,8 @@ import (
 func TestGuardedSinkMarksOnlyDurableEvents(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "persisted")
 	g := &guardedSink{inner: &countingSink{}, flushDelay: time.Hour,
-		format: "binary", markerPath: marker, currentDir: "/var/log/slinit-journal"}
+		format: "binary", markerPath: marker, currentDir: "/var/log/slinit-journal",
+		fssKey: "/etc/slinit/journal-key", tagEvery: 10}
 
 	g.Handle(&journal.Event{BootID: "b1", Mts: 5e9, Msg: "x"})
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -26,7 +27,8 @@ func TestGuardedSinkMarksOnlyDurableEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, err := journald.ReadPersistedMarker(marker)
-	if err != nil || m.BootID != "b1" || m.Mts != 5e9 || m.Format != "binary" || m.Dir != "/var/log/slinit-journal" {
+	if err != nil || m.BootID != "b1" || m.Mts != 5e9 || m.Format != "binary" || m.Dir != "/var/log/slinit-journal" ||
+		m.FSSKey != "/etc/slinit/journal-key" || m.TagEvery != 10 {
 		t.Fatalf("after Flush: %+v, %v", m, err)
 	}
 	g.Handle(&journal.Event{BootID: "b1", Mts: 7e9, Msg: "y"})

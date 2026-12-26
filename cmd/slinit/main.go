@@ -4026,7 +4026,6 @@ func persistJournalTail(buf *journal.EventBuffer, logger *logging.Logger) {
 	n, err := journald.WriteShutdownTail(m, events, journal.BootID(), journal.MachineID(), time.Now())
 	if err != nil {
 		logger.Warn("Journal tail: %v", err)
-		return
 	}
 	if n > 0 {
 		logger.Info("Journal tail: wrote %d event(s) logged after the journal daemon stopped", n)
