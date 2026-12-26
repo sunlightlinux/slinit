@@ -5,7 +5,9 @@
 
 wait_for_service "boot" "STARTED" 15
 
-printf '<30>probe634[4321]: caf\303\251 C:\\dir' > /dev/kmsg
+# With the newline: the kernel holds a record without one back until the next
+# message, in case that goes on with it.
+printf '<30>probe634[4321]: caf\303\251 C:\\dir\n' > /dev/kmsg
 
 _out=
 _i=0
