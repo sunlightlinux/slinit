@@ -1,0 +1,3 @@
+[Socket]
+ListenStream=6545
+BindToDevice=dummy654

@@ -39,7 +39,8 @@ assert_eq "$([ "$rc" -ne 0 ] && echo refused)" "refused" "a unit whose name is n
 echo "$out"
 assert_eq "$(mnt /srv/elsewhere)$(mnt /srv/t655wrong)" "" "and nothing is mounted"
 
-# A swap file on a loop image: the swap unit needs the mount unit.
+# A swap file on a loop image: the swap unit needs the mount unit. It needs
+# loop.ko and FAT in the image (unsquashfs or 7z on the build host).
 _have=yes
 for m in loop nls_cp437 fat msdos; do
     grep -qE "^$m " /proc/modules && continue
@@ -70,7 +71,10 @@ if grep -qw msdos /proc/filesystems && [ -e /dev/loop-control ]; then
     assert_eq "$(grep '^/srv/t655/swapfile' /proc/swaps)" "" "the swap was given back"
     assert_eq "$(mnt /srv/t655)" "" "and the image unmounted after it"
 else
-    echo "the loop image part is left out: $_have"
+    # The case as a whole reports SKIP, so that a missing part is seen; a
+    # failure above still makes it fail.
+    [ "$_TESTS_FAILED" -gt 0 ] ||
+        skip_case "the loop image and swap part did not run (the other checks passed): $_have"
 fi
 
 rm -f /var/t655.img
