@@ -19,9 +19,14 @@ type carriedFDs struct {
 // PreservedFDs returns what the services keep in their fd stores beyond
 // their stop (file-descriptor-store-preserve), for the slinit that a soft
 // reboot executes. Of on-success only that of a service which has stopped:
-// before that nobody knows how it ends.
+// before that nobody knows how it ends. What came over the last soft reboot
+// for a service that has not been loaded since is among it: another one may
+// be asked for before that, in the menu of a failed boot.
 func (ss *ServiceSet) PreservedFDs() map[string][]process.FDStoreEntry {
 	stores := make(map[string][]process.FDStoreEntry)
+	ss.carried.mu.Lock()
+	maps.Copy(stores, ss.carried.stores)
+	ss.carried.mu.Unlock()
 	for _, svc := range ss.ListServices() {
 		sr := svc.Record()
 		if sr.fdStore == nil || sr.fdStorePreserve != "yes" &&

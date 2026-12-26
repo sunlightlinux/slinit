@@ -73,3 +73,21 @@ func TestAdoptCarriedFDs(t *testing.T) {
 		}
 	}
 }
+
+// What no service has taken yet goes on over the next soft reboot, and is
+// closed before the exec with the rest.
+func TestPreservedFDsNotTakenYet(t *testing.T) {
+	set, _ := newTestSet()
+	waiting, peer := storedPipe(t)
+	set.SetCarriedFDs(map[string][]process.FDStoreEntry{"later": {waiting}})
+	if got := set.PreservedFDs(); len(got) != 1 || len(got["later"]) != 1 || got["later"][0] != waiting {
+		t.Errorf("PreservedFDs = %v", got)
+	}
+	set.CloseStoredFDs()
+	if _, err := waiting.File.Stat(); err == nil {
+		t.Fatal("still open for the exec to close")
+	}
+	if _, err := peer.Read(make([]byte, 1)); err == nil {
+		t.Error("read something")
+	}
+}

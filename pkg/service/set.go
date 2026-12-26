@@ -668,6 +668,9 @@ func (ss *ServiceSet) CloseStoredFDs() {
 			store.Close()
 		}
 	}
+	for _, name := range ss.CarriedFDServices() {
+		ss.DropCarriedFDs(name)
+	}
 }
 
 // ListServices returns all loaded services.
