@@ -1979,7 +1979,7 @@ func (s *BGProcessService) handleDaemonTermination() {
 	state := s.state.Load()
 	remains := s.remainsAfterDaemonLocked()
 	if remains {
-		s.services.logger.Info("Service '%s': daemon process %d ended, the service stays started (remain-after-exit)",
+		s.services.logger.Info("Service '%s': daemon process %d ended, the service stays up (remain-after-exit)",
 			s.serviceName, s.daemonPID)
 	} else if state == StateStopping {
 		s.services.logger.Info("Service '%s': daemon process %d terminated",
@@ -2019,6 +2019,11 @@ func (s *BGProcessService) handleDaemonTermination() {
 				"Service '%s': daemon gone, waiting for stop-command (pid %d)",
 				s.serviceName, s.stopPID)
 			s.services.processQueuesLocked()
+			return
+		}
+		if remains { // the stop waits for a dependent, and goes on then
+			s.exited = true
+			s.cancelRuntimeMaxTimer()
 			return
 		}
 		// Waiting for a hard dependent: as for a process service, do

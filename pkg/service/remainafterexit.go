@@ -21,11 +21,32 @@ func (sr *ServiceRecord) SetRemainAfterExit(b bool) { sr.remainAfterExit = b }
 // RemainAfterExit returns it.
 func (sr *ServiceRecord) RemainAfterExit() bool { return sr.remainAfterExit }
 
+// hasExited reports whether the service is up without its process, by
+// remain-after-exit, also while its stop still waits for the dependents or
+// is under way. Caller holds queueMu.
+func (sr *ServiceRecord) hasExited() bool {
+	switch s := sr.self.(type) {
+	case *ProcessService:
+		return s.exited != nil
+	case *BGProcessService:
+		return s.exited
+	}
+	return false
+}
+
+// upLocked reports whether the service is up and no stop has reached it: one
+// may wait for the dependents still. A process that ends then ends for
+// itself, and leaves that stop its stop-command to run. Caller holds queueMu.
+func (sr *ServiceRecord) upLocked(stopIssued bool) bool {
+	st := sr.state.Load()
+	return st == StateStarted || st == StateStopping && sr.waitingForDeps && sr.runUp && !stopIssued
+}
+
 // remainsAfterLocked reports whether the service stays started after this
 // end of its main process: one that failed is acted on as ever. Caller
 // holds queueMu.
 func (s *ProcessService) remainsAfterLocked(exit process.ChildExit) bool {
-	return s.remainAfterExit && s.state.Load() == StateStarted && exit.ExecErr == nil &&
+	return s.remainAfterExit && s.upLocked(s.stopIssued) && exit.ExecErr == nil &&
 		!s.demandStart && !s.recoveryUnready && !s.failedBySlinit &&
 		(s.isCleanChildExit(exit) || s.failureConditions.Primary == FailNever)
 }
@@ -34,7 +55,7 @@ func (s *ProcessService) remainsAfterLocked(exit process.ChildExit) bool {
 func (s *ProcessService) remainLocked(exit process.ChildExit) {
 	s.exited = &exit
 	s.cancelRuntimeMaxTimer() // systemd caps a running service alone
-	s.services.logger.Info("Service '%s': process ended (%s), the service stays started (remain-after-exit)",
+	s.services.logger.Info("Service '%s': process ended (%s), the service stays up (remain-after-exit)",
 		s.serviceName, exitDetail(exit))
 }
 
@@ -79,7 +100,7 @@ func (s *ProcessService) endExitedLocked() {
 // service is to be restarted, that is what a failure would need, and it is
 // restarted. Caller holds queueMu.
 func (s *BGProcessService) remainsAfterDaemonLocked() bool {
-	return s.remainAfterExit && s.state.Load() == StateStarted &&
+	return s.remainAfterExit && s.upLocked(s.stopIssued) &&
 		!s.failedBySlinit && !s.smoothRecovery && s.autoRestartThisRun() == RestartNever
 }
 

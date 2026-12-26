@@ -371,3 +371,80 @@ func TestRemainAfterExitStopAsTheProcessEnds(t *testing.T) {
 	empty()
 	mustReachState(t, svc, StateStopped)
 }
+
+// waitGone waits for the end of the process of a service that remains, also
+// while its stop waits.
+func waitGone(t *testing.T, set *ServiceSet, svc Service) {
+	t.Helper()
+	waitUnder(t, set, "the end of the process", svc.Record().hasExited)
+}
+
+// A process that ends while the stop of its service still waits for a
+// dependent leaves the stop its stop-command to run, as systemd does in
+// "active (exited)"; and a start that takes the stop back finds the run it
+// had.
+func TestRemainAfterExitWhileTheStopWaits(t *testing.T) {
+	for _, kind := range exitedKinds {
+		for _, back := range []bool{false, true} {
+			t.Run(kind+map[bool]string{true: ", taken back"}[back], func(t *testing.T) {
+				set, _ := newTestSet()
+				dir := t.TempDir()
+				log, gate, pidFile := filepath.Join(dir, "log"), filepath.Join(dir, "gate"), filepath.Join(dir, "pid")
+				svc := newExited(set, kind, log)
+				work := "until [ -e " + gate + " ]; do sleep 0.02; done"
+				switch s := svc.(type) {
+				case *ProcessService:
+					s.SetCommand([]string{"/bin/sh", "-c", "echo run >> " + log + "; " + work})
+				case *BGProcessService:
+					s.SetCommand([]string{"/bin/sh", "-c", "echo run >> " + log + "; (" + work + ") & echo $! > " + pidFile})
+					s.SetPIDFile(pidFile)
+				}
+				release := stopHeldByDependent(t, set, svc)
+				if err := os.WriteFile(gate, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				waitGone(t, set, svc)
+				wantState(t, svc, StateStopping)
+				if back {
+					set.StartService(svc)
+					wantState(t, svc, StateStarted)
+				}
+				release()
+				stopWithin(t, set, svc, 10*time.Second)
+				if got := wordsIn(t, log); got != "run stop" {
+					t.Errorf("ran %q, want %q", got, "run stop")
+				}
+			})
+		}
+	}
+}
+
+// What such a process left in the cgroup lives until the dependent is down,
+// and gets the stop signal then.
+func TestRemainAfterExitWhileTheStopWaitsCgroup(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		t.Run(strconv.FormatBool(all), func(t *testing.T) {
+			worker := exec.Command("sleep", "60")
+			set, svc, main, done, empty := cgroupWithWorker(t, worker, func(s *ProcessService) {
+				s.SetCommand(trappingMain(t, filepath.Dir(s.command[1]), "TERM:exit 0"))
+				s.SetExitType(ExitTypeMain)
+				s.SetRemainAfterExit(true)
+				s.Flags.KillAllOnStop = all
+			})
+			release := stopHeldByDependent(t, set, svc)
+			_ = syscall.Kill(main, syscall.SIGTERM)
+			waitGone(t, set, svc)
+			release()
+			select {
+			case ws := <-done:
+				if ws.Signal() != syscall.SIGTERM {
+					t.Errorf("it ended with %v, want SIGTERM", ws.Signal())
+				}
+			case <-time.After(10 * time.Second):
+				t.Errorf("it is alive, the service %v", svc.State())
+			}
+			empty()
+			mustReachState(t, svc, StateStopped)
+		})
+	}
+}

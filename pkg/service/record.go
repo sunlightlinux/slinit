@@ -6214,7 +6214,7 @@ func (sr *ServiceRecord) runGoesOn() bool {
 			return true
 		}
 	}
-	return sr.self.PID() > 0 || sr.upWithoutProcess()
+	return sr.hasExited() || sr.self.PID() > 0 || sr.upWithoutProcess()
 }
 
 // upWithoutProcess reports whether the service is up by having started,
