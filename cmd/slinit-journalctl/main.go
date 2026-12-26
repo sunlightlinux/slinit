@@ -4789,6 +4789,12 @@ func writeCursorFile(path, token string) error {
 	return err
 }
 
+// serverError is the error for a RplyJournalErr. With -M its text is the
+// container's.
+func serverError(text []byte) error {
+	return fmt.Errorf("server: %s", util.EscapeLine(string(text)))
+}
+
 // runFollow sends CmdJournalSubscribe and renders each RplyJournalEntry
 // as it arrives. Never terminates unless the server closes the
 // connection or the user sends SIGINT (which surfaces as a read error
@@ -4908,7 +4914,7 @@ func follow(conn net.Conn, opts options, out io.Writer) (last *entryRef, err err
 			}
 			last = &entryRef{ts: evt.Ts, mts: evt.Mts, boot: evt.BootID}
 		case control.RplyJournalErr:
-			return last, fmt.Errorf("server: %s", string(body))
+			return last, serverError(body)
 		case control.RplyBadReq:
 			return last, errors.New("server rejected CmdJournalSubscribe (older slinit without follow support?)")
 		default:
@@ -5051,7 +5057,7 @@ func collectStream(conn net.Conn) ([]*journal.Event, error) {
 		case control.RplyJournalDone:
 			return events, nil
 		case control.RplyJournalErr:
-			return nil, fmt.Errorf("server: %s", string(body))
+			return nil, serverError(body)
 		case control.RplyBadReq:
 			return nil, errors.New("server rejected CmdJournalQuery (older slinit without journal support?)")
 		default:

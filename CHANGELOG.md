@@ -26,6 +26,9 @@ verified with `git tag -v`.
 
 ### Security
 
+- **`slinit-journalctl`: control characters in an error from the other
+  side are escaped,** as they are in the messages. With `-M` the text
+  comes from the container.
 - **`slinit-journalctl --cursor-file`: the new cursor goes through a file
   of its own.** It was written to the file's name with `.tmp` added,
   following a link that was there, which matters in a directory others
