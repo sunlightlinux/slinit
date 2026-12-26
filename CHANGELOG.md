@@ -24,6 +24,25 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Security
+
+- **`slinit-localed`: checking a locale starts at most one process at a
+  time.** `SetLocale` looks each locale up in the output of `locale -a`
+  before polkit is asked, as systemd-localed validates first too, and ran
+  that program once for each variable of each call. It now runs once for a
+  request, calls that wait at the same time share a run, and one that
+  hangs is ended after 10 seconds.
+- **`slinit-timedated`: reading the `NTP` property runs one `slinitctl`
+  at a time.** Each read, which needs no authorization, started one for
+  each time-sync service, however many reads there were at once. Reads
+  that wait at the same time now share the answer, which is never older
+  than the question, and a `slinitctl` without an answer is ended after
+  10 seconds.
+- **`slinit-tmpfiles`: `w` and `w+` refuse a file with more than one hard
+  link while `fs.protected_hardlinks` is off**, as `f`, `F`, `z` and the
+  other types already did. The file is emptied only once it has passed
+  the checks.
+
 ### Changed
 
 - **An allow-list `system-call-filter` answers a system call newer than
@@ -164,26 +183,6 @@ verified with `git tag -v`.
   `manual = yes`, or did not, by the wrong one. `Also=` names the units
   `systemctl enable` would enable with this one, and a note says that
   `slinitctl enable` does not.
-### Security
-
-- **`slinit-localed`: checking a locale starts at most one process at a
-  time.** `SetLocale` looks each locale up in the output of `locale -a`
-  before polkit is asked, as systemd-localed validates first too, and ran
-  that program once for each variable of each call. It now runs once for a
-  request, calls that wait at the same time share a run, and one that
-  hangs is ended after 10 seconds.
-- **`slinit-timedated`: reading the `NTP` property runs one `slinitctl`
-  at a time.** Each read, which needs no authorization, started one for
-  each time-sync service, however many reads there were at once. Reads
-  that wait at the same time now share the answer, which is never older
-  than the question, and a `slinitctl` without an answer is ended after
-  10 seconds.
-- **`slinit-tmpfiles`: `w` and `w+` refuse a file with more than one hard
-  link while `fs.protected_hardlinks` is off**, as `f`, `F`, `z` and the
-  other types already did. Such a link can be a user's, to a file that is
-  not theirs. The file is emptied only once it has passed the checks.
-### Fixed
-
 - **slinit-logind: `Session.SetBrightness` writes one value at a time.**
   Each call wrote the device by itself. On a panel slow to write, a
   brightness slider had many writes under way at once, and the one that
@@ -203,6 +202,7 @@ verified with `git tag -v`.
   and release and was given its code. It now asks the kernel, as
   systemd-logind and elogind do (`EVIOCSMASK`, Linux 4.4), for the keys
   and switches that have an action only.
+
 ### Performance
 
 - **slinit uses 3.8 MB less memory.** At its start it looks into the
