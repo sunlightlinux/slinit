@@ -1,6 +1,7 @@
 package process
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -109,6 +110,11 @@ func TestTakeCarriedFDsRefuses(t *testing.T) {
 		t.Skip(err)
 	}
 	defer unix.Close(open)
+	// The whole of a list but for the seals: whoever made it can change it
+	// while it is read.
+	if _, err := unix.Write(open, []byte(fmt.Sprintf(`[{"service":"s","name":"n","fd":%d}]`, f.Fd()))); err != nil {
+		t.Fatal(err)
+	}
 	for _, fd := range []int{int(f.Fd()), open, 1 << 20} {
 		if s, err := TakeCarriedFDs(fd); err == nil || s != nil {
 			t.Errorf("fd %d: %v, %v", fd, s, err)
