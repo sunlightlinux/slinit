@@ -1,0 +1,5 @@
+[Socket]
+ListenStream=6543
+BindToDevice=lo
+Transparent=yes
+Mark=7

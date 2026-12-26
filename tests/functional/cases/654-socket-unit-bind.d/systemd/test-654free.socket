@@ -1,0 +1,3 @@
+[Socket]
+ListenStream=203.0.113.7:6541
+FreeBind=yes
