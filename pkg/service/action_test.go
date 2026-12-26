@@ -362,10 +362,29 @@ func TestNoSystemActionDuringAShutdown(t *testing.T) {
 		slow.SetJobTimeout(50 * time.Millisecond)
 		slow.SetJobTimeoutAction(ActionPoweroff, "")
 		set.AddService(slow)
+		// Of the others a shutdown takes the wish to be up. Not of what a
+		// stops-last service needs, while another one is still stopping.
+		held := newTestSvc(t, set, "held")
+		held.autoStart = false
+		held.SetJobTimeout(50 * time.Millisecond)
+		held.SetJobTimeoutAction(ActionReboot, "")
+		last := NewInternalService(set, "last")
+		last.Record().Flags.StopsLast = true
+		last.Record().AddDep(held, DepRegular)
+		stopping := newTestSvc(t, set, "stopping")
+		stopping.autoStop = false
+		for _, s := range []Service{held, last, stopping} {
+			set.AddService(s)
+		}
 		set.StartService(up)
 		set.StartService(slow)
+		set.StartService(last)
+		set.StartService(stopping)
 
 		set.StopAllServices(st)
+		if held.State() != StateStarting || held.desired.Load() != StateStarted {
+			t.Fatalf("held is %v, wanted %v; it is to be starting still", held.State(), held.desired.Load())
+		}
 		for _, r := range []struct {
 			reason StoppedReason
 			failed bool
