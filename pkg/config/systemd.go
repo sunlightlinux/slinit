@@ -4041,6 +4041,7 @@ func emitSlinitFile(w io.Writer, c *SystemdConfig, loaded bool) {
 var DefaultSystemdDirs = []string{
 	"/etc/systemd/system",
 	"/run/systemd/system",
+	"/usr/local/lib/systemd/system",
 	"/usr/lib/systemd/system",
 	"/lib/systemd/system",
 }

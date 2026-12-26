@@ -595,6 +595,7 @@ suffix stripped.
     which are symlinks to it there, and *service.d*), highest priority
     first; repeat it for several. Without it the unit's own directory is
     searched first, then */etc/systemd/system*, */run/systemd/system*,
+    */usr/local/lib/systemd/system*,
     */usr/lib/systemd/system* and */lib/systemd/system*, or with
     **-user** the user unit directories. Drop-ins apply on
     top of the unit as systemd applies them: a file in a higher-priority

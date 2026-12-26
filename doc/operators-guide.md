@@ -118,6 +118,7 @@ reach for daily.
 
 slinit reads `.service` files directly. A name with no native description
 resolves to a unit under `/etc/systemd/system`, `/run/systemd/system`,
+`/usr/local/lib/systemd/system`,
 `/usr/lib/systemd/system` or `/lib/systemd/system`, in that order, and it
 is translated in memory — nothing is written to disk.
 

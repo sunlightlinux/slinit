@@ -634,7 +634,8 @@ When a service name has no native description in any service
 directory, slinit falls back to formats it understands, in order:
 SysV/LSB init scripts under the *init.d* directories, then systemd
 *.service* units under */etc/systemd/system*,
-*/run/systemd/system*, */usr/lib/systemd/system* and
+*/run/systemd/system*, */usr/local/lib/systemd/system* (since 4.25.0),
+*/usr/lib/systemd/system* and
 */lib/systemd/system*, searched in that order so an administrator's
 override in */etc* beats the packaged unit. That is the system
 instance; a user instance searches the user unit directories and no
@@ -1354,7 +1355,7 @@ on the console:
     runtime one (only when *XDG_RUNTIME_DIR* is set) is where
     **slinitctl --user run** writes transient services.
 
-*/etc/systemd/system*, */run/systemd/system*, */usr/lib/systemd/system*, */lib/systemd/system*
+*/etc/systemd/system*, */run/systemd/system*, */usr/local/lib/systemd/system*, */usr/lib/systemd/system*, */lib/systemd/system*
 :   systemd units the system instance loads directly, in this order.
 
 *~/.config/systemd/user*, */etc/systemd/user*, *$XDG_RUNTIME_DIR/systemd/user*, */run/systemd/user*, *~/.local/share/systemd/user*, */usr/local/lib/systemd/user*, */usr/lib/systemd/user*

@@ -509,3 +509,12 @@ func TestUserScopeBusNameOnSessionBus(t *testing.T) {
 		t.Errorf("system translation names a scope:\n%s", buf.String())
 	}
 }
+
+// The system's unit directories, in systemd's order (path-lookup.c,
+// lookup_paths_init).
+func TestDefaultSystemdDirs(t *testing.T) {
+	want := []string{"/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system"}
+	if !slices.Equal(DefaultSystemdDirs, want) {
+		t.Errorf("DefaultSystemdDirs = %q, want %q", DefaultSystemdDirs, want)
+	}
+}

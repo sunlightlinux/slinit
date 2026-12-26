@@ -143,6 +143,10 @@ verified with `git tag -v`.
   with a warning, so the service started without it, and refused the unit
   for an `AssertPathExistsGlob=`. It also said that slinit's `*` matches
   hidden names, which has not been so for some time.
+- **Units in `/usr/local/lib/systemd/system` are found**, between those of
+  `/run/systemd/system` and `/usr/lib/systemd/system`, as systemd has it.
+  Software installed under `/usr/local` puts them there, and its services
+  did not exist for slinit; a user instance had the directory already.
 
 ## [4.24.2] — 2026-12-26
 
