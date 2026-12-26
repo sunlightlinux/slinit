@@ -845,6 +845,13 @@ in flight is refused with *org.freedesktop.login1.OperationInProgress*,
 as systemd-logind refuses it. Before, both ran, and the first one's
 *PrepareForSleep(false)* was announced while the second was under way.
 
+A slinit-logind that ended after step 2 leaves it to the next one to emit
+*PrepareForSleep(false)* (since 4.25.0), which it does when it starts. It
+cannot tell whether PID 1 is still at step 4: when the daemon is restarted
+while a sleep hook or a **SuspendByUsing**= program runs ahead of the kernel
+write, *PrepareForSleep(false)* comes before the machine sleeps, and nothing
+is emitted when it wakes. Do not restart the daemon from a sleep hook.
+
 Step 4 matters beyond tidiness. There used to be three independent
 writers of */sys/power/state* — this daemon, its *Sleep* dispatcher, and
 **slinitctl suspend** — so which door a request came through decided

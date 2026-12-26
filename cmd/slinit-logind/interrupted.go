@@ -19,10 +19,18 @@ import (
 // machine once more.
 //
 // So what is announced is noted under stateRoot until it is withdrawn, and
-// a daemon that finds a note withdraws it. The operation is over by then:
-// a sleep ended with the daemon that ran it or with the resume, and PID 1
-// starts nobody on its way down. A shutdown PID 1 still has scheduled is
+// a daemon that finds a note withdraws it. A shutdown is over by then, as
+// PID 1 starts nobody on its way down; one it still has scheduled is
 // announced again at its time (rearmScheduledFromPID1).
+//
+// A sleep is over too, but for one case. PID 1 goes through with it whatever
+// becomes of the daemon that asked (shutdown.SuspendUsing), and the hooks
+// and the programs of SuspendByUsing= come before the kernel write, for
+// minutes each if they like. A daemon started meanwhile withdraws a sleep
+// that is still to come, and nothing is announced at the resume. It cannot
+// tell: PID 1 does not say that it is putting the machine to sleep. To keep
+// quiet instead would leave the clients of every other interrupted sleep
+// waiting for good.
 
 // The notes, by the operation.
 const (
