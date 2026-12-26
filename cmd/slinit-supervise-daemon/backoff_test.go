@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -70,7 +71,38 @@ func TestNextRespawn(t *testing.T) {
 	if got := nextRespawn(7, 100*time.Millisecond, time.Second); got != 8 {
 		t.Errorf("after a quick crash: %d, want 8", got)
 	}
-	if got := nextRespawn(3, 13*time.Second, 0); got != 1 {
+	if got := nextRespawn(3, defaultRespawnPeriod, 0); got != 1 {
 		t.Errorf("no period: default %s applies, got %d", defaultRespawnPeriod, got)
+	}
+	if got := nextRespawn(3, defaultRespawnPeriod-time.Second, 0); got != 4 {
+		t.Errorf("no period, up for less than the default %s: %d, want 4", defaultRespawnPeriod, got)
+	}
+}
+
+// The default window is OpenRC's (120sec since ae3f7ad7a8), and a
+// policy whose restarts cannot fit in the window is warned of.
+func TestRespawnPeriodDefaultAndWarning(t *testing.T) {
+	if defaultRespawnPeriod != 120*time.Second {
+		t.Errorf("default respawn period %v, want 2m0s as OpenRC", defaultRespawnPeriod)
+	}
+	for _, c := range []struct {
+		name          string
+		max           int
+		delay, period time.Duration
+		warn          bool
+	}{
+		{"defaults", defaultRespawnMax, defaultRespawnDelay, defaultRespawnPeriod, false},
+		{"fits exactly", 10, 12 * time.Second, 120 * time.Second, false},
+		{"does not fit", 10, 13 * time.Second, 120 * time.Second, true},
+		{"unlimited", 0, time.Hour, time.Second, false},
+		{"no window", 10, time.Hour, 0, false},
+	} {
+		w := respawnPeriodWarning(Options{RespawnMax: c.max, RespawnDelay: c.delay, RespawnPeriod: c.period})
+		if (w != "") != c.warn {
+			t.Errorf("%s: warning %q, want one: %v", c.name, w, c.warn)
+		}
+		if c.warn && !strings.Contains(w, "increase --respawn-period") {
+			t.Errorf("%s: %q does not say to increase the period", c.name, w)
+		}
 	}
 }

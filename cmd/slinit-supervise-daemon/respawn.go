@@ -1,6 +1,9 @@
 package main
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // respawnLimiter tracks crash timestamps in a rolling window so the
 // supervisor can decide whether to keep respawning or give up. Matches
@@ -38,6 +41,21 @@ func (r *respawnLimiter) allowRespawn(now time.Time) bool {
 	// max is treated as "more than" — matches OpenRC's --respawn-max
 	// docs: N crashes within period is OK; N+1 gives up.
 	return len(kept) <= r.max
+}
+
+// respawnPeriodWarning says what is wrong with a respawn policy that can
+// never give up, or "": --respawn-max restarts, each --respawn-delay
+// after the last, take longer than --respawn-period, so the window never
+// holds more than the maximum. OpenRC's supervise-daemon warns of the
+// same (and until 84e15c26c4 asked for the period to be decreased).
+func respawnPeriodWarning(opts Options) string {
+	need := opts.RespawnDelay * time.Duration(opts.RespawnMax)
+	if opts.RespawnMax <= 0 || opts.RespawnPeriod <= 0 || need <= opts.RespawnPeriod {
+		return ""
+	}
+	return fmt.Sprintf("warning: --respawn-period (%v) is not above --respawn-delay times --respawn-max (%v): "+
+		"the daemon would be respawned forever; increase --respawn-period",
+		opts.RespawnPeriod, need)
 }
 
 // respawnDelay is backoffDelay. A test watches it.

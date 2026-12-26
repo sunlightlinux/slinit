@@ -24,6 +24,21 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Changed
+
+- **`slinit-supervise-daemon`: the default `--respawn-period` is 120
+  seconds, as OpenRC's now is** (OpenRC ae3f7ad7a8). With the old 12
+  seconds and the default `--respawn-max 10`, a daemon that took more
+  than about a second to crash never had ten crashes in the window
+  and was respawned forever; now each try has to last over twelve
+  seconds for that. Compat: a service that relied on the default
+  gives up where it used to keep restarting, and the stepped delay
+  starts over only after the daemon stayed up 120 seconds; pass
+  `--respawn-period 12` for the old behaviour. `--start` also warns
+  when `--respawn-delay` times `--respawn-max` is longer than the
+  period, since the maximum can then never be reached (OpenRC's
+  warning, with the wording of 84e15c26c4).
+
 ### Tests
 
 - **`cmd/slinit-logind`: five tests failed where the runner sits in a

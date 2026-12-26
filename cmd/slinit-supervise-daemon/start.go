@@ -30,6 +30,9 @@ func cmdStart(opts Options) int {
 		fmt.Fprintln(os.Stderr, "--pidfile is required for --start")
 		return exitBadUsage
 	}
+	if w := respawnPeriodWarning(opts); w != "" {
+		fmt.Fprintln(os.Stderr, w)
+	}
 
 	// Already-running check: if the supervisor's pidfile is fresh and
 	// points at a live supervise-daemon, refuse rather than start a

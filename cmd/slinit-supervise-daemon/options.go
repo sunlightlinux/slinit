@@ -29,10 +29,12 @@ const supervisorMarker = "--slinit-internal-supervisor"
 const legacySupervisorEnvVar = "SLINIT_SSD_SUPERVISOR"
 
 // Defaults track OpenRC's supervise-daemon(8) so a script that
-// omits a flag sees the same behaviour on both.
+// omits a flag sees the same behaviour on both. The period was 12
+// seconds there until ae3f7ad7a8: a daemon that took more than about a
+// second to crash never reached the maximum and was restarted forever.
 const (
 	defaultRespawnMax    = 10
-	defaultRespawnPeriod = 12 * time.Second
+	defaultRespawnPeriod = 120 * time.Second
 	defaultRespawnDelay  = 0
 	defaultDelayStep     = 128 * time.Millisecond
 	defaultDelayCap      = 30 * time.Second

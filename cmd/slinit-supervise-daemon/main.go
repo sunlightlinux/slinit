@@ -116,7 +116,7 @@ Process:
 
 Respawn policy:
   -D, --respawn-delay DUR         fixed delay before restart (default 0)
-  -P, --respawn-period DUR        window used to count restarts (default 12sec)
+  -P, --respawn-period DUR        window used to count restarts (default 120sec)
   -m, --respawn-max N             max restarts within period; 0 = unlimited (default 10)
       --respawn-delay-step DUR    delay increment per restart (default 128ms)
       --respawn-delay-cap DUR     ceiling for stepped delay (default 30sec)

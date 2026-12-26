@@ -158,7 +158,11 @@ daemon.
 :   Fixed delay before restarting a crashed daemon. Default **0**.
 
 **-P**, **--respawn-period** *DURATION*
-:   Rolling window used to count crashes. Default **12sec**.
+:   Rolling window used to count crashes. Default **120sec**, as
+    OpenRC's since its commit ae3f7ad7a8 (it was **12sec**, which a
+    daemon that took over a second to crash never filled). **--start**
+    warns when **--respawn-delay** times **--respawn-max** is longer
+    than the period, since the maximum can then never be reached.
 
 **-m**, **--respawn-max** *N*
 :   Maximum number of respawns allowed within one period; the
@@ -168,7 +172,7 @@ daemon.
 **--respawn-delay-step** *DURATION*
 :   Additional backoff added per respawn (linear step). Default
     **128ms**. The step count starts over after a daemon that stayed
-    up for at least **--respawn-period** (12 seconds if that is 0),
+    up for at least **--respawn-period** (120 seconds if that is 0),
     so occasional crashes do not build up to the cap.
 
 **--respawn-delay-cap** *DURATION*
