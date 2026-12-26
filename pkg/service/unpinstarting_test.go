@@ -270,3 +270,36 @@ func TestUnpinDoesNotStopAfterARefusedRestart(t *testing.T) {
 	set.StopAllServices(ShutdownPoweroff)
 	wantActive(t, set, 0)
 }
+
+// A start asked for after a forced stop, which a start that cannot be
+// interrupted has put off, is a start of another run. It was lost.
+func TestStartAfterADeferredForcedStop(t *testing.T) {
+	set, _ := newTestSet()
+	svcs := addTestSvcs(t, set, "job", "app")
+	job, app := svcs[0], svcs[1]
+	job.autoStart = false
+	if err := set.AddDependency(app, job, DepRegular); err != nil {
+		t.Fatal(err)
+	}
+	set.StartService(job)
+	set.StartService(app)
+	set.ForceStopService(job)
+	wantState(t, job, StateStarting)
+	set.StartService(job)
+	job.autoStart = true
+	set.WithGraphLock(func() { job.Started(); set.processQueuesLocked() })
+	wantState(t, job, StateStarted)
+	wantCounts(t, job, 2, 1)
+	wantState(t, app, StateStopped) // the forced stop was its too
+
+	// The stop asked for last holds.
+	set.StopService(job)
+	job.autoStart = false
+	set.StartService(job)
+	set.ForceStopService(job)
+	set.StartService(job)
+	set.StopService(job)
+	set.WithGraphLock(func() { job.Started(); set.processQueuesLocked() })
+	wantState(t, job, StateStopped)
+	wantActive(t, set, 0)
+}

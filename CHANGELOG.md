@@ -360,6 +360,12 @@ verified with `git tag -v`.
   pin refused that, the refused stop was kept, and the unpin carried it out,
   as a forced one: both services went down, for good without a `restart`
   setting.
+- **A start asked for after `stop --force` is no longer lost where the
+  service is still running its start command.** A scripted service without
+  `start-interruptible` stops only once that command has ended. A start asked
+  for in between was accepted, and the service then stopped for good, unless
+  its `restart` setting brought it back. It is started again now, as after
+  a forced stop that is under way.
 
 ## [4.24.2] — 2026-12-26
 

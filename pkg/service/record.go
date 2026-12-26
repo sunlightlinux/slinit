@@ -5654,6 +5654,14 @@ func (sr *ServiceRecord) doStart() {
 				if sr.propRequire {
 					sr.services.AddPropQueue(sr.self)
 				}
+				// A forced stop is not taken back, as in STOPPING
+				// (CanInterruptStop): the start asks for another run
+				// once this one has stopped. It was lost, unless the
+				// restart setting made up for it.
+				if sr.forceStop && sr.startGoesOn() {
+					sr.forceStop = false
+					sr.restartOnceUp = true
+				}
 			}
 			sr.startBeforeStop(wasDesired)
 			return
