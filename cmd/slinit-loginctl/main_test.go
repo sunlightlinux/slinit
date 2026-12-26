@@ -290,7 +290,7 @@ func TestStatus(t *testing.T) {
 	if got := run(t, b, "user-status", "1000"); got != "sluser (1000)\n   State: active\nSessions: c7 *c2\n  Linger: no\n" {
 		t.Errorf("user-status:\n%q", got)
 	}
-	if got := run(t, b, "seat-status"); got != "seat0\nSessions: *c2 c5\n" {
+	if got := run(t, b, "seat-status"); got != "seat0\nSessions: *c2 c5\n Devices:\n          └─(none)\n" {
 		t.Errorf("seat-status:\n%q", got)
 	}
 	// A scope outside the cgroup tree lists no processes, even where a

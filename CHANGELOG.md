@@ -112,6 +112,8 @@ verified with `git tag -v`.
 - **`slinit-loginctl -p NAME=VALUE`** (and `-P`) shows the property only
   if it has that value, as loginctl's does. It showed nothing before,
   whatever the value.
+- **`slinit-loginctl seat-status` lists the seat's devices**, as a tree
+  under `Devices:`, as loginctl's does.
 
 ### Fixed
 

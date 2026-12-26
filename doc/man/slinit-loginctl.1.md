@@ -101,7 +101,11 @@ A *USER* is a name or a uid.
 :   The seats; on **slinit-logind** that is *seat0*.
 
 **seat-status** [*NAME*...]
-:   The seat's sessions, the active one starred.
+:   The seat's sessions, the active one starred, and since 4.25.0 its
+    *Devices*: those udev tagged *seat*, as a tree by their path in
+    */sys*, each with its subsystem and name and *[MASTER]* before a
+    graphics card that makes the seat. They are read from */sys* and
+    */run/udev*, not asked of the login manager.
 
 **show-seat** [*NAME*...]
 :   The seat's properties, or with no *NAME* the login manager's.

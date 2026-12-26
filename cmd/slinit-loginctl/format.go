@@ -376,6 +376,10 @@ func seatStatus(w io.Writer, b login1, name string) error {
 	var bl block
 	bl.f("Sessions", markedSessions(props["Sessions"].Value(), firstField(props["ActiveSession"].Value())))
 	bl.print(w)
+	fmt.Fprintf(w, "%8s:\n", "Devices")
+	for _, l := range deviceTree(seatDevices(str(props, "Id"))) {
+		fmt.Fprintf(w, "%10s%s\n", "", util.EscapeLine(l))
+	}
 	return nil
 }
 
