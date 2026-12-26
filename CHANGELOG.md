@@ -290,6 +290,10 @@ verified with `git tag -v`.
 - **Loading a service description looks at the disk three times less**, 17
   system calls instead of 20, and takes 10 % less CPU time.
 
+- **The buffer of `log-type = buffer` grows with what is written to it.**
+  Each service had all of its `log-buffer-size` (8 kB) from the start. slinit
+  with 2000 such services that write nothing: 76.7 MB, was 79.7 MB.
+
 ### Fixed
 
 - **The end of a service could go unnoticed when it had not read its

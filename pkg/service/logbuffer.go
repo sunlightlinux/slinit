@@ -28,10 +28,8 @@ func NewLogBuffer(maxSize int) *LogBuffer {
 	if maxSize <= 0 {
 		maxSize = defaultLogBufMax
 	}
-	return &LogBuffer{
-		bufMax: maxSize,
-		buf:    make([]byte, 0, maxSize),
-	}
+	// buf grows with what is written: most services write a few lines.
+	return &LogBuffer{bufMax: maxSize}
 }
 
 // CreatePipe creates an os.Pipe and returns the write end for passing to
@@ -144,7 +142,7 @@ func (lb *LogBuffer) GetBufferAndClear() []byte {
 	lb.mu.Lock()
 	defer lb.mu.Unlock()
 	result := lb.buf
-	lb.buf = make([]byte, 0, lb.bufMax) // re-use pre-allocated capacity
+	lb.buf = nil
 	return result
 }
 
