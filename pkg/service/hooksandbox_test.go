@@ -8,6 +8,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/bpfiface"
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // The hooks are confined with sandbox-hooks alone, and not those with "+";
@@ -108,4 +111,54 @@ func TestSandboxHooksEnd(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A hook leaves the record of the filters the service's process runs under
+// alone: the stop-command and the reload-command are to run under the same.
+func TestSandboxHooksKeepTheFilters(t *testing.T) {
+	runner := buildRunner(t)
+	set, _ := newTestSet()
+	set.SetRunnerPath(runner)
+	dir := t.TempDir()
+	hook := func(name string) []string { return []string{"/bin/sh", "-c", ": > " + filepath.Join(dir, name)} }
+	svc := NewProcessService(set, "p")
+	svc.SetCommand([]string{"/bin/sleep", "60"})
+	svc.Record().SetNoNewPrivs(true)
+	svc.Record().SetSandboxHooks(true)
+	svc.SetHookTimeout(time.Minute)
+	set.AddService(svc)
+	set.StartService(svc)
+	mustReachState(t, svc, StateStarted)
+
+	dev, iface := &process.DeviceFilter{Policy: "closed", On: true}, &bpfiface.Filter{}
+	set.WithGraphLock(func() {
+		svc.deviceRun, svc.ifaceRun = dev, iface
+		svc.SetPostStartCommand(hook("post-start"))
+		svc.SetControlCommands(map[string][]string{"HUP": hook("control")})
+		svc.SetPreStopHook(hook("pre-stop"))
+		svc.SetFinishCommand(hook("finish"))
+		svc.launchPostStartCommand()
+	})
+	// Under the lock once the hook has run: it is started under it.
+	check := func(name string) {
+		t.Helper()
+		waitUntil(t, "the "+name+" hook", fileExists(filepath.Join(dir, name)))
+		set.WithGraphLock(func() {
+			if svc.deviceRun != dev {
+				t.Errorf("%s: the device filter's record is now %+v", name, svc.deviceRun)
+			}
+			if svc.ifaceRun != iface {
+				t.Errorf("%s: the interface filter's record was replaced", name)
+			}
+			svc.deviceRun, svc.ifaceRun = dev, iface
+		})
+	}
+	check("post-start")
+	if _, err := set.SignalService(svc, syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	check("control")
+	stopWithin(t, set, svc, 30*time.Second)
+	check("pre-stop")
+	check("finish")
 }

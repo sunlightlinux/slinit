@@ -41,6 +41,10 @@ func (sr *ServiceRecord) hookSandboxLocked(privileged, early bool) *process.Exec
 	p.IPAddressAllow, p.IPAddressDeny = nil, nil
 	p.SocketBindAllow, p.SocketBindDeny = nil, nil
 	p.RestrictNetworkInterfaces, p.BindNetworkInterface, p.IfaceFilterRun = nil, "", nil
+	// Nor do these note the filters of what is started: with none here, they
+	// would forget those the service's process runs under, which its next
+	// stop-command or reload-command is to run under too.
+	p.DeviceFilterBuilt, p.IfaceFilterStarted = nil, nil
 	p.DetachDeviceFilter, p.DetachIPFilter, p.DetachBindFilter, p.DetachIfaceFilter = false, false, false, false
 	p.Pressure, p.PressureUnset = nil, nil
 
