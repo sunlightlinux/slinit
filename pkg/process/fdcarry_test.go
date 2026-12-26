@@ -26,12 +26,30 @@ func TestCarryFDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	fd, err := CarryFDs(map[string][]FDStoreEntry{"web": {{Name: "a", File: r}, {Name: "b", File: w, NoPoll: true}}})
-	if err != nil || fd < 3 {
-		t.Fatalf("CarryFDs = %d, %v", fd, err)
+	c, err := CarryFDs(map[string][]FDStoreEntry{"web": {{Name: "a", File: r}, {Name: "b", File: w, NoPoll: true}}})
+	if err != nil || c == nil || len(c.fds) != 2 {
+		t.Fatalf("CarryFDs = %v, %v", c, err)
 	}
-	if cloexec(t, fd) {
-		t.Error("the list is closed at the exec")
+	fd := c.List()
+	flags := func(when string, want bool) {
+		t.Helper()
+		for _, n := range append([]int{fd}, c.fds...) {
+			if cloexec(t, n) != want {
+				t.Errorf("%s: descriptor %d is close-on-exec: %v", when, n, !want)
+			}
+		}
+	}
+	flags("made", true) // no child gets them
+	if err := c.Inherit(true); err != nil {
+		t.Fatal(err)
+	}
+	flags("for the exec", false)
+	if err := c.Inherit(false); err != nil {
+		t.Fatal(err)
+	}
+	flags("after a failed exec", true)
+	if err := c.Inherit(true); err != nil {
+		t.Fatal(err)
 	}
 	w.Close() // as the exec does
 
@@ -67,9 +85,11 @@ func TestCarryFDs(t *testing.T) {
 }
 
 func TestCarryFDsNothing(t *testing.T) {
-	if fd, err := CarryFDs(nil); fd != -1 || err != nil {
-		t.Errorf("CarryFDs(nil) = %d, %v", fd, err)
+	c, err := CarryFDs(nil)
+	if c != nil || err != nil {
+		t.Errorf("CarryFDs(nil) = %v, %v", c, err)
 	}
+	c.Close()
 }
 
 // The number may come from a command line: anything but the list stays

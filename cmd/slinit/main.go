@@ -1177,19 +1177,21 @@ func main() {
 	if carriedErr != nil {
 		logger.Error("Stored descriptors from before the soft reboot: %v", carriedErr)
 	}
-	shutdown.SetCarryFDs(func() int {
-		fd, err := process.CarryFDs(serviceSet.PreservedFDs())
+	var carried *process.Carried
+	shutdown.SetCarryFDs(func() *process.Carried {
+		var err error
+		carried, err = process.CarryFDs(serviceSet.PreservedFDs())
 		if err != nil {
 			logger.Error("Stored descriptors for after the soft reboot: %v", err)
 		}
-		return fd
+		return carried
 	})
 	shutdown.SetBeforeExec(func() {
 		if syslogReader != nil {
 			syslogReader.Stop()
 		}
 		serviceSet.CloseStoredFDs()
-		unixsock.ReleaseSockets()
+		unixsock.ReleaseSockets(carried.FDs()...)
 	})
 
 	// Wire the crash-shell pause callback so pkg/shutdown.spawnCrashShell

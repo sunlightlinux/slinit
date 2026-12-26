@@ -2,6 +2,7 @@ package unixsock
 
 import (
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -11,8 +12,9 @@ import (
 // ReleaseSockets closes, in the background, the sockets of this process that
 // an execve would close, for a process about to make one: nothing may use
 // them any more. Settle waits for the closes. In the place of each is
-// /dev/null, so its number is not taken meanwhile.
-func ReleaseSockets() {
+// /dev/null, so its number is not taken meanwhile. The descriptors in keep
+// stay: they are made for the exec, and are close-on-exec until then.
+func ReleaseSockets(keep ...int) {
 	null, err := unix.Open("/dev/null", unix.O_RDWR|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return
@@ -24,7 +26,7 @@ func ReleaseSockets() {
 	}
 	for _, e := range entries {
 		fd, err := strconv.Atoi(e.Name())
-		if err != nil || fd == null {
+		if err != nil || fd == null || slices.Contains(keep, fd) {
 			continue
 		}
 		if flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != nil || flags&unix.FD_CLOEXEC == 0 {

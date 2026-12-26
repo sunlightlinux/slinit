@@ -16,6 +16,13 @@ import (
 // copies of them open over the execve, with a list of whose they are in a
 // sealed memfd, and gives the new one the memfd's number.
 
+// Carried is what CarryFDs has prepared for the next image: the copies and
+// the memfd with their list. All are close-on-exec until Inherit.
+type Carried struct {
+	list int
+	fds  []int
+}
+
 // carriedFD is one descriptor in that list.
 type carriedFD struct {
 	Service string `json:"service"`
@@ -27,17 +34,14 @@ type carriedFD struct {
 const carrySeals = unix.F_SEAL_SEAL | unix.F_SEAL_SHRINK | unix.F_SEAL_GROW | unix.F_SEAL_WRITE
 
 // CarryFDs copies the descriptors in stores, by service, for the program
-// that is executed next, and returns the number of the memfd with their
-// list, or -1 when there is nothing to pass. To be called right before the
-// exec: a child started after it would get them all. With an error besides
-// a number, some are not passed.
-func CarryFDs(stores map[string][]FDStoreEntry) (int, error) {
+// that is executed next. It returns nil when there is nothing to pass. With
+// an error besides a result, some are not passed.
+func CarryFDs(stores map[string][]FDStoreEntry) (*Carried, error) {
 	var list []carriedFD
 	var errs []error
 	for svc, entries := range stores {
 		for _, e := range entries {
-			// The copy is not close-on-exec, unlike the original.
-			fd, err := unix.FcntlInt(e.File.Fd(), unix.F_DUPFD, 3)
+			fd, err := unix.FcntlInt(e.File.Fd(), unix.F_DUPFD_CLOEXEC, 3)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("service '%s': stored fd %q: %w", svc, e.Name, err))
 				continue
@@ -46,16 +50,63 @@ func CarryFDs(stores map[string][]FDStoreEntry) (int, error) {
 		}
 	}
 	if len(list) == 0 {
-		return -1, errors.Join(errs...)
+		return nil, errors.Join(errs...)
 	}
-	fd, err := carryList(list)
-	if err != nil {
-		for _, c := range list {
-			unix.Close(c.FD)
+	c := &Carried{list: -1}
+	for _, e := range list {
+		c.fds = append(c.fds, e.FD)
+	}
+	var err error
+	if c.list, err = carryList(list); err != nil {
+		c.Close()
+		return nil, errors.Join(append(errs, err)...)
+	}
+	return c, errors.Join(errs...)
+}
+
+// List is the memfd's number, for TakeCarriedFDs in the next image.
+func (c *Carried) List() int { return c.list }
+
+// FDs are the numbers of the copies, none for a nil Carried and one that is
+// closed.
+func (c *Carried) FDs() []int {
+	if c == nil {
+		return nil
+	}
+	return c.fds
+}
+
+// Inherit says whether what is executed gets the descriptors. With yes, for
+// the exec itself only: the caller holds syscall.ForkLock, or a child started
+// meanwhile would have them too.
+func (c *Carried) Inherit(yes bool) error {
+	flags := unix.FD_CLOEXEC
+	if yes {
+		flags = 0
+	}
+	var errs []error
+	for _, fd := range append([]int{c.list}, c.fds...) {
+		if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFD, flags); err != nil {
+			errs = append(errs, fmt.Errorf("stored fd %d: %w", fd, err))
 		}
-		return -1, errors.Join(append(errs, err)...)
 	}
-	return fd, errors.Join(errs...)
+	return errors.Join(errs...)
+}
+
+// Close closes them all, without waiting for a close that takes long. A nil
+// Carried and one that is closed have none.
+func (c *Carried) Close() {
+	if c == nil {
+		return
+	}
+	var closer unixsock.FDCloser
+	for _, fd := range c.fds {
+		closer.CloseFD(fd)
+	}
+	if c.list >= 0 {
+		unix.Close(c.list)
+	}
+	c.list, c.fds = -1, nil
 }
 
 func carryList(list []carriedFD) (int, error) {
@@ -63,9 +114,9 @@ func carryList(list []carriedFD) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	fd, err := unix.MemfdCreate("slinit-stored-fds", unix.MFD_ALLOW_SEALING|unix.MFD_NOEXEC_SEAL)
+	fd, err := unix.MemfdCreate("slinit-stored-fds", unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING|unix.MFD_NOEXEC_SEAL)
 	if err == unix.EINVAL { // before Linux 6.3
-		fd, err = unix.MemfdCreate("slinit-stored-fds", unix.MFD_ALLOW_SEALING)
+		fd, err = unix.MemfdCreate("slinit-stored-fds", unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING)
 	}
 	if err != nil {
 		return -1, fmt.Errorf("memfd for the stored fds: %w", err)
@@ -92,7 +143,7 @@ func TakeCarriedFDs(fd int) (map[string][]FDStoreEntry, error) {
 	if seals, err := unix.FcntlInt(uintptr(fd), unix.F_GET_SEALS, 0); err != nil || seals&carrySeals != carrySeals {
 		return nil, fmt.Errorf("descriptor %d is no list of stored fds", fd)
 	}
-	unix.CloseOnExec(fd)
+	unix.CloseOnExec(fd) // it came over the exec
 	f := os.NewFile(uintptr(fd), "stored-fds")
 	defer f.Close()
 	var st unix.Stat_t

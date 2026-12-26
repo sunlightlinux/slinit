@@ -16,7 +16,7 @@ import (
 )
 
 // An exec after ReleaseSockets does not wait for a descriptor, held or in a
-// message nobody read. In a child, whose descriptors are its own.
+// message nobody read, and one to be kept is still there. In a child, whose descriptors are its own.
 func TestReleaseSocketsBeforeExec(t *testing.T) {
 	const dir = "SLINIT_TEST_RELEASE_SOCKETS"
 	if d := os.Getenv(dir); d != "" {
@@ -26,9 +26,16 @@ func TestReleaseSocketsBeforeExec(t *testing.T) {
 			t.Fatal(err)
 		}
 		unixsocktest.Send(t, filepath.Join(d, "s"), unix.SOCK_DGRAM, "unread", 4)
-		unixsock.ReleaseSockets()
+		keep, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unixsock.ReleaseSockets(keep)
 		if !unixsock.Settle(limit) {
 			t.Fatal("closes are still under way")
+		}
+		if _, err := unix.GetsockoptInt(keep, unix.SOL_SOCKET, unix.SO_TYPE); err != nil {
+			t.Fatal("the socket to be kept was released:", err)
 		}
 		err = syscall.Exec("/proc/self/exe", []string{"x", "-test.run=^$"}, nil)
 		t.Fatal(err, conn)

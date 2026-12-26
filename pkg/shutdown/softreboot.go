@@ -143,6 +143,7 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// the exec would close is closed before it.
 	settleStateWrites(logger)
 	carried := carryFDs()
+	defer func() { carried.Close() }() // no exec: a full reboot follows, with children of its own
 	beforeExec()
 	settleCloses(logger)
 	if lateWriteStuck.Load() {
@@ -154,9 +155,6 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// is what makes manual activations / pins / triggers / global env
 	// survive the in-place exec.
 	argv := softRebootArgv(dropFdFlags(os.Args), snapshot.SoftRebootPath)
-	if carried >= 0 {
-		argv = injectFlag(argv, "--stored-fds=", strconv.Itoa(carried))
-	}
 
 	logger.Notice("Re-executing %s", execPath)
 
@@ -185,10 +183,52 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// Should the exec fail, the caller logs that and reboots.
 	logger.GuardConsole(stderrPath)
 
+	if carried != nil {
+		if lockForks() {
+			err := carried.Inherit(true)
+			if err == nil {
+				err = execFunc(execPath, injectFlag(argv, "--stored-fds=", strconv.Itoa(carried.List())), os.Environ())
+				_ = carried.Inherit(false)
+				syscall.ForkLock.RUnlock()
+				return err
+			}
+			_ = carried.Inherit(false)
+			syscall.ForkLock.RUnlock()
+			logger.Error("Stored descriptors for after the soft reboot: %v, going on without them", err)
+		} else {
+			logger.Error("Stored descriptors for after the soft reboot: a child process has been starting for %v, going on without them", forkLockWait)
+		}
+		// Before the exec closes them itself, which may take for ever.
+		carried.Close()
+		settleCloses(logger)
+		if lateWriteStuck.Load() {
+			return errLateWrite
+		}
+	}
+
 	// Re-exec slinit with the same arguments and environment.
 	// syscall.Exec replaces the current process image entirely.
 	// If successful, this function never returns.
 	return execFunc(execPath, argv, os.Environ())
+}
+
+// forkLockWait is what a fork under way gets to end before the exec. A var
+// for tests.
+var forkLockWait = 2 * time.Second
+
+// lockForks keeps this process from starting a child until
+// syscall.ForkLock.RUnlock, and reports whether it could. A fork holds the
+// lock, and one that hangs would hold up the soft reboot for good. The
+// descriptors are then not passed on: a service that opens its socket again
+// refuses clients for a moment, a stranger that has inherited it keeps the
+// service from starting.
+func lockForks() bool {
+	for end := time.Now().Add(forkLockWait); !syscall.ForkLock.TryRLock(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			return false
+		}
+	}
+	return true
 }
 
 // softRebootArgv returns args extended with the flags the new slinit
