@@ -109,7 +109,6 @@ func TestParseArgsPathMatches(t *testing.T) {
 		want string
 	}{
 		{[]string{plain}, "neither a device node nor executable"},
-		{[]string{"/dev/null"}, "device node"},
 		{[]string{filepath.Join(dir, "missing")}, "missing"},
 		{[]string{"--root", dir, bin}, "not supported with --root"},
 	} {

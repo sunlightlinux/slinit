@@ -138,6 +138,9 @@ verified with `git tag -v`.
 - **`slinit-journalctl -o json`** and the other JSON modes print
   **`__CURSOR`** in each entry, as journalctl's do, and `-o verbose` prints
   it as a field: what `--cursor` and `--after-cursor` take.
+- **`slinit-journalctl /dev/sda`** (any device node) shows what the kernel
+  logged in this boot for the device and for those it is on, such as its
+  disk and controller, as journalctl does. It was refused.
 
 ### Fixed
 

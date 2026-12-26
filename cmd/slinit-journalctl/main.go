@@ -1292,8 +1292,7 @@ const commLen = 15
 // pathMatches is journalctl's add_matches_for_path: an executable gives
 // _EXE= of its resolved path; a script gives _COMM= of its name, and
 // _EXE= of its interpreter unless that is a symlink. journalctl gives a
-// device node _KERNEL_DEVICE= matches; slinit's journal records no
-// device, so one is refused rather than matching nothing.
+// device node _KERNEL_DEVICE= matches; see deviceMatches.
 func pathMatches(path string) ([]string, error) {
 	p, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -1301,6 +1300,10 @@ func pathMatches(path string) ([]string, error) {
 	}
 	pathRaceHook(p)
 	interp, err := readExecutable(p)
+	var dev *deviceNode
+	if errors.As(err, &dev) {
+		return deviceMatches(dev)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1314,6 +1317,63 @@ func pathMatches(path string) ([]string, error) {
 	terms := []string{"_COMM=" + comm}
 	if fi, err := os.Lstat(interp); err == nil && fi.Mode()&os.ModeSymlink == 0 {
 		terms = append(terms, "_EXE="+interp)
+	}
+	return terms, nil
+}
+
+// deviceNode is readExecutable's answer for a device node.
+type deviceNode struct {
+	path  string
+	block bool
+	rdev  uint64
+}
+
+func (d *deviceNode) Error() string { return d.path + " is a device node" }
+
+// sysfsRoot is where sysfs is mounted; tests change it.
+var sysfsRoot = "/sys"
+
+// deviceMatches is journalctl's add_matches_for_device: what the kernel
+// logged in this boot for the device or for one it is on, such as the disk
+// of a partition and the controller of a disk. Each is named in
+// KERNEL_DEVICE by its number (b8:1) or, without one, by its subsystem and
+// name (+scsi:0:0:0:0). A later boot can give the numbers to others.
+func deviceMatches(d *deviceNode) ([]string, error) {
+	kind, class := "c", "char"
+	if d.block {
+		kind, class = "b", "block"
+	}
+	num := fmt.Sprintf("%d:%d", unix.Major(d.rdev), unix.Minor(d.rdev))
+	dir, err := filepath.EvalSymlinks(filepath.Join(sysfsRoot, "dev", class, num))
+	if err != nil {
+		return nil, fmt.Errorf("failed to get device %s: %w", d.path, err)
+	}
+	terms := []string{"KERNEL_DEVICE=" + kind + num}
+	top, err := filepath.EvalSymlinks(filepath.Join(sysfsRoot, "devices"))
+	if err != nil {
+		return nil, fmt.Errorf("failed to get device %s: %w", d.path, err)
+	}
+	for ; strings.HasPrefix(dir, top+"/"); dir = filepath.Dir(dir) {
+		link, err := os.Readlink(filepath.Join(dir, "subsystem"))
+		if err != nil {
+			continue // a directory between two devices
+		}
+		subsys := filepath.Base(link)
+		// A "/" of the name is a "!" in sysfs.
+		name := strings.ReplaceAll(filepath.Base(dir), "!", "/")
+		terms = append(terms, "KERNEL_DEVICE=+"+subsys+":"+name)
+		if n, err := os.ReadFile(filepath.Join(dir, "dev")); err == nil {
+			kind := "c"
+			if subsys == "block" {
+				kind = "b"
+			}
+			if t := "KERNEL_DEVICE=" + kind + strings.TrimSpace(string(n)); t != terms[0] {
+				terms = append(terms, t)
+			}
+		}
+	}
+	if boot := readCurrentBootID(); boot != "" {
+		terms = append(terms, "_BOOT_ID="+boot)
 	}
 	return terms, nil
 }
@@ -1346,7 +1406,7 @@ func readExecutable(p string) (string, error) {
 			return "", fmt.Errorf("file is neither a device node nor executable: %s", p)
 		}
 	case syscall.S_IFCHR, syscall.S_IFBLK:
-		return "", fmt.Errorf("%s is a device node: slinit's journal records no kernel device (_KERNEL_DEVICE=), so it cannot be matched", p)
+		return "", &deviceNode{path: p, block: st.Mode&syscall.S_IFMT == syscall.S_IFBLK, rdev: uint64(st.Rdev)}
 	default:
 		return "", fmt.Errorf("file is neither a device node nor executable: %s", p)
 	}
