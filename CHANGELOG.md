@@ -98,6 +98,10 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- `slinit-openrc-convert` left out a script's platform `keyword`
+  (`-docker`, `-lxc` and the like) with a note only `-verbose` prints, so
+  the converted service started where OpenRC skips it. It warns and names
+  the `keyword` line to add.
 - The shell completions of the companion tools lacked `--version`, the
   `rc-*` shims their `-h`, `--help` and `rc-status -u`, and
   `slinit-journalctl --smart-relinquish-var` was offered as

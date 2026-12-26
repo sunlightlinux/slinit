@@ -40,6 +40,7 @@ import (
 
 	"github.com/sunlightlinux/slinit/internal/atomicfile"
 	"github.com/sunlightlinux/slinit/internal/openrcrun"
+	"github.com/sunlightlinux/slinit/pkg/platform"
 )
 
 // version is set at build time with -ldflags "-X main.version=vX.Y.Z".
@@ -973,7 +974,7 @@ func parseDepend(cfg *slinitConfig, body []string) []warning {
 			case "provide":
 				warns = append(warns, warning{"NOTE", fmt.Sprintf("depend `provide %v` — no direct slinit alias; consumers must depend on this svc's actual name", rest)})
 			case "keyword":
-				warns = append(warns, warning{"NOTE", fmt.Sprintf("depend `keyword %v` — openrc runlevel gate; slinit uses condition-* predicates instead", rest)})
+				warns = append(warns, keywordWarning(rest))
 			case "config":
 				warns = append(warns, warning{"NOTE", fmt.Sprintf("depend `config %v` — openrc dependency-cache input, nothing to map", rest)})
 			}
@@ -985,6 +986,27 @@ func parseDepend(cfg *slinitConfig, body []string) []warning {
 				"mapped as if unconditional, or not at all — review manually", unparsed)})
 	}
 	return warns
+}
+
+// keywordWarning reports a `keyword` line. One that keeps the service off
+// a platform slinit detects has to be seen: the converted service starts
+// there all the same. It is not written out, as slinit fails a depends-on
+// on a service it skips, where OpenRC goes on without it.
+func keywordWarning(words []string) warning {
+	var skip []string
+	for _, w := range words {
+		for _, t := range platform.AllTypes() {
+			if strings.HasPrefix(w, "-") && platform.MatchesKeyword(w, t) {
+				skip = append(skip, w)
+			}
+		}
+	}
+	if len(skip) == 0 {
+		return warning{"NOTE", fmt.Sprintf("depend `keyword %v` — openrc runlevel gate; slinit uses condition-* predicates instead", words)}
+	}
+	list := strings.Join(skip, " ")
+	return warning{"WARN", fmt.Sprintf("depend `keyword %s` not converted, so the service starts on these platforms too — "+
+		"add `keyword = %s` if nothing that needs it runs there", list, list)}
 }
 
 // rawDependBody finds depend() in the script's physical lines, without

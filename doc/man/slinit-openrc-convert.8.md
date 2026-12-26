@@ -65,7 +65,10 @@ or **after** is kept only when a script of that name sits in the same
 directory as the one converted, and is otherwise left out with a note.
 A **need** is always kept, with a warning when no such script exists.
 **before**, **provide** and **keyword** cannot be mapped and produce a
-warning or note. The body may sit on one line
+warning or note. A **keyword** that keeps the script off a platform
+(**-docker**, **-lxc** and the like) is a warning naming the
+**keyword** line to add by hand: it is not written out, as slinit fails a
+**depends-on** on a service it skips, where OpenRC goes on without it. The body may sit on one line
 (**depend() { need net; }**), with commands separated by **;**. It is
 shell, and only those verbs are read: a dependency named by a variable
 is left out, one inside an **if**, **case** or loop is mapped as if

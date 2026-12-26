@@ -827,3 +827,19 @@ func TestUnterminatedStillReadsDepend(t *testing.T) {
 		t.Errorf("no WARN that the dependencies were not read: %v", warns)
 	}
 }
+
+// The platform gate of `keyword` is not written out, so it has to be said:
+// it was a NOTE, which only -verbose prints.
+func TestPlatformKeywordIsAWarning(t *testing.T) {
+	cfg := &slinitConfig{scriptPath: filepath.Join(t.TempDir(), "x")}
+	warns := parseDepend(cfg, []string{"keyword -docker -prefix -lxc", "keyword -shutdown"})
+	var got []string
+	for _, w := range warns {
+		if w.level == "WARN" {
+			got = append(got, w.msg)
+		}
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "add `keyword = -docker -lxc`") {
+		t.Errorf("warnings %q", got)
+	}
+}
