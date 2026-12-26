@@ -100,6 +100,29 @@ func isGlobalNoOp(a string) bool {
 	})
 }
 
+// leadingVerbOption says how many of args, the first of them an option
+// found before the command, belong to the command: systemctl takes a
+// verb's options there too (`systemctl --now disable x`, `systemctl
+// --failed`). They are handed to the command, which refuses one it has
+// not got. -p is not among them: here it names the socket.
+func leadingVerbOption(args []string) int {
+	switch a := args[0]; {
+	case a == "--now", a == "--failed", a == "--value",
+		strings.HasPrefix(a, "--state="), strings.HasPrefix(a, "--type="),
+		strings.HasPrefix(a, "--property="):
+		return 1
+	case a == "--state", a == "--type", a == "-t", a == "--property":
+		return min(2, len(args))
+	}
+	return 0
+}
+
+// asksForList reports an option that, with no command, means the list.
+func asksForList(a string) bool {
+	name, _, _ := strings.Cut(a, "=")
+	return name == "--failed" || name == "--state" || name == "--type" || name == "-t"
+}
+
 // allListVerbs are the commands whose listing already shows what
 // systemctl's -a/--all adds (inactive units): every one loaded, or
 // every file. Elsewhere --all means something else, or nothing.

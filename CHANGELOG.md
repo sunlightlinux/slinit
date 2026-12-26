@@ -31,6 +31,10 @@ verified with `git tag -v`.
 - `slinitctl` takes `--no-reload`, `--no-warn` and `--no-wall` and does
   nothing with them (since 4.25.0), as systemd's package macros pass them:
   `--no-reload disable --now --no-warn x` was `Unknown command`.
+- `slinitctl` takes `--now`, `--failed`, `--state`, `--type`/`-t`,
+  `--property` and `--value` before the command too (since 4.25.0), as
+  `systemctl` does: `slinitctl --failed`, `slinitctl --now disable x`.
+  Each was `Unknown command`.
 
 ### Fixed
 

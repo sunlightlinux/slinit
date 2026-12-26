@@ -94,6 +94,9 @@ func runCommand() {
 		useCFD      bool
 		quietMode   bool
 		waitSecs    int // sv -w SEC: per-invocation reply timeout, 0 = no CLI-side cap
+		// early are the command's own options given before it, as
+		// systemctl takes them.
+		early []string
 	)
 	for len(args) > 0 {
 		switch {
@@ -185,18 +188,25 @@ func runCommand() {
 			stdout.Exit("slinitctl", 0)
 		case isGlobalNoOp(args[0]):
 			args = args[1:]
+		case leadingVerbOption(args) > 0:
+			n := leadingVerbOption(args)
+			early, args = append(early, args[:n]...), args[n:]
 		default:
 			goto doneFlags
 		}
 	}
 doneFlags:
 
+	// `systemctl --failed` and `systemctl -t service` list.
+	if len(args) == 0 && slices.ContainsFunc(early, asksForList) {
+		args = []string{"list"}
+	}
 	if len(args) == 0 {
 		printUsage(os.Stderr)
 		os.Exit(exitUsage)
 	}
 
-	command, cmdArgs := systemctlAlias(args[0], args[1:])
+	command, cmdArgs := systemctlAlias(args[0], append(early, args[1:]...))
 	if _, ok := commands[command]; !ok {
 		usageFatal("Unknown command: %s", command)
 	}

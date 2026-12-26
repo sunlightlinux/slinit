@@ -74,7 +74,12 @@ with **-u**, or as a user without **-s**, it is refused. *command*
 **\--help** lists them. **list-unit-files** has a **\--no-legend** of
 its own, which leaves out its header and count (since 4.15.0). Options
 that choose what systemctl acts on stay usage errors where slinitctl
-has no meaning for them, with a word on what to type: **\--type**
+has no meaning for them, with a word on what to type. **\--now**,
+**\--failed**, **\--state**, **\--type** (**-t**), **\--property** and
+**\--value** are taken before the command too (since 4.25.0), where
+systemctl users put them, and passed to it; with no command,
+**\--failed**, **\--state** and **\--type** list. **-p** before the
+command names the socket. The refusals: **\--type**
 (except after **list** and **list-unit-files**, which take it and
 **\--state** since 4.15.0), **\--user** (before the command),
 **\--no-block** after a command that waits for nothing (before the

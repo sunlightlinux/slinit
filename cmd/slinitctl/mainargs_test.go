@@ -173,3 +173,30 @@ func TestEnvironmentOneLineEach(t *testing.T) {
 		}
 	}
 }
+
+// systemctl takes a command's options before it too: --failed alone
+// lists the failed, --now disable x is disable --now x. Each was
+// "Unknown command".
+func TestVerbOptionsBeforeTheCommand(t *testing.T) {
+	set, conn := editTestDaemon(t)
+	sock := conn.RemoteAddr().String()
+	addEditTestService(set, "a", t.TempDir())
+	_, want, _ := runMain(t, nil, sock, "list", "--failed")
+	for _, args := range [][]string{
+		{"--failed"}, {"--failed", "list"}, {"--state=failed"}, {"--state", "failed", "list-units"},
+	} {
+		if rc, out, errs := runMain(t, nil, sock, args...); rc != 0 || out != want {
+			t.Errorf("%q: exit %d, %q %q; want %q", args, rc, out, errs, want)
+		}
+	}
+	if rc, out, errs := runMain(t, nil, sock, "-t", "service"); rc != 0 || !strings.Contains(out, "a") {
+		t.Errorf("-t service: exit %d, %q %q", rc, out, errs)
+	}
+	if rc, out, errs := runMain(t, nil, sock, "--value", "--property", "ActiveState", "show", "a"); rc != 0 || out != "inactive\n" {
+		t.Errorf("--value --property ActiveState show a: exit %d, %q %q", rc, out, errs)
+	}
+	// A command that has not got the option refuses it, as before.
+	if rc, _, errs := runMain(t, nil, sock, "--now", "status", "a"); rc != exitUsage || !strings.Contains(errs, "--now") {
+		t.Errorf("--now status a: exit %d, %q", rc, errs)
+	}
+}
