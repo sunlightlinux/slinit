@@ -367,6 +367,9 @@ verified with `git tag -v`.
 - **Loading a service description looks at the disk three times less**, 17
   system calls instead of 20, and takes 10 % less CPU time.
 
+- **`slinit-journalctl -n 100` of a large journal takes half the time**: 287
+  ms of CPU time for 2 million entries, was 616 ms.
+
 - **`slinit-journalctl` with a filter is two to five times faster on a
   large journal.** `-u`, `-p`, `-t`, `-g`, `--facility` and `FIELD=VALUE`
   read every entry of the journal with all its fields and then dropped most

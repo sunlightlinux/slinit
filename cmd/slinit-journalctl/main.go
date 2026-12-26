@@ -17,7 +17,6 @@ package main
 
 import (
 	"bufio"
-	"container/heap"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -2482,10 +2481,10 @@ func selectFromSet(set *fileSet, opts options) ([]entryRef, error) {
 			opts.visit(r.e)
 			return
 		}
+		if r.bin != nil {
+			r.e = nil // read again when it is printed
+		}
 		if whole {
-			if r.bin != nil {
-				r.e = nil // read again when it is printed
-			}
 			kept = append(kept, seqEntry{r, seq})
 			return
 		}
@@ -2496,15 +2495,13 @@ func selectFromSet(set *fileSet, opts options) ([]entryRef, error) {
 			t = &entryTail{}
 			tails[r.boot] = t
 		}
-		heap.Push(t, seqEntry{r, seq})
-		if t.Len() > opts.limit {
-			heap.Pop(t)
-		}
+		t.add(seqEntry{r, seq}, opts.limit)
 	})
 	if err != nil {
 		return nil, err
 	}
 	for _, t := range tails {
+		t.cut(opts.limit)
 		kept = append(kept, *t...)
 	}
 	sort.Slice(kept, func(i, j int) bool {
@@ -2542,20 +2539,36 @@ func (a seqEntry) before(b seqEntry) bool {
 	return a.seq < b.seq
 }
 
-// entryTail is a min-heap of one boot's entries, earliest on top: the
-// latest N are what is left after popping down to N.
+// entryTail holds the latest entries of one boot. The entries come nearly in
+// order, so it takes them as they come and sorts and cuts now and then.
 type entryTail []seqEntry
 
-func (t entryTail) Len() int           { return len(t) }
-func (t entryTail) Less(i, j int) bool { return t[i].before(t[j]) }
-func (t entryTail) Swap(i, j int)      { t[i], t[j] = t[j], t[i] }
-func (t *entryTail) Push(x any)        { *t = append(*t, x.(seqEntry)) }
-func (t *entryTail) Pop() any {
-	old := *t
-	x := old[len(old)-1]
-	old[len(old)-1] = seqEntry{}
-	*t = old[:len(old)-1]
-	return x
+// add takes e where the latest n are wanted.
+func (t *entryTail) add(e seqEntry, n int) {
+	*t = append(*t, e)
+	if len(*t) >= 1024 && len(*t)/2 >= n {
+		t.cut(n)
+	}
+}
+
+// cut leaves the latest n.
+func (t *entryTail) cut(n int) {
+	s := *t
+	slices.SortFunc(s, func(a, b seqEntry) int {
+		switch {
+		case a.before(b):
+			return -1
+		case b.before(a):
+			return 1
+		}
+		return 0
+	})
+	if drop := len(s) - n; drop > 0 {
+		copy(s, s[drop:])
+		clear(s[n:])
+		s = s[:n]
+	}
+	*t = s
 }
 
 // bootRank is the rank aggregateBoot gave id; entries without a boot
