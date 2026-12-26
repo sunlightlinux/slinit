@@ -95,6 +95,39 @@ func TestInhibitorsAreCapped(t *testing.T) {
 	}
 }
 
+// One user cannot take the locks to the last: a quarter stays for others
+// and for root, who gets them up to the limit.
+func TestInhibitorsOfOneUserLeaveSomeToOthers(t *testing.T) {
+	r := newInhibitRegistry()
+	r.setMax(16)
+	take := func(uid uint32) error {
+		c, _, err := r.add("sleep", "w", "y", "delay", uid, 1)
+		if err == nil {
+			t.Cleanup(func() { c.Close() })
+		}
+		return err
+	}
+	for i := 0; i < 12; i++ {
+		if err := take(1000); err != nil {
+			t.Fatalf("lock %d of uid 1000: %v", i, err)
+		}
+	}
+	if err := take(1000); !errors.Is(err, errTooManyInhibitors) {
+		t.Fatalf("uid 1000 with 12 of 16 locks: err = %v, want it refused", err)
+	}
+	for i := 0; i < 3; i++ {
+		if err := take(1001); err != nil {
+			t.Fatalf("lock %d of uid 1001, with 1000 at its share: %v", i, err)
+		}
+	}
+	if err := take(0); err != nil {
+		t.Fatalf("root's lock: %v", err)
+	}
+	if err := take(0); !errors.Is(err, errTooManyInhibitors) {
+		t.Fatalf("a 17th lock of 16: err = %v", err)
+	}
+}
+
 // Inhibit's strings are bounded: a lock lasts as long as its holder
 // wants, and anyone may take a delay lock.
 func TestInhibitRefusesLongStrings(t *testing.T) {

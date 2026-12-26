@@ -226,6 +226,14 @@ verified with `git tag -v`.
   `slinit-runner` file for what that version can do, and it read the whole
   file (3 MB) into memory at once for that. It now reads it in parts of
   64 kB. An idle slinit with one service: 12.1 MB resident, was 15.9 MB.
+### Changed
+
+- **slinit-logind: one user can no longer hold every inhibitor lock.**
+  Anyone may take a delay lock, and once all of `InhibitorsMax=` were
+  taken the next user's screen locker got none. While a quarter or less
+  is left, a user other than root who holds half of all there may be, or
+  more, is refused with `LimitsExceeded`. systemd-logind has only the
+  common limit; nothing changes for a user below three quarters of it.
 
 ## [4.24.2] — 2026-12-26
 

@@ -1277,7 +1277,10 @@ with it.
     systemd. Each lock holds a descriptor here, so the cap in force is at
     most a quarter of the daemon's descriptor limit (1024 under the
     kernel's default 4096); the *InhibitorsMax* property reports the cap
-    in force. Lowering it on reload keeps the locks already held.
+    in force. Lowering it on reload keeps the locks already held. The
+    last quarter is not for a user, other than root, who holds half of
+    the cap or more (since 4.25.0): anyone may take a delay lock, and
+    the next user's screen locker needs one too.
 
     Both take a non-negative decimal integer; anything else is reported
     and the previous value kept.

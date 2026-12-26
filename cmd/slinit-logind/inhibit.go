@@ -134,6 +134,18 @@ func capInhibitorsToFDs() {
 
 var errTooManyInhibitors = errors.New("maximum number of inhibitors reached")
 
+// tooManyUserInhibitors is errTooManyInhibitors for one user, who has n.
+type tooManyUserInhibitors struct {
+	uid uint32
+	n   uint64
+}
+
+func (e tooManyUserInhibitors) Error() string {
+	return fmt.Sprintf("User %d holds %d inhibitors, the rest are for other users, refusing further inhibitors.", e.uid, e.n)
+}
+
+func (e tooManyUserInhibitors) Is(target error) bool { return target == errTooManyInhibitors }
+
 // tooManyInhibitors is errTooManyInhibitors with systemd's message,
 // which names the limit.
 type tooManyInhibitors struct{ limit uint64 }
@@ -257,6 +269,24 @@ func checkInhibitArgs(what, mode string) error {
 	return nil
 }
 
+// userFullLocked says whether the last quarter of the locks, all that is
+// left, is not for uid, who holds n: half of all there may be, or more.
+// Anyone may take a delay lock, and one user's could be all of them; a
+// program that forgets to let go of its locks is enough. The next user's
+// screen locker then got none, and the machine slept unlocked. Until so
+// few are left a user may hold as many as they like, and root always.
+func (r *inhibitRegistry) userFullLocked(uid uint32, limit uint64) (n uint64, full bool) {
+	if uid == 0 || uint64(len(r.m)) < limit-limit/4 {
+		return 0, false
+	}
+	for _, in := range r.m {
+		if in.UID == uid {
+			n++
+		}
+	}
+	return n, n >= limit-limit/2
+}
+
 // add registers a lock and returns the client's end of its FIFO (of a
 // pipe, with no store), which the caller owns: Inhibit hands a replyFD
 // of it back over D-Bus and closes it.
@@ -276,6 +306,8 @@ func (r *inhibitRegistry) addChecked(what, who, why, mode string, uid, pid uint3
 	defer r.mu.Unlock()
 	if limit := r.limitLocked(); uint64(len(r.m)) >= limit {
 		return nil, nil, tooManyInhibitors{limit}
+	} else if n, full := r.userFullLocked(uid, limit); full {
+		return nil, nil, tooManyUserInhibitors{uid, n}
 	}
 	// An id no lock holds, reloaded ones included (systemd's loop over
 	// inhibit_counter).
