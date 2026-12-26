@@ -109,6 +109,11 @@ func parseOptLine(f []string) (Opt, bool) {
 	i, lastWasOpt := 0, false
 	for ; i < len(f); i++ {
 		tok := strings.TrimSuffix(f[i], ",")
+		// Not preceded by a comma, a second long option starts the
+		// text: "--smart-x-var  --x-var only when ...".
+		if o.Long != "" && strings.HasPrefix(tok, "--") && !strings.HasSuffix(f[i-1], ",") {
+			break
+		}
 		if strings.HasPrefix(tok, "-") {
 			alts := []string{tok}
 			if !strings.ContainsAny(tok, "=[") { // -l|--list, but not --diff[=1|0]
@@ -159,6 +164,10 @@ func FlagsFromSource(dir string) ([]Opt, error) {
 	for _, p := range pkgs {
 		for _, file := range p.Files {
 			ast.Inspect(file, func(n ast.Node) bool {
+				// --version is mostly compared by hand, before the flags.
+				if l, ok := n.(*ast.BasicLit); ok && l.Value == `"--version"` {
+					opts = append(opts, Opt{Long: "--version", Desc: "print the version"})
+				}
 				if c, ok := n.(*ast.CallExpr); ok {
 					if o, ok := flagCall(c); ok {
 						opts = append(opts, o)

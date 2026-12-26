@@ -16,6 +16,9 @@ _comp_rc_update() {
     local -a opts verbs verbnames
     local verb w n
     opts=(
+        '-h:Show this help'
+        '--help:Show this help'
+        '--version:Print the version'
     )
     verbs=(
         'add:Register service in the runlevels'

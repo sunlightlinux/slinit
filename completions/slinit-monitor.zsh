@@ -29,6 +29,7 @@ _comp_slinit_monitor() {
         '--system:Monitor system instance'
         '-u:Monitor user instance'
         '--user:Monitor user instance'
+        '--version:Print the version and exit'
     )
     case $words[CURRENT-1] in
         -p|--socket-path) _files; return ;;

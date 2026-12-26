@@ -140,6 +140,9 @@ Usage:
   rc-status -r|--runlevel           Print current runlevel
   rc-status -a|--all                Same as no args
   rc-status -s|--servicelist        Same as no args
+  rc-status -u|--unused             List services in no runlevel
+  rc-status -h|--help               Show this help
+  rc-status --version               Print the version
 
 The SLINITCTL environment variable overrides the slinitctl binary path.`
 

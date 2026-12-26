@@ -246,6 +246,8 @@ Usage:
   rc-update del    <service> [runlevel...] Remove service from the runlevels
   rc-update show   [runlevel]              List services in runlevel
   rc-update update                         No-op (slinit has no dep cache)
+  rc-update -h|--help                      Show this help
+  rc-update --version                      Print the version
 
 Default runlevel is "default". Runlevels map to services named
 runlevel-<name>, which you define with ordinary slinit service

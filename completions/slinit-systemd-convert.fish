@@ -10,4 +10,5 @@ for __c in slinit-systemd-convert
     complete -c $__c -l unit-dir -d 'a unit directory to search for drop-ins, highest priority first; repeatable'
     complete -c $__c -l user -d 'convert for the calling users instance (slinit -u), as systemd --user reads the unit:'
     complete -c $__c -l verbose -d 'also print conversion notes to stderr (warnings are always printed)'
+    complete -c $__c -l version -d 'print the version'
 end

@@ -12,6 +12,7 @@ _comp_slinit_runit_convert() {
         '--enable-map:check /var/service/<name> symlink and suggest `slinitctl enable` for enabled runit svcs'
         '--output-dir=:batch mode\: write one slinit file per input into DIR (default\: stdout single file)'
         '--verbose:also print conversion notes to stderr (warnings are always printed)'
+        '--version:print the version'
     )
     if [[ $PREFIX == -* ]]; then
         _describe -t options option opts

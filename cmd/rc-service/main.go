@@ -249,6 +249,8 @@ Usage:
   rc-service -e|--exists <service>
   rc-service -l|--list
   rc-service -r|--resolve <service>
+  rc-service -h|--help
+  rc-service --version
 
 Options, before the service; if a condition is not met, nothing is done
 and the exit status is 0:

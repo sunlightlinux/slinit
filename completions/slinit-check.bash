@@ -50,7 +50,7 @@ _comp_slinit_check() {
             return 0 ;;
     esac
     if [[ "$cur" == -* ]]; then
-        _comp_slinit_check_words '-e' '--env-file' '-h' '--help' '-n' '--online' '-d' '--services-dir' '-p' '--socket-path' '-s' '--system' '-u' '--user'
+        _comp_slinit_check_words '-e' '--env-file' '-h' '--help' '-n' '--online' '-d' '--services-dir' '-p' '--socket-path' '-s' '--system' '-u' '--user' '--version'
         return 0
     fi
     _comp_slinit_check_lines < <(_comp_slinit_check_names service)

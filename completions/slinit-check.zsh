@@ -30,6 +30,7 @@ _comp_slinit_check() {
         '--system:Use system service directories'
         '-u:Use user service directories'
         '--user:Use user service directories'
+        '--version:Print the version and exit'
     )
     case $words[CURRENT-1] in
         -e|--env-file) _files; return ;;

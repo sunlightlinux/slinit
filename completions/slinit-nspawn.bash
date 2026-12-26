@@ -18,7 +18,7 @@ _comp_slinit_nspawn() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        _comp_slinit_nspawn_words '-E' '--boot=' '-h' '--help' '--hostname=' '--init=' '--machine-dir=' '--name=' '--private-network' '--setenv='
+        _comp_slinit_nspawn_words '-E' '--boot=' '-h' '--help' '--hostname=' '--init=' '--machine-dir=' '--name=' '--private-network' '--setenv=' '--version'
         if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *= ]]; then
             compopt -o nospace 2>/dev/null
         fi

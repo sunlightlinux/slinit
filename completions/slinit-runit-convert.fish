@@ -8,4 +8,5 @@ for __c in slinit-runit-convert
     complete -c $__c -l enable-map -d 'check /var/service/<name> symlink and suggest `slinitctl enable` for enabled runit svcs'
     complete -c $__c -l output-dir -d 'batch mode: write one slinit file per input into DIR (default: stdout single file)'
     complete -c $__c -l verbose -d 'also print conversion notes to stderr (warnings are always printed)'
+    complete -c $__c -l version -d 'print the version'
 end

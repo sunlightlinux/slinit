@@ -12,7 +12,8 @@ import (
 
 // Check is the guard every tool's test calls: the completion files in
 // completions/ (two levels up from the tool's package) must be what
-// Generate makes from the tool's current help. It fails when an option
+// Generate makes from the tool's current help, and the tool's man page
+// must name every option and verb. It fails when an option
 // or verb is added without the files being regenerated; with
 // UPDATE_COMPLETIONS=1 in the environment it writes them instead.
 func Check(t testing.TB, s Spec) {
@@ -21,6 +22,11 @@ func Check(t testing.TB, s Spec) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r, err := resolve(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkMan(t, s.Name, r.opts, r.verbs)
 	for _, sh := range Shells {
 		path := filepath.Join("..", "..", "completions", s.Name+"."+sh)
 		if os.Getenv("UPDATE_COMPLETIONS") != "" {

@@ -10,12 +10,17 @@ _comp_rc_status() {
     opts=(
         '-a:Same as no args'
         '--all:Same as no args'
+        '-h:Show this help'
+        '--help:Show this help'
         '-l:List known runlevel names'
         '--list:List known runlevel names'
         '-r:Print current runlevel'
         '--runlevel:Print current runlevel'
         '-s:Same as no args'
         '--servicelist:Same as no args'
+        '-u:List services in no runlevel'
+        '--unused:List services in no runlevel'
+        '--version:Print the version'
     )
     if [[ $PREFIX == -* ]]; then
         _describe -t options option opts

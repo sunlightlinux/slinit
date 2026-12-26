@@ -18,7 +18,7 @@ _comp_slinit_systemd_convert() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        _comp_slinit_systemd_convert_words '--dry-run' '--no-dropins' '--output-dir=' '--unit-dir=' '--user' '--verbose'
+        _comp_slinit_systemd_convert_words '--dry-run' '--no-dropins' '--output-dir=' '--unit-dir=' '--user' '--verbose' '--version'
         if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *= ]]; then
             compopt -o nospace 2>/dev/null
         fi

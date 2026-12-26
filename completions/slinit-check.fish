@@ -21,5 +21,6 @@ for __c in slinit-check
     complete -c $__c -s p -l socket-path -rF -d 'Socket path for online mode'
     complete -c $__c -s s -l system -d 'Use system service directories'
     complete -c $__c -s u -l user -d 'Use user service directories'
+    complete -c $__c -l version -d 'Print the version and exit'
     complete -c $__c -a '(__comp_slinit_check_names service)'
 end

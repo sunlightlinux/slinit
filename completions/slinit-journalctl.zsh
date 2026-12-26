@@ -97,6 +97,7 @@ _comp_slinit_journalctl() {
         '--show-cursor:Print "-- cursor\: s=..;b=.." line after output'
         '-S:Keep only events at or after TIME'
         '--since=:Keep only events at or after TIME'
+        '--smart-relinquish-var:--relinquish-var only when /var is a separate'
         '--socket-path=:Override the control socket path'
         '--sync:Force fsync via SIGUSR1 to daemon'
         '--synchronize-on-exit=:'

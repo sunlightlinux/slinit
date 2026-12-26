@@ -17,6 +17,7 @@ for __c in rc-service
     complete -c $__c -s d -l debug -d 'Accepted, no effect'
     complete -c $__c -s Z -l dry-run -d 'Print the slinitctl command only'
     complete -c $__c -s e -l exists
+    complete -c $__c -s h -l help
     complete -c $__c -s c -l ifcrashed -d 'Only if it failed after it had started'
     complete -c $__c -s i -l ifexists -d 'Only if the service exists'
     complete -c $__c -s I -l ifinactive -d 'Never: slinit has no such state'
@@ -26,6 +27,7 @@ for __c in rc-service
     complete -c $__c -s l -l list
     complete -c $__c -s D -l nodeps -d 'Accepted with a warning, no effect'
     complete -c $__c -s r -l resolve
+    complete -c $__c -l version
     complete -c $__c -n 'test (count (commandline -opc)) -eq 1' -a '(__comp_rc_service_names service)'
     complete -c $__c -n 'test (count (commandline -opc)) -eq 2' -a continue
     complete -c $__c -n 'test (count (commandline -opc)) -eq 2' -a pause

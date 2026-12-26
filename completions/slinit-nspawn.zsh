@@ -18,6 +18,7 @@ _comp_slinit_nspawn() {
         '--name=:container name (registry key + default hostname); required'
         '--private-network:create CLONE_NEWNET so container has an empty network stack'
         '--setenv=:NAME[=VALUE]\: set an environment variable for the containers init; NAME alone passes on the launchers (repeatable)'
+        '--version:print the version'
     )
     if [[ $PREFIX == -* ]]; then
         _describe -t options option opts

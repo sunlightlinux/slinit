@@ -14,6 +14,7 @@ _comp_slinit_cgtop() {
         '--iterations=:number of refreshes (0 = infinite)'
         '--once:print one delta snapshot and exit (script-friendly)'
         '--sort=:sort column\: cpu | mem | tasks | path'
+        '--version:print the version'
     )
     if [[ $PREFIX == -* ]]; then
         _describe -t options option opts

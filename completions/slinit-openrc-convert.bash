@@ -18,7 +18,7 @@ _comp_slinit_openrc_convert() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        _comp_slinit_openrc_convert_words '--dry-run' '--enable-map' '--output-dir=' '--verbose' '--wrapper='
+        _comp_slinit_openrc_convert_words '--dry-run' '--enable-map' '--output-dir=' '--verbose' '--version' '--wrapper='
         if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *= ]]; then
             compopt -o nospace 2>/dev/null
         fi

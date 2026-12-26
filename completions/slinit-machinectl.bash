@@ -18,7 +18,7 @@ _comp_slinit_machinectl() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        _comp_slinit_machinectl_words '--class=' '--root=' '--service='
+        _comp_slinit_machinectl_words '--class=' '--root=' '--service=' '--version'
         if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *= ]]; then
             compopt -o nospace 2>/dev/null
         fi

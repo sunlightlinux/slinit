@@ -14,4 +14,5 @@ for __c in slinit-nspawn
     complete -c $__c -l name -d 'container name (registry key + default hostname); required'
     complete -c $__c -l private-network -d 'create CLONE_NEWNET so container has an empty network stack'
     complete -c $__c -l setenv -d 'NAME[=VALUE]: set an environment variable for the containers init; NAME alone passes on the launchers (repeatable)'
+    complete -c $__c -l version -d 'print the version'
 end

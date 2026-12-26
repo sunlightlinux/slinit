@@ -14,6 +14,7 @@ _comp_slinit_systemd_convert() {
         '--unit-dir=:a unit directory to search for drop-ins, highest priority first; repeatable'
         '--user:convert for the calling users instance (slinit -u), as systemd --user reads the unit\:'
         '--verbose:also print conversion notes to stderr (warnings are always printed)'
+        '--version:print the version'
     )
     if [[ $PREFIX == -* ]]; then
         _describe -t options option opts

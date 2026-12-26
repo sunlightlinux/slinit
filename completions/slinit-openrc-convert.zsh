@@ -12,6 +12,7 @@ _comp_slinit_openrc_convert() {
         '--enable-map:suggest `slinitctl enable` for scripts symlinked from /etc/runlevels/*'
         '--output-dir=:batch mode\: write one slinit file per input into DIR'
         '--verbose:also print conversion notes to stderr (warnings are always printed)'
+        '--version:print the version'
         '--wrapper=:invocation prefix for the fallback (custom start/stop) path; must run the init.d script when appended with `<script> start`'
     )
     if [[ $PREFIX == -* ]]; then

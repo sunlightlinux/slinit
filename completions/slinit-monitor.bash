@@ -24,7 +24,7 @@ _comp_slinit_monitor() {
             return 0 ;;
     esac
     if [[ "$cur" == -* ]]; then
-        _comp_slinit_monitor_words '-c' '--command' '-E' '--env' '-e' '--exit' '-h' '--help' '-i' '--initial' '-p' '--socket-path' '--str-failed' '--str-set' '--str-started' '--str-stopped' '--str-unset' '-s' '--system' '-u' '--user'
+        _comp_slinit_monitor_words '-c' '--command' '-E' '--env' '-e' '--exit' '-h' '--help' '-i' '--initial' '-p' '--socket-path' '--str-failed' '--str-set' '--str-started' '--str-stopped' '--str-unset' '-s' '--system' '-u' '--user' '--version'
         return 0
     fi
 }

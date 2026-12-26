@@ -14,6 +14,8 @@ end
 
 for __c in rc-update
     complete -c $__c -f
+    complete -c $__c -s h -l help -d 'Show this help'
+    complete -c $__c -l version -d 'Print the version'
     complete -c $__c -n '__fish_use_subcommand' -a add -d 'Register service in the runlevels'
     complete -c $__c -n '__fish_use_subcommand' -a del -d 'Remove service from the runlevels'
     complete -c $__c -n '__fish_use_subcommand' -a show -d 'List services in runlevel'

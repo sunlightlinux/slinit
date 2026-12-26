@@ -7,4 +7,5 @@ for __c in slinit-immortal-convert
     complete -c $__c -l dry-run -d 'print what would be written without touching the filesystem'
     complete -c $__c -l output-dir -d 'batch mode: write one slinit file per input into DIR (default: stdout)'
     complete -c $__c -l verbose -d 'print per-service conversion notes to stderr'
+    complete -c $__c -l version -d 'print the version'
 end

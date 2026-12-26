@@ -22,6 +22,8 @@ _comp_rc_service() {
         '--dry-run:Print the slinitctl command only'
         '-e:'
         '--exists:'
+        '-h:'
+        '--help:'
         '-c:Only if it failed after it had started'
         '--ifcrashed:Only if it failed after it had started'
         '-i:Only if the service exists'
@@ -40,6 +42,7 @@ _comp_rc_service() {
         '--nodeps:Accepted with a warning, no effect'
         '-r:'
         '--resolve:'
+        '--version:'
     )
     verbs=(
         'continue:'

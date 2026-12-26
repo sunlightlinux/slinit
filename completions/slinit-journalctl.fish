@@ -69,6 +69,7 @@ for __c in slinit-journalctl journalctl
     complete -c $__c -l setup-keys -d 'Mint a fresh sealing key; save to --fss-key'
     complete -c $__c -l show-cursor -d 'Print "-- cursor: s=..;b=.." line after output'
     complete -c $__c -s S -l since -d 'Keep only events at or after TIME'
+    complete -c $__c -l smart-relinquish-var -d '--relinquish-var only when /var is a separate'
     complete -c $__c -l socket-path -d 'Override the control socket path'
     complete -c $__c -l sync -d 'Force fsync via SIGUSR1 to daemon'
     complete -c $__c -l synchronize-on-exit

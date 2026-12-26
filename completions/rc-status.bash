@@ -18,7 +18,7 @@ _comp_rc_status() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        _comp_rc_status_words '-a' '--all' '-l' '--list' '-r' '--runlevel' '-s' '--servicelist'
+        _comp_rc_status_words '-a' '--all' '-h' '--help' '-l' '--list' '-r' '--runlevel' '-s' '--servicelist' '-u' '--unused' '--version'
         return 0
     fi
 }

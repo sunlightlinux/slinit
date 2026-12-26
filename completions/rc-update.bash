@@ -36,7 +36,7 @@ _comp_rc_update() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        _comp_rc_update_words 
+        _comp_rc_update_words '-h' '--help' '--version'
         return 0
     fi
     verb=

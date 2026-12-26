@@ -571,6 +571,7 @@ Options:
   -s, --system               Monitor system instance
   -u, --user                 Monitor user instance
   -p, --socket-path PATH     Explicit socket path
+  --version                  Print the version and exit
   --str-started TEXT          Custom text for started (default: started)
   --str-stopped TEXT          Custom text for stopped (default: stopped)
   --str-failed TEXT           Custom text for failed (default: failed)

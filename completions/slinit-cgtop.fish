@@ -10,4 +10,5 @@ for __c in slinit-cgtop
     complete -c $__c -l iterations -d 'number of refreshes (0 = infinite)'
     complete -c $__c -l once -d 'print one delta snapshot and exit (script-friendly)'
     complete -c $__c -l sort -d 'sort column: cpu | mem | tasks | path'
+    complete -c $__c -l version -d 'print the version'
 end

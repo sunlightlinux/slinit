@@ -842,7 +842,8 @@ Options:
   -n, --online               Query running daemon for service dirs and env
   -p, --socket-path <path>   Socket path for online mode
   -e, --env-file <file>      Load environment variables from file
-  -h, --help                 Show this help message`)
+  -h, --help                 Show this help message
+      --version              Print the version and exit`)
 }
 
 const defaultSystemSocket = "/run/slinit.socket"

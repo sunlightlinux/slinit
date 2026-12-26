@@ -17,4 +17,5 @@ for __c in slinit-monitor
     complete -c $__c -l str-unset -d 'Custom text for unset (default: unset)'
     complete -c $__c -s s -l system -d 'Monitor system instance'
     complete -c $__c -s u -l user -d 'Monitor user instance'
+    complete -c $__c -l version -d 'Print the version and exit'
 end

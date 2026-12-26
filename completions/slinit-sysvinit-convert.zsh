@@ -12,6 +12,7 @@ _comp_slinit_sysvinit_convert() {
         '--dry-run:print what would be written without touching the filesystem'
         '--output-dir=:write one slinit file per entry into DIR (default\: stdout)'
         '--verbose:print per-entry notes to stderr'
+        '--version:print the version'
     )
     if [[ $PREFIX == -* ]]; then
         _describe -t options option opts

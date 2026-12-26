@@ -98,6 +98,12 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- The shell completions of the companion tools lacked `--version`, the
+  `rc-*` shims their `-h`, `--help` and `rc-status -u`, and
+  `slinit-journalctl --smart-relinquish-var` was offered as
+  `--relinquish-var`, read from its own description. `rc-update.8` now
+  lists `-h`, `--help`. A test now holds each program's man page to its
+  commands and options.
 - The test of the generated seccomp files no longer fails beside an old
   systemd checkout: a tree whose history lacks the commit `zgroups.go` was
   generated from is skipped instead of reported as a stale file.

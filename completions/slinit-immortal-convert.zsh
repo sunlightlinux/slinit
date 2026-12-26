@@ -11,6 +11,7 @@ _comp_slinit_immortal_convert() {
         '--dry-run:print what would be written without touching the filesystem'
         '--output-dir=:batch mode\: write one slinit file per input into DIR (default\: stdout)'
         '--verbose:print per-service conversion notes to stderr'
+        '--version:print the version'
     )
     if [[ $PREFIX == -* ]]; then
         _describe -t options option opts

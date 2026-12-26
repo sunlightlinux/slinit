@@ -11,6 +11,7 @@ _comp_slinit_machinectl() {
         '--class=:informational class tag (container/vm/namespace/chroot)'
         '--root=:container rootfs as visible from the host (else /proc/PID/root)'
         '--service=:slinit service that owns this container'
+        '--version:print the version'
     )
     verbs=(
         'list:List every registered machine + liveness'
