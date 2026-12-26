@@ -149,6 +149,11 @@ func Apply(spec Spec) (Result, error) {
 	if changes && st.Mode&unix.S_IFMT != unix.S_IFDIR && st.Nlink > 1 && !safepath.HardlinksProtected() {
 		return res, fmt.Errorf("checkpath: %s: refusing to change a hard-linked file while fs.protected_hardlinks is off", spec.Path)
 	}
+	// One link counted, but is it this name? It may have been removed since
+	// the open, and the one left be another file's.
+	if changes && st.Mode&unix.S_IFMT != unix.S_IFDIR && !safepath.SoleName(pfd, name, &st) && !safepath.HardlinksProtected() {
+		return res, fmt.Errorf("checkpath: %s: its names changed while it was looked at; not changing it while fs.protected_hardlinks is off", spec.Path)
+	}
 	// Owner and mode go to the opened inode through its descriptor
 	// (safepath.Fchown, Fchmod), with no /proc needed. Truncating a file
 	// reopens it for writing through /proc/self/fd/N, which names that

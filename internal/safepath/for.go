@@ -1,6 +1,7 @@
 package safepath
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -47,6 +48,13 @@ func MkdirAllFor(dir string, perm, self uint32) error {
 // the directory for a refused or missing parent, op "open" with path for
 // the final component.
 func OpenFileFor(path string, flags int, perm, self uint32) (int, error) {
+	return openFileFor(path, flags, perm, self, false)
+}
+
+// openFileFor is OpenFileFor; with sole the file must also have no name but
+// path in a directory others can write (SoleName, which may wait a little:
+// not for PID 1).
+func openFileFor(path string, flags int, perm, self uint32, sole bool) (int, error) {
 	pfd, name, err := OpenParentFor(path, self)
 	if err != nil {
 		return -1, err
@@ -55,6 +63,9 @@ func OpenFileFor(path string, flags int, perm, self uint32) (int, error) {
 	fd, err := unix.Openat(pfd, name, flags|unix.O_NOFOLLOW|unix.O_CLOEXEC, perm)
 	if err != nil {
 		return -1, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	if afterOpenHook != nil {
+		afterOpenHook()
 	}
 	// A hard link a user made, in a directory they can write, to a file
 	// they could not write would be appended to and fchown'ed; with
@@ -68,9 +79,13 @@ func OpenFileFor(path string, flags int, perm, self uint32) (int, error) {
 	var dst, st unix.Stat_t
 	if unix.Fstat(pfd, &dst) == nil &&
 		(dst.Uid != 0 && dst.Uid != self || dst.Mode&0o022 != 0) &&
-		unix.Fstat(fd, &st) == nil && st.Mode&unix.S_IFMT != unix.S_IFDIR && st.Nlink > 1 &&
-		!HardlinksProtected() {
+		unix.Fstat(fd, &st) == nil && st.Mode&unix.S_IFMT != unix.S_IFDIR &&
+		(st.Nlink > 1 || sole && !SoleName(pfd, name, &st)) && !HardlinksProtected() {
 		unix.Close(fd)
+		if st.Nlink <= 1 {
+			return -1, &os.PathError{Op: "open", Path: path,
+				Err: errors.New("its names changed while it was looked at (fs.protected_hardlinks is off)")}
+		}
 		return -1, &os.PathError{Op: "open", Path: path,
 			Err: fmt.Errorf("refusing a file with %d hard links in a directory others can write "+
 				"(owner %d, mode %#o; fs.protected_hardlinks is off)", st.Nlink, dst.Uid, dst.Mode&0o7777)}
@@ -78,12 +93,16 @@ func OpenFileFor(path string, flags int, perm, self uint32) (int, error) {
 	return fd, nil
 }
 
+// afterOpenHook, when set, runs right after openFileFor opened a file: the
+// tests remove its name there.
+var afterOpenHook func()
+
 // WriteFileFor replaces the contents of the file at path, made with perm
 // if it is not there, opened as OpenFileFor opens it. The file is emptied
 // only once that has accepted it: O_TRUNC empties one that is then
 // refused. A FIFO nobody reads fails with ENXIO.
 func WriteFileFor(path string, data []byte, perm, self uint32) error {
-	fd, err := OpenFileFor(path, unix.O_WRONLY|unix.O_CREAT|unix.O_NONBLOCK, perm, self)
+	fd, err := openFileFor(path, unix.O_WRONLY|unix.O_CREAT|unix.O_NONBLOCK, perm, self, true)
 	if err != nil {
 		return err
 	}

@@ -26,6 +26,9 @@ verified with `git tag -v`.
 
 ### Security
 
+- **`slinit-checkpath`, and the pidfiles of `slinit-start-stop-daemon` and
+  `slinit-supervise-daemon`: the same check** that the name given is the
+  file's one name, while `fs.protected_hardlinks` is off.
 - **`slinit-tmpfiles`: a file that is already there is changed only if the
   name in the line is its one name.** Only the number of its links was
   checked. Applies while `fs.protected_hardlinks` is off.
