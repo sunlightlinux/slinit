@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,8 +27,8 @@ type FDStoreEntry struct {
 
 // FDStore holds the file descriptors a service has stashed via the
 // sd_notify FDSTORE=1 protocol. The store is per-service and lives
-// in slinit's memory only — daemon restart loses everything, just
-// like systemd.
+// in slinit's memory only; a soft reboot hands over the stores that are
+// preserved (fdcarry.go).
 //
 // All operations are mutex-protected because the receiver runs in
 // its own goroutine.
@@ -245,6 +246,13 @@ func (s *FDStore) Drain() []FDStoreEntry {
 	out := s.entries
 	s.entries = nil
 	return out
+}
+
+// Entries returns a copy of the list; the files stay the store's.
+func (s *FDStore) Entries() []FDStoreEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.entries)
 }
 
 // Len reports the current entry count (for tests / introspection).

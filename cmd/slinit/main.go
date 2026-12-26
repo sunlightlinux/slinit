@@ -342,7 +342,18 @@ func main() {
 	flag.DurationVar(&emergencyTimeout, "emergency-timeout", 0,
 		"maximum time to wait for services to stop during shutdown before force-exit (default 90s; workloads with heavy docker/systemd-style teardown may need 3-5m)")
 
+	storedFDs := -1
+	flag.IntVar(&storedFDs, "stored-fds", -1,
+		"internal: the descriptor with the list of the stored fds the previous slinit passed on at a soft reboot")
+
 	bootWords := parseArgs(flag.CommandLine, os.Args[1:], os.Getpid() == 1)
+
+	// Before anything starts a child, which would have them too.
+	var carriedFDs map[string][]process.FDStoreEntry
+	var carriedErr error
+	if storedFDs >= 0 {
+		carriedFDs, carriedErr = process.TakeCarriedFDs(storedFDs)
+	}
 
 	// As the host's PID 1 an exit is a kernel panic ("Attempted to kill
 	// init!"), so an option whose value is only checked below is
@@ -1161,6 +1172,17 @@ func main() {
 
 	// Create service set
 	serviceSet := service.NewServiceSet(logger)
+	serviceSet.SetCarriedFDs(carriedFDs)
+	if carriedErr != nil {
+		logger.Error("Stored descriptors from before the soft reboot: %v", carriedErr)
+	}
+	shutdown.SetCarryFDs(func() int {
+		fd, err := process.CarryFDs(serviceSet.PreservedFDs())
+		if err != nil {
+			logger.Error("Stored descriptors for after the soft reboot: %v", err)
+		}
+		return fd
+	})
 	shutdown.SetBeforeExec(func() {
 		if syslogReader != nil {
 			syslogReader.Stop()
@@ -2377,6 +2399,7 @@ func main() {
 	if restoreSnapPath != "" {
 		applySnapshot(restoreSnapPath, serviceSet, logger)
 	}
+	loadCarriedFDServices(serviceSet, logger)
 
 	// Watch for a wedged scheduling lock. Every transition happens with
 	// that lock held, so a transition that cannot finish takes the whole
@@ -3629,6 +3652,24 @@ func applySnapshot(path string, serviceSet *service.ServiceSet, logger *logging.
 	// accidental double-restore.
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		logger.Warn("Failed to remove consumed snapshot %s: %v", path, err)
+	}
+}
+
+// loadCarriedFDServices loads the services that had descriptors stored at
+// the soft reboot and that nothing has loaded since, without starting them:
+// the store belongs to a loaded service. The descriptors of one that is
+// gone are closed.
+func loadCarriedFDServices(serviceSet *service.ServiceSet, logger *logging.Logger) {
+	for _, name := range serviceSet.CarriedFDServices() {
+		var err error
+		serviceSet.PrepareLoad(name, false)
+		serviceSet.WithGraphLock(func() {
+			_, err = serviceSet.LoadService(name)
+		})
+		if err != nil {
+			logger.Warn("Service '%s' had descriptors stored before the soft reboot and does not load, closing them: %v", name, err)
+			serviceSet.DropCarriedFDs(name)
+		}
 	}
 }
 

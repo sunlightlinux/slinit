@@ -3,6 +3,7 @@ package shutdown
 import (
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -141,6 +142,7 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// Once more, for one a control connection has begun since. And what
 	// the exec would close is closed before it.
 	settleStateWrites(logger)
+	carried := carryFDs()
 	beforeExec()
 	settleCloses(logger)
 	if lateWriteStuck.Load() {
@@ -152,6 +154,9 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// is what makes manual activations / pins / triggers / global env
 	// survive the in-place exec.
 	argv := softRebootArgv(dropFdFlags(os.Args), snapshot.SoftRebootPath)
+	if carried >= 0 {
+		argv = injectFlag(argv, "--stored-fds=", strconv.Itoa(carried))
+	}
 
 	logger.Notice("Re-executing %s", execPath)
 
@@ -260,12 +265,12 @@ func injectFlag(args []string, prefix, value string) []string {
 }
 
 // dropFdFlags takes out the options that name a descriptor slinit was
-// started with, --ready-fd and --wait-fd. Both are closed by the time of
+// started with, --ready-fd, --wait-fd and --stored-fds. All are closed by the time of
 // a soft reboot, and the number is by then one the new image has given
 // to something of its own, the Go runtime's epoll descriptor for one:
 // the socket path was written to that, and it was closed.
 func dropFdFlags(args []string) []string {
-	for _, name := range []string{"F", "ready-fd", "W", "wait-fd"} {
+	for _, name := range []string{"F", "ready-fd", "W", "wait-fd", "stored-fds"} {
 		args = dropFlag(args, name)
 	}
 	return args

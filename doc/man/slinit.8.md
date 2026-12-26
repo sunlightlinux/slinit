@@ -289,6 +289,13 @@ long options may be written with one or two leading dashes.
     **slinitctl boot-time** keep reporting a kernel time that means
     something, and say which generation you are looking at.
 
+**\--stored-fds** *fd*
+:   Set by slinit itself at a soft reboot (since 4.25.0): the descriptor
+    with the list of what the services had in their fd stores and keep
+    there (**file-descriptor-store-preserve** in **slinit-service**(5)).
+    Not for use by hand; a descriptor that is not such a list is ignored
+    with an error.
+
 **\--persist-intent** *dir*
 :   Opt-in: persist pin transitions to *dir* so `slinitctl --pin stop
     X` stays effective across a reboot. One file per service is

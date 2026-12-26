@@ -1658,6 +1658,8 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 		}
 	}
 
+	dl.set.AdoptCarriedFDs(svc) // before a hook below may start it
+
 	// Notify any external observers (e.g., the path-activation watcher)
 	// that this service has been fully loaded and configured. We fire
 	// here, after applyToService + consumer-of + shared-logger setup,

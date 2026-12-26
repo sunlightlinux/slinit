@@ -115,6 +115,16 @@ var beforeExec = func() {}
 // what this process has open and an execve would close.
 func SetBeforeExec(fn func()) { beforeExec = fn }
 
+// carryFDs leaves open, over the exec of a soft reboot, what the new image
+// is to have, and returns the number that tells it: see SetCarryFDs.
+var carryFDs = func() int { return -1 }
+
+// SetCarryFDs installs the function that prepares the stored descriptors
+// for the next slinit (process.CarryFDs) and returns the number for its
+// --stored-fds, -1 for none. SoftReboot calls it, right before what
+// SetBeforeExec installed.
+func SetCarryFDs(fn func() int) { carryFDs = fn }
+
 // closeWait is what those closes get before the exec. A var for tests.
 var closeWait = 2 * time.Second
 

@@ -180,3 +180,32 @@ func TestSoftRebootDropsTheDescriptorOptions(t *testing.T) {
 		}
 	}
 }
+
+// The stored descriptors go to the next image as --stored-fds, ahead of
+// the kernel's words, and one generation's number never reaches the next.
+// They are taken before what the exec would close is closed.
+func TestSoftRebootPassesTheStoredFDs(t *testing.T) {
+	origArgs, origExec, origCarry, origBefore := os.Args, execFunc, carryFDs, beforeExec
+	t.Cleanup(func() { os.Args, execFunc, carryFDs, beforeExec = origArgs, origExec, origCarry, origBefore })
+	var got []string
+	order := ""
+	execFunc = func(_ string, argv, _ []string) error { got = argv; return nil }
+	beforeExec = func() { order += "close" }
+	for _, c := range []struct {
+		n    int
+		want string
+	}{{7, "/sbin/slinit --stored-fds=7 -t a quiet"}, {-1, "/sbin/slinit -t a quiet"}} {
+		order = ""
+		carryFDs = func() int { order += "carry "; return c.n }
+		os.Args = []string{"/sbin/slinit", "--stored-fds=5", "-t", "a", "quiet"}
+		if err := SoftReboot(testLogger(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if s := strings.Join(got, " "); s != c.want {
+			t.Errorf("argv %q, want %q", s, c.want)
+		}
+		if order != "carry close" {
+			t.Errorf("order %q", order)
+		}
+	}
+}

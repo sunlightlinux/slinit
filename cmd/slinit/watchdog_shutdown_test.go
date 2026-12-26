@@ -17,7 +17,10 @@ import (
 // every ioctl, so a handover shows as its warning, and as the magic close.
 func TestWatchdogForShutdownTimeouts(t *testing.T) {
 	origReboot, origKexec := rebootWatchdogTimeout, kexecWatchdogTimeout
-	t.Cleanup(func() { rebootWatchdogTimeout, kexecWatchdogTimeout = origReboot, origKexec; shutdown.HoldWatchdog(nil) })
+	t.Cleanup(func() {
+		rebootWatchdogTimeout, kexecWatchdogTimeout = origReboot, origKexec
+		shutdown.HoldWatchdog(nil)
+	})
 	if origReboot != 10*time.Minute || origKexec != 0 {
 		t.Errorf("defaults %s and %s, want 10m and none", origReboot, origKexec)
 	}

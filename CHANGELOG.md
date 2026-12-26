@@ -582,6 +582,11 @@ verified with `git tag -v`.
   long the watchdog gives the end of a reboot (10 minutes, as before) and
   of a kexec (nothing, as before). A device that cannot count 10 minutes
   was disarmed for every reboot, with no way to give it a time it has.
+- **The fd store over a soft reboot**: a service with
+  `file-descriptor-store-preserve = yes` (or `on-success`) finds its
+  stored descriptors again after `slinitctl softreboot`, as under systemd.
+  They were closed, so an upgrade of slinit by a soft reboot refused the
+  clients of every service for as long as it took.
 
 ### Changed
 

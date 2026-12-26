@@ -45,6 +45,8 @@ type EnvListener interface {
 
 // ServiceSet manages all loaded services and the processing queues.
 type ServiceSet struct {
+	carried carriedFDs // see SetCarriedFDs
+
 	// calendar is the set's CalendarStarter, for show; nil without one.
 	calendar atomic.Pointer[CalendarStarter]
 

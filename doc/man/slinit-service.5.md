@@ -508,8 +508,8 @@ what tells you the oldest slinit your configuration will run on. See
     that changes *N* applies at once; what the store holds beyond a
     lower *N* is closed, the newest first (both since 4.22.0).
 
-    The store lives in slinit's memory — a daemon restart loses
-    everything, matching systemd. `0` (default) disables the
+    The store lives in slinit's memory and goes with it, but for a soft
+    reboot with **file-descriptor-store-preserve**. `0` (default) disables the
     feature; an unconfigured service has no `$NOTIFY_SOCKET`.
 
 **file-descriptor-store-preserve**=*yes*|*no*|*on-success*
@@ -522,6 +522,12 @@ what tells you the oldest slinit your configuration will run on. See
     - *on-success* — keep only when the service stopped cleanly
       (exit code 0 or signalled by an administrative stop). A crash
       wipes the store so the next start reopens fresh sockets.
+
+    With *yes* and *on-success* the store is also kept over a soft reboot
+    (since 4.25.0): the listening sockets stay open while slinit and the
+    services are replaced, and a client that connects meanwhile waits
+    instead of being refused. The slinit that comes up must be 4.25.0 or
+    later too.
 
     Only meaningful when **file-descriptor-store-max** is greater
     than 0. Mirrors systemd's **FileDescriptorStorePreserve=**.
