@@ -1992,6 +1992,11 @@ func (s *ProcessService) openListener(path string, attrs listenerAttrs) (*os.Fil
 	if _, _, special := specialListen(path); !special && !strings.HasPrefix(path, "fifo:") { // socket options are for sockets
 		s.applySocketOptions(fd, path)
 	}
+	if n := s.socketOpts.PipeSize; n > 0 && strings.HasPrefix(path, "fifo:") {
+		if _, err := unix.FcntlInt(fd.Fd(), unix.F_SETPIPE_SZ, int(n)); err != nil {
+			s.services.logger.Error("Service '%s': socket-listen %s: setting the pipe size failed, ignoring: %v", s.serviceName, path, err)
+		}
+	}
 	if s.socketOpts.NonBlocking {
 		return nonBlockingFile(fd)
 	}
@@ -2043,8 +2048,8 @@ func (s *ProcessService) reopenDeadSockets() error {
 // Linux requires every socket sharing a port this way to have been created
 // by the same effective UID. slinit opens all of them itself, so that
 // holds regardless of each service's run-as.
-func (s *ProcessService) listenConfig() *net.ListenConfig {
-	lc := s.reusePortConfig()
+func (s *ProcessService) listenConfig(path string) *net.ListenConfig {
+	lc := s.beforeBindConfig(path)
 	// MPTCP only when socket-protocol asks for it. Go 1.24 made it the
 	// default for every listener, so without saying no here a service
 	// was handed an IPPROTO_MPTCP socket it never asked for — where
@@ -2057,18 +2062,21 @@ func (s *ProcessService) listenConfig() *net.ListenConfig {
 	return lc
 }
 
-func (s *ProcessService) reusePortConfig() *net.ListenConfig {
-	if !s.SocketReusePort() {
+// beforeBindConfig sets on the socket what has to be there before its bind:
+// socket-reuseport, socket-bind-to-device, socket-free-bind and
+// socket-transparent. path is the socket-listen, for the log.
+func (s *ProcessService) beforeBindConfig(path string) *net.ListenConfig {
+	o := &s.socketOpts
+	if !s.SocketReusePort() && !o.FreeBind && !o.Transparent && o.BindToDevice == "" {
 		return &net.ListenConfig{}
 	}
 	return &net.ListenConfig{
 		Control: func(network, address string, c syscall.RawConn) error {
 			var setErr error
 			if err := c.Control(func(fd uintptr) {
-				// SO_REUSEPORT is not in the stdlib syscall package on
-				// Linux, hence x/sys/unix.
-				setErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET,
-					unix.SO_REUSEPORT, 1)
+				var refused []socketOptionError
+				refused, setErr = o.beforeBind(int(fd), s.SocketReusePort())
+				s.logRefusedOptions(refused, path)
 			}); err != nil {
 				return err
 			}
@@ -2095,7 +2103,7 @@ func (s *ProcessService) openOneSocket(path string, attrs listenerAttrs) (*os.Fi
 		parts := strings.SplitN(path, ":", 2)
 		network := parts[0]
 		addr := parts[1]
-		ln, err := s.listenConfig().Listen(context.Background(), network, addr)
+		ln, err := s.listenConfig(path).Listen(context.Background(), network, addr)
 		if err != nil {
 			return nil, fmt.Errorf("tcp listen: %w", err)
 		}
@@ -2123,7 +2131,7 @@ func (s *ProcessService) openOneSocket(path string, attrs listenerAttrs) (*os.Fi
 		parts := strings.SplitN(path, ":", 2)
 		network := parts[0]
 		addr := parts[1]
-		conn, err := s.listenConfig().ListenPacket(context.Background(), network, addr)
+		conn, err := s.listenConfig(path).ListenPacket(context.Background(), network, addr)
 		if err != nil {
 			return nil, fmt.Errorf("udp listen: %w", err)
 		}

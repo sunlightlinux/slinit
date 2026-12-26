@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/sunlightlinux/slinit/pkg/bpfiface"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -39,7 +41,8 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 			o.FDNames = []string{name}
 		}
 	case "socket-pass-credentials", "socket-pass-security", "socket-pass-packet-info", "socket-keepalive",
-		"socket-non-blocking":
+		"socket-non-blocking", "socket-free-bind", "socket-transparent", "socket-broadcast", "socket-no-delay",
+		"socket-pass-pidfd", "socket-accept-file-descriptors":
 		b, err := parseBool(value)
 		if err != nil {
 			return fmt.Errorf("%s: %w", setting, err)
@@ -53,6 +56,18 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 			o.PassPacketInfo = b
 		case "socket-non-blocking":
 			o.NonBlocking = b
+		case "socket-free-bind":
+			o.FreeBind = b
+		case "socket-transparent":
+			o.Transparent = b
+		case "socket-broadcast":
+			o.Broadcast = b
+		case "socket-no-delay":
+			o.NoDelay = b
+		case "socket-pass-pidfd":
+			o.PassPIDFD = b
+		case "socket-accept-file-descriptors":
+			o.RefuseFDs = !b
 		default:
 			o.KeepAlive = b
 		}
@@ -94,6 +109,70 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 			return fmt.Errorf("socket-priority: want a number from 0 to %d, not %q", math.MaxInt32, value)
 		}
 		o.Priority = int64(n) + 1
+	case "socket-bind-to-device":
+		v := strings.TrimSpace(expandEnvVars(value, serviceArg))
+		if v != "" {
+			if err := bpfiface.ValidName(v); err != nil {
+				return fmt.Errorf("socket-bind-to-device: %w", err)
+			}
+		}
+		o.BindToDevice = v
+	case "socket-keepalive-time", "socket-keepalive-interval", "socket-defer-accept":
+		// The kernel counts them in seconds, up to 32767 for the
+		// keepalive ones (MAX_TCP_KEEPIDLE, MAX_TCP_KEEPINTVL).
+		d, err := parseDuration(value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", setting, err)
+		}
+		if d%time.Second != 0 || d < 0 || d > 32767*time.Second {
+			return fmt.Errorf("%s: want whole seconds, at most 32767, not %q", setting, value)
+		}
+		n := int(d / time.Second)
+		switch setting {
+		case "socket-keepalive-time":
+			o.KeepAliveTime = n
+		case "socket-keepalive-interval":
+			o.KeepAliveInterval = n
+		default:
+			o.DeferAccept = n
+		}
+	case "socket-keepalive-probes":
+		n, err := strconv.ParseUint(strings.TrimSpace(value), 10, 31)
+		if err != nil || n > 127 { // MAX_TCP_KEEPCNT
+			return fmt.Errorf("socket-keepalive-probes: want a number from 0 to 127, not %q", value)
+		}
+		o.KeepAliveProbes = int(n)
+	case "socket-ip-tos":
+		n, err := parseIPTOS(value)
+		if err != nil {
+			return fmt.Errorf("socket-ip-tos: %w", err)
+		}
+		o.IPTOS = n + 1
+	case "socket-ip-ttl":
+		n, err := strconv.ParseUint(strings.TrimSpace(value), 10, 31)
+		if err != nil || n < 1 || n > 255 {
+			return fmt.Errorf("socket-ip-ttl: want a number from 1 to 255, not %q", value)
+		}
+		o.IPTTL = int(n) + 1
+	case "socket-mark":
+		// A firewall mark is as often written in hexadecimal.
+		n, ok := service.SystemdAtou(strings.TrimSpace(value))
+		if !ok || n > math.MaxInt32 {
+			return fmt.Errorf("socket-mark: want a number from 0 to %d (0x... for hexadecimal), not %q", math.MaxInt32, value)
+		}
+		o.Mark = int64(n) + 1
+	case "socket-tcp-congestion":
+		v := strings.TrimSpace(value)
+		if v != "" && !validCongestionName(v) {
+			return fmt.Errorf("socket-tcp-congestion: %q is no name of an algorithm", v)
+		}
+		o.TCPCongestion = v
+	case "socket-pipe-size":
+		n, err := parseByteSize(value)
+		if err != nil || n > math.MaxInt32 {
+			return fmt.Errorf("socket-pipe-size: want a size of at most %d bytes, not %q", math.MaxInt32, value)
+		}
+		o.PipeSize = n
 	case "socket-timestamping":
 		switch v := strings.TrimSpace(value); v {
 		case "off":
@@ -178,6 +257,30 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 		return fmt.Errorf("unknown socket option %q", setting)
 	}
 	return nil
+}
+
+// ipTOSNames are the names systemd's IPTOS= takes (ip_tos_table).
+var ipTOSNames = map[string]int{"low-delay": 0x10, "throughput": 0x08, "reliability": 0x04, "low-cost": 0x02}
+
+// parseIPTOS reads a type of service: a name, or a number up to 255.
+func parseIPTOS(v string) (int, error) {
+	v = strings.TrimSpace(v)
+	if n, ok := ipTOSNames[v]; ok {
+		return n, nil
+	}
+	n, ok := service.SystemdAtou(v)
+	if !ok || n > 255 {
+		return 0, fmt.Errorf("want low-delay, throughput, reliability, low-cost or a number from 0 to 255, not %q", v)
+	}
+	return int(n), nil
+}
+
+// validCongestionName reports whether v can be the name of a congestion
+// control algorithm, less than TCP_CA_NAME_MAX (16) long.
+func validCongestionName(v string) bool {
+	return v != "" && len(v) < 16 && !strings.ContainsFunc(v, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-')
+	})
 }
 
 // defaultSocketMode is socket-permissions' default.

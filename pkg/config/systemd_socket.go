@@ -375,7 +375,7 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	}
 	for _, key := range slices.Sorted(maps.Keys(sdSocketOptKeys)) {
 		k := sdSocketOptKeys[key]
-		if v := *k.field(&opts); v != "" && v != "no" {
+		if v := *k.field(&opts); sdSocketOptSet(key, v) || v == "off" {
 			cfg.setMapped(k.setting, v)
 		}
 	}
@@ -495,7 +495,7 @@ func sdNoteSharedOpts(units []sdReadSocket) []SystemdWarning {
 		k := sdSocketOptKeys[key]
 		var without []string
 		for _, u := range units {
-			if v := *k.field(&u.opts); v == "" || v == "no" || v == "off" { // "no" is what an unset one does
+			if !sdSocketOptSet(key, *k.field(&u.opts)) {
 				without = append(without, u.name)
 			}
 		}
@@ -503,7 +503,7 @@ func sdNoteSharedOpts(units []sdReadSocket) []SystemdWarning {
 			continue
 		}
 		for _, u := range units {
-			if v := *k.field(&u.opts); v != "" && v != "no" && v != "off" {
+			if v := *k.field(&u.opts); sdSocketOptSet(key, v) {
 				notes = append(notes, SystemdWarning{"NOTE", fmt.Sprintf(
 					"%s: %s=%s applies to every listener of the service, also those of %s, which do not set it: slinit has one set of socket options per service",
 					u.name, key, v, strings.Join(without, " "))})
@@ -649,6 +649,11 @@ type sdSocketOpts struct {
 	passCred, passSec, passPktInfo, keepAlive string
 	rcvbuf, sndbuf, backlog                   string
 	priority, timestamping                    string
+	freeBind, transparent, broadcast, noDelay string
+	passPIDFD, acceptFDs                      string // acceptFDs: "no" or ""
+	keepAliveTime, keepAliveIntvl             string
+	keepAliveProbes, deferAccept              string
+	ipTOS, ipTTL, mark, congestion, pipeSize  string
 	symlinks                                  []string          // Symlinks=, from every unit
 	maxConn, maxPerSource                     string            // for Accept=yes only
 	setEnv                                    []string          // ExecStartPost=systemctl set-environment, from every unit
@@ -661,15 +666,37 @@ var sdSocketOptKeys = map[string]struct {
 	setting string
 	field   func(*sdSocketOpts) *string
 }{
-	"PassCredentials": {"socket-pass-credentials", func(o *sdSocketOpts) *string { return &o.passCred }},
-	"PassSecurity":    {"socket-pass-security", func(o *sdSocketOpts) *string { return &o.passSec }},
-	"PassPacketInfo":  {"socket-pass-packet-info", func(o *sdSocketOpts) *string { return &o.passPktInfo }},
-	"KeepAlive":       {"socket-keepalive", func(o *sdSocketOpts) *string { return &o.keepAlive }},
-	"ReceiveBuffer":   {"socket-receive-buffer", func(o *sdSocketOpts) *string { return &o.rcvbuf }},
-	"SendBuffer":      {"socket-send-buffer", func(o *sdSocketOpts) *string { return &o.sndbuf }},
-	"Backlog":         {"socket-backlog", func(o *sdSocketOpts) *string { return &o.backlog }},
-	"Priority":        {"socket-priority", func(o *sdSocketOpts) *string { return &o.priority }},
-	"Timestamping":    {"socket-timestamping", func(o *sdSocketOpts) *string { return &o.timestamping }},
+	"PassCredentials":       {"socket-pass-credentials", func(o *sdSocketOpts) *string { return &o.passCred }},
+	"PassSecurity":          {"socket-pass-security", func(o *sdSocketOpts) *string { return &o.passSec }},
+	"PassPacketInfo":        {"socket-pass-packet-info", func(o *sdSocketOpts) *string { return &o.passPktInfo }},
+	"KeepAlive":             {"socket-keepalive", func(o *sdSocketOpts) *string { return &o.keepAlive }},
+	"ReceiveBuffer":         {"socket-receive-buffer", func(o *sdSocketOpts) *string { return &o.rcvbuf }},
+	"SendBuffer":            {"socket-send-buffer", func(o *sdSocketOpts) *string { return &o.sndbuf }},
+	"Backlog":               {"socket-backlog", func(o *sdSocketOpts) *string { return &o.backlog }},
+	"Priority":              {"socket-priority", func(o *sdSocketOpts) *string { return &o.priority }},
+	"Timestamping":          {"socket-timestamping", func(o *sdSocketOpts) *string { return &o.timestamping }},
+	"FreeBind":              {"socket-free-bind", func(o *sdSocketOpts) *string { return &o.freeBind }},
+	"Transparent":           {"socket-transparent", func(o *sdSocketOpts) *string { return &o.transparent }},
+	"Broadcast":             {"socket-broadcast", func(o *sdSocketOpts) *string { return &o.broadcast }},
+	"NoDelay":               {"socket-no-delay", func(o *sdSocketOpts) *string { return &o.noDelay }},
+	"PassPIDFD":             {"socket-pass-pidfd", func(o *sdSocketOpts) *string { return &o.passPIDFD }},
+	"AcceptFileDescriptors": {"socket-accept-file-descriptors", func(o *sdSocketOpts) *string { return &o.acceptFDs }},
+	"KeepAliveTimeSec":      {"socket-keepalive-time", func(o *sdSocketOpts) *string { return &o.keepAliveTime }},
+	"KeepAliveIntervalSec":  {"socket-keepalive-interval", func(o *sdSocketOpts) *string { return &o.keepAliveIntvl }},
+	"KeepAliveProbes":       {"socket-keepalive-probes", func(o *sdSocketOpts) *string { return &o.keepAliveProbes }},
+	"DeferAcceptSec":        {"socket-defer-accept", func(o *sdSocketOpts) *string { return &o.deferAccept }},
+	"IPTOS":                 {"socket-ip-tos", func(o *sdSocketOpts) *string { return &o.ipTOS }},
+	"IPTTL":                 {"socket-ip-ttl", func(o *sdSocketOpts) *string { return &o.ipTTL }},
+	"Mark":                  {"socket-mark", func(o *sdSocketOpts) *string { return &o.mark }},
+	"TCPCongestion":         {"socket-tcp-congestion", func(o *sdSocketOpts) *string { return &o.congestion }},
+	"PipeSize":              {"socket-pipe-size", func(o *sdSocketOpts) *string { return &o.pipeSize }},
+}
+
+// sdSocketOptSet reports whether v, a value of the option key, asks for
+// something other than the default: every boolean but AcceptFileDescriptors=
+// is off by default.
+func sdSocketOptSet(key, v string) bool {
+	return v != "" && v != "off" && (v != "no" || key == "AcceptFileDescriptors")
 }
 
 // sdSocketOptValue checks a per-listener setting's value against the
@@ -702,6 +729,58 @@ func sdSocketOptValue(key, val string) (string, error) {
 			return "", fmt.Errorf("not a priority slinit takes (0 to %d)", math.MaxInt32)
 		}
 		return strconv.FormatUint(n, 10), nil
+	case "KeepAliveTimeSec", "KeepAliveIntervalSec", "DeferAcceptSec":
+		// The kernel counts them in seconds; what is less than one is 0
+		// to systemd, and the option left alone.
+		us, ok := sdTimespanUsec(val)
+		if !ok || us/1_000_000 > 32767 {
+			return "", fmt.Errorf("not a time slinit takes (at most 32767 s)")
+		}
+		if us < 1_000_000 {
+			return "", nil
+		}
+		return strconv.FormatUint(us/1_000_000, 10), nil
+	case "KeepAliveProbes":
+		n, ok := service.SystemdAtou(val)
+		if !ok || n > 127 {
+			return "", fmt.Errorf("not a count the kernel takes (1 to 127)")
+		}
+		if n == 0 {
+			return "", nil
+		}
+		return strconv.FormatUint(uint64(n), 10), nil
+	case "IPTOS":
+		n, err := parseIPTOS(val)
+		if err != nil {
+			return "", err
+		}
+		return strconv.Itoa(n), nil
+	case "IPTTL", "Mark":
+		n, ok := service.SystemdAtou(val)
+		if !ok || key == "IPTTL" && (n < 1 || n > 255) || n > math.MaxInt32 {
+			return "", fmt.Errorf("not a number the kernel takes")
+		}
+		return strconv.FormatUint(uint64(n), 10), nil
+	case "TCPCongestion":
+		if !validCongestionName(val) {
+			return "", fmt.Errorf("not the name of an algorithm")
+		}
+		return val, nil
+	case "PipeSize":
+		n, err := parseByteSize(val)
+		if err != nil || n > math.MaxInt32 {
+			return "", fmt.Errorf("not a size slinit takes (bytes, or K, M, G with base 1024; at most %d)", math.MaxInt32)
+		}
+		return strconv.FormatInt(n, 10), nil
+	case "AcceptFileDescriptors":
+		b, err := systemdBool(val)
+		if err != nil {
+			return "", fmt.Errorf("not a boolean")
+		}
+		if b {
+			return "", nil // the default
+		}
+		return "no", nil
 	case "Timestamping":
 		switch val {
 		case "off", "us", "ns":
@@ -1064,7 +1143,10 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: SocketProtocol=%s has no slinit equivalent (mptcp and mptcp-auto do)", name, val)})
 				}
 			case "PassCredentials", "PassSecurity", "PassPacketInfo", "KeepAlive",
-				"ReceiveBuffer", "SendBuffer", "Backlog", "DirectoryMode", "Priority", "Timestamping":
+				"ReceiveBuffer", "SendBuffer", "Backlog", "DirectoryMode", "Priority", "Timestamping",
+				"FreeBind", "Transparent", "Broadcast", "NoDelay", "PassPIDFD", "AcceptFileDescriptors",
+				"KeepAliveTimeSec", "KeepAliveIntervalSec", "KeepAliveProbes", "DeferAcceptSec",
+				"IPTOS", "IPTTL", "Mark", "TCPCongestion", "PipeSize":
 				f := &s.opts.dirMode
 				if k, ok := sdSocketOptKeys[key]; ok {
 					f = k.field(&s.opts)
@@ -1182,7 +1264,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 				}
 			case "PassFileDescriptorsToExec",
 				"SmackLabel", "SmackLabelIPIn", "SmackLabelIPOut", "SELinuxContextFromNet",
-				"ExecStopPre", "TCPCongestion", "ReusePortGroup":
+				"ExecStopPre", "ReusePortGroup":
 				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s has no slinit equivalent", name, key, val)})
 			default:
 				if !sdSocketIgnored[key] {

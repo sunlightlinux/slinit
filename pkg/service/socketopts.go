@@ -53,6 +53,38 @@ type SocketOptions struct {
 	Priority int64
 	// Timestamping is "us" (SO_TIMESTAMP) or "ns" (SO_TIMESTAMPNS); "" is off.
 	Timestamping string
+	// FreeBind, Transparent and BindToDevice are set before the bind of a
+	// TCP or UDP listener: IP_FREEBIND, IP_TRANSPARENT (or the IPv6 forms)
+	// and SO_BINDTODEVICE. Without the interface BindToDevice names the
+	// socket is not opened: it would listen on every one.
+	FreeBind     bool
+	Transparent  bool
+	BindToDevice string
+	// Broadcast is SO_BROADCAST, NoDelay TCP_NODELAY and PassPIDFD
+	// SO_PASSPIDFD; RefuseFDs turns SO_PASSRIGHTS off, so that a Unix
+	// socket takes no descriptors.
+	Broadcast bool
+	NoDelay   bool
+	PassPIDFD bool
+	RefuseFDs bool
+	// KeepAliveTime, KeepAliveInterval and DeferAccept are TCP_KEEPIDLE,
+	// TCP_KEEPINTVL and TCP_DEFER_ACCEPT in seconds, KeepAliveProbes is
+	// TCP_KEEPCNT; 0 leaves the kernel's default.
+	KeepAliveTime     int
+	KeepAliveInterval int
+	KeepAliveProbes   int
+	DeferAccept       int
+	// IPTOS, IPTTL and Mark are IP_TOS, IP_TTL / IPV6_UNICAST_HOPS and
+	// SO_MARK plus one; 0 leaves the kernel's default.
+	IPTOS int
+	IPTTL int
+	Mark  int64
+	// TCPCongestion names the congestion control algorithm of the TCP
+	// listeners; "" leaves the kernel's default.
+	TCPCongestion string
+	// PipeSize is the size of the FIFOs' buffer in bytes; 0 leaves the
+	// kernel's default.
+	PipeSize int64
 	// NonBlocking passes the listeners with O_NONBLOCK set.
 	NonBlocking bool
 	// Symlinks are made to the service's Unix socket once it is bound
@@ -125,8 +157,32 @@ func (o *SocketOptions) apply(fd int) []socketOptionError {
 	if o.KeepAlive {
 		set("SO_KEEPALIVE", unix.SOL_SOCKET, unix.SO_KEEPALIVE, 1)
 	}
+	if o.KeepAliveTime > 0 {
+		set("TCP_KEEPIDLE", unix.SOL_TCP, unix.TCP_KEEPIDLE, o.KeepAliveTime)
+	}
+	if o.KeepAliveInterval > 0 {
+		set("TCP_KEEPINTVL", unix.SOL_TCP, unix.TCP_KEEPINTVL, o.KeepAliveInterval)
+	}
+	if o.KeepAliveProbes > 0 {
+		set("TCP_KEEPCNT", unix.SOL_TCP, unix.TCP_KEEPCNT, o.KeepAliveProbes)
+	}
+	if o.DeferAccept > 0 {
+		set("TCP_DEFER_ACCEPT", unix.SOL_TCP, unix.TCP_DEFER_ACCEPT, o.DeferAccept)
+	}
+	if o.NoDelay {
+		set("TCP_NODELAY", unix.SOL_TCP, unix.TCP_NODELAY, 1)
+	}
+	if o.Broadcast {
+		set("SO_BROADCAST", unix.SOL_SOCKET, unix.SO_BROADCAST, 1)
+	}
 	if o.PassCredentials {
 		set("SO_PASSCRED", unix.SOL_SOCKET, unix.SO_PASSCRED, 1)
+	}
+	if o.PassPIDFD {
+		set("SO_PASSPIDFD", unix.SOL_SOCKET, unix.SO_PASSPIDFD, 1)
+	}
+	if o.RefuseFDs {
+		set("SO_PASSRIGHTS", unix.SOL_SOCKET, unix.SO_PASSRIGHTS, 0)
 	}
 	if o.PassSecurity {
 		set("SO_PASSSEC", unix.SOL_SOCKET, unix.SO_PASSSEC, 1)
@@ -155,6 +211,22 @@ func (o *SocketOptions) apply(fd int) []socketOptionError {
 	if o.Priority > 0 {
 		set("SO_PRIORITY", unix.SOL_SOCKET, unix.SO_PRIORITY, int(o.Priority-1))
 	}
+	if o.Mark > 0 {
+		set("SO_MARK", unix.SOL_SOCKET, unix.SO_MARK, int(o.Mark-1))
+	}
+	if o.IPTOS > 0 {
+		set("IP_TOS", unix.IPPROTO_IP, unix.IP_TOS, o.IPTOS-1)
+	}
+	if o.IPTTL > 0 {
+		if err := setIPOption(fd, unix.IP_TTL, unix.IPV6_UNICAST_HOPS, o.IPTTL-1); err != nil {
+			errs = append(errs, socketOptionError{"IP_TTL/IPV6_UNICAST_HOPS", err})
+		}
+	}
+	if o.TCPCongestion != "" {
+		if err := unix.SetsockoptString(fd, unix.SOL_TCP, unix.TCP_CONGESTION, o.TCPCongestion); err != nil {
+			errs = append(errs, socketOptionError{"TCP_CONGESTION", err})
+		}
+	}
 	if o.ReceiveBuffer > 0 {
 		if err := setSocketBuffer(fd, unix.SO_RCVBUF, unix.SO_RCVBUFFORCE, o.ReceiveBuffer); err != nil {
 			errs = append(errs, socketOptionError{"SO_RCVBUF/SO_RCVBUFFORCE", err})
@@ -177,6 +249,48 @@ func (o *SocketOptions) apply(fd int) []socketOptionError {
 		}
 	}
 	return errs
+}
+
+// setIPOption sets an option that IPv4 and IPv6 sockets have under a name
+// of their own each.
+func setIPOption(fd, v4, v6, val int) error {
+	family, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_DOMAIN)
+	switch {
+	case err != nil:
+		return err
+	case family == unix.AF_INET:
+		return unix.SetsockoptInt(fd, unix.IPPROTO_IP, v4, val)
+	case family == unix.AF_INET6:
+		return unix.SetsockoptInt(fd, unix.IPPROTO_IPV6, v6, val)
+	}
+	return unix.EAFNOSUPPORT
+}
+
+// beforeBind sets the options a TCP or UDP socket takes before its bind.
+// The error is one that keeps it closed; what the kernel refuses otherwise
+// is returned as from apply, as systemd's socket_address_listen has it.
+func (o *SocketOptions) beforeBind(fd int, reusePort bool) (refused []socketOptionError, err error) {
+	if o.BindToDevice != "" {
+		if err := unix.BindToDevice(fd, o.BindToDevice); err != nil {
+			return nil, fmt.Errorf("socket-bind-to-device %s: %w", o.BindToDevice, err)
+		}
+	}
+	if reusePort {
+		if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_REUSEPORT, 1); err != nil {
+			return nil, err
+		}
+	}
+	if o.FreeBind {
+		if err := setIPOption(fd, unix.IP_FREEBIND, unix.IPV6_FREEBIND, 1); err != nil {
+			refused = append(refused, socketOptionError{"IP_FREEBIND/IPV6_FREEBIND", err})
+		}
+	}
+	if o.Transparent {
+		if err := setIPOption(fd, unix.IP_TRANSPARENT, unix.IPV6_TRANSPARENT, 1); err != nil {
+			refused = append(refused, socketOptionError{"IP_TRANSPARENT/IPV6_TRANSPARENT", err})
+		}
+	}
+	return refused, nil
 }
 
 // listenerAttrs are what one listener's file in the file system gets.
@@ -297,7 +411,10 @@ func setSocketBuffer(fd, opt, force int, n int64) error {
 // applySocketOptions applies the socket options to the listener just
 // opened for socket-listen entry path and logs what the kernel refused.
 func (s *ProcessService) applySocketOptions(f *os.File, path string) {
-	errs := s.socketOpts.apply(int(f.Fd()))
+	s.logRefusedOptions(s.socketOpts.apply(int(f.Fd())), path)
+}
+
+func (s *ProcessService) logRefusedOptions(errs []socketOptionError, path string) {
 	const format = "Service '%s': socket-listen %s: failed to set %s socket option, ignoring: %v"
 	for _, e := range errs {
 		if e.quiet() {
@@ -323,6 +440,32 @@ func (o *SocketOptions) show(p func(k, v string)) {
 	yes("PassSecurity", o.PassSecurity)
 	yes("PassPacketInfo", o.PassPacketInfo)
 	yes("KeepAlive", o.KeepAlive)
+	yes("FreeBind", o.FreeBind)
+	yes("Transparent", o.Transparent)
+	yes("Broadcast", o.Broadcast)
+	yes("NoDelay", o.NoDelay)
+	yes("PassPIDFD", o.PassPIDFD)
+	if o.RefuseFDs {
+		p("AcceptFileDescriptors", "no")
+	}
+	if o.BindToDevice != "" {
+		p("BindToDevice", o.BindToDevice)
+	}
+	for _, n := range []struct {
+		key, unit string
+		val, min  int64
+	}{
+		{"KeepAliveTimeSec", "s", int64(o.KeepAliveTime), 0}, {"KeepAliveIntervalSec", "s", int64(o.KeepAliveInterval), 0},
+		{"KeepAliveProbes", "", int64(o.KeepAliveProbes), 0}, {"DeferAcceptSec", "s", int64(o.DeferAccept), 0},
+		{"IPTOS", "", int64(o.IPTOS), 1}, {"IPTTL", "", int64(o.IPTTL), 1}, {"Mark", "", o.Mark, 1}, {"PipeSize", "", o.PipeSize, 0},
+	} {
+		if n.val > 0 {
+			p(n.key, strconv.FormatInt(n.val-n.min, 10)+n.unit)
+		}
+	}
+	if o.TCPCongestion != "" {
+		p("TCPCongestion", o.TCPCongestion)
+	}
 	if o.ReceiveBuffer > 0 {
 		p("ReceiveBuffer", strconv.FormatInt(o.ReceiveBuffer, 10))
 	}

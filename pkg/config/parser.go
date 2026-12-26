@@ -3031,6 +3031,10 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		"socket-symlinks", "socket-max-connections", "socket-max-connections-per-source",
 		"socket-set-environment", "socket-accept-fds", "socket-directory-mode", "socket-priority",
 		"socket-timestamping", "socket-non-blocking",
+		"socket-free-bind", "socket-transparent", "socket-bind-to-device", "socket-broadcast", "socket-no-delay",
+		"socket-pass-pidfd", "socket-accept-file-descriptors", "socket-keepalive-time", "socket-keepalive-interval",
+		"socket-keepalive-probes", "socket-defer-accept", "socket-ip-tos", "socket-ip-ttl", "socket-mark",
+		"socket-tcp-congestion", "socket-pipe-size",
 		"socket-pre-start-command", "socket-post-start-command", "socket-post-stop-command":
 		return applySocketOption(desc, setting, value, op, serviceArg)
 	case "socket-activation":

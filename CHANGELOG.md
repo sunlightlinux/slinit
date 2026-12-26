@@ -111,6 +111,18 @@ verified with `git tag -v`.
 - **Kernel messages lost in a burst left no trace in the journal.** When
   the kernel overwrites records before they are read, a warning now says
   how many: "Missed N kernel messages".
+- **Socket options of systemd's `[Socket]` that slinit had no setting
+  for**: `socket-free-bind`, `socket-bind-to-device`, `socket-transparent`,
+  `socket-broadcast`, `socket-no-delay`, `socket-keepalive-time`,
+  `socket-keepalive-interval`, `socket-keepalive-probes`,
+  `socket-defer-accept`, `socket-ip-tos`, `socket-ip-ttl`, `socket-mark`,
+  `socket-tcp-congestion`, `socket-pass-pidfd`,
+  `socket-accept-file-descriptors` and `socket-pipe-size`. A `.socket`
+  unit's `FreeBind=`, `NoDelay=`, `AcceptFileDescriptors=` and the others
+  become them, where a note said "not carried". The one that hurt was
+  `FreeBind=yes`: a unit that listens on an address the network brings up
+  later failed to start at boot.
+
 ### Fixed
 
 - **`socket-accept`: a connection has the keepalive of its listener.**

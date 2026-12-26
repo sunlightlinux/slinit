@@ -4619,6 +4619,85 @@ mlockall       = current+future
     listeners, so the service receives the time each message arrived with
     it: systemd's **Timestamping=**. Default *off*.
 
+**socket-free-bind**=*yes*|*no* (since 4.25.0)
+:   Set **IP_FREEBIND** (**IPV6_FREEBIND**) on the TCP and UDP listeners
+    before they are bound, so that one on an address the machine does not
+    have yet opens all the same: systemd's **FreeBind=**, advised for a
+    listener on a named address that a network service brings up later.
+    Default *no*: such a start fails.
+
+**socket-bind-to-device**=*interface* (since 4.25.0)
+:   Bind the TCP and UDP listeners to one network interface
+    (**SO_BINDTODEVICE**), so that they take only what arrives there:
+    systemd's **BindToDevice=**. The interface has to be there: without it
+    the sockets are not opened and the start fails, rather than listen on
+    every interface. An empty value takes it back.
+
+**socket-transparent**=*yes*|*no* (since 4.25.0)
+:   Set **IP_TRANSPARENT** (**IPV6_TRANSPARENT**) on the TCP and UDP
+    listeners, for a transparent proxy: systemd's **Transparent=**. Needs
+    **CAP_NET_ADMIN** or **CAP_NET_RAW**. Default *no*.
+
+**socket-broadcast**=*yes*|*no* (since 4.25.0)
+:   Set **SO_BROADCAST**, which lets the service send broadcast datagrams
+    from the socket: systemd's **Broadcast=**. Default *no*.
+
+**socket-no-delay**=*yes*|*no* (since 4.25.0)
+:   Set **TCP_NODELAY** on the TCP listeners, which the connections accepted
+    from them inherit: systemd's **NoDelay=**. Default *no*.
+
+**socket-keepalive-time**=*seconds* (since 4.25.0)
+:   With **socket-keepalive**: how long a TCP connection is idle before it is
+    probed (**TCP_KEEPIDLE**), up to 32767: systemd's
+    **KeepAliveTimeSec=**. *0*, the default of this and the two below,
+    leaves the kernel's (*net.ipv4.tcp_keepalive_time* and so on).
+
+**socket-keepalive-interval**=*seconds* (since 4.25.0)
+:   The time between two probes (**TCP_KEEPINTVL**), up to 32767:
+    systemd's **KeepAliveIntervalSec=**.
+
+**socket-keepalive-probes**=*N* (since 4.25.0)
+:   How many probes go unanswered before the connection is dropped
+    (**TCP_KEEPCNT**), up to 127: systemd's **KeepAliveProbes=**.
+
+**socket-defer-accept**=*seconds* (since 4.25.0)
+:   Hand the service a TCP connection only once data has arrived on it, or
+    after about this long (**TCP_DEFER_ACCEPT**): systemd's
+    **DeferAcceptSec=**. For protocols where the client speaks first.
+    *0*, the default, is off.
+
+**socket-ip-tos**=*low-delay*|*throughput*|*reliability*|*low-cost*|*N* (since 4.25.0)
+:   Set **IP_TOS**, the type of service of what is sent, by name or as a
+    number up to 255: systemd's **IPTOS=**.
+
+**socket-ip-ttl**=*N* (since 4.25.0)
+:   Set **IP_TTL** (**IPV6_UNICAST_HOPS**), 1 to 255: systemd's **IPTTL=**.
+
+**socket-mark**=*N* (since 4.25.0)
+:   Set **SO_MARK**, the firewall mark of what is sent, for *ip rule* and
+    netfilter: systemd's **Mark=**. *N* is 0 to 2147483647, or hexadecimal
+    with *0x*. Needs **CAP_NET_ADMIN** or **CAP_NET_RAW**.
+
+**socket-tcp-congestion**=*name* (since 4.25.0)
+:   The congestion control algorithm of the TCP listeners and what they
+    accept (*bbr*, *cubic*; see *net.ipv4.tcp_allowed_congestion_control*):
+    systemd's **TCPCongestion=**.
+
+**socket-pass-pidfd**=*yes*|*no* (since 4.25.0)
+:   Set **SO_PASSPIDFD** on the Unix listeners, so the service receives a
+    pidfd of each message's sender: systemd's **PassPIDFD=**. Linux 6.5.
+    Default *no*.
+
+**socket-accept-file-descriptors**=*yes*|*no* (since 4.25.0)
+:   *no* turns **SO_PASSRIGHTS** off on the Unix listeners: a client can send
+    the service no file descriptors, which it would have to close:
+    systemd's **AcceptFileDescriptors=**. Linux 6.16; an older kernel takes
+    them as before. Default *yes*.
+
+**socket-pipe-size**=*size* (since 4.25.0)
+:   The size of the buffer of the *fifo:* listeners, in bytes or with *K*,
+    *M* or *G* (**F_SETPIPE_SZ**): systemd's **PipeSize=**.
+
     An option the kernel refuses — these or any of the socket options
     above — does not stop the service from starting: as in systemd, it
     is logged ("failed to set ... socket option, ignoring") and the

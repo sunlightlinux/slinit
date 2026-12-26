@@ -566,7 +566,7 @@ func TestSystemdSocketOptions(t *testing.T) {
 	dir = t.TempDir()
 	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/a\nReceiveBuffer=3G\nBacklog=0\nKeepAlive=perhaps\n"+
 		"PassCredentials=yes\nPassCredentials=\nDirectoryMode=0999\nPriority=high\nTimestamping=ms\n"+
-		"NoDelay=yes\nBindToDevice=eth0\n")
+		"BindToDevice=eth0\n")
 	desc, warns = sockConvert(t, dir, sockSvc)
 	if desc.SocketOpts.ReceiveBuffer != 0 || desc.SocketOpts.Backlog != 0 || desc.SocketOpts.KeepAlive ||
 		desc.SocketOpts.PassCredentials || desc.SocketOpts.DirectoryModes != nil || desc.SocketOpts.Priority != 0 ||
@@ -576,9 +576,49 @@ func TestSystemdSocketOptions(t *testing.T) {
 	for _, w := range []string{"ReceiveBuffer=3G left out", "Backlog=0 left out", "KeepAlive=perhaps left out",
 		"DirectoryMode=0999 left out", "Priority=high left out", "Timestamping=ms left out",
 		// What slinit has no setting for is said, not skipped.
-		"NoDelay=yes not carried", "BindToDevice=eth0 not carried"} {
+		"BindToDevice=eth0 not carried"} {
 		if !sockWarned(warns, w) {
 			t.Errorf("no %q in %v", w, warns)
+		}
+	}
+}
+
+// The TCP and IP options of [Socket], and the values systemd reads as unset.
+func TestSystemdSocketInetOptions(t *testing.T) {
+	const base = "[Socket]\nListenStream=192.0.2.1:80\n"
+	for _, tc := range []struct {
+		set  string
+		want service.SocketOptions
+		warn string
+	}{
+		{set: "FreeBind=yes", want: service.SocketOptions{FreeBind: true}},
+		{set: "Transparent=on\nBroadcast=1\nNoDelay=true", want: service.SocketOptions{Transparent: true, Broadcast: true, NoDelay: true}},
+		{set: "NoDelay=yes\nNoDelay="},
+		{set: "PassPIDFD=yes\nAcceptFileDescriptors=no", want: service.SocketOptions{PassPIDFD: true, RefuseFDs: true}},
+		{set: "AcceptFileDescriptors=no\nAcceptFileDescriptors=yes"},
+		{set: "KeepAliveTimeSec=2min\nKeepAliveIntervalSec=1500ms\nKeepAliveProbes=5\nDeferAcceptSec=7",
+			want: service.SocketOptions{KeepAliveTime: 120, KeepAliveInterval: 1, KeepAliveProbes: 5, DeferAccept: 7}},
+		{set: "KeepAliveTimeSec=1day", warn: "KeepAliveTimeSec=1day left out"},
+		{set: "DeferAcceptSec=10ms"},
+		{set: "IPTOS=throughput\nIPTTL=0x10\nMark=0x2a", want: service.SocketOptions{IPTOS: 9, IPTTL: 17, Mark: 43}},
+		{set: "IPTOS=fast", warn: "IPTOS=fast left out"},
+		{set: "IPTTL=300", warn: "IPTTL=300 left out"},
+		{set: "TCPCongestion=bbr\nPipeSize=1M", want: service.SocketOptions{TCPCongestion: "bbr", PipeSize: 1 << 20}},
+	} {
+		dir := t.TempDir()
+		writeUnit(t, dir, "foo.socket", base+tc.set+"\n")
+		desc, warns := sockConvert(t, dir, sockSvc)
+		tc.want.FDNames, tc.want.Modes = []string{"foo.socket"}, []uint32{0o666}
+		if !reflect.DeepEqual(desc.SocketOpts, tc.want) {
+			t.Errorf("%q: options %+v,\nwant %+v", tc.set, desc.SocketOpts, tc.want)
+		}
+		for _, w := range warns {
+			if tc.warn == "" && strings.Contains(w.Msg, "not carried") {
+				t.Errorf("%q: %v", tc.set, w)
+			}
+		}
+		if tc.warn != "" && !sockWarned(warns, tc.warn) {
+			t.Errorf("%q: no %q in %v", tc.set, tc.warn, warns)
 		}
 	}
 }

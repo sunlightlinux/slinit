@@ -832,7 +832,12 @@ become **socket-pass-credentials**, **socket-pass-security**,
 **socket-backlog**, **DirectoryMode=**, **Priority=** and
 **Timestamping=** become **socket-directory-mode**, **socket-priority**
 and **socket-timestamping**, the service's **NonBlocking=** becomes
-**socket-non-blocking** (since 4.22.0), and **Symlinks=** becomes **socket-symlinks**, each
+**socket-non-blocking** (since 4.22.0), **FreeBind=**, **Transparent=**,
+**Broadcast=**, **NoDelay=**, **PassPIDFD=**,
+**AcceptFileDescriptors=**, **KeepAliveTimeSec=**,
+**KeepAliveIntervalSec=**, **KeepAliveProbes=**, **DeferAcceptSec=**,
+**IPTOS=**, **IPTTL=**, **Mark=**, **TCPCongestion=** and **PipeSize=**
+the setting of their name (**socket-free-bind** and so on; since 4.25.0), and **Symlinks=** becomes **socket-symlinks**, each
 for its own unit's Unix socket or FIFO (since 4.14.0; since 4.24.0 also where the
 service has several), so a daemon written to be handed its sockets
 (**LISTEN_FDS**) is started with them. An **ExecStartPost=systemctl
