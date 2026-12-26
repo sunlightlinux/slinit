@@ -291,7 +291,10 @@ service and has one of them without **+** gets **sandbox-hooks = yes**
 (since 4.25.0; before, slinit's hooks ran outside the sandbox, and since
 4.24.0 a warning said so). A warning is left for a line with **!**, which
 runs outside the sandbox, and for the device, IP address, socket bind and
-network interface filters, which do not reach a hook. The steps of a
+network interface filters, which do not reach a hook. With
+**PrivateTmp=** or **PrivateNetwork=** a note says that each hook gets a
+*/tmp* or network of its own, where in systemd the unit's commands share
+one. The steps of a
 **Type=oneshot** or *forking* unit run from its command, and are
 confined.
 

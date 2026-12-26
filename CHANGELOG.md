@@ -121,7 +121,9 @@ verified with `git tag -v`.
   `finish-command` inside the service's sandbox (filesystem, namespaces,
   capabilities, seccomp, `protect-*` and `restrict-*`), as systemd does
   every `Exec*=` line and slinit does the `stop-command`. A command with
-  `+` stays outside. The default is `no`, as before.
+  `+` stays outside. The default is `no`, as before. Each command has
+  namespaces of its own; the converter says so for a unit with
+  `PrivateTmp=` or `PrivateNetwork=`, whose commands share them in systemd.
 
 ### Changed
 

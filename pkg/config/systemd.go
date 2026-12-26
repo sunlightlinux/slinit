@@ -1282,8 +1282,31 @@ func confineHooks(cfg *SystemdConfig) []SystemdWarning {
 				"and runs a start or finish hook outside it, where systemd runs it inside", strings.Join(steps, " and "),
 				strings.Join(f, ", "))})
 		}
+		if own := cfg.ownPerCommand(); len(own) > 0 {
+			warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s with %s: each of these commands gets one of its own, where "+
+				"in systemd the unit's commands share one, so a file or an interface that one makes there the next does not see",
+				strings.Join(steps, " and "), strings.Join(own, " and "))})
+		}
 	}
 	return warns
+}
+
+// ownPerCommand are the settings of the unit whose namespace holds something
+// that its commands may hand to one another.
+func (cfg *SystemdConfig) ownPerCommand() []string {
+	var found []string
+	for _, k := range [][2]string{{"private-tmp", "PrivateTmp="}, {"namespace-net", "PrivateNetwork="}} {
+		on := false
+		for _, kv := range cfg.mapped {
+			if kv.key == k[0] {
+				on = kv.value == "yes" // the last one counts
+			}
+		}
+		if on {
+			found = append(found, k[1])
+		}
+	}
+	return found
 }
 
 // cgroupFilters are the unit's settings that filter what its cgroup does.

@@ -35,6 +35,25 @@ func TestSystemdHooksConfined(t *testing.T) {
 	}
 }
 
+// Hooks that share a private /tmp or network in systemd do not here, which
+// is said where there is a confined one.
+func TestSystemdHooksNamespaceNoted(t *testing.T) {
+	const note = "gets one of its own"
+	for unit, want := range map[string]string{
+		"ExecStartPre=/bin/a\nPrivateTmp=yes\n":                         "ExecStartPre= with PrivateTmp=:",
+		"ExecStopPost=/bin/a\nPrivateNetwork=yes\nPrivateTmp=yes\n":     "ExecStopPost= with PrivateTmp= and PrivateNetwork=:",
+		"ExecStartPre=/bin/a\nPrivateTmp=yes\nPrivateTmp=no\nUMask=0\n": "",
+		"ExecStartPre=/bin/a\nProtectSystem=strict\n":                   "",
+		"ExecStartPre=+/bin/a\nPrivateTmp=yes\n":                        "",
+		"PrivateTmp=yes\n":                                              "",
+	} {
+		_, warns := sockConvert(t, t.TempDir(), "[Service]\nExecStart=/bin/x\n"+unit)
+		if got := sockWarned(warns, note); got != (want != "") || got && !sockWarned(warns, want) {
+			t.Errorf("%q: want %q: %v", unit, want, warns)
+		}
+	}
+}
+
 // Lines with and without "+" cannot share the one finish-command: the one
 // not taken is named.
 func TestSystemdStopPostMixedPlusWarned(t *testing.T) {
