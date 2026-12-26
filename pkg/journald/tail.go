@@ -51,6 +51,8 @@ type PersistedMarker struct {
 	// TagEvery its entries between two seals; "" when it does not seal.
 	FSSKey   string
 	TagEvery int
+	// MaxLevel is the least severe priority journald stores, nil for all.
+	MaxLevel *journal.Priority
 }
 
 // WritePersistedMarker replaces the marker at path atomically.
@@ -58,6 +60,9 @@ func WritePersistedMarker(path string, m PersistedMarker) error {
 	body := fmt.Sprintf("boot=%s\nmts=%d\ndir=%s\nformat=%s\n", m.BootID, m.Mts, m.Dir, m.Format)
 	if m.FSSKey != "" {
 		body += fmt.Sprintf("fss-key=%s\nfss-tag-every=%d\n", m.FSSKey, m.TagEvery)
+	}
+	if m.MaxLevel != nil {
+		body += fmt.Sprintf("max-level=%d\n", *m.MaxLevel)
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(body), 0o644); err != nil {
@@ -92,6 +97,12 @@ func ReadPersistedMarker(path string) (PersistedMarker, error) {
 			m.Dir = v
 		case "format":
 			m.Format = v
+		case "max-level":
+			p, err := journal.ParsePriorityName(v)
+			if err != nil {
+				return m, fmt.Errorf("%s: bad max-level %q", path, v)
+			}
+			m.MaxLevel = &p
 		case "fss-key":
 			m.FSSKey = v
 		case "fss-tag-every":
@@ -122,7 +133,7 @@ func WriteShutdownTail(m PersistedMarker, events []*journal.Event, boot, machine
 	}
 	var tail []*journal.Event
 	for _, e := range events {
-		if e.BootID == boot && e.Mts > m.Mts {
+		if e.BootID == boot && e.Mts > m.Mts && (m.MaxLevel == nil || e.Prio <= *m.MaxLevel) {
 			tail = append(tail, e)
 		}
 	}

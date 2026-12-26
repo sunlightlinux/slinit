@@ -125,6 +125,17 @@ removed all the same where the disk needs it.
     does not look at free space. The volatile directory keeps its own
     5 % rule. Only files of the journal directory are removed.
 
+## What is stored
+
+**-max-level-store** *PRIORITY*
+:   Store only events of *PRIORITY* or more severe: a name (**emerg**,
+    **alert**, **crit**, **err**, **warning**, **notice**, **info**,
+    **debug**) or 0 to 7 (since 4.25.0; systemd's `MaxLevelStore=`). The
+    default, **debug**, stores all. It is for a small or slow disk: the
+    others are still shown by **slinit-journalctl** for as long as slinit
+    has them in memory, and are gone after a reboot. What slinit writes at
+    the end of a shutdown follows it too.
+
 ## FSS sealing (binary only)
 
 **-fss-key** *FILE*

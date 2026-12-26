@@ -116,10 +116,21 @@ type guardedSink struct {
 	fssKey     string
 	tagEvery   int
 	markerPath string
-	lastBoot   string
-	lastMts    int64
+	// maxLevel is the least severe priority that is stored, nil for all.
+	maxLevel *journal.Priority
+	lastBoot string
+	lastMts  int64
 
 	lost lostEvents
+}
+
+// parseMaxLevel parses -max-level-store; nil when it leaves nothing out.
+func parseMaxLevel(s string) (*journal.Priority, error) {
+	p, err := journal.ParsePriorityName(s)
+	if err != nil || p == journal.PriorityDebug {
+		return nil, err
+	}
+	return &p, nil
 }
 
 // markerPathFor is the persisted-event marker for a namespace: PID 1
@@ -139,7 +150,7 @@ func (g *guardedSink) notePersisted() {
 	}
 	if err := journald.WritePersistedMarker(g.markerPath, journald.PersistedMarker{
 		BootID: g.lastBoot, Mts: g.lastMts, Dir: g.currentDir, Format: g.format,
-		FSSKey: g.fssKey, TagEvery: g.tagEvery,
+		FSSKey: g.fssKey, TagEvery: g.tagEvery, MaxLevel: g.maxLevel,
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-journald: persisted marker: %v\n", err)
 	}
@@ -154,7 +165,14 @@ func (g *guardedSink) Handle(evt *journal.Event) error {
 	if g.namespace != "" && evt.Namespace == "" {
 		evt.Namespace = g.namespace
 	}
-	err := g.inner.Handle(evt)
+	// One that is not to be stored is done with all the same: the marker
+	// goes on past it, or a boot that stored nothing would have none and
+	// PID 1 would not write the errors of its shutdown.
+	skip := g.maxLevel != nil && evt.Prio > *g.maxLevel
+	var err error
+	if !skip {
+		err = g.inner.Handle(evt)
+	}
 	if err == nil && evt.BootID != "" {
 		g.lastBoot, g.lastMts = evt.BootID, evt.Mts
 	}
@@ -170,6 +188,9 @@ func (g *guardedSink) Handle(evt *journal.Event) error {
 		})
 	})
 	g.flushLater.Note()
+	if skip {
+		return nil
+	}
 	g.countLost(err)
 	if err == nil {
 		g.noteLost()
@@ -466,6 +487,7 @@ func main() {
 		pidFile      = flag.String("pid-file", "/run/slinit-journald.pid", "path to write our PID (for `slinit-journalctl --sync/--rotate`); '' disables")
 		adminSock    = flag.String("admin-socket", DefaultAdminSocket, "UNIX SOCK_DGRAM path listening for admin commands (flush/relinquish); '' disables")
 		namespace    = flag.String("namespace", "", "journal namespace label (systemd LogNamespace equivalent); when set, defaults for -dir/-volatile-dir/-socket/-pid-file/-admin-socket gain the .NS suffix and incoming events are tagged with this namespace")
+		maxStore     = flag.String("max-level-store", "debug", "store only events of this priority or more severe, a name or 0..7 (ignored under --dry-run; systemd's MaxLevelStore=)")
 		dryRun       = flag.Bool("dry-run", false, "print received events to stdout instead of persisting")
 		showVersion  = flag.Bool("version", false, "print version and exit")
 	)
@@ -486,6 +508,12 @@ Flags:
 	if *showVersion {
 		fmt.Println(version)
 		return
+	}
+
+	maxLevel, err := parseMaxLevel(*maxStore)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-journald: -max-level-store: %v\n", err)
+		os.Exit(2)
 	}
 
 	// Namespace-aware default path resolution. When --namespace=NS is
@@ -559,6 +587,7 @@ Flags:
 				factory:     jsonlFactory,
 				format:      "jsonl",
 				markerPath:  markerPathFor(*namespace),
+				maxLevel:    maxLevel,
 			}
 			sink = guarded
 			path := ""
@@ -620,6 +649,7 @@ Flags:
 				fssKey:      keyPath,
 				tagEvery:    *fssTagEvery,
 				markerPath:  markerPathFor(*namespace),
+				maxLevel:    maxLevel,
 			}
 			sink = guarded
 			sealMsg := "unsealed"

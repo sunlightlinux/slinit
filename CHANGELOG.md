@@ -119,6 +119,9 @@ verified with `git tag -v`.
   `first_entry` and `last_entry`, as journalctl prints. `-o` was ignored.
 - **`slinit-journalctl -o export` prints `__CURSOR`** as the first field of
   each entry, so a program that forwards the journal can go on from it.
+- **`slinit-journald -max-level-store PRIORITY`** (systemd's
+  `MaxLevelStore=`) stores only events of that priority or more severe.
+  The default stores all, as before.
 
 ### Fixed
 
