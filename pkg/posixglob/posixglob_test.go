@@ -162,3 +162,25 @@ func TestMatchBrace(t *testing.T) {
 		}
 	}
 }
+
+// The alternatives of a pattern look at one listing of a directory: with a
+// thousand of them it was read a thousand times.
+func TestGlobBraceListsOnce(t *testing.T) {
+	d := t.TempDir()
+	for _, n := range []string{"a.req", "b.job", "sub"} {
+		if err := os.Mkdir(filepath.Join(d, n), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed := map[string]int{}
+	old := dirNames
+	defer func() { dirNames = old }()
+	dirNames = func(dir string) []string { listed[dir]++; return old(dir) }
+	got := GlobBrace(d + "/{*.req,*.job,x*,y*}")
+	if want := []string{d + "/a.req", d + "/b.job"}; !slices.Equal(got, want) {
+		t.Errorf("matches %q, want %q", got, want)
+	}
+	if listed[d] != 1 || len(listed) != 1 {
+		t.Errorf("listed %v, want the directory once", listed)
+	}
+}

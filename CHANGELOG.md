@@ -152,7 +152,7 @@ verified with `git tag -v`.
   later failed to start at boot.
 - **`start-on-path-exists-glob`**, and a `.path` unit's
   `PathExistsGlob=` with a wildcard becomes it (`/run/jobs/*.req`,
-  braces too). It was left out with a warning, so the service was never
+  braces too, up to 64 patterns). It was left out with a warning, so the service was never
   started by it. `TRIGGER_PATH` is the file that matched.
 - **`slice-setting`**, a limit of the slice a service is in, over all its
   services together: `slice-setting = db.slice memory.max 4G`.

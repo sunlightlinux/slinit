@@ -5296,6 +5296,7 @@ a second service naming a path another one watched got no watch).
     **PathExistsGlob=**, what is watched is the directory of the first
     part with a wildcard: with */srv/\*/ready*, a new directory in */srv*
     is noticed and one that is there but gets its *ready* later is not.
+    The braces may make 64 patterns at most.
 
 **start-on-path-changed**=*path*
 :   Fire when *path* is written and closed (file) or has entries

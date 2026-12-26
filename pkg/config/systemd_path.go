@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 )
 
 // A service's .path unit.
@@ -83,6 +85,10 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 			}
 			if key == "PathExistsGlob" && !strings.ContainsAny(p, `*?[{\`) {
 				key = "PathExists"
+			}
+			if key == "PathExistsGlob" && len(posixglob.ExpandBraces(p)) > maxPathGlobPatterns {
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: PathExistsGlob=%s not carried: its braces make more than %d patterns", name, p, maxPathGlobPatterns)})
+				continue
 			}
 			specs = append(specs, sdPathSpec{key, p})
 			continue

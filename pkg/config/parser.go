@@ -4077,8 +4077,8 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		if !filepath.IsAbs(value) {
 			return fmt.Errorf("%s: path must be absolute: %q", setting, value)
 		}
-		if setting == "start-on-path-exists-glob" && len(posixglob.ExpandBraces(value)) > posixglob.MaxBraceExpansions {
-			return fmt.Errorf("%s: the braces of %q make more than %d patterns", setting, value, posixglob.MaxBraceExpansions)
+		if setting == "start-on-path-exists-glob" && len(posixglob.ExpandBraces(value)) > maxPathGlobPatterns {
+			return fmt.Errorf("%s: the braces of %q make more than %d patterns", setting, value, maxPathGlobPatterns)
 		}
 		trigger := map[string]int{"start-on-path-exists": 1, "start-on-path-changed": 2,
 			"start-on-path-modified": 3, "start-on-directory-not-empty": 4, "start-on-path-exists-glob": 5}[setting]
@@ -5573,3 +5573,8 @@ func validateIOPrio(v string) error {
 	}
 	return nil
 }
+
+// maxPathGlobPatterns bounds the braces of a start-on-path-exists-glob: PID 1
+// tries each alternative on every name in the directory, at the load and for
+// each new name.
+const maxPathGlobPatterns = 64

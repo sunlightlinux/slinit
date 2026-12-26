@@ -105,7 +105,10 @@ func Match(pattern, name string) bool {
 // backslash quotes the character after it, a name with a leading dot is
 // matched only by a pattern with one, and a pattern ending in a slash
 // matches directories alone, the slash kept.
-func Glob(pattern string) []string {
+func Glob(pattern string) []string { return glob(pattern, dirNames) }
+
+// glob is Glob with names for the listing of a directory.
+func glob(pattern string, names func(dir string) []string) []string {
 	if pattern == "" {
 		return nil
 	}
@@ -127,6 +130,7 @@ func Glob(pattern string) []string {
 	for i, c := range comps {
 		last := i == len(comps)-1
 		var next []string
+		pat := Pattern(c)
 		for _, d := range found {
 			if c == "" {
 				next = append(next, d) // a doubled slash
@@ -142,8 +146,8 @@ func Glob(pattern string) []string {
 				next = append(next, p)
 				continue
 			}
-			for _, n := range dirNames(d) {
-				if MatchName(c, n) {
+			for _, n := range names(d) {
+				if matchName(c, pat, n) {
 					next = append(next, join(d, n))
 				}
 			}
@@ -175,15 +179,19 @@ func Glob(pattern string) []string {
 // MatchName reports whether name, one component of a path, matches the
 // component c of a pattern, as fnmatch(3) with FNM_PERIOD: a leading dot
 // is matched only literally.
-func MatchName(c, name string) bool {
+func MatchName(c, name string) bool { return matchName(c, Pattern(c), name) }
+
+// matchName is MatchName with pat, Pattern(c), for one tried on many names.
+func matchName(c, pat, name string) bool {
 	if strings.HasPrefix(name, ".") && !strings.HasPrefix(c, ".") && !strings.HasPrefix(c, `\.`) {
 		return false
 	}
-	ok, err := path.Match(Pattern(c), name)
+	ok, err := path.Match(pat, name)
 	return err == nil && ok
 }
 
-func dirNames(d string) []string {
+// dirNames lists a directory; a var for the tests.
+var dirNames = func(d string) []string {
 	// O_DIRECTORY: a FIFO put there since the stat would block the open.
 	f, err := os.OpenFile(cmp.Or(d, "."), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -221,9 +229,20 @@ func GlobBrace(pattern string) []string {
 	case len(pats) > MaxBraceExpansions:
 		return nil
 	}
+	// The alternatives mostly look in the same directories: each is listed
+	// once for all of them.
+	listed := map[string][]string{}
+	names := func(d string) []string {
+		l, ok := listed[d]
+		if !ok {
+			l = dirNames(d)
+			listed[d] = l
+		}
+		return l
+	}
 	var out []string
 	for _, p := range pats {
-		out = append(out, Glob(p)...)
+		out = append(out, glob(p, names)...)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)

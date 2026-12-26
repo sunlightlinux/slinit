@@ -136,6 +136,10 @@ func TestSystemdPathRead(t *testing.T) {
 			trigger: 1, watch: "/run/a", manual: true, warn: []string{"TriggerLimitBurst=5 not carried"},
 		},
 		{
+			name: "a pattern of too many", path: "[Path]\nPathExists=/run/a\nPathExistsGlob=/run/{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}\n",
+			trigger: 1, watch: "/run/a", manual: true, warn: []string{"make more than 64 patterns"},
+		},
+		{
 			name: "unknown key", path: "[Path]\nPathExists=/run/a\nPathFrobs=/x\n",
 			trigger: 1, watch: "/run/a", manual: true, warn: []string{"PathFrobs= is unknown"},
 		},
