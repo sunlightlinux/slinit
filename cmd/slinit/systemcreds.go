@@ -22,6 +22,8 @@ func importSystemCredentials(logger *logging.Logger) {
 		if b, err := os.ReadFile("/proc/cmdline"); err == nil {
 			src.Cmdline = string(b)
 		}
+		_, err := os.Stat("/etc/initrd-release")
+		src.Initrd = err == nil
 		// In a confidential VM the host is not trusted, and it writes
 		// both of these. The command line is measured or the guest's own.
 		if service.DetectConfidentialVirtualization() == "none" {

@@ -30,6 +30,7 @@ var pageSize = os.Getpagesize()
 // leaves that source out.
 type CredentialSources struct {
 	Cmdline  string // the text of /proc/cmdline
+	Initrd   bool   // in an initrd, where rd. options count
 	FwCfgDir string // FwCfgCredentials
 	DMITable string // DMITablePath
 }
@@ -62,12 +63,17 @@ const (
 //   - systemd.set_credential=NAME:VALUE and
 //     systemd.set_credential_binary=NAME:BASE64 on the kernel command line.
 //
+// With systemd.import_credentials=no there are none, from anywhere.
+//
 // systemd.import_credentials_filter= takes a comma-separated list of globs,
 // as fnmatch(3) reads them, and only what matches one comes in from fw_cfg and SMBIOS. A credential
 // that cannot be taken is given to warn, never its value, and left out.
 func SystemCredentials(src CredentialSources, warn func(msg string)) []Credential {
 	c := &credCollector{warn: warn, seen: map[string]bool{}}
 	words := credentialWords(src.Cmdline)
+	if !importWanted(words, src.Initrd) {
+		return nil
+	}
 	for _, w := range words {
 		if w.key == "systemd.import-credentials-filter" && w.hasValue {
 			if w.value == "" {
@@ -95,6 +101,26 @@ func SystemCredentials(src CredentialSources, warn func(msg string)) []Credentia
 		}
 	}
 	return c.out
+}
+
+// importWanted reads systemd.import_credentials=, true when missing or no
+// boolean. The last one counts; one with rd. is for an initrd only.
+func importWanted(words []cmdlineWord, initrd bool) bool {
+	last := "yes"
+	for _, w := range words {
+		key, rd := strings.CutPrefix(w.key, "rd.")
+		if key != "systemd.import-credentials" || rd && !initrd {
+			continue
+		}
+		if last = w.value; !w.hasValue {
+			last = "yes"
+		}
+	}
+	switch strings.ToLower(last) {
+	case "0", "no", "n", "false", "f", "off":
+		return false
+	}
+	return true
 }
 
 type cmdlineWord struct {

@@ -568,6 +568,8 @@ verified with `git tag -v`.
   found it: slinit's own credentials were only those of a container
   manager. They are in `/run/credentials/@system`, read-only and root's
   alone. In a confidential VM nothing the host writes is taken.
+  `systemd.import_credentials=no` turns it off, and
+  `systemd.import_credentials_filter=` limits what the firmware gives.
 - **`load-credential = NAME` and `NAME:CREDENTIAL`** take a credential by
   name, slinit's own or one of a credential store, as systemd's
   `LoadCredential=` does. One that is missing leaves the service with the

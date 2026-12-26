@@ -1346,7 +1346,8 @@ configured for one works with the other:
 When two have the same name, fw_cfg goes before SMBIOS, and both before
 the command line. **systemd.import_credentials_filter=** takes globs,
 separated by commas; from fw_cfg and SMBIOS only what matches one is then
-taken. In a confidential VM, where the host is not trusted, nothing is
+taken. **systemd.import_credentials=no** takes none at all, the command
+line's included. In a confidential VM, where the host is not trusted, nothing is
 taken from either. All of them together may have 1 MiB, counted in pages.
 
 They are kept in */run/credentials/@system*, a read-only tmpfs only root

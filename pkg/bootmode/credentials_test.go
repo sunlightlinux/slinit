@@ -158,3 +158,32 @@ func TestSystemCredentialsLimits(t *testing.T) {
 		}
 	}
 }
+
+// systemd.import_credentials=no means none, the command line's included.
+func TestSystemCredentialsSwitchedOff(t *testing.T) {
+	fw := fwCfg(t, map[string]string{"f": "x"})
+	dmi := dmiTable(t, dmiStruct(11, []byte{1}, "io.systemd.credential:s=x"))
+	const key, all = "systemd.import_credentials", "f=x@fw_cfg s=x@SMBIOS a=b@kernel command line"
+	for _, c := range []struct {
+		words  string
+		initrd bool
+		want   string
+	}{
+		{key + "=no", false, ""},
+		{key + "=0", false, ""},
+		{key + "=False", false, ""},
+		{"systemd.import-credentials=off", false, ""},
+		{key + "=yes", false, all},
+		{key, false, all},
+		{key + "=junk", false, all},
+		{key + "=no " + key + "=yes", false, all},
+		{key + "=yes " + key + "=no", false, ""},
+		{"rd." + key + "=no", false, all},
+		{"rd." + key + "=no", true, ""},
+	} {
+		got, _ := collected(CredentialSources{Cmdline: "systemd.set_credential=a:b " + c.words, Initrd: c.initrd, FwCfgDir: fw, DMITable: dmi})
+		if got != c.want {
+			t.Errorf("%s (initrd %v): got %q, want %q", c.words, c.initrd, got, c.want)
+		}
+	}
+}
