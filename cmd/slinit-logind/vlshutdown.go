@@ -168,8 +168,8 @@ func (s *varlinkServer) getEnvironment(c *varlinkCall) (map[string]any, *varlink
 }
 
 // notImplemented answers for a method of an interface this server has
-// that it does not implement: the log level (slinit-logind has --debug,
-// not a level) and Reload, which systemd-logind does not bind either.
+// that it does not implement: Reload, which systemd-logind does not bind
+// either.
 func notImplemented(method string) varlinkMethod {
 	return func(*varlinkCall) (map[string]any, *varlinkError) {
 		return nil, &varlinkError{Name: vlErrMethodNotImplemented, Params: map[string]any{"method": method}}

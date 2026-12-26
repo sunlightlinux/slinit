@@ -807,7 +807,7 @@ func TestNameWonTooLateIsGivenBack(t *testing.T) {
 func TestSystemd1NameOnAClosedBus(t *testing.T) {
 	conn, _ := dbustest.Pair(t)
 	conn.Close()
-	if said := stderrOf(t, func() { registerSystemd1(conn, false, true) }); said != "" {
+	if said := stderrOf(t, func() { registerSystemd1(conn, nil, true) }); said != "" {
 		t.Errorf("said %q", said)
 	}
 }

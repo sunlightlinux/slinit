@@ -80,7 +80,7 @@ type systemd1Manager struct {
 	started   map[string]bool   // unit name -> has been StartUnit'd
 	nextJ     uint64            // next job id, atomic-accessed
 	leaderMon uint32            // gnome-session-ctl-monitor compat: 0=off, 1=goroutine running
-	debug     bool              // set to true to log every dispatched call
+	debug     func() bool       // whether to log every dispatched call; nil for no
 	units     map[string]bool   // names with a unit object exported
 
 	// callerUID is set on the system bus, where every method but the
@@ -110,12 +110,12 @@ func (s *systemd1Manager) mayChange(sender dbus.Sender, what string) *dbus.Error
 }
 
 // dbg is a one-liner tracer for stub calls. Enabled when the daemon
-// was started with --debug; the output goes to slinit's catch-all
+// logs at level debug (logcontrol.go); the output goes to slinit's catch-all
 // log (slinit-logind runs under slinit's runner which captures
 // stderr). Used only during interop debugging, so the format is
 // deliberately terse.
 func (s *systemd1Manager) dbg(format string, args ...any) {
-	if !s.debug {
+	if s.debug == nil || !s.debug() {
 		return
 	}
 	fmt.Fprintf(os.Stderr, "systemd1-stub: "+format+"\n", args...)
@@ -934,7 +934,7 @@ func systemd1UnitIntrospect(name string, path dbus.ObjectPath) string {
 // registerSystemd1 exports the stub on conn and claims the name. On the
 // system bus (systemBus) every method but the GetUnitByPID* lookups is
 // root's; see mayChange.
-func registerSystemd1(conn *dbus.Conn, debug, systemBus bool) *systemd1Manager {
+func registerSystemd1(conn *dbus.Conn, debug func() bool, systemBus bool) *systemd1Manager {
 	s := &systemd1Manager{
 		conn:    conn,
 		env:     make(map[string]string, 32),
@@ -982,7 +982,7 @@ func registerSystemd1(conn *dbus.Conn, debug, systemBus bool) *systemd1Manager {
 		return nil
 	}
 
-	if debug {
+	if s.debug != nil && s.debug() {
 		fmt.Fprintf(os.Stderr, "slinit-logind: registered as %s at %s (systemd1-compat stub)\n", systemd1BusName, systemd1ObjPath)
 	}
 	return s
@@ -1010,7 +1010,7 @@ func userMain(debug bool) {
 	}
 	defer conn.Close()
 
-	if s := registerSystemd1(conn, debug, false); s == nil {
+	if s := registerSystemd1(conn, func() bool { return debug }, false); s == nil {
 		fmt.Fprintln(os.Stderr, "slinit-logind --user: systemd1 registration failed on session bus")
 		os.Exit(1)
 	}

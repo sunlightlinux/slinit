@@ -128,7 +128,7 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 	delayMax := m.buttonCfg().InhibitDelayMax
 	deadline := time.Now().Add(delayMax)
 	m.awaitAnnounced(m.announceSleep(true), "PrepareForSleep", v.method, delayMax)
-	if m.inhibitors.waitForDelays("sleep", time.Until(deadline)) && m.debug {
+	if m.inhibitors.waitForDelays("sleep", time.Until(deadline)) && m.debug.Load() {
 		// Proceeding anyway is the right call: a locker that crashed
 		// holding a delay lock must not keep a lid-shut laptop awake.
 		fmt.Fprintf(os.Stderr, "slinit-logind: delay inhibitors still held after %s; "+

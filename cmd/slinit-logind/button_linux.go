@@ -350,7 +350,7 @@ func (w *buttonWatcher) run() {
 		if time.Since(lastScan) >= w.rescanEvery() {
 			files = w.rescanDevices()
 			lastScan = time.Now()
-			if w.m != nil && w.m.debug {
+			if w.m != nil && w.m.debug.Load() {
 				fmt.Fprintf(os.Stderr, "slinit-logind: button watcher following %d device(s)\n",
 					len(files))
 			}
@@ -690,7 +690,7 @@ func (w *buttonWatcher) dropDevice(f *os.File) {
 // stays closed (recheckLid).
 func (w *buttonWatcher) lidClosed(edge bool) {
 	if w.inHoldoff() {
-		if edge && w.m != nil && w.m.debug {
+		if edge && w.m != nil && w.m.debug.Load() {
 			fmt.Fprintf(os.Stderr, "slinit-logind: lid closed inside the holdoff window; acting when it ends\n")
 		}
 		return
@@ -818,7 +818,7 @@ func (w *buttonWatcher) act(action buttonAction, seat, inhibitClass, what string
 		return
 	}
 	logf := func(format string, a ...any) {
-		if edge || (w.m != nil && w.m.debug) {
+		if edge || (w.m != nil && w.m.debug.Load()) {
 			logindLogf(format, a...)
 		}
 	}

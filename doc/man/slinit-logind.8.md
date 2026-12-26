@@ -57,7 +57,8 @@ needed (since 4.3.0).
     per-user auto-activation unit starts.
 
 **--debug**
-:   Log every D-Bus method dispatch to stderr.
+:   Log every D-Bus method dispatch to stderr. See **LOG LEVEL** for
+    doing so in a daemon that is already running.
 
 **\--version** (since 3.7.0)
 :   Print the version and exit. Recognised only as the sole argument.
@@ -1766,6 +1767,24 @@ Off for a user it would refuse, instead of offering a button that answers
 inhibitor held *inhibited*, *inhibitor-blocked* or
 *challenge-inhibitor-blocked*, computed as systemd 262 does.
 
+# LOG LEVEL
+
+Since 4.25.0 what **\-\-debug** logs can be turned on and off while the
+daemon runs, through systemd's *org.freedesktop.LogControl1* on object
+*/org/freedesktop/LogControl1*:
+
+    dbus-send --system --print-reply --dest=org.freedesktop.login1 \
+        /org/freedesktop/LogControl1 org.freedesktop.DBus.Properties.Set \
+        string:org.freedesktop.LogControl1 string:LogLevel \
+        variant:string:debug
+
+*LogLevel* is *info* or *debug*; syslog's other levels are refused with
+*NotSupported*. *LogTarget* is always *console*, that is stderr: the
+lines go where the service that runs the daemon sends its output, or to
+*/var/log/slinit-logind.log* if it was started with **\-\-debug**.
+*SyslogIdentifier* is *slinit-logind*. Anyone may read them; only root
+may set them. The level lasts until the daemon ends.
+
 # VARLINK INTERFACE
 
 Since 4.11.0 the daemon also serves systemd's Varlink interface
@@ -1903,10 +1922,14 @@ the limits are:
 
 *io.systemd.service.Ping*, *GetEnvironment*
 :   Since 4.15.0. *Ping* is anyone's; *GetEnvironment*, the daemon's
-    environment, root's alone, as systemd's. *SetLogLevel*,
-    *GetLogLevel* and *Reload* answer
-    *org.varlink.service.MethodNotImplemented*: the daemon has
-    **\-\-debug**, not a log level it can change.
+    environment, root's alone, as systemd's. *Reload* answers
+    *org.varlink.service.MethodNotImplemented*.
+
+*io.systemd.service.GetLogLevel*, *SetLogLevel*
+:   Since 4.25.0; they answered *MethodNotImplemented* before. The level
+    of **LOG LEVEL** by its syslog number, 6 (info) or 7 (debug); any
+    other is refused with *io.systemd.OperationNotSupported*. Reading it
+    is anyone's, setting it root's alone, as systemd's.
 
 *org.varlink.service.GetInfo*, *GetInterfaceDescription*
 :   So **varlinkctl info** and **varlinkctl introspect** work. The

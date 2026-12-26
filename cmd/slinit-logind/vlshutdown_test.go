@@ -273,10 +273,8 @@ func TestVarlinkServiceInterface(t *testing.T) {
 	if e != "" || !found {
 		t.Errorf("GetEnvironment: %q, %d entries, ours found %v", e, len(env), found)
 	}
-	for _, meth := range []string{"SetLogLevel", "GetLogLevel", "Reload"} {
-		if _, e := v.call("io.systemd.service."+meth, nil); e != vlErrMethodNotImplemented {
-			t.Errorf("%s: %q, want MethodNotImplemented", meth, e)
-		}
+	if _, e := v.call("io.systemd.service.Reload", nil); e != vlErrMethodNotImplemented {
+		t.Errorf("Reload: %q, want MethodNotImplemented", e)
 	}
 	orig := varlinkPeerPrivileged
 	varlinkPeerPrivileged = func(*varlinkPeer) bool { return false }

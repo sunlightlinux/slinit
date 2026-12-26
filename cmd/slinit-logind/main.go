@@ -247,21 +247,22 @@ type manager struct {
 	// nil refuses them.
 	polkit *polkit.Checker
 
-	// debug mirrors the --debug flag. Session setup is the one place
+	// debug is the --debug flag, or what LogControl1 made of it since
+	// (logcontrol.go). Session setup is the one place
 	// where a post-mortem is useless: the gdm/gnome fork chain we are
 	// trying to place in a cgroup is gone within a second of the
 	// failure, so the trace has to be written as it happens.
-	debug bool
+	debug atomic.Bool
 	// callerSessionFn stands in for resolveAlias in the tests of the
 	// user and seat aliases (aliasuserseat.go); nil in the daemon.
 	callerSessionFn func(sender dbus.Sender, name string) (SessionRecord, bool)
 }
 
-// dbgf logs one line to stderr when --debug is set. main() points
-// os.Stderr at /var/log/slinit-logind.log in that mode, since slinit's
-// runner attaches fd 2 to /dev/null.
+// dbgf logs one line to stderr at log level debug. With --debug, main()
+// points os.Stderr at /var/log/slinit-logind.log, since slinit's runner
+// attaches fd 2 to /dev/null.
 func (m *manager) dbgf(format string, args ...any) {
-	if !m.debug {
+	if !m.debug.Load() {
 		return
 	}
 	fmt.Fprintf(os.Stderr, "slinit-logind: "+format+"\n", args...)
@@ -1002,7 +1003,7 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 		// where the descriptor goes with the reply that is not sent.
 		dbusservice.CloseUnsent(int(fd))
 	}
-	if m.debug {
+	if m.debug.Load() {
 		fmt.Fprintf(os.Stderr, "slinit-logind: inhibit %d %s mode=%s who=%q why=%q uid=%d pid=%d\n",
 			in.ID, in.What, in.Mode, in.Who, in.Why, in.UID, in.PID)
 	}
@@ -1265,7 +1266,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	m := &manager{conn: conn, debug: *debug, inhibitors: newInhibitRegistry(), polkit: polkit.New(conn), idleBase: idleNow()}
+	m := &manager{conn: conn, inhibitors: newInhibitRegistry(), polkit: polkit.New(conn), idleBase: idleNow()}
+	m.debug.Store(*debug)
 	m.watchInhibitors()
 
 	// Button/lid configuration is read before anything is exported, so
@@ -1298,6 +1300,7 @@ func main() {
 	// treat the daemon as absent and fall back into degraded modes
 	// (broken menus, missing power controls, etc.).
 	m.registerManagerIntrospection()
+	m.registerLogControl()
 	// Read the foreground VT before exporting anything, so sessions and
 	// seat0 are born with the right Active / ActiveSession values.
 	if vt, ok := readActiveVT(); ok {
@@ -1360,7 +1363,7 @@ func (m *manager) takeNames(adopted <-chan struct{}) error {
 		return fmt.Errorf("not primary owner of %s (reply=%d) — is elogind holding the name with AllowReplacement=false?", busName, reply)
 	}
 
-	if m.debug {
+	if m.debug.Load() {
 		fmt.Fprintf(os.Stderr, "slinit-logind: registered as %s at %s\n", busName, objPath)
 	}
 
@@ -1382,6 +1385,6 @@ func (m *manager) takeNames(adopted <-chan struct{}) error {
 	// complete their startup handshake. Fails soft: if the name is
 	// already owned (live systemd, another shim), we log and keep
 	// login1 running.
-	_ = registerSystemd1(m.conn, m.debug, true)
+	_ = registerSystemd1(m.conn, m.debug.Load, true)
 	return nil
 }

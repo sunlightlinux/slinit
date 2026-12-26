@@ -59,6 +59,14 @@ verified with `git tag -v`.
   or as a shell pattern (`--file='/mnt/log/2026-12-*.journal'`), as in
   journalctl. They are read as one journal; `--verify` and `--header`
   report each. The last `--file` used to replace the others silently.
+### Added
+
+- **slinit-logind: the log level can be changed while it runs.** It
+  serves `org.freedesktop.LogControl1`, as systemd-logind and elogind do,
+  and the Varlink `io.systemd.service.GetLogLevel` and `SetLogLevel`,
+  which answered MethodNotImplemented. Root can turn on what `--debug`
+  logs without a restart of the daemon. The levels are `info` and
+  `debug`.
 
 ### Fixed
 

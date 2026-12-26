@@ -345,8 +345,8 @@ func newVarlinkServer(m *manager) *varlinkServer {
 		"io.systemd.Shutdown.SoftReboot":              s.shutdownMethod("soft-reboot"),
 		"io.systemd.service.Ping":                     s.ping,
 		"io.systemd.service.GetEnvironment":           s.getEnvironment,
-		"io.systemd.service.SetLogLevel":              notImplemented("io.systemd.service.SetLogLevel"),
-		"io.systemd.service.GetLogLevel":              notImplemented("io.systemd.service.GetLogLevel"),
+		"io.systemd.service.SetLogLevel":              s.setLogLevel,
+		"io.systemd.service.GetLogLevel":              s.getLogLevel,
 		"io.systemd.service.Reload":                   notImplemented("io.systemd.service.Reload"),
 	}
 	s.streams = map[string]varlinkStreamMethod{

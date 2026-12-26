@@ -262,7 +262,9 @@ func TestVarlinkDebugLogQuoted(t *testing.T) {
 	}
 	orig := os.Stderr
 	os.Stderr = w
-	s := newVarlinkServer(&manager{debug: true})
+	m := &manager{}
+	m.debug.Store(true)
+	s := newVarlinkServer(m)
 	method := "a.B\nslinit-logind: forged line\n" + strings.Repeat("x", 4096)
 	s.dispatch(&varlinkCall{Method: method, peer: &varlinkPeer{uid: 1000, pid: 1}})
 	os.Stderr = orig
