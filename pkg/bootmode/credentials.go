@@ -243,7 +243,7 @@ func (c *credCollector) smbios(table string) {
 	}
 	data, err := readBounded(table, dmiTableMax)
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrPermission) {
 			c.warn(fmt.Sprintf("credentials from SMBIOS: %v", err))
 		}
 		return
