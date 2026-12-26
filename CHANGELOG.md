@@ -346,6 +346,10 @@ verified with `git tag -v`.
   Where a hard dependency was restarted and could not start again while the
   service was pinned started, `slinitctl unpin` left the service STARTED
   without it. It is stopped then, as it is where the dependency had died.
+- **`slinitctl release` takes back a start that waits for init.d scripts to
+  be read.** A `chain-to`, `on-failure` or `on-success` start waits for them
+  where its service is not loaded. A stop asked for meanwhile
+  dropped it, a release did not, and the service came up after it.
 
 ## [4.24.2] — 2026-12-26
 

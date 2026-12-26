@@ -895,6 +895,7 @@ func (ss *ServiceSet) UnpinService(svc Service) {
 func (ss *ServiceSet) ReleaseService(svc Service) {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
+	ss.dropTriggerStarts(svc)
 	svc.Stop(false)
 	ss.processQueuesLocked()
 }

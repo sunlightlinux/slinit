@@ -133,15 +133,18 @@ func TestTriggerLoadShutdown(t *testing.T) {
 	}
 }
 
-// Loaded by a client meanwhile, the service starts all the same; a stop asked
-// for then holds, as it comes after the trigger.
+// Loaded by a client meanwhile, the service starts all the same; a stop or a
+// release asked for then holds, as it comes after the trigger.
 func TestTriggerLoadedMeanwhile(t *testing.T) {
-	for _, stop := range []bool{false, true} {
+	for _, then := range []string{"", "stop", "release"} {
 		l, _, _ := trigger(t, "on-failure")
 		late := NewInternalService(l.set, "late")
 		l.set.AddService(late)
-		if stop {
+		switch then {
+		case "stop":
 			l.set.StopService(late)
+		case "release":
+			l.set.ReleaseService(late)
 		}
 		close(l.run)
 		waitUntil(t, "the load to end", func() bool {
@@ -149,8 +152,8 @@ func TestTriggerLoadedMeanwhile(t *testing.T) {
 			l.set.WithGraphLock(func() { n = len(l.set.triggerLoads) })
 			return n == 0
 		})
-		if started := late.State() == StateStarted; started == stop {
-			t.Errorf("stop %v: %v", stop, late.State())
+		if started := late.State() == StateStarted; started != (then == "") {
+			t.Errorf("then %q: %v", then, late.State())
 		}
 	}
 }

@@ -53,7 +53,7 @@ func (ss *ServiceSet) startAfterLoad(st onFailureStart) bool {
 }
 
 // dropTriggerStarts forgets the starts of svc that wait for its scripts: a
-// stop asked for since then comes after them. Caller holds queueMu.
+// stop or release asked for since then comes after them. Caller holds queueMu.
 func (ss *ServiceSet) dropTriggerStarts(svc Service) {
 	for name, l := range ss.triggerLoads {
 		if ss.FindService(name, false) == svc {
