@@ -5,12 +5,16 @@
 package timedate
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/sunlightlinux/slinit/internal/shared"
 )
 
 // atomicSymlink creates a symlink at path pointing to target, using
@@ -88,8 +92,16 @@ func FindNTPServices() []string {
 }
 
 // NTPRunning reports whether any time-sync service runs, as
-// systemd-timedated counts all of them.
-func NTPRunning() bool { return len(runningNTP()) > 0 }
+// systemd-timedated counts all of them. Any user can have slinit-timedated
+// ask, so slinitctl runs for one question at a time, for all who wait.
+func NTPRunning() bool {
+	return ntpRunning.Get(func() bool { return len(runningNTP()) > 0 })
+}
+
+var ntpRunning shared.Result[bool]
+
+// askTimeout ends a slinitctl that gets no answer: others wait for it.
+const askTimeout = 10 * time.Second
 
 func runningNTP() []string {
 	var out []string
@@ -116,7 +128,11 @@ func ServiceRunning(name string) bool {
 // print the state, so no output means the answer is unknown, and a
 // caller should say so rather than report the service stopped.
 func ServiceState(name string) (running, known bool) {
-	out, err := exec.Command(SlinitctlBin, "is-started", name).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, SlinitctlBin, "is-started", name)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
 	if err == nil {
 		return true, true
 	}

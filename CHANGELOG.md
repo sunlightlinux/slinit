@@ -172,6 +172,12 @@ verified with `git tag -v`.
   that program once for each variable of each call. It now runs once for a
   request, calls that wait at the same time share a run, and one that
   hangs is ended after 10 seconds.
+- **`slinit-timedated`: reading the `NTP` property runs one `slinitctl`
+  at a time.** Each read, which needs no authorization, started one for
+  each time-sync service, however many reads there were at once. Reads
+  that wait at the same time now share the answer, which is never older
+  than the question, and a `slinitctl` without an answer is ended after
+  10 seconds.
 
 ## [4.24.2] — 2026-12-26
 
