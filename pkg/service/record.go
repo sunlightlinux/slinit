@@ -7168,12 +7168,12 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 		sr.restartLimitExhausted = wantedRestart && !forRestart
 	forceHandled:
 		// On its way down already, to start again: a restart asked for, or a
-		// start that came after the stop. A dependency that goes down
-		// meanwhile (ForcedStop) does not call that off, and the start
-		// waits for it.
+		// start that came after the stop, its own or a dependent's
+		// (startAnew). A dependency that goes down meanwhile (ForcedStop)
+		// does not call that off, and the start waits for it.
 		if !wantedRestart && sr.state.Load() == StateStopping && sr.desired.Load() == StateStarted &&
-			(sr.startExplicit || sr.restarting && !sr.restartOff) {
-			forRestart = true
+			(sr.startExplicit || sr.startAnew || sr.restarting && !sr.restartOff) {
+			forRestart, restartDeps = true, true
 		}
 	}
 
@@ -7344,9 +7344,11 @@ func (sr *ServiceRecord) stopDependents(forRestart bool, restartDeps bool) bool 
 				allStopped = false
 			}
 
-			// A restart asked for while this service was starting: one
+			// A restart asked for while this service was starting, or a
+			// stop of one on its way down that is to start again: one
 			// that waits for it, with nothing launched, goes on waiting.
-			if restartDeps && sr.restarting && dept.WaitingOn && depFrom.IsFundamentallyStopped() && !depFrom.runUp {
+			if restartDeps && (sr.restarting || sr.state.Load() == StateStopping && sr.desired.Load() == StateStarted) &&
+				dept.WaitingOn && depFrom.IsFundamentallyStopped() && !depFrom.runUp {
 				continue
 			}
 

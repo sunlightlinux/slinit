@@ -486,3 +486,42 @@ func TestStartedWhileItsDependencyWaits(t *testing.T) {
 		})
 	}
 }
+
+// What waits for a service that restarts goes on waiting when a dependency of
+// that one restarts meanwhile: nothing of it runs yet. Its start was called off.
+func TestDependencyRestartKeepsTheWaiting(t *testing.T) {
+	for _, how := range []string{"restart", "stop, start", "stop"} {
+		t.Run(how, func(t *testing.T) {
+			set, _ := newTestSet()
+			svcs := addTestSvcs(t, set, "db", "mid", "app")
+			db, mid, app := svcs[0], svcs[1], svcs[2]
+			mid.autoStop = false
+			for _, d := range [][2]*testSvc{{mid, db}, {app, mid}} {
+				if err := set.AddDependency(d[0], d[1], DepRegular); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set.StartService(mid)
+			if how == "restart" {
+				set.RestartService(mid)
+			} else {
+				set.StartService(db) // not to go down with it
+				set.StopService(mid)
+			}
+			if how == "stop, start" {
+				set.StartService(mid)
+			}
+			set.StartService(app)
+			wantState(t, app, StateStarting)
+			set.RestartService(db)
+			stoppedNow(set, mid)
+			for _, s := range svcs {
+				wantState(t, s, StateStarted)
+			}
+			wantCounts(t, app, 1, 0)
+			mid.autoStop = true
+			set.StopAllServices(ShutdownPoweroff)
+			wantActive(t, set, 0)
+		})
+	}
+}

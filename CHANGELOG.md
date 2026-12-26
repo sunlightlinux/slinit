@@ -792,6 +792,10 @@ verified with `git tag -v`.
   another service that depends on it was stopped and stayed down without a
   `restart` setting. It is restarted, as with a restart by a dependency or
   by `part-of`.
+- **A start that waits for a service on its way down and up again is not
+  called off when a dependency of that service restarts, or dies,
+  meanwhile.** The one that waited was stopped with nothing of it launched
+  yet, and stayed down without a `restart` setting.
 
 ## [4.24.2] — 2026-12-26
 
