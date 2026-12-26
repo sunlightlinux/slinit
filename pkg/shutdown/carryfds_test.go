@@ -23,10 +23,13 @@ func carrying(t *testing.T) (open func() string) {
 	t.Helper()
 	origArgs, origExec, origCarry, origBefore := os.Args, execFunc, carryFDs, beforeExec
 	origGrace, origCmd, origClose, origFork := killGracePeriod, syncChildCmd, closeWait, forkLockWait
+	origKnows := knowsStoredFDs
 	t.Cleanup(func() {
 		os.Args, execFunc, carryFDs, beforeExec = origArgs, origExec, origCarry, origBefore
 		killGracePeriod, syncChildCmd, closeWait, forkLockWait = origGrace, origCmd, origClose, origFork
+		knowsStoredFDs = origKnows
 	})
+	knowsStoredFDs = func(string) bool { return true }
 	shortLateWrites(t)
 	killGracePeriod, closeWait = 0, 20*time.Second
 	syncChildCmd = func() *exec.Cmd { return exec.Command("true") }
@@ -166,5 +169,31 @@ func TestSoftRebootBesideAHangingFork(t *testing.T) {
 	}
 	if err := SoftReboot(testLogger(), nil); err != nil || argv != "/sbin/slinit -t a quiet" {
 		t.Errorf("argv %q, %v", argv, err)
+	}
+}
+
+// A slinit that does not know the option, an older one put back, is not
+// given the descriptors: it would leave them to its services.
+func TestSoftRebootToAnOlderSlinitPassesNoStoredFDs(t *testing.T) {
+	open := carrying(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := ""
+	knowsStoredFDs = func(path string) bool { asked = path; return false }
+	argv := ""
+	execFunc = func(_ string, args, _ []string) error {
+		argv = strings.Join(args, " ")
+		if got := open(); got != "" {
+			t.Errorf("at the exec: %q still open", got)
+		}
+		return nil
+	}
+	if err := SoftReboot(testLogger(), nil); err != nil || argv != "/sbin/slinit -t a quiet" {
+		t.Errorf("argv %q, %v", argv, err)
+	}
+	if asked != self {
+		t.Errorf("looked at %q, not at what is executed, %q", asked, self)
 	}
 }

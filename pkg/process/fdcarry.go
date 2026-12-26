@@ -1,11 +1,13 @@
 package process
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -15,6 +17,49 @@ import (
 // The stored descriptors over a soft reboot: the outgoing image leaves
 // copies of them open over the execve, with a list of whose they are in a
 // sealed memfd, and gives the new one the memfd's number.
+
+// StoredFDsOption is slinit's option for that number.
+const StoredFDsOption = "stored-fds"
+
+// Bounds on the search of KnowsStoredFDs: far more than a slinit has, or its
+// disk takes.
+const (
+	knowsMaxSize = 256 << 20
+	knowsMaxTime = 10 * time.Second
+)
+
+// KnowsStoredFDs reports whether the slinit at path takes StoredFDsOption,
+// that is, whether the name is in the file. An older one ignores the option,
+// and its services would inherit the descriptors: the socket's owner then
+// finds its address in use until the machine is rebooted.
+func KnowsStoredFDs(path string) bool {
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0) // no wait for a FIFO's writer
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return false
+	}
+	return containsText(io.LimitReader(f, knowsMaxSize), StoredFDsOption, time.Now().Add(knowsMaxTime))
+}
+
+// containsText reports whether text is in what r gives until the deadline.
+func containsText(r io.Reader, text string, deadline time.Time) bool {
+	buf := make([]byte, 256<<10)
+	kept := 0 // the end of the block before, where text may begin
+	for time.Now().Before(deadline) {
+		n, err := r.Read(buf[kept:])
+		if bytes.Contains(buf[:kept+n], []byte(text)) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+		kept = copy(buf, buf[max(kept+n-len(text)+1, 0):kept+n])
+	}
+	return false
+}
 
 // Carried is what CarryFDs has prepared for the next image: the copies and
 // the memfd with their list. All are close-on-exec until Inherit.

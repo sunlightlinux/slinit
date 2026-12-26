@@ -535,7 +535,8 @@ what tells you the oldest slinit your configuration will run on. See
     (since 4.25.0): the listening sockets stay open while slinit and the
     services are replaced, and a client that connects meanwhile waits
     instead of being refused. The slinit that comes up must be 4.25.0 or
-    later too.
+    later too: for an older one the store is closed, with a warning in the
+    log, and the service opens its sockets again.
 
     Only meaningful when **file-descriptor-store-max** is greater
     than 0. Mirrors systemd's **FileDescriptorStorePreserve=**.

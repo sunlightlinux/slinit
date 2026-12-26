@@ -17,6 +17,9 @@ import (
 // Mockable exec function for testing.
 var execFunc = syscall.Exec
 
+// knowsStoredFDs is process.KnowsStoredFDs. For tests.
+var knowsStoredFDs = process.KnowsStoredFDs
+
 // catchAllStopTimeout bounds the wait for the catch-all logger's last lines
 // before the exec: a little more than the five seconds it gives a slow
 // console itself.
@@ -144,6 +147,11 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	settleStateWrites(logger)
 	carried := carryFDs()
 	defer func() { carried.Close() }() // no exec: a full reboot follows, with children of its own
+	if carried != nil && !knowsStoredFDs(execPath) {
+		logger.Warn("%s is a slinit before 4.25.0: the descriptors that services have stored are not passed on", execPath)
+		carried.Close()
+		carried = nil
+	}
 	beforeExec()
 	settleCloses(logger)
 	if lateWriteStuck.Load() {
@@ -187,7 +195,7 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 		if lockForks() {
 			err := carried.Inherit(true)
 			if err == nil {
-				err = execFunc(execPath, injectFlag(argv, "--stored-fds=", strconv.Itoa(carried.List())), os.Environ())
+				err = execFunc(execPath, injectFlag(argv, "--"+process.StoredFDsOption+"=", strconv.Itoa(carried.List())), os.Environ())
 				_ = carried.Inherit(false)
 				syscall.ForkLock.RUnlock()
 				return err
@@ -310,7 +318,7 @@ func injectFlag(args []string, prefix, value string) []string {
 // to something of its own, the Go runtime's epoll descriptor for one:
 // the socket path was written to that, and it was closed.
 func dropFdFlags(args []string) []string {
-	for _, name := range []string{"F", "ready-fd", "W", "wait-fd", "stored-fds"} {
+	for _, name := range []string{"F", "ready-fd", "W", "wait-fd", process.StoredFDsOption} {
 		args = dropFlag(args, name)
 	}
 	return args

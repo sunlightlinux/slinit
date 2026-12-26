@@ -343,7 +343,7 @@ func main() {
 		"maximum time to wait for services to stop during shutdown before force-exit (default 90s; workloads with heavy docker/systemd-style teardown may need 3-5m)")
 
 	storedFDs := -1
-	flag.IntVar(&storedFDs, "stored-fds", -1,
+	flag.IntVar(&storedFDs, process.StoredFDsOption, -1,
 		"internal: the descriptor with the list of the stored fds the previous slinit passed on at a soft reboot")
 
 	bootWords := parseArgs(flag.CommandLine, os.Args[1:], os.Getpid() == 1)

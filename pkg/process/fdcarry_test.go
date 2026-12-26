@@ -1,9 +1,13 @@
 package process
 
 import (
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -124,5 +128,46 @@ func TestTakeCarriedFDsRefuses(t *testing.T) {
 	}
 	if cloexec(t, 1) {
 		t.Error("stdout was made close-on-exec")
+	}
+}
+
+// The option's name is found wherever it is in the file, over the border of
+// two reads as well, and what cannot be read as a file does not know it.
+func TestKnowsStoredFDs(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	fifo := filepath.Join(dir, "fifo")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const block = 256 << 10
+	for path, want := range map[string]bool{
+		file("start", StoredFDsOption+"\x00"):                              true,
+		file("border", strings.Repeat("x", block-3)+StoredFDsOption):       true,
+		file("end", strings.Repeat("x", 3*block)+StoredFDsOption):          true,
+		file("old", strings.Repeat("x", 2*block)+"stored-fd ready-fd\x00"): false,
+		file("empty", ""):          false,
+		filepath.Join(dir, "gone"): false,
+		dir:                        false,
+		fifo:                       false,
+	} {
+		if got := KnowsStoredFDs(path); got != want {
+			t.Errorf("%s: %v, want %v", filepath.Base(path), got, want)
+		}
+	}
+	// One byte at a time, and no time left.
+	text := strings.NewReader("a" + StoredFDsOption)
+	if !containsText(iotest.OneByteReader(text), StoredFDsOption, time.Now().Add(time.Minute)) {
+		t.Error("not found in small reads")
+	}
+	text.Seek(0, io.SeekStart)
+	if containsText(text, StoredFDsOption, time.Now().Add(-time.Second)) {
+		t.Error("read on past the deadline")
 	}
 }
