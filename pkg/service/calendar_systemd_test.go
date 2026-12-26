@@ -151,3 +151,29 @@ func TestCalendarTwoDigitYear(t *testing.T) {
 		}
 	}
 }
+
+// The cases of systemd's calendarspec fixes after v257 (cf79f61238,
+// e4bb033e2f and 9ed1b5567e): a step that overflows a unit starts the next
+// one at its beginning, and Dublin's winter time, a negative summer time,
+// holds nothing up.
+func TestCalendarSystemdFixesAfter257(t *testing.T) {
+	for _, tc := range []struct{ expr, zone, after, want string }{
+		{"*-*-1/11 23:00:00 UTC", "UTC", "2025-11-23 23:00:00", "2025-12-01 23:00:00"},
+		{"*-*-1/11 23:00:00 UTC", "UTC", "2025-12-23 23:00:00", "2026-01-01 23:00:00"},
+		{"hourly", "Europe/Dublin", "2025-03-29 23:00:00", "2025-03-30 00:00:00, 2025-03-30 01:00:00, 2025-03-30 02:00:00"},
+		{"*-*-* *:00/7:00 UTC", "UTC", "2022-03-06 22:57:00", "2022-03-06 23:00:00"},
+		{"*-*-* *:00/7:00 UTC", "UTC", "2022-03-06 23:57:00", "2022-03-07 00:00:00"},
+		{"*-*-* *:00/7:00 UTC", "UTC", "2022-04-30 23:57:00", "2022-05-01 00:00:00"},
+		{"*-*-* *:00/7:00 UTC", "UTC", "2022-12-31 23:57:00", "2023-01-01 00:00:00"},
+		{"*-*-* 00/5:00:00 UTC", "UTC", "2022-03-06 22:00:00", "2022-03-07 00:00:00"},
+		{"*-*-* 00/5:00:00 UTC", "UTC", "2022-04-30 22:00:00", "2022-05-01 00:00:00"},
+		{"*-*-* *:*:00/7 UTC", "UTC", "2022-03-06 10:59:57", "2022-03-06 11:00:00"},
+		{"*-*-* *:*:00/7 UTC", "UTC", "2022-12-31 23:59:57", "2023-01-01 00:00:00"},
+		{"*-02/8-10 00:00:50", "Europe/Berlin", "2022-10-31 23:00:00", "2023-02-09 23:00:50"},
+	} {
+		n := strings.Count(tc.want, ",") + 1
+		if got := calendarTimes(t, tc.expr, tc.zone, tc.after, n); got != tc.want {
+			t.Errorf("%q in %s after %s: %s, want %s", tc.expr, tc.zone, tc.after, got, tc.want)
+		}
+	}
+}
