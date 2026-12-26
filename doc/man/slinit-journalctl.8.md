@@ -387,7 +387,8 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 :   Cut MESSAGE at the first newline.
 
 **--no-full**
-:   Truncate MESSAGE to at most 256 bytes, ending in "...".
+:   Truncate MESSAGE to at most 256 bytes, ending in "...", not inside a
+    character nor between a letter and its combining marks.
 
 **-l**, **--full**, **-a**, **--all**
 :   Accepted for parity; output is never truncated unless

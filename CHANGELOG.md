@@ -117,6 +117,7 @@ verified with `git tag -v`.
 - **`slinit-journalctl --list-boots` and `--list-invocations` follow
   `-o json`**: an array with `index`, `boot_id` or `invocation_id`,
   `first_entry` and `last_entry`, as journalctl prints. `-o` was ignored.
+  With `-o json-seq` and `-o json-sse` the array is framed as one record.
 - **`slinit-journalctl -o export` prints `__CURSOR`** as the first field of
   each entry, so a program that forwards the journal can go on from it.
 - **`slinit-journald -max-level-store PRIORITY`** (systemd's

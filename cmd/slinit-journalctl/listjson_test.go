@@ -45,6 +45,19 @@ func TestListBootsJSON(t *testing.T) {
 			}
 		}
 	}
+	// The array is one record of a sequence or of a stream of events.
+	for f, frame := range map[outputFormat][2]string{
+		fmtJSONSeq: {"\x1e[", "]\n"}, fmtJSONSSE: {"data: [", "]\n\n"},
+	} {
+		var out bytes.Buffer
+		if err := printIDsJSON(&out, f, "boot_id", []listedID{{id: testBoot1}, {id: testBoot2}}); err != nil {
+			t.Fatal(err)
+		}
+		s := out.String()
+		if !strings.HasPrefix(s, frame[0]) || !strings.HasSuffix(s, frame[1]) || strings.Count(s, "[") != 1 || strings.HasSuffix(s, "\n"+frame[1]) {
+			t.Errorf("%s: %q", f, s)
+		}
+	}
 	var out bytes.Buffer
 	if err := printIDsJSON(&out, fmtJSON, "invocation_id", nil); err != nil || strings.TrimSpace(out.String()) != "[]" {
 		t.Errorf("no rows: %q, %v", out.String(), err)
@@ -79,5 +92,24 @@ func TestNoFullCutsBetweenCharacters(t *testing.T) {
 	}
 	if got := ro.truncateMsg(strings.Repeat("\x80", 300)); len(got) != 253 {
 		t.Errorf("no character at all: %d bytes", len(got))
+	}
+}
+
+// A cut between a letter and its accent showed the letter without it.
+func TestNoFullKeepsCombiningMarks(t *testing.T) {
+	ro := renderOpts{noFull: true}
+	const accent, circle = "\u0301", "\u20dd" // Mn and Me
+	a := strings.Repeat("a", 300)
+	for _, c := range []struct{ msg, want string }{
+		{a[:252] + "e" + accent + a, a[:252]},
+		{a[:252] + "e" + circle + a, a[:252]},
+		{a[:250] + "e" + accent + accent + a, a[:250]},
+		{a[:250] + "e" + accent + a, a[:250] + "e" + accent},
+		{a[:251] + "€" + accent + a, a[:251]},
+		{strings.Repeat(accent, 200), strings.Repeat(accent, 126)},
+	} {
+		if got := ro.truncateMsg(c.msg); got != c.want+"..." {
+			t.Errorf("%q...: got %q", c.msg[240:260], got[len(got)-12:])
+		}
 	}
 }

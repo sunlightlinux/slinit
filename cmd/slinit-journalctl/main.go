@@ -17,6 +17,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -34,6 +35,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/sunlightlinux/slinit/internal/util"
@@ -3437,17 +3439,32 @@ type listedID struct {
 }
 
 // printIDsJSON prints rows as journalctl does with a JSON output mode: one
-// array of objects, the times in microseconds. key is the ID's name.
+// array of objects, the times in microseconds, and the array framed as an
+// entry is with json-seq and json-sse. key is the ID's name.
 func printIDsJSON(out io.Writer, f outputFormat, key string, rows []listedID) error {
 	list := make([]map[string]any, len(rows))
 	for i, r := range rows {
 		list[i] = map[string]any{"index": r.index, key: r.id, "first_entry": r.first / 1000, "last_entry": r.last / 1000}
 	}
-	enc := json.NewEncoder(out)
+	before, after := "", ""
+	switch f {
+	case fmtJSONSeq:
+		before = "\x1e"
+	case fmtJSONSSE:
+		before, after = "data: ", "\n"
+	}
+	var buf bytes.Buffer
+	buf.WriteString(before)
+	enc := json.NewEncoder(&buf)
 	if f == fmtJSONPretty {
 		enc.SetIndent("", "\t")
 	}
-	return enc.Encode(list)
+	if err := enc.Encode(list); err != nil { // ends with a newline
+		return err
+	}
+	buf.WriteString(after)
+	_, err := out.Write(buf.Bytes())
+	return err
 }
 
 // invocation is one start of a unit: its ID and the times of its first
@@ -5026,10 +5043,24 @@ func (ro renderOpts) truncateMsg(msg string) string {
 			for i := 0; i < utf8.UTFMax-1 && !utf8.RuneStart(msg[n]); i++ {
 				n-- // not inside a character
 			}
-			msg = msg[:n] + "..."
+			msg = msg[:beforeMarks(msg, n)] + "..."
 		}
 	}
 	return msg
+}
+
+// beforeMarks is where to cut msg so that a cut at n, the start of a
+// character, takes no combining mark from the character it is on: before
+// that one. A message of marks alone is cut at n.
+func beforeMarks(msg string, n int) int {
+	for i := n; i > 0; {
+		if r, _ := utf8.DecodeRuneInString(msg[i:]); !unicode.In(r, unicode.Mn, unicode.Me) {
+			return i
+		}
+		_, size := utf8.DecodeLastRuneInString(msg[:i])
+		i -= size
+	}
+	return n
 }
 
 // displayMsg makes a message safe to print after a prefix `indent`
