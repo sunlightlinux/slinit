@@ -5870,6 +5870,10 @@ form):
 
 **\*-first-boot**[=`yes`|`no`]
 :   `/etc/machine-id` is missing or `uninitialized`. Defaults to `yes`.
+    During the boot of PID 1 the answer is the one at its start (since
+    4.25.0), also after a service has written the file, and
+    **systemd.condition_first_boot=** on the kernel command line gives
+    another.
 
 **\*-host**=*hostname*
 :   System hostname matches *hostname* (case-insensitive).

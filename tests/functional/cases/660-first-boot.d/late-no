@@ -1,0 +1,4 @@
+type = scripted
+command = /bin/sh -c "echo ran > /tmp/660-no"
+depends-on = early-svc
+condition-first-boot = no

@@ -35,6 +35,13 @@ func TestParse(t *testing.T) {
 		{"emergency keyword", "emergency", Options{Mode: Emergency}},
 		{"rescue keyword", "rescue", Options{Mode: Rescue}},
 
+		// systemd's name, with either of '_' and '-', and its booleans.
+		{"first boot", "systemd.condition_first_boot=1", Options{FirstBoot: "yes"}},
+		{"first boot bare", "quiet systemd.condition-first-boot", Options{FirstBoot: "yes"}},
+		{"no first boot", `systemd.condition_first_boot="off"`, Options{FirstBoot: "no"}},
+		{"first boot junk", "systemd.condition_first_boot=maybe", Options{}},
+		{"first boot empty", "systemd.condition_first_boot=", Options{}},
+
 		// Vendor-prefixed selectors.
 		{"slinit.emergency", "slinit.emergency", Options{Mode: Emergency}},
 		{"slinit.rescue", "slinit.rescue", Options{Mode: Rescue}},

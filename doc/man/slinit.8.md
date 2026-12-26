@@ -1318,6 +1318,9 @@ Recognised **slinit.**-prefixed selectors:
 * **slinit.reboot-watchdog** — arm the hardware WDT at shutdown
   (finit-parity for embedded boards whose SoC reboot(2) is
   unreliable).
+* **systemd.condition_first_boot=**\<bool\> — whether this boot is a
+  first boot, for **condition-first-boot** (**slinit-service**(5)),
+  whatever */etc/machine-id* says (since 4.25.0).
 * **slinit.reboot-delay=**\<N\> — sleep N seconds between the
   shutdown-hook and the reboot syscall. Clamped to [0, 60].
 * **slinit.panic-after=**\<N\> — panic PID 1 after N seconds, for

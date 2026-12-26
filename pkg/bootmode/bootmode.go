@@ -112,6 +112,10 @@ type Options struct {
 	// syscall. Zero = disabled. Clamped downstream to [0, 60] to
 	// prevent a runaway config from wedging shutdown.
 	RebootDelaySec uint32
+
+	// FirstBoot is systemd.condition_first_boot=, "yes" or "no": what
+	// condition-first-boot is told instead of what /etc/machine-id says.
+	FirstBoot string
 }
 
 // Parse extracts slinit boot-mode settings from a raw kernel cmdline
@@ -140,6 +144,7 @@ type Options struct {
 //	Key=value:
 //	  slinit.log-level=<lvl>   — LogLevel = <lvl>
 //	  slinit.reboot-delay=<N>  — RebootDelaySec = <N> (pre-reboot pause)
+//	  systemd.condition_first_boot=<bool> — FirstBoot (bare: yes; '-' does for '_')
 func Parse(cmdline string) Options {
 	var opts Options
 	for _, tok := range fields(cmdline) {
@@ -177,6 +182,19 @@ func Parse(cmdline string) Options {
 				opts.Quiet = true
 				continue
 			}
+		}
+		if strings.ReplaceAll(key, "_", "-") == "systemd.condition-first-boot" {
+			switch strings.ToLower(strings.Trim(value, `"`)) {
+			case "1", "yes", "y", "true", "t", "on":
+				opts.FirstBoot = "yes"
+			case "0", "no", "n", "false", "f", "off":
+				opts.FirstBoot = "no"
+			case "":
+				if !hasValue {
+					opts.FirstBoot = "yes"
+				}
+			}
+			continue
 		}
 		switch key {
 		case "slinit.emergency":

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -261,8 +262,34 @@ func checkFirstBoot(param string) (bool, string) {
 	return false, fmt.Sprintf("invalid first-boot param %q", param)
 }
 
+// firstBoot is what this boot was found to be when it began, until it is
+// over; nil otherwise. Read anew for each service the answer changed in the
+// middle of a first boot, when something wrote the machine ID, and the
+// services after that were told it was none.
+var firstBoot atomic.Pointer[bool]
+
+// machineIDPath is a var for tests.
+var machineIDPath = "/etc/machine-id"
+
+// BeginBoot settles whether this is a first boot, for condition-first-boot,
+// until EndBoot. override is "yes" or "no" from the kernel command line, or
+// empty for what /etc/machine-id says. For PID 1, as it starts.
+func BeginBoot(override string) {
+	first := override == "yes"
+	if override == "" {
+		first = isFirstBoot()
+	}
+	firstBoot.Store(&first)
+}
+
+// EndBoot ends that: what starts from now on goes by /etc/machine-id.
+func EndBoot() { firstBoot.Store(nil) }
+
 func isFirstBoot() bool {
-	data, err := os.ReadFile("/etc/machine-id")
+	if first := firstBoot.Load(); first != nil {
+		return *first
+	}
+	data, err := os.ReadFile(machineIDPath)
 	if err != nil {
 		// A missing /etc/machine-id is the strongest first-boot signal.
 		return os.IsNotExist(err)

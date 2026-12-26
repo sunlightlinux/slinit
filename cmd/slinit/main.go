@@ -994,6 +994,7 @@ func main() {
 		if hostPID1 {
 			importSystemCredentials(logger)
 		}
+		service.BeginBoot(kOpts.FirstBoot)
 		// Print the boot banner now that /proc/cmdline has been
 		// parsed and we know whether the operator wants a
 		// cinematic boot. Skipped under Quiet so plymouth's
@@ -1428,6 +1429,7 @@ func main() {
 		prev := serviceSet.OnBootReady
 		serviceSet.OnBootReady = func() {
 			wd.BootReady()
+			service.EndBoot()
 			// A first boot without /etc/hostname gets its name from a
 			// service: events said (none) until the next boot.
 			journal.RefreshHostname()

@@ -1,0 +1,6 @@
+type = internal
+depends-on: system-init
+depends-on: test-runner
+depends-on: early-svc
+waits-for: late-yes
+waits-for: late-no

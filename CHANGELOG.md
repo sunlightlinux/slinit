@@ -591,9 +591,15 @@ verified with `git tag -v`.
   place of a descriptor whose other end is gone to a new one; the new one
   was refused, so a daemon that stores its clients' connections could keep
   none of the live ones after a while.
+- **`systemd.condition_first_boot=`** on the kernel command line, which
+  cloud and image tooling sets, is honoured.
 
 ### Changed
 
+- **`condition-first-boot`** gives one answer for the whole boot, the one
+  `/etc/machine-id` had when slinit started, as systemd does. The service
+  that writes the machine ID used to end the first boot in the middle, and
+  what started after it was skipped.
 - **`load-credential = NAME:VALUE` with a value without a `/` names a
   credential.** It was read as a file in the root directory
   (`load-credential = key:secret` read `/secret`). If you have one, write
