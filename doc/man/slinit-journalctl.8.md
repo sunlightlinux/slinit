@@ -243,7 +243,11 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     entries keep their monotonic order (since 3.22.0). **-n** *N* prints
     the newest *N*, **-n +***N* the oldest *N*, with the numbers they have
     in the whole list, and **-r** prints the newest first (since 4.22.0;
-    before, all three were ignored here).
+    before, all three were ignored here). With **-o json** (or another
+    JSON mode) the list is one array of objects with **index**,
+    **boot_id**, **first_entry** and **last_entry**, the times in
+    microseconds since the epoch, as in journalctl (since 4.25.0; before,
+    **-o** was ignored here).
 
 **-b**, **--boot** [*ID*]
 :   Restrict output to a boot. Empty argument or **0** = current;
@@ -361,7 +365,8 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
       between events); a value with a newline or another control
       character, or invalid UTF-8, is written in the format's binary
       form — the key, a newline, its length as a little-endian 64-bit
-      integer, the value, a newline (since 4.0.3)
+      integer, the value, a newline (since 4.0.3). Each entry begins
+      with **__CURSOR**, which **--cursor** takes (since 4.25.0)
 
 **--output-fields=**\ *A*,*B*,*C*
 :   Restrict verbose/export/JSON output to the named field keys, named
@@ -382,7 +387,7 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 :   Cut MESSAGE at the first newline.
 
 **--no-full**
-:   Truncate MESSAGE to 256 bytes, ending in "...".
+:   Truncate MESSAGE to at most 256 bytes, ending in "...".
 
 **-l**, **--full**, **-a**, **--all**
 :   Accepted for parity; output is never truncated unless
@@ -613,7 +618,8 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     **--file**, the ones in the ring). The oldest comes first: the last
     row is **--invocation=0**, the one above it **-1**. **-n** *N* prints
     the latest *N*, **-n +***N* the first *N*, and **-r** the latest first
-    (since 4.22.0).
+    (since 4.22.0). **-o json** prints an array as for **--list-boots**,
+    with **invocation_id** (since 4.25.0).
 
 ## Connection
 

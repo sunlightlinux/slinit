@@ -2311,8 +2311,7 @@ func runFromSet(set *fileSet, opts options, out io.Writer) error {
 		if err := set.boots(byID); err != nil {
 			return err
 		}
-		printBoots(out, sortedBoots(byID), opts)
-		return nil
+		return printBoots(out, sortedBoots(byID), opts)
 	}
 	refs, err := selectFromSet(set, opts)
 	if err != nil {
@@ -3348,11 +3347,25 @@ func runListInvocationsShortCircuit(opts options) error {
 		return err
 	}
 	if len(invocations) == 0 {
+		if opts.format.isJSON() {
+			return printIDsJSON(os.Stdout, opts.format, "invocation_id", nil)
+		}
 		fmt.Fprintln(os.Stdout, "(no invocations recorded for this unit — is the daemon emitting SLINIT_INVOCATION_ID?)")
 		return nil
 	}
 	from, to := opts.listWindow(len(invocations))
+	newest := len(invocations) - 1
 	invocations = invocations[from:to]
+	if opts.format.isJSON() {
+		rows := make([]listedID, len(invocations))
+		for i, rec := range invocations {
+			rows[i] = listedID{from + i - newest, rec.id, rec.first, rec.last}
+		}
+		if opts.reverse {
+			slices.Reverse(rows)
+		}
+		return printIDsJSON(os.Stdout, opts.format, "invocation_id", rows)
+	}
 	if opts.reverse {
 		slices.Reverse(invocations)
 	}
@@ -3364,6 +3377,32 @@ func runListInvocationsShortCircuit(opts options) error {
 		)
 	}
 	return nil
+}
+
+func (f outputFormat) isJSON() bool {
+	return f == fmtJSON || f == fmtJSONPretty || f == fmtJSONSSE || f == fmtJSONSeq
+}
+
+// listedID is a row of --list-boots or --list-invocations: how far back
+// from the newest it is, its ID and the times of its first and last entry.
+type listedID struct {
+	index       int
+	id          string
+	first, last int64 // Unix nanoseconds
+}
+
+// printIDsJSON prints rows as journalctl does with a JSON output mode: one
+// array of objects, the times in microseconds. key is the ID's name.
+func printIDsJSON(out io.Writer, f outputFormat, key string, rows []listedID) error {
+	list := make([]map[string]any, len(rows))
+	for i, r := range rows {
+		list[i] = map[string]any{"index": r.index, key: r.id, "first_entry": r.first / 1000, "last_entry": r.last / 1000}
+	}
+	enc := json.NewEncoder(out)
+	if f == fmtJSONPretty {
+		enc.SetIndent("", "\t")
+	}
+	return enc.Encode(list)
 }
 
 // invocation is one start of a unit: its ID and the times of its first
@@ -3671,6 +3710,9 @@ func runListBoots(conn net.Conn, opts options) error {
 				id = v
 			}
 		}
+		if opts.format.isJSON() {
+			return printIDsJSON(os.Stdout, opts.format, "boot_id", nil)
+		}
 		fmt.Printf(" 0 %s (no events yet)\n", id)
 		return nil
 	}
@@ -3678,27 +3720,33 @@ func runListBoots(conn net.Conn, opts options) error {
 	// 3. Sort by first_ts ascending so newest boot prints last —
 	// but with a NEGATIVE index so `journalctl --list-boots`
 	// convention holds (0 = current, -1 = previous, ...).
-	printBoots(os.Stdout, sortedBoots(byID), opts)
-	return nil
+	return printBoots(os.Stdout, sortedBoots(byID), opts)
 }
 
 // printBoots prints boots, oldest first or with -r last, numbered back
 // from 0 for the newest; -n prints a part of them, numbered as in the
 // whole list.
-func printBoots(out io.Writer, sorted []*bootRange, opts options) {
+func printBoots(out io.Writer, sorted []*bootRange, opts options) error {
 	from, to := opts.listWindow(len(sorted))
+	var rows []listedID
 	for n := from; n < to; n++ {
 		i := n
 		if opts.reverse {
 			i = to - 1 - (n - from)
 		}
-		r, idx := sorted[i], i-(len(sorted)-1)
+		rows = append(rows, listedID{i - (len(sorted) - 1), sorted[i].id, sorted[i].first, sorted[i].last})
+	}
+	if opts.format.isJSON() {
+		return printIDsJSON(out, opts.format, "boot_id", rows)
+	}
+	for _, r := range rows {
 		fmt.Fprintf(out, "%3d %s %s—%s\n",
-			idx, r.id,
+			r.index, r.id,
 			time.Unix(0, r.first).Format(time.RFC3339),
 			time.Unix(0, r.last).Format(time.RFC3339),
 		)
 	}
+	return nil
 }
 
 // aggregateBootsOnDisk folds the boots of the journal files under the
@@ -4787,7 +4835,11 @@ func (ro renderOpts) truncateMsg(msg string) string {
 	if ro.noFull {
 		const cap = 256
 		if len(msg) > cap {
-			msg = msg[:cap-3] + "..."
+			n := cap - 3
+			for i := 0; i < utf8.UTFMax-1 && !utf8.RuneStart(msg[n]); i++ {
+				n-- // not inside a character
+			}
+			msg = msg[:n] + "..."
 		}
 	}
 	return msg
@@ -5223,7 +5275,8 @@ func renderVerbose(out io.Writer, e *journal.Event, ro renderOpts) error {
 // binary section) but slinit's Event schema doesn't emit binary
 // values anywhere, so we skip the escape until it's actually needed.
 func renderExport(out io.Writer, e *journal.Event, ro renderOpts) error {
-	// Timestamps + core.
+	// Timestamps + core. The cursor is first, as in journalctl's.
+	fmt.Fprintf(out, "__CURSOR=%s\n", formatCursor(refOf(e)))
 	fmt.Fprintf(out, "__REALTIME_TIMESTAMP=%d\n", e.Ts/1000) // us
 	fmt.Fprintf(out, "__MONOTONIC_TIMESTAMP=%d\n", e.Mts/1000)
 	if e.Bts > 0 { // optional: not known for an entry written before it was recorded

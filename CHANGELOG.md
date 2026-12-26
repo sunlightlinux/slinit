@@ -114,6 +114,11 @@ verified with `git tag -v`.
   whatever the value.
 - **`slinit-loginctl seat-status` lists the seat's devices**, as a tree
   under `Devices:`, as loginctl's does.
+- **`slinit-journalctl --list-boots` and `--list-invocations` follow
+  `-o json`**: an array with `index`, `boot_id` or `invocation_id`,
+  `first_entry` and `last_entry`, as journalctl prints. `-o` was ignored.
+- **`slinit-journalctl -o export` prints `__CURSOR`** as the first field of
+  each entry, so a program that forwards the journal can go on from it.
 
 ### Fixed
 
@@ -421,6 +426,8 @@ verified with `git tag -v`.
   bob needs an administrator's authorization for that, where before it
   was bob's own linger. From outside any login it is still the user the
   command runs as.
+- **`slinit-journalctl --no-full` could cut a message inside a character**,
+  which was then shown as `\xc3...`.
 
 ## [4.24.2] — 2026-12-26
 
