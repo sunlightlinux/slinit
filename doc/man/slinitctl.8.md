@@ -900,6 +900,26 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     and the count, so each line is a file (it used to be accepted and
     change nothing); **\--legend**=*yes* keeps them.
 
+**preset** [**\--preset-mode**=*MODE*] *service*..., **preset-all** [**\--preset-mode**=*MODE*]
+:   Enable or disable services as systemd's preset files say (since
+    4.25.0): */etc*, */run*, */usr/local/lib* and
+    */usr/lib/systemd/system-preset/\*.preset* (*user-preset* with
+    **\--user**), read in the order of their names, a file in an earlier
+    directory in place of one of its name in a later. The first
+    **enable**, **disable** or **ignore** line whose pattern matches
+    *NAME.service* counts; without one the service is enabled, as in
+    systemd. Only the link in the boot service's **waits-for.d** directory
+    changes, so nothing starts or stops before the next boot, and no
+    daemon is needed. A unit without an **[Install]** section has nothing
+    to enable; one that a timer or path unit starts is enabled by that
+    unit's preset (**preset** *logrotate.timer*). Of a template the
+    instances the line names are enabled, or the unit's
+    **DefaultInstance=**. **preset-all** goes through the systemd units
+    alone, not slinit's own descriptions or units they stand in for, and
+    fails where there is no preset file. **\--preset-mode** is
+    *enable-only*, *disable-only* or *full*, the default. **Also=** and
+    **Alias=** are not followed, as **enable** does not.
+
 **mask** [**\--now**] *service*..., **unmask** *service*...
 :   Refuse every start of a service — by hand, as a dependency, at boot —
     until it is unmasked, as **systemctl mask** does (since 4.6.0). The

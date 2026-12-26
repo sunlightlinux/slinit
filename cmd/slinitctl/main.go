@@ -353,7 +353,7 @@ doneFlags:
 		// to tell, where one answers; offline it is not asked.
 		searchPathWhole = false
 		switch command {
-		case "mask", "unmask", "is-enabled", "list-unit-files":
+		case "mask", "unmask", "is-enabled", "list-unit-files", "preset", "preset-all":
 			// These read the directories and need no daemon.
 			if !offlineMode {
 				askSearchPath(servicesDir, resolveSocketPath(socketPath, systemMode, userMode))
@@ -441,6 +441,19 @@ doneFlags:
 		os.Exit(rc)
 	}
 
+	if command == "preset" || command == "preset-all" {
+		mode, names, err := parsePresetArgs(cmdArgs)
+		if err != nil {
+			usageFatal("%s: %v", command, err)
+		}
+		if all := command == "preset-all"; all != (len(names) == 0) {
+			usageFatal("%s", commands[command].usage)
+		}
+		scope := config.CurrentManagerScope(catUserScope)
+		p := &presetter{scope: scope, svcDirs: maskSearchDirs, unitDirs: scope.ExistingUnitDirs(), from: fromSvc, mode: mode}
+		os.Exit(p.run(names, command == "preset-all", scope.PresetDirs()))
+	}
+
 	if command == "is-enabled" {
 		// The directories the daemon loads from, in its order (as
 		// list-unit-files and the mask lookup read them).
@@ -449,6 +462,7 @@ doneFlags:
 		// when any exists, else 4.
 		rc := 4
 		for _, name := range cmdArgs {
+			name = withDefaultInstance(name)
 			if r := cmdIsEnabled(dirs, fromSvc, name); r < rc {
 				rc = r
 			}
@@ -893,7 +907,11 @@ doneFlags:
 		now := slices.Contains(cmdArgs, "--now")
 		enableNowFollows = now
 		cmdArgs = slices.DeleteFunc(cmdArgs, func(a string) bool { return a == "--now" })
-		err = enableDisableEach(conn, command == "enable", trailingNames(cmdArgs), now, enableOpts{from: fromSvc, dinitCompat: dinitCompat, noWait: noWait})
+		names := slices.Clone(trailingNames(cmdArgs))
+		for i := range names {
+			names[i] = withDefaultInstance(names[i])
+		}
+		err = enableDisableEach(conn, command == "enable", names, now, enableOpts{from: fromSvc, dinitCompat: dinitCompat, noWait: noWait})
 	case "query-name":
 		err = requireServiceArg(cmdArgs, func(name string) error {
 			return cmdQueryServiceName(conn, name)
@@ -1131,6 +1149,11 @@ Commands:
   disable [--now] <service>...
                            Disable service (remove waits-for from boot + stop);
                            -o disable only removes the link
+  preset [--preset-mode=MODE] <service>...
+                           Enable or disable services as systemd's preset files
+                           say, from the next boot on (no daemon needed)
+  preset-all [--preset-mode=MODE]
+                           The same for every systemd unit there is
   graph                    Export dependency graph in DOT format (Graphviz)
   dependents <service>     List services that depend on a service
   list-dependencies <service> [--reverse] [--depth N]
@@ -1260,6 +1283,9 @@ var listUnitFilesOpts = []cmdOpt{
 var enableArg = cmdArity{min: 1, max: -1, usage: "Service name required", opts: []cmdOpt{
 	{names: "--now", help: "Also start the service (disable: stop it) if it is not already"},
 }}
+
+// presetOpts are preset's and preset-all's.
+var presetOpts = []cmdOpt{{names: "--preset-mode", arg: "MODE", help: "Only enable (enable-only), only disable (disable-only), or both (full, the default)"}}
 
 // maskOpts and unmaskOpts: mask --now also stops; unmask --now is refused
 // with a word on what to do instead.
@@ -1529,6 +1555,8 @@ var commands = map[string]cmdArity{
 	"set-property": {min: 2, max: -1, usage: "Usage: slinitctl set-property [--runtime] <service> PROPERTY=VALUE...",
 		opts: []cmdOpt{{names: "--runtime", help: "Accepted for systemctl; every change is until the next restart"}}},
 	"mask":            {min: 1, max: -1, usage: "Usage: slinitctl mask <service>...", opts: maskOpts},
+	"preset":          {min: 1, max: -1, usage: "Usage: slinitctl preset [--preset-mode=MODE] <service>...", opts: presetOpts},
+	"preset-all":      {max: -1, usage: "Usage: slinitctl preset-all [--preset-mode=MODE]", opts: presetOpts},
 	"list-unit-files": {max: -1, opts: listUnitFilesOpts},
 	"unmask":          {min: 1, max: -1, usage: "Usage: slinitctl unmask <service>...", opts: unmaskOpts},
 }

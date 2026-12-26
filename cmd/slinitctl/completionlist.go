@@ -57,7 +57,7 @@ func serviceArgCommands() []string {
 	extra := map[string]bool{
 		"edit": true, "revert": true, "cat": true, "clean": true, "show": true,
 		"status": true, "list-dependencies": true, "set-property": true,
-		"mask": true, "unmask": true,
+		"mask": true, "unmask": true, "preset": true,
 		"attach": true, "catlog": true, "dependents": true,
 		"reset-failed": true, "rusage": true,
 	}

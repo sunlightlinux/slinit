@@ -84,6 +84,8 @@ _slinitctl() {
         'pause:Pause (SIGSTOP) a running service'
         'platform:Detect and display virtualization/container platform'
         'poweroff:Shortcut for "shutdown <that kind>", taking the same time argument and flags'
+        'preset:Enable or disable services as systemds preset files say, from the next boot on (no daemon needed)'
+        'preset-all:The same for every systemd unit there is'
         'query-load-mech:query-load-mech'
         'query-name:Query the canonical name of a service handle'
         'reboot:Shortcut for "shutdown <that kind>", taking the same time argument and flags'
@@ -211,6 +213,8 @@ _slinitctl() {
                 ls) opts=('--failed:Only the services that failed' '-t:service lists every one, any other unit type none' '--type:service lists every one, any other unit type none' '--state:Only services in one of these states (as shows ActiveState, SubState, LoadState)' '--json:Print JSON\: pretty, short or off' '-j:--json=pretty on a terminal, short otherwise') ;;
                 mask) opts=('--now:Also stop the service') ;;
                 poweroff) opts=('-c:Cancel a scheduled shutdown' '--cancel:Cancel a scheduled shutdown' '--status:Show the pending shutdown' '--fast:No teardown at all\: sync and the syscall' '--superfast:The syscall alone, no sync (unwritten data is lost)' '-i:Ask for the host name first' '--interactive:Ask for the host name first' '-k:Only send the wall message; schedule nothing' '--warn:Only send the wall message; schedule nothing' '-m:The wall message' '--message:The wall message' '--firmware-setup:Reboot into the firmwares setup' '--boot-loader-menu=:Show the boot loader menu for SEC seconds' '--boot-loader-entry=:Boot entry NAME next (help lists them)' '--reboot-argument=:Pass ARG to the reboot syscall') ;;
+                preset) opts=('--preset-mode:Only enable (enable-only), only disable (disable-only), or both (full, the default)') ;;
+                preset-all) opts=('--preset-mode:Only enable (enable-only), only disable (disable-only), or both (full, the default)') ;;
                 reboot) opts=('-c:Cancel a scheduled shutdown' '--cancel:Cancel a scheduled shutdown' '--status:Show the pending shutdown' '--fast:No teardown at all\: sync and the syscall' '--superfast:The syscall alone, no sync (unwritten data is lost)' '-i:Ask for the host name first' '--interactive:Ask for the host name first' '-k:Only send the wall message; schedule nothing' '--warn:Only send the wall message; schedule nothing' '-m:The wall message' '--message:The wall message' '--firmware-setup:Reboot into the firmwares setup' '--boot-loader-menu=:Show the boot loader menu for SEC seconds' '--boot-loader-entry=:Boot entry NAME next (help lists them)' '--reboot-argument=:Pass ARG to the reboot syscall') ;;
                 release) opts=('--no-wait:Do not wait for the outcome' '--pin:Pin the service in the state reached' '-f:Stop even when other services depend on it' '--force:Stop even when other services depend on it' '--ignore-unstarted:Exit 0 when the service is already stopped' '-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)') ;;
                 reload-or-restart) opts=('-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)' '--no-wait:Do not wait for the outcome' '--pin:Pin the service in the state reached' '-f:Stop even when other services depend on it' '--force:Stop even when other services depend on it') ;;
@@ -238,7 +242,7 @@ _slinitctl() {
                 return
             fi
             case ${words[1]} in
-                attach|cat|catlog|clean|condrestart|cont|continue|dependents|disable|edit|enable|force-reload|freeze|getallenv|is-active|is-enabled|is-failed|is-started|kill|list-actions|list-dependencies|mask|once|pause|query-name|release|reload|reload-or-restart|reload-signal|reset-env|reset-failed|restart|revert|rusage|set-property|show|start|status|status5|stop|thaw|trigger|try-reload-or-restart|try-restart|unload|unmask|unpin|untrigger|wake)
+                attach|cat|catlog|clean|condrestart|cont|continue|dependents|disable|edit|enable|force-reload|freeze|getallenv|is-active|is-enabled|is-failed|is-started|kill|list-actions|list-dependencies|mask|once|pause|preset|query-name|release|reload|reload-or-restart|reload-signal|reset-env|reset-failed|restart|revert|rusage|set-property|show|start|status|status5|stop|thaw|trigger|try-reload-or-restart|try-restart|unload|unmask|unpin|untrigger|wake)
                     _slinitctl_services
                     ;;
                 shutdown)

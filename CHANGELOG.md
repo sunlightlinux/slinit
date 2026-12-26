@@ -250,6 +250,12 @@ verified with `git tag -v`.
   `slinit-mount` has the commands they run (`mount`, `umount`, `swapon`,
   `swapoff`, `automount`).
 
+- **`slinitctl preset` and `preset-all`** enable or disable services as
+  systemd's `system-preset/*.preset` files say, for package scriptlets
+  that call `systemctl preset`. Only the enable link changes; nothing is
+  started or stopped.
+- **`DefaultInstance=`**: `slinitctl enable getty@.service` enables the
+  instance the unit names, as systemctl does. It was refused.
 - **`start-on-path-limit`**, how often watched paths may start a service,
   and a path unit's `TriggerLimitBurst=` and `TriggerLimitIntervalSec=`
   become it. The limit was always 200 in 2 seconds.

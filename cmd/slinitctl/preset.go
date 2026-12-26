@@ -1,0 +1,283 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/sunlightlinux/slinit/internal/statefile"
+	"github.com/sunlightlinux/slinit/pkg/config"
+)
+
+// slinitctl preset and preset-all: enable or disable services as the
+// distribution's preset files say, as the scriptlets of Fedora's and
+// openSUSE's packages ask with systemctl preset.
+//
+// Only the link in the boot service's waits-for.d directory is made or
+// removed, as systemctl preset only makes or removes links: the daemon is
+// not asked, and nothing is started or stopped before the next boot.
+
+// presetter is one run of preset or preset-all.
+type presetter struct {
+	scope    *config.ManagerScope
+	svcDirs  []string // the daemon's service directories
+	unitDirs []string // the systemd unit directories
+	from     string   // --from
+	mode     string   // --preset-mode
+	rules    []config.SystemdPresetRule
+}
+
+const presetModes = "full, enable-only or disable-only"
+
+// parsePresetArgs takes --preset-mode out of args.
+func parsePresetArgs(args []string) (mode string, names []string, err error) {
+	mode = "full"
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		v, ok := strings.CutPrefix(a, "--preset-mode=")
+		switch {
+		case ok:
+			mode = v
+		case a == "--preset-mode":
+			if i++; i == len(args) {
+				return "", nil, fmt.Errorf("--preset-mode needs a value: %s", presetModes)
+			}
+			mode = args[i]
+		case a == "--now":
+			return "", nil, errors.New("--now cannot be used with preset, as in systemctl: start the service with slinitctl start")
+		case strings.HasPrefix(a, "-"):
+			return "", nil, fmt.Errorf("unknown option %s", a)
+		default:
+			names = append(names, a)
+		}
+	}
+	if !slices.Contains([]string{"full", "enable-only", "disable-only"}, mode) {
+		return "", nil, fmt.Errorf("--preset-mode=%s: want %s", mode, presetModes)
+	}
+	return mode, names, nil
+}
+
+// runPreset is preset (all false) or preset-all, and its exit status.
+func (p *presetter) run(names []string, all bool, presetDirs []string) int {
+	fail := func(err error) int {
+		fmt.Fprintf(os.Stderr, "slinitctl: %v\n", err)
+		return 1
+	}
+	var err error
+	if p.rules, err = config.ReadSystemdPresets(presetDirs, func(s string) { fmt.Fprintf(os.Stderr, "slinitctl: %s\n", s) }); err != nil {
+		return fail(err)
+	}
+	if all {
+		// systemd takes "no rule" for enable, unit by unit: without any
+		// preset file that would enable every unit there is.
+		if len(p.rules) == 0 {
+			return fail(fmt.Errorf("preset-all: there is no preset file in %s", strings.Join(presetDirs, ", ")))
+		}
+		names = p.allUnits()
+	}
+	rc := 0
+	for _, n := range names {
+		if err := p.one(n, all); err != nil {
+			rc = fail(fmt.Errorf("preset %s: %w", n, err))
+		}
+	}
+	return rc
+}
+
+// allUnits are the units preset-all goes through: every name in the unit
+// directories that slinit loads as a service of its own, and the timer and
+// path units it reads with one.
+func (p *presetter) allUnits() []string {
+	var units []string
+	for _, d := range p.unitDirs {
+		entries, _ := os.ReadDir(d)
+		for _, e := range entries {
+			if n := e.Name(); !slices.Contains(units, n) && (config.SystemdUnitTypeLoads(n) || filepath.Ext(n) == ".timer" || filepath.Ext(n) == ".path") {
+				units = append(units, n)
+			}
+		}
+	}
+	slices.Sort(units)
+	return units
+}
+
+// one applies the rules to the unit or service named.
+func (p *presetter) one(name string, all bool) error {
+	unit := name
+	if ext := filepath.Ext(name); !config.SystemdUnitTypeLoads(name) {
+		switch ext {
+		case ".timer", ".path":
+			// The service has them: it is enabled for its timer or path
+			// where that is all that ever starts it.
+			svc := strings.TrimSuffix(name, ext) + ".service"
+			if path := p.unitFile(svc); path != "" {
+				if in, err := config.ReadSystemdInstall(p.scope, path, p.unitDirs); err == nil && !in.Installs {
+					return p.apply(name, strings.TrimSuffix(svc, ".service"), all)
+				}
+			}
+			fallthrough
+		case ".socket":
+			if all {
+				return nil
+			}
+			info("%s: read with its service, which its own preset decides on.\n", name)
+			return nil
+		case ".target", ".slice", ".scope", ".device":
+			info("%s: slinit has no such unit; nothing to enable.\n", name)
+			return nil
+		}
+		unit = name + ".service"
+	}
+	return p.apply(unit, strings.TrimSuffix(unit, ".service"), all)
+}
+
+// unitFile is the file of the unit in the unit directories, or of its
+// template; "" where there is none or it is masked.
+func (p *presetter) unitFile(unit string) string {
+	names := []string{unit}
+	if prefix, rest, ok := strings.Cut(unit, "@"); ok {
+		names = append(names, prefix+"@"+filepath.Ext(rest))
+	}
+	for _, n := range names {
+		for _, d := range p.unitDirs {
+			f := filepath.Join(d, n)
+			if _, err := os.Lstat(f); err == nil {
+				if config.SystemdUnitMasked(f) {
+					return ""
+				}
+				return f
+			}
+		}
+	}
+	return ""
+}
+
+// apply enables or disables the service svc as the rules say of unit.
+func (p *presetter) apply(unit, svc string, all bool) error {
+	native := ""
+	for _, d := range p.svcDirs {
+		if maskedName(p.svcDirs, d, svc) != "" {
+			info("%s is masked; left as it is.\n", unit)
+			return nil
+		}
+		if _, err := os.Stat(filepath.Join(d, stripServiceArg(svc))); err == nil {
+			native = d
+			break
+		}
+	}
+	var in config.SystemdInstall
+	if native != "" {
+		if all {
+			return nil // not the unit is what slinit runs, but the administrator's
+		}
+	} else {
+		path := p.unitFile(unit)
+		if path == "" {
+			if all {
+				return nil
+			}
+			return errors.New("no such service or unit, or it is masked")
+		}
+		// Another name of a unit: that one's own turn comes, or came.
+		if t, err := filepath.EvalSymlinks(path); err == nil && all && filepath.Base(t) != filepath.Base(path) {
+			return nil
+		}
+		var err error
+		if in, err = config.ReadSystemdInstall(p.scope, path, p.unitDirs); err != nil {
+			return err
+		}
+	}
+	action, instances, _ := config.SystemdPresetOf(p.rules, unit)
+	if action == "ignore" || action == "enable" && p.mode == "disable-only" || action == "disable" && p.mode == "enable-only" {
+		return nil
+	}
+	// A unit with no [Install] is static: systemd has nothing to enable or
+	// disable. One that a timer or path starts has it in that unit, whose
+	// preset a "disable *" for this one must not undo.
+	if native == "" && !in.Installs {
+		if !all {
+			info("%s has no [Install] section; nothing to %s.\n", unit, action)
+		}
+		return nil
+	}
+	svcs := []string{svc}
+	if strings.HasSuffix(svc, "@") {
+		if len(instances) == 0 && in.DefaultInstance != "" {
+			instances = []string{in.DefaultInstance}
+		}
+		svcs = nil
+		for _, i := range instances {
+			svcs = append(svcs, svc+i)
+		}
+	}
+	for _, s := range svcs {
+		if err := p.link(native, s, action == "enable"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// link makes or removes the link that enables svc, whose description is in
+// dir ("" for a unit's).
+func (p *presetter) link(dir, svc string, enable bool) error {
+	from := p.from
+	if from == "" && dir == "" {
+		from = "boot"
+	}
+	link, from, err := offlineLinkPathIn(p.svcDirs, dir, from, svc)
+	if err != nil {
+		return err
+	}
+	there := enableLinkExists(p.svcDirs, link, svc)
+	if there == enable {
+		return nil
+	}
+	dir = filepath.Dir(link)
+	if !enable {
+		for _, l := range []string{link, otherEnableLink(p.svcDirs, link, svc)} {
+			if l == "" {
+				continue
+			}
+			if err := os.Remove(l); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		statefile.SyncDir(dir)
+		info("Service '%s' disabled (from '%s').\n", svc, from)
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.Symlink("../"+stripServiceArg(svc), link); err != nil {
+		return err
+	}
+	statefile.SyncDir(dir)
+	statefile.SyncDir(filepath.Dir(dir))
+	info("Service '%s' enabled (from '%s'); it starts at the next boot.\n", svc, from)
+	return nil
+}
+
+// withDefaultInstance is name, or for a template of a systemd unit
+// (getty@, getty@.service) the instance its DefaultInstance= names, as
+// systemctl enable and disable have it.
+func withDefaultInstance(name string) string {
+	base := strings.TrimSuffix(name, ".service")
+	if !strings.HasSuffix(base, "@") || isEnabledUnitDirs == nil {
+		return name
+	}
+	p := &presetter{scope: config.CurrentManagerScope(catUserScope), unitDirs: isEnabledUnitDirs()}
+	path := p.unitFile(base + ".service")
+	if path == "" {
+		return name
+	}
+	in, err := config.ReadSystemdInstall(p.scope, path, p.unitDirs)
+	if err != nil || in.DefaultInstance == "" {
+		return name
+	}
+	return base + in.DefaultInstance
+}

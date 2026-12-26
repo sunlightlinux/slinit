@@ -90,6 +90,7 @@ column](#reading-the-state-column).
 | — | `slinitctl reload X` | re-read *this* service's description from disk |
 | `systemctl kill -s SIG X` | `slinitctl signal SIG X` | `slinitctl kill -s SIG X` is taken too |
 | `systemctl list-dependencies [--reverse] X` | `slinitctl list-dependencies [--reverse] X` | the same tree and state marks; `--depth N`; `slinitctl graph` for DOT output of everything |
+| `systemctl preset X` / `preset-all` | `slinitctl preset X` / `preset-all` | reads the same `system-preset/*.preset` files; only the enable link changes (since 4.25.0) |
 | `systemctl mask [--now] X` / `unmask X` | `slinitctl mask [--now] X` / `unmask X` | a `/dev/null` link in `/etc/slinit.d`, as systemd's; it shadows a description further down the search path (or `manual = yes` **+** `refuse-manual-start = yes` inside a description you own) |
 | `journalctl -u X` | `slinit-journalctl -u X` | the package also symlinks it as `journalctl` |
 | `journalctl _PID=N _COMM=X + _UID=U` | the same | `FIELD=VALUE` matches as journalctl's, on the fields `-o export` prints; `_SYSTEMD_UNIT=` and `_SYSTEMD_SESSION=` are not recorded, so they match nothing (`-u X` selects a unit) |

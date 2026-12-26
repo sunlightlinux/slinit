@@ -3,7 +3,7 @@
 # Or source this file directly: source completions/slinitctl.bash
 
 _slinitctl_commands() {
-    echo "action activate-profile active-profile add-dep analyze attach boot-time cat catlog check clean completion condreload condrestart cont continue daemon-reload dependents disable edit enable force-reload freeze getallenv getallenv-global graph halt help hibernate hybrid-sleep import-environment is-active is-enabled is-failed is-newer-than is-older-than is-started is-system-running kexec kill list list-actions list-dependencies list-paths list-profiles list-sockets list-timers list-unit-files list-units list5 load-mech log-level ls mask once pause platform poweroff query-load-mech query-name reboot release reload reload-all reload-or-restart reload-or-try-restart reload-signal reset-env reset-failed restart revert rm-dep run rusage service-dirs set-environment set-property setenv setenv-global show show-environment shutdown signal soft-reboot softreboot start start-all status status5 stop suspend switch-root switch_root thaw trigger try-reload-or-restart try-restart unload unmask unpin unset-environment unsetenv unsetenv-global untrigger wait-bus-name wake whoami"
+    echo "action activate-profile active-profile add-dep analyze attach boot-time cat catlog check clean completion condreload condrestart cont continue daemon-reload dependents disable edit enable force-reload freeze getallenv getallenv-global graph halt help hibernate hybrid-sleep import-environment is-active is-enabled is-failed is-newer-than is-older-than is-started is-system-running kexec kill list list-actions list-dependencies list-paths list-profiles list-sockets list-timers list-unit-files list-units list5 load-mech log-level ls mask once pause platform poweroff preset preset-all query-load-mech query-name reboot release reload reload-all reload-or-restart reload-or-try-restart reload-signal reset-env reset-failed restart revert rm-dep run rusage service-dirs set-environment set-property setenv setenv-global show show-environment shutdown signal soft-reboot softreboot start start-all status status5 stop suspend switch-root switch_root thaw trigger try-reload-or-restart try-restart unload unmask unpin unset-environment unsetenv unsetenv-global untrigger wait-bus-name wake whoami"
 }
 
 _slinitctl_global_flags() {
@@ -33,6 +33,8 @@ _slinitctl_command_flags() {
         ls) echo "--failed -t --type --state --json -j" ;;
         mask) echo "--now" ;;
         poweroff) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
+        preset) echo "--preset-mode" ;;
+        preset-all) echo "--preset-mode" ;;
         reboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         release) echo "--no-wait --pin -f --force --ignore-unstarted -q --quiet --no-block" ;;
         reload-or-restart) echo "-q --quiet --no-block --no-wait --pin -f --force" ;;
@@ -171,7 +173,7 @@ _slinitctl() {
 
     # Subcommand-specific completions
     case "$cmd" in
-        attach|cat|catlog|clean|condrestart|cont|continue|dependents|disable|edit|enable|force-reload|freeze|getallenv|is-active|is-enabled|is-failed|is-started|kill|list-actions|list-dependencies|mask|once|pause|query-name|release|reload|reload-or-restart|reload-signal|reset-env|reset-failed|restart|revert|rusage|set-property|show|start|status|status5|stop|thaw|trigger|try-reload-or-restart|try-restart|unload|unmask|unpin|untrigger|wake)
+        attach|cat|catlog|clean|condrestart|cont|continue|dependents|disable|edit|enable|force-reload|freeze|getallenv|is-active|is-enabled|is-failed|is-started|kill|list-actions|list-dependencies|mask|once|pause|preset|query-name|release|reload|reload-or-restart|reload-signal|reset-env|reset-failed|restart|revert|rusage|set-property|show|start|status|status5|stop|thaw|trigger|try-reload-or-restart|try-restart|unload|unmask|unpin|untrigger|wake)
             _slinitctl_lines < <(_slinitctl_services)
             ;;
         shutdown)

@@ -8,7 +8,7 @@ function __slinitctl_services
 end
 
 # Subcommands
-set -l commands action activate-profile active-profile add-dep analyze attach boot-time cat catlog check clean completion condreload condrestart cont continue daemon-reload dependents disable edit enable force-reload freeze getallenv getallenv-global graph halt help hibernate hybrid-sleep import-environment is-active is-enabled is-failed is-newer-than is-older-than is-started is-system-running kexec kill list list-actions list-dependencies list-paths list-profiles list-sockets list-timers list-unit-files list-units list5 load-mech log-level ls mask once pause platform poweroff query-load-mech query-name reboot release reload reload-all reload-or-restart reload-or-try-restart reload-signal reset-env reset-failed restart revert rm-dep run rusage service-dirs set-environment set-property setenv setenv-global show show-environment shutdown signal soft-reboot softreboot start start-all status status5 stop suspend switch-root switch_root thaw trigger try-reload-or-restart try-restart unload unmask unpin unset-environment unsetenv unsetenv-global untrigger wait-bus-name wake whoami
+set -l commands action activate-profile active-profile add-dep analyze attach boot-time cat catlog check clean completion condreload condrestart cont continue daemon-reload dependents disable edit enable force-reload freeze getallenv getallenv-global graph halt help hibernate hybrid-sleep import-environment is-active is-enabled is-failed is-newer-than is-older-than is-started is-system-running kexec kill list list-actions list-dependencies list-paths list-profiles list-sockets list-timers list-unit-files list-units list5 load-mech log-level ls mask once pause platform poweroff preset preset-all query-load-mech query-name reboot release reload reload-all reload-or-restart reload-or-try-restart reload-signal reset-env reset-failed restart revert rm-dep run rusage service-dirs set-environment set-property setenv setenv-global show show-environment shutdown signal soft-reboot softreboot start start-all status status5 stop suspend switch-root switch_root thaw trigger try-reload-or-restart try-restart unload unmask unpin unset-environment unsetenv unsetenv-global untrigger wait-bus-name wake whoami
 
 # Disable file completions by default
 complete -c slinitctl -f
@@ -89,6 +89,8 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a once -d 
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a pause -d 'Pause (SIGSTOP) a running service'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a platform -d 'Detect and display virtualization/container platform'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a poweroff -d 'Shortcut for "shutdown <that kind>", taking the same time argument and flags'
+complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a preset -d 'Enable or disable services as systemds preset files say, from the next boot on (no daemon needed)'
+complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a preset-all -d 'The same for every systemd unit there is'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a query-load-mech -d 'query-load-mech'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a query-name -d 'Query the canonical name of a service handle'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a reboot -d 'Shortcut for "shutdown <that kind>", taking the same time argument and flags'
@@ -216,6 +218,8 @@ complete -c slinitctl -n "__fish_seen_subcommand_from poweroff" -l firmware-setu
 complete -c slinitctl -n "__fish_seen_subcommand_from poweroff" -l boot-loader-menu -r -d 'Show the boot loader menu for SEC seconds'
 complete -c slinitctl -n "__fish_seen_subcommand_from poweroff" -l boot-loader-entry -r -d 'Boot entry NAME next (help lists them)'
 complete -c slinitctl -n "__fish_seen_subcommand_from poweroff" -l reboot-argument -r -d 'Pass ARG to the reboot syscall'
+complete -c slinitctl -n "__fish_seen_subcommand_from preset" -l preset-mode -r -d 'Only enable (enable-only), only disable (disable-only), or both (full, the default)'
+complete -c slinitctl -n "__fish_seen_subcommand_from preset-all" -l preset-mode -r -d 'Only enable (enable-only), only disable (disable-only), or both (full, the default)'
 complete -c slinitctl -n "__fish_seen_subcommand_from reboot" -s c -l cancel -d 'Cancel a scheduled shutdown'
 complete -c slinitctl -n "__fish_seen_subcommand_from reboot" -l status -d 'Show the pending shutdown'
 complete -c slinitctl -n "__fish_seen_subcommand_from reboot" -l fast -d 'No teardown at all: sync and the syscall'
@@ -350,7 +354,7 @@ complete -c slinitctl -n "__fish_seen_subcommand_from wake" -l ignore-unstarted 
 complete -c slinitctl -n "__fish_seen_subcommand_from wake" -s q -l quiet -d 'Print nothing; the exit status answers'
 complete -c slinitctl -n "__fish_seen_subcommand_from wake" -l no-block -d 'Do not wait for the outcome (systemctls --no-wait)'
 # Service name completions for commands that take a service argument
-for cmd in attach cat catlog clean condrestart cont continue dependents disable edit enable force-reload freeze getallenv is-active is-enabled is-failed is-started kill list-actions list-dependencies mask once pause query-name release reload reload-or-restart reload-signal reset-env reset-failed restart revert rusage set-property show start status status5 stop thaw trigger try-reload-or-restart try-restart unload unmask unpin untrigger wake
+for cmd in attach cat catlog clean condrestart cont continue dependents disable edit enable force-reload freeze getallenv is-active is-enabled is-failed is-started kill list-actions list-dependencies mask once pause preset query-name release reload reload-or-restart reload-signal reset-env reset-failed restart revert rusage set-property show start status status5 stop thaw trigger try-reload-or-restart try-restart unload unmask unpin untrigger wake
     complete -c slinitctl -n "__fish_seen_subcommand_from $cmd" -a '(__slinitctl_services)' -d 'Service'
 end
 
