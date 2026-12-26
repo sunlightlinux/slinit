@@ -4,30 +4,35 @@ Go native fuzz tests (`testing.F`) for slinit's input parsing surfaces.
 
 ## This directory is not all of them
 
-29 targets live here. Another 29 sit beside the code they exercise,
+29 targets live here. Another 41 sit beside the code they exercise,
 because a fuzz target for an unexported parser has to live in its own
 package:
 
 | Package | Targets |
 |---------|---------|
-| `pkg/service` | `FuzzStateMachine` |
-| `cmd/slinit-runit-convert` | `FuzzAnalyzeRunScript`, `FuzzParseChpst` |
-| `cmd/slinit-openrc-convert` | `FuzzParseOpenrcScript`, `FuzzParseDepend` |
-| `pkg/config` | `FuzzParseSystemdUnit`, `FuzzParseIOAmount` |
-| `cmd/slinit-sysvinit-convert` | `FuzzParseInittab` |
-| `cmd/slinit-killall5` | `FuzzParseStat` |
-| `cmd/slinit-sysusers` | `FuzzSysusersParseLine` |
-| `cmd/slinit-tmpfiles` | `FuzzTmpfilesParseLine`, `FuzzGlobPattern` |
+| `cmd/slinit-coredump` | `FuzzCrashRecord` |
 | `cmd/slinit-immortal-convert` | `FuzzParseImmortalYAML` |
-| `pkg/timedate` | `FuzzReadZoneTab`, `FuzzValidateZone` |
-| `pkg/hostname` | `FuzzDecodeValue`, `FuzzLoadMachineInfo`, `FuzzParseOSRelease`, `FuzzReadStatic` |
-| `pkg/journal` | `FuzzParseSyslog`, `FuzzAppendJSONMatchesMarshal`, `FuzzUIDLimiter`, `FuzzParseMatchArgs` |
-| `pkg/process` | `FuzzMatchFDName`, `FuzzParseNotifyMessage` |
-| `pkg/control` | `FuzzControlServer`, `FuzzParseShutdownTime` |
-| `cmd/slinit` | `FuzzScanSysArgs` |
 | `cmd/slinit-journalctl` | `FuzzRenderSenderFields` |
+| `cmd/slinit-killall5` | `FuzzParseStat` |
+| `cmd/slinit-logind` | `FuzzVarlinkCall` |
+| `cmd/slinit-openrc-convert` | `FuzzParseOpenrcScript`, `FuzzParseDepend` |
+| `cmd/slinit-runit-convert` | `FuzzInterpreter`, `FuzzAnalyzeRunScript`, `FuzzParseChpst` |
+| `cmd/slinit-sysusers` | `FuzzSysusersColumns`, `FuzzSysusersParseLine` |
+| `cmd/slinit-sysvinit-convert` | `FuzzParseInittab` |
+| `cmd/slinit-tmpfiles` | `FuzzTmpfilesColumns`, `FuzzGlobPattern`, `FuzzTmpfilesParseLine` |
+| `cmd/slinit` | `FuzzScanSysArgs` |
+| `pkg/bpfiface` | `FuzzListAdd` |
+| `pkg/config` | `FuzzParseIOAmount`, `FuzzParseSystemdUnit`, `FuzzSystemdSocketUnit` |
+| `pkg/control` | `FuzzControlServer`, `FuzzReadOnlySocket`, `FuzzParseShutdownTime` |
+| `pkg/hostname` | `FuzzDecodeValue`, `FuzzLoadMachineInfo`, `FuzzParseOSRelease`, `FuzzReadStatic` |
+| `pkg/journal` | `FuzzAppendJSONMatchesMarshal`, `FuzzParseMatchArgs`, `FuzzParseSyslog`, `FuzzUIDLimiter` |
+| `pkg/journald` | `FuzzNativeProtocol`, `FuzzStream` |
+| `pkg/posixglob` | `FuzzSet` |
+| `pkg/process` | `FuzzMatchFDName`, `FuzzParseNotifyMessage`, `FuzzNotifyRepeatedFields` |
+| `pkg/service` | `FuzzStateMachine` |
+| `pkg/timedate` | `FuzzReadZoneTab`, `FuzzValidateZone` |
 
-So `go test -fuzz=... ./tests/fuzz/` reaches about half of the fuzzing
+So `go test -fuzz=... ./tests/fuzz/` reaches well under half of the fuzzing
 surface. CI fuzzes every package in its matrix
 (`.github/workflows/tests.yml`), and `go test ./tools/stats` fails when
 a package holding a target is missing from it. The authoritative list is:

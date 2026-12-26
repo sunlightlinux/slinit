@@ -141,7 +141,7 @@ go test ./...
 - `tests/acceptance/ssh/` - SSH-driven live-VM cases (218)
 - `tests/performance/` - performance harnesses (93 SSH + 5 QEMU harnesses + runtime microbenchmarks)
 - `tests/fuzz/` - Fuzz targets (29; 41 more beside the code)
-- `tests/container/` - slinit as PID 1 under Docker or Podman (37 cases + soak loop)
+- `tests/container/` - slinit as PID 1 under Docker or Podman (38 cases + soak loop)
 - `tests/k8s/` - the same image as a pod on a `kind` cluster (10 cases)
 - `tests/udev/` - the shipped udev rules under eudev (`eudev.sh`)
 - `demo/` - QEMU demo environment

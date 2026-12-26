@@ -106,27 +106,26 @@ For multi-step tasks, state a brief plan:
 **Verification commands in slinit:**
 - `go build ./...` — full build, catches typos fast.
 - `go vet ./...` — catches misuse before tests.
-- `go test ./...` — ~7270 unit tests across the Go tree (54 pkg/ + cmd/ + tests + tools).
+- `go test ./...` — ~7900 unit tests across the Go tree (55 pkg/ + cmd/ + tests + tools).
 - `go test -race ./pkg/service/... ./pkg/control/...` — concurrency sanity
   check for the state machine & control server.
-- `./tests/functional/run-tests.sh` — 443 QEMU-based integration tests
+- `./tests/functional/run-tests.sh` — 467 QEMU-based integration tests
   (requires `qemu-system-x86_64`).
 - `./tests/acceptance/ssh/run.sh` — 218 SSH-driven cases against a live VM.
 - `./tests/performance/ssh/run.sh` — 93 SSH-driven perf cases (comprehensive
   CLI + IPC + journal + lifecycle-scaling coverage). Env-var contract
   identical to the acceptance suite.
-- `./tests/container/run.sh` — 37 cases running slinit as real PID 1 under
+- `./tests/container/run.sh` — 38 cases running slinit as real PID 1 under
   Docker, or `CONTAINER_RUNTIME=podman` (the memory-limit case skips
   where the runtime cannot apply a cap); `./tests/container/soak.sh` loops
   spawn+shutdown to catch the races a single run misses.
 - `./tests/k8s/run.sh` — 10 cases running the same image as a pod on a local
   `kind` cluster.
 - `go test -fuzz=FuzzConfigParse -fuzztime=30s ./tests/fuzz/` — fuzz a
-  single target. 59 repo-wide: 29 in `tests/fuzz/`, 30 beside the code
-  they exercise (converters, killall5, sysusers/tmpfiles, the
-  `pkg/timedate` and `pkg/hostname` parsers, the syslog parser, the
-  fd-store glob, `pkg/config`, `pkg/service` state machine, the
-  `pkg/control` server), so
+  single target. 70 repo-wide: 29 in `tests/fuzz/`, 41 beside the code
+  they exercise (the converters and other commands under `cmd/`,
+  `pkg/config`, `pkg/control`, `pkg/journal`, `pkg/process`,
+  `pkg/service` and more; `tests/fuzz/README.md` lists them), so
   `./tests/fuzz` alone is not all of them. CI's fuzz matrix must list
   every package holding one; `tools/stats/fuzzmatrix_test.go` checks it.
 - `./slinit-check <svc>` — offline config linter. Takes a service
