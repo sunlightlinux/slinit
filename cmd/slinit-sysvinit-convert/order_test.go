@@ -65,3 +65,29 @@ of:3:off:/bin/off
 		})
 	}
 }
+
+// openrc's inittab for busybox is three lines of /sbin/openrc with no id:
+// one was converted and the other two refused, asking for an id that in
+// busybox is a tty. They are all written, and sysinit entries keep their
+// order.
+func TestBusyboxEntriesOfOneProgram(t *testing.T) {
+	entries, errs := parseInittab(strings.NewReader(
+		"::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n::wait:/sbin/openrc default\n"))
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	res := convert(entries, dialectBusybox)
+	if len(res.services) != 3 || len(res.warnings) != 0 {
+		t.Fatalf("%d services, warnings %v", len(res.services), res.warnings)
+	}
+	for name, want := range map[string]string{
+		"openrc": "openrc sysinit", "openrc-2": "openrc boot", "openrc-3": "openrc default",
+	} {
+		if !strings.Contains(res.services[name], "command = /sbin/"+want+"\n") {
+			t.Errorf("%s:\n%s", name, res.services[name])
+		}
+	}
+	if !strings.Contains(res.services["openrc-2"], "after: openrc\n") {
+		t.Errorf("the second sysinit entry is not after the first:\n%s", res.services["openrc-2"])
+	}
+}

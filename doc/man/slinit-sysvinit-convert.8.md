@@ -110,6 +110,11 @@ What *is* ambiguous is the **first column**, and it is the only thing
 | sysvinit | a short utmp entry id | **inittab-id** |
 | busybox | the tty to run the command on | **tty-path** |
 
+Two busybox lines with no id that run one program (**/sbin/openrc
+sysinit**, **/sbin/openrc boot**) give *openrc* and *openrc-2* (since
+4.25.0), and **sysinit** entries are ordered one after the other. In
+sysvinit, two entries that would get one name are refused.
+
 busybox's parser also never reads the **runlevel** column at all, so in
 that dialect no runlevel wiring is emitted and the ignored column is
 reported. And a command with a leading **-** asks busybox for a

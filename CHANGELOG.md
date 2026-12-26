@@ -98,6 +98,11 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- `slinit-sysvinit-convert` converted one of the busybox `inittab` lines
+  that run one program with no id (two of `openrc`'s three, two `mount`
+  lines) and refused the rest, asking for an id that busybox reads as a
+  tty. They are all written now, the later ones as `NAME-2`, and
+  `sysinit` entries are ordered one after the other.
 - `slinit-runit-convert` warns about a *run*, *finish* or *check* script
   that reads runsv's `supervise/` files (Void's `keyd` never started), and
   about `/run/runit/supervise.NAME` in a control script.

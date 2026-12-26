@@ -270,6 +270,8 @@ type entry struct {
 	// no utmp or wtmp accounting for it, for a getty that keeps its own.
 	// process is without the "+".
 	noAcct bool
+	// name is the service name given in place of the derived one.
+	name string
 }
 
 // parseInittab reads inittab's grammar: four colon-separated fields,
@@ -380,6 +382,15 @@ func convert(entries []entry, d dialect) conversion {
 					"line %d: %s with no command — skipped", e.line, e.action))
 				continue
 			}
+			// busybox's first column is a tty and mostly empty, so
+			// two lines that run one program (mount, openrc) have
+			// one name, and no id to change: number the later ones.
+			if d == dialectBusybox && e.id == "" {
+				base := serviceName(e)
+				for n := 2; res.services[serviceName(e)] != ""; n++ {
+					e.name = fmt.Sprintf("%s-%d", base, n)
+				}
+			}
 			name, body, notes := serviceFor(e, d)
 			if _, clash := res.services[name]; clash {
 				// Two entries whose ids sanitise to the same name would
@@ -448,7 +459,10 @@ func convert(entries []entry, d dialect) conversion {
 // It becomes after:, which orders the two when both start: waits-for would
 // start w too, in runlevels it is not for.
 func holdsBack(w, e entry, d dialect) bool {
-	if w.line == e.line || (w.action != "wait" && w.action != "bootwait") {
+	// The sysinit entries run one after the other too; what comes
+	// after them is system-init's to order.
+	sysinit := w.action == "sysinit" && e.action == "sysinit"
+	if w.line == e.line || (w.action != "wait" && w.action != "bootwait" && !sysinit) {
 		return false
 	}
 	phase := func(e entry) int {
@@ -608,6 +622,9 @@ func serviceFor(e entry, d dialect) (name, body string, notes []string) {
 // but it is only 1-4 characters and means nothing to a reader, so a
 // recognisable getty gets named after its tty instead.
 func serviceName(e entry) string {
+	if e.name != "" {
+		return e.name
+	}
 	if tty, ok := gettyTTY(e.process); ok && tty != "" {
 		return "getty-" + sanitise(tty)
 	}
