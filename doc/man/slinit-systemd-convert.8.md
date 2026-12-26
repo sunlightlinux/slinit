@@ -604,7 +604,8 @@ suffix stripped.
     the dash-prefix and template forms, those of the unit's other names,
     which are symlinks to it there, and *service.d*), highest priority
     first; repeat it for several. Without it the unit's own directory is
-    searched first, then */etc/systemd/system*, */run/systemd/system*,
+    searched first, then */etc/systemd/system.control*,
+    */run/systemd/system.control*, */etc/systemd/system*, */run/systemd/system*,
     */usr/local/lib/systemd/system*,
     */usr/lib/systemd/system* and */lib/systemd/system*, or with
     **-user** the user unit directories. Drop-ins apply on

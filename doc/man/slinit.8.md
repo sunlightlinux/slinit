@@ -633,7 +633,9 @@ depend on the target.
 When a service name has no native description in any service
 directory, slinit falls back to formats it understands, in order:
 SysV/LSB init scripts under the *init.d* directories, then systemd
-*.service* units under */etc/systemd/system*,
+*.service* units under */etc/systemd/system.control* and
+*/run/systemd/system.control*, where **systemctl set-property** keeps its
+drop-ins (since 4.25.0), */etc/systemd/system*,
 */run/systemd/system*, */usr/local/lib/systemd/system* (since 4.25.0),
 */usr/lib/systemd/system* and
 */lib/systemd/system*, searched in that order so an administrator's
@@ -1397,10 +1399,10 @@ on the console:
     runtime one (only when *XDG_RUNTIME_DIR* is set) is where
     **slinitctl --user run** writes transient services.
 
-*/etc/systemd/system*, */run/systemd/system*, */usr/local/lib/systemd/system*, */usr/lib/systemd/system*, */lib/systemd/system*
+*/etc/systemd/system.control*, */run/systemd/system.control*, */etc/systemd/system*, */run/systemd/system*, */usr/local/lib/systemd/system*, */usr/lib/systemd/system*, */lib/systemd/system*
 :   systemd units the system instance loads directly, in this order.
 
-*~/.config/systemd/user*, */etc/systemd/user*, *$XDG_RUNTIME_DIR/systemd/user*, */run/systemd/user*, *~/.local/share/systemd/user*, */usr/local/lib/systemd/user*, */usr/lib/systemd/user*
+*~/.config/systemd/user.control*, *$XDG_RUNTIME_DIR/systemd/user.control*, *~/.config/systemd/user*, */etc/systemd/user*, *$XDG_RUNTIME_DIR/systemd/user*, */run/systemd/user*, *~/.local/share/systemd/user*, */usr/local/lib/systemd/user*, */usr/lib/systemd/user*
 :   systemd units a user instance loads directly (since 4.14.0; the
     full order, with the *$XDG_CONFIG_DIRS* and *$XDG_DATA_DIRS* ones,
     is under *User instances*).

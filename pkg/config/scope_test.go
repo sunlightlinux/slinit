@@ -52,6 +52,8 @@ func TestUserManagerScopeDefaults(t *testing.T) {
 	}
 	// systemd.unit(5) "User Unit Search Path", in its order.
 	want := []string{
+		"/home/alice/.config/systemd/user.control",
+		"/run/user/4242/systemd/user.control",
 		"/home/alice/.config/systemd/user",
 		"/etc/xdg/systemd/user",
 		"/etc/systemd/user",
@@ -92,7 +94,7 @@ func TestUserManagerScopeXDGOverrides(t *testing.T) {
 		t.Errorf("runtime %q shell %q", s.RuntimeDir, s.Shell)
 	}
 	want := []string{
-		"/cfg/systemd/user", "/etc/xdg2/systemd/user", "/etc/systemd/user", "/run/systemd/user",
+		"/cfg/systemd/user.control", "/cfg/systemd/user", "/etc/xdg2/systemd/user", "/etc/systemd/user", "/run/systemd/user",
 		"/home/pw/.local/share/systemd/user", "/opt/share/systemd/user", "/usr/share/systemd/user",
 		"/usr/local/lib/systemd/user", "/usr/local/share/systemd/user", "/usr/lib/systemd/user",
 	}
@@ -513,8 +515,25 @@ func TestUserScopeBusNameOnSessionBus(t *testing.T) {
 // The system's unit directories, in systemd's order (path-lookup.c,
 // lookup_paths_init).
 func TestDefaultSystemdDirs(t *testing.T) {
-	want := []string{"/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system"}
+	want := []string{"/etc/systemd/system.control", "/run/systemd/system.control",
+		"/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system"}
 	if !slices.Equal(DefaultSystemdDirs, want) {
 		t.Errorf("DefaultSystemdDirs = %q, want %q", DefaultSystemdDirs, want)
+	}
+}
+
+// systemctl set-property keeps its drop-ins in system.control, which comes
+// before every other directory (systemd.unit(5)).
+func TestSetPropertyDirectoriesComeFirst(t *testing.T) {
+	var s *ManagerScope
+	if d := s.UnitSearchPath(); len(d) < 3 || d[0] != "/etc/systemd/system.control" || d[1] != "/run/systemd/system.control" ||
+		d[2] != "/etc/systemd/system" {
+		t.Errorf("system unit path %q", d)
+	}
+	env := map[string]string{"HOME": "/home/u", "XDG_RUNTIME_DIR": "/run/user/1"}
+	d := UserManagerScope(func(k string) string { return env[k] }, UserIdentity{UID: 1}).UnitDirs
+	if len(d) < 3 || d[0] != "/home/u/.config/systemd/user.control" || d[1] != "/run/user/1/systemd/user.control" ||
+		d[2] != "/home/u/.config/systemd/user" {
+		t.Errorf("user unit path %q", d)
 	}
 }

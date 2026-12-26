@@ -4094,9 +4094,12 @@ func emitSlinitFile(w io.Writer, c *SystemdConfig, loaded bool) {
 // --- Direct loading (no intermediate file) ---
 
 // DefaultSystemdDirs are searched for a .service unit when no native
-// slinit description exists, in systemd's own precedence order: local
-// admin config wins over runtime-generated, which wins over packaged.
+// slinit description exists, in systemd's own precedence order: what
+// systemctl set-property wrote, then local admin config, which wins over
+// runtime-generated, which wins over packaged.
 var DefaultSystemdDirs = []string{
+	"/etc/systemd/system.control",
+	"/run/systemd/system.control",
 	"/etc/systemd/system",
 	"/run/systemd/system",
 	"/usr/local/lib/systemd/system",

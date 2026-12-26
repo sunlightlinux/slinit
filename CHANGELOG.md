@@ -253,6 +253,12 @@ verified with `git tag -v`.
 
 ### Changed
 
+- **What `systemctl set-property` wrote is read**:
+  `/etc/systemd/system.control` and `/run/systemd/system.control` are in
+  the unit search path, first as in systemd (`user.control` for a user
+  instance). A `MemoryMax=` set that way was lost when the machine came to
+  slinit. Compat: drop-ins left there apply now; delete them where they
+  should not.
 - **`RequiresMountsFor=` and `WantsMountsFor=` start the mount units on
   the way** (`depends-on:`, `waits-for:`); only `/etc/fstab`'s mount
   points were looked at. Compat: a service whose path is on a mount that a

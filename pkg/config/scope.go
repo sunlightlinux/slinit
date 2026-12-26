@@ -171,9 +171,11 @@ func UserManagerScope(getenv func(string) string, id UserIdentity) *ManagerScope
 // userUnitDirs is the user manager's unit search path, in the order of
 // systemd.unit(5) "User Unit Search Path" (lookup_paths_init,
 // user_unit_search_dirs in src/libsystemd/sd-path/path-lookup.c), less
-// the generator, transient and control directories slinit has no use
+// the generator and transient directories slinit has no use
 // for:
 //
+//	$XDG_CONFIG_HOME/systemd/user.control  (systemctl --user set-property)
+//	$XDG_RUNTIME_DIR/systemd/user.control  (the same with --runtime)
 //	$XDG_CONFIG_HOME/systemd/user  (~/.config/systemd/user)
 //	$XDG_CONFIG_DIRS/systemd/user  (/etc/xdg/systemd/user)
 //	/etc/systemd/user
@@ -204,6 +206,11 @@ func userUnitDirs(getenv func(string) string, s *ManagerScope) []string {
 			if filepath.IsAbs(d) {
 				add(filepath.Clean(d))
 			}
+		}
+	}
+	for _, d := range []string{s.ConfigDir, s.RuntimeDir} {
+		if d != "" {
+			dirs = append(dirs, filepath.Join(d, sub+".control"))
 		}
 	}
 	add(s.ConfigDir)
