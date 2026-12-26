@@ -24,8 +24,69 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
-Fixes brought over from `main` on 2026-12-25, each with the release it
-first shipped in and its commit there. An entry is worded as on `main`;
+## [4.0.7] — 2026-12-26
+
+**A fix release on the 4.0 long-term-support line, and by far its
+largest: 310 entries under Security and Fixed, 43 of them security
+fixes.** It goes through what 4.1 to 4.24 fixed on `main` and brings
+what applies to 4.0 and could be brought without a feature. It adds no
+directive, option, command or flag. The control protocol stays at
+version 7.
+
+**Compat. Read this before updating a machine.** Many of these fixes
+close a hole by refusing what used to be accepted, which
+[STABILITY.md](STABILITY.md#exceptions) allows a security fix to do
+in a patch release. A few change behaviour for correctness and not for
+security; they are listed here with the rest, since a setup could have
+relied on the old behaviour. The paragraphs after this one give every
+change, batch by batch. The ones most likely to be met:
+
+- **Sandbox paths follow only root's links.** A service whose
+  `temporary-filesystem`, bind, `read-write-paths`, `read-only-paths`
+  or `inaccessible-paths` goes through a symbolic link that a user
+  other than root owns no longer starts. A service with a sandbox
+  mount setting does not start where `/proc` is not mounted. `/` is
+  refused as a tmpfs, a bind destination or an inaccessible path.
+- **`slinit` and `slinit-runner` must be of this release together.**
+  They ship in one package; a 4.0.7 `slinit` with an older
+  `slinit-runner` fails the services that use `namespace-user`, and
+  no other mix of the two was tested.
+- **`dynamic-user`.** A start is refused when its directory is another
+  UID's and another running service names it too. A start without
+  `dynamic-user` takes over a directory whose owner is a UID of the
+  pool, 61184 to 65519: do not keep an administrator's account in
+  that range. A re-own no longer crosses a mount point inside the
+  tree.
+- **`namespace-user` without `run-as`** runs the service as the
+  namespace's root, the mapped host UID, not as the host's root.
+- **`failure-action`** on a boot service that cannot be started now
+  fires; with `reboot` that is a reboot at every boot until the
+  service is fixed.
+- **Environment.** A value from `env-dir` or an environment generator
+  replaces an earlier entry of the same name. An env-file is limited
+  to 1 MiB, slinit's own `--env-file` too.
+- **`socket-listen`** in a directory reached through a non-root
+  user's link fails the start.
+- **A `start`** whose hard dependency is on its way down brings the
+  dependency up again; a stop waits for a dependent that came up
+  again meanwhile.
+- **The end of a shutdown** is changed: which processes the final
+  sweep spares and how it waits, and no sync is made inside PID 1.
+  This path was run in tests and virtual machines only.
+- **A reload that changes `cgroup` or `slice`** of a running service
+  takes effect at the next start; the stop goes by the cgroup the
+  processes are in.
+
+Not tried: the shutdown changes on real hardware, the hardware
+watchdog change on a device, a `tty-path` service on a real serial
+line, the zsh and fish completions, a user's FUSE mount under a
+sandbox path, and kernels before 5.12 for the read-only remount.
+
+The entries below are in the order they were brought, with the notes
+written as each batch landed.
+
+Fixes brought over from `main` on 2026-12-25 and 2026-12-26, each
+with the release it first shipped in and its commit there. An entry is worded as on `main`;
 where it speaks of a later release, that is where the fix was made.
 
 A second batch, at the start of each section, was adapted by hand:
@@ -190,17 +251,13 @@ Behaviour that changes with the sixth batch:
   be read at the stop; a file with a hard link outside a service
   directory keeps its owner at a re-own.
 
-Known on this line and not fixed, see the plan in sldocs: a `run-as`
-user can redirect a sandbox mount with a symbolic link in a directory
-it owns; under `protect-system`, with a service directory, a
-`temporary-filesystem` or bind on `/proc` fails the start.
-
 A seventh batch is the sandbox mounts of `slinit-runner`, 25 commits.
 Two defects were shown on this line and are closed by it: a `run-as`
 user could redirect a sandbox mount with a symbolic link in a
 directory it owns, and a mount below a tree that was being made
-read-only could stay writable. The two things the sixth batch named as
-known and not fixed are fixed here.
+read-only could stay writable. It also repairs a start that the third
+batch had broken: under `protect-system`, with a service directory, a
+`temporary-filesystem` or bind on `/proc`.
 
 Behaviour that changes with the seventh batch:
 
