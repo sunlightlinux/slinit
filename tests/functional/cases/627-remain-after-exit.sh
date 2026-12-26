@@ -4,7 +4,7 @@
 # what that left in the cgroup lives until the stop, and the stop ends it.
 
 key() { slinitctl --system show "$1" 2> /dev/null | sed -n "s/^$2=//p"; }
-until_ok() { n=0; until "$@"; do n=$((n + 1)); [ "$n" -ge 200 ] && return 1; sleep 0.1; done; }
+until_ok() { tries=0; until "$@"; do tries=$((tries + 1)); [ "$tries" -ge 200 ] && return 1; sleep 0.1; done; }
 words() { tr '\n' ' ' < "/tmp/627-$1" 2> /dev/null | sed 's/ $//'; }
 sleeps() { pgrep -f "^sleep $1\$" > /dev/null; }
 gone() { ! sleeps "$1"; }
