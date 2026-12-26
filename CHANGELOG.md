@@ -24,6 +24,13 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.24.2] — 2026-12-26
+
+No change to slinit or to any of its programs: one test fix on top of
+4.24.1. The 4.24.1 tree carries a test that fails now and then, on the
+GitHub runner and so in a check of its own tarball; this release is the
+same code with that test corrected.
+
 ### Tests
 
 - **`pkg/control`: `TestUnloadAfterAnotherClientHasEnded` failed once on
