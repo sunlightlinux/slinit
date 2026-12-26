@@ -195,7 +195,136 @@ user can redirect a sandbox mount with a symbolic link in a directory
 it owns; under `protect-system`, with a service directory, a
 `temporary-filesystem` or bind on `/proc` fails the start.
 
+A seventh batch is the sandbox mounts of `slinit-runner`, 25 commits.
+Two defects were shown on this line and are closed by it: a `run-as`
+user could redirect a sandbox mount with a symbolic link in a
+directory it owns, and a mount below a tree that was being made
+read-only could stay writable. The two things the sixth batch named as
+known and not fixed are fixed here.
+
+Behaviour that changes with the seventh batch:
+
+- A sandbox path (`temporary-filesystem`, a bind's source or
+  destination, `read-write-paths`, `read-only-paths`,
+  `inaccessible-paths`) is followed only through links that root owns,
+  in a directory that root owns and that group and others cannot
+  write unless it is sticky. Any other link fails the start and the
+  error names the link. This includes a user's own relative link in
+  the user's own directory, which 4.0.6 followed. On a FUSE file
+  system that a user other than root mounted, no link is followed.
+- `temporary-filesystem = /`, a bind whose destination is `/` and
+  `inaccessible-paths = /` no longer load; the unit converter refuses
+  `TemporaryFileSystem=/` and a bind destination of `/`.
+- A service with any sandbox mount setting fails its start where
+  `/proc` is not mounted. 4.0.6 applied several of them without it.
+- A setting that hides `/proc` no longer breaks the mounts after it.
+- On Linux 5.12 and later a tree is made read-only in one call, which
+  covers a mount under another mount. On older kernels a start in
+  which a mount cannot be found at its path is refused, where it used
+  to be left writable.
+- A relative `working-dir` fails the start when the runner cannot
+  return to the directory it was started in.
+- With `namespace-user`, slinit passes `slinit-runner` a new flag: a
+  4.0.7 slinit with a 4.0.6 slinit-runner fails every such service.
+  A link whose owner is outside the namespace's ID map is refused.
+
 ### Security
+
+- **A service's user can no longer redirect the sandbox's mounts with
+  a symbolic link.** slinit-runner mounted, as root, on the paths as
+  written, and the kernel followed every link in them. With a mount
+  target below a directory the service's `run-as` user owns
+  (`temporary-filesystem = /var/lib/app/tmp`), that user could remove
+  the directory and put a link to `/etc` there: at the next start the
+  service found an empty tmpfs, mode 1777, where `/etc` is, and wrote
+  its own `/etc/passwd` and `/etc/ld.so.preload` for whatever
+  set-user-ID program it ran next. With `bind-paths` it was a directory
+  of the user's bound over `/etc`; with a deeper target
+  (`.../tmp/sub/deep`) root created the missing directories on the
+  host, below wherever the link led; `read-write-paths`,
+  `read-only-paths` and `inaccessible-paths` acted on the link's target. Every such path is now
+  resolved one component at a time, by descriptor, under the rule
+  slinit-tmpfiles and the service directories use (systemd's
+  CHASE_SAFE with the owner check of `fs.protected_symlinks`), missing
+  directories are made with mkdirat in the directory before them, and
+  each mount and remount is made on the descriptor of what was found,
+  opened without following any link, so that a link put there between
+  the check and the mount is refused as well. A bind's source goes
+  through the same rule. See Changed for the links that are no longer
+  followed, and slinit-service(5), FILESYSTEM SANDBOX.
+  Backported from 4.18.0 (`0bbe3569`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `35ba1665` says what differs.
+
+- **A bind or a tmpfs on `/` no longer undoes `protect-system =
+  strict`.** A mount made on the root directory does not replace the
+  root of a process that is already in it: absolute paths go on
+  reaching the old tree underneath, and `..` from the root, or from
+  any top-level directory, reaches the new mount. With
+  `protect-system = strict` and `bind-paths = /mnt:/` the service wrote
+  `/../a` and `/etc/../c` on a root the setting had made read-only at
+  `/a`. The runner mounts in place and cannot make such a mount the
+  root, so the three settings refuse `/` when the service is loaded
+  (slinit-check reports it, the unit converter refuses the unit), and
+  the runner refuses a destination that resolves to `/` through a
+  link. systemd's `TemporaryFileSystem=/` with `BindReadOnlyPaths=`
+  has no equivalent yet.
+  Backported from 4.18.0 (`8f59047f`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `5b98f9e5` says what differs.
+
+- **`inaccessible-paths = /` is refused; it hid nothing.** The empty
+  mode-0000 tmpfs was stacked on the root directory, where every
+  absolute path passes under it: the service saw the whole tree as
+  before, and the setting reported no error. It is now refused when
+  the service is loaded, as a bind or a tmpfs on `/` is, and by the
+  runner for a path that resolves to `/` through a link.
+  Backported from 4.18.0 (`c7345ce3`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `6baa27ec` says what differs.
+
+- **A mount below a read-only tree could be left writable
+  by renaming a directory above it during the start.** `protect-system`,
+  `protect-home = read-only`, `read-only-paths` and `read-write-paths` remount every mount below the path
+  they name, and found those mounts by the paths the mount table lists.
+  A user who owns a directory above such a mount point (a volume
+  mounted at `/srv/data/u/a/vol`, with `/srv/data/u` the user's) could
+  swap that directory for another while the service started
+  (`renameat2` with `RENAME_EXCHANGE`, in a loop): the runner did not
+  find the mount at its path, took it for one a later mount covers, and
+  skipped it. The service started, reported no error, and wrote to the
+  volume under `protect-system = strict`. Every release that has these settings is affected.
+  The runner now remounts a mount only through a descriptor that lies
+  on that very mount (the mount id of the descriptor against the
+  table's), reads the table again afterwards, and tries again what is
+  neither as asked nor provably out of reach: under another mount, by
+  the table and by where the path really leads, with the table
+  unchanged meanwhile. After four attempts the start fails, naming the
+  mount. A start under such renaming is therefore protected or
+  refused, never open; a remount the kernel refuses fails the start as
+  before.
+  Backported from 4.18.0 (`5dd5f543`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `a0cff009` says what differs.
+
+- **A sandbox path of a `namespace-user` service no longer follows a
+  link another user made.** The runner sets the sandbox up inside the
+  namespace, where every user the map leaves out shows as 65534, and it
+  took such an owner for the host's root, as it must in a container. So
+  a local user who owned a directory on the way to a path of
+  `read-write-paths` or `bind-paths` could put a link there and choose
+  which tree the service got to write, or to read in spite of
+  `inaccessible-paths`. The start fails now and names the link, as it
+  does without the namespace. Where slinit itself runs in a container
+  whose files belong to a user outside it, the system's own links are
+  refused with it: write `/run` for `/var/run` in such a service. (With
+  a map that leaves root out, a sandbox did not start before either.) On
+  Linux before 5.12 a mount the
+  runner could not reach, but the service could by its group, was left
+  writable under `protect-system = strict`; that start fails too.
+  Backported from 4.21.0 (`5ea25898`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `269fcd8b` says what differs.
 
 - **slinit-tmpfiles: a file given another owner by a line with no mode
   loses setuid and setgid.** A deliberate difference from systemd,
@@ -773,6 +902,196 @@ it owns; under `protect-system`, with a service directory, a
   Backported from 4.22.0 (`0f7336f4`).
 
 ### Fixed
+
+- **A sandbox path that goes through a user's symbolic link fails the
+  start.** The paths of `temporary-filesystem`, `bind-paths`,
+  `bind-read-only-paths`, `read-write-paths`, `read-only-paths` and `inaccessible-paths` follow root's
+  links in root's directories as before (`/var/run`, `/bin`), and a
+  user's link that stays within that user's own files. A user's link
+  with an absolute target or a `..` out of the user's directory, a
+  user's link in a directory of root's, and a step from one user's
+  directory into another user's are refused with an error naming the
+  component: write the link's target into the setting. The sandbox
+  needs `/proc` mounted (the read-only settings and the service
+  directories already did).
+  Backported from main (`0bbe3569`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `35ba1665` says what differs.
+
+- **`bind-paths = SRC:/`, `bind-read-only-paths = SRC:/` and
+  `temporary-filesystem = /` no longer load**, and a systemd unit with
+  `TemporaryFileSystem=/` or a `BindPaths=`/`BindReadOnlyPaths=`
+  destination of `/` is refused: see Security. They did not give the
+  service another root before either.
+  Backported from 4.18.0 (`8f59047f`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `5b98f9e5` says what differs.
+
+- **A sandbox path follows only root's symbolic links.** In the paths
+  of `temporary-filesystem`, `bind-paths`, `bind-read-only-paths`,
+  `read-write-paths`, `read-only-paths` and `inaccessible-paths` a link is followed when root owns
+  it and root owns the directory it lies in, and that directory is not
+  writable by group or others unless it is sticky (`/var/run`, `/bin`,
+  a link root made in `/tmp`). Every other link fails the start with
+  an error naming it, and that includes one that used to be harmless:
+  a user's own relative link inside their own directory
+  (`/home/app/data -> real`). Write the path the link leads to into
+  the setting. Nothing else about a path is checked: a file, a socket
+  or a directory is used whoever owns it. On a FUSE file system a user
+  mounted no link is followed at all. See slinit-service(5),
+  FILESYSTEM SANDBOX, "Where the paths may lie".
+  Backported from 4.18.0 (`2f836010`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `1ce21b31` says what differs.
+
+- **Without `/proc` a service with a sandbox setting does not start.**
+  The filesystem settings (`private-tmp`,
+  `protect-system`, `protect-home`, `temporary-filesystem`, the bind
+  and path settings, `protect-kernel-tunables`,
+  `protect-control-groups`) mount through `/proc/self/fd` and read the
+  mount table from `/proc`; `protect-system`, the read-only settings
+  and the service directories failed without it before, the others did
+  not need it. A service started where `/proc` is not mounted now
+  fails with an error saying so.
+  resolved one component at a time, by descriptor: a symbolic link is
+  followed only when root owns it and the directory it lies in (not
+  writable by group or others, unless sticky), and never on a FUSE
+  file system a user mounted, where the owner shown is the daemon's
+  word (an ext4 image mounted with fuse2fs over the user's directory,
+  holding a "root-owned" link to `/etc`, put the tmpfs on `/etc`
+  again under a rule that trusted the owner). All paths are checked
+  before anything is created; missing directories are then made with
+  mkdirat in the directory before them, and removed again when the
+  start fails; each mount and remount is made on the descriptor of
+  what was found, opened without following any link, so that a link
+  put there between the check and the mount is refused as well. A
+  bind's source goes through the same rule. See Changed for the links
+  that are no longer followed, and slinit-service(5), FILESYSTEM
+  SANDBOX.
+  Backported from 4.18.0 (`2f836010`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `1ce21b31` says what differs.
+
+- **`inaccessible-paths = /` no longer loads**: it hid nothing (see
+  Security).
+  Backported from main (`c7345ce3`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `6baa27ec` says what differs.
+
+- **On Linux 5.12 and later a mount under another mount is made
+  read-only with the rest of its tree.** `protect-system`,
+  `protect-home = read-only` and `read-only-paths`
+  left a mount alone that no path leads to (one a later mount covers),
+  and an autofs mount; the one call that now remounts the tree
+  includes them. Nothing can reach the first kind; a service directory
+  under a `temporary-filesystem` or bind is bound again as before.
+  A table read during the swap can also name two mounts by one path
+  (a volume in each of the two directories): of two mounts at one
+  path only one was remounted, and 83 of 300 starts went on with the
+  other writable. On Linux 5.12 and later the runner now has the
+  kernel remount the whole tree in one call (`mount_setattr` with
+  `AT_RECURSIVE` on a descriptor of the top), which asks no path:
+  under the renaming every start is protected and none is refused
+  (2,000 starts over four layouts of mounts). What a read-write path
+  leaves as it was is put back afterwards by descriptor, each mount
+  checked against its id. On older kernels, and where a container's
+  system call filter refuses the call, the runner goes by the table as
+  before, with these differences: the mounts of the tree are told by
+  their parent ids and what each is like by the flags of its id,
+  which no rename changes; each is remounted only through a descriptor
+  that lies on that very mount; and the start goes on only when every
+  mount of the tree is as asked or out of reach (under another mount,
+  by a table that fits together and reads the same before and after,
+  and by where the path really leads). After four attempts the start
+  fails, naming a mount. There a start under such renaming is
+  protected or refused (with two mounts stacked on one path, nearly
+  always refused), and "out of reach" still rests on the table's
+  paths; no start was left open in 1,800. A remount the kernel refuses
+  fails the start as before.
+  Backported from 4.18.0 (`66613784`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `d1be22fe` says what differs.
+
+- **A relative working directory is refused when the runner cannot
+  return to the directory it was started in.** For a mount the runner
+  steps into its `/proc/self/fd` and back. Where root cannot open or
+  enter the directory it came from (a directory of a user's FUSE mount
+  without `allow_other`), the service starts in `/`, as it does when
+  the sandbox hides that directory; a start without `--chdir` or with
+  an absolute one is as before. A relative `--chdir` was resolved
+  against `/` there (`../mnt/x` gave `/mnt/x`) and now fails the
+  start, as does a start that can enter neither directory.
+  Backported from 4.18.0 (`2a7d2d8f`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `d6b3b0b8` says what differs.
+
+- The mount table is split at single spaces, as the kernel writes it. An empty
+  source, or a name with white space that is not escaped (a no-break space, a
+  carriage return), shifted the fields, and the sandbox read a wrong mount point. On this line
+  only the runner's reading of the table is changed.
+  Backported from 4.23.0 (`16a28bcb`).
+  Adapted to the 4.0 line, and not all of it may apply here: the commit
+  `09189b21` says what differs.
+
+- Runner: without /proc the sandbox fails the start; it no longer skips the protection.
+  Backported from main (`c0ecdec0`).
+  Adapted to the 4.0 line: the commit `de635021` says what differs.
+
+- Runner: a setting that hides /proc no longer breaks the mounts after it.
+  Backported from main (`d4fb905b`).
+  Adapted to the 4.0 line: the commit `2054664b` says what differs.
+
+- Runner: an outside owner's link counts only below the host's own directories; nothing is looked up before the rule.
+  Backported from main (`edcfd6c8`).
+  Adapted to the 4.0 line: the commit `88304582` says what differs.
+
+- Runner: tests for what a skipped check would let through.
+  Backported from main (`2777834b`).
+  Adapted to the 4.0 line: the commit `d3768ab0` says what differs.
+
+- Slinit-runner: remounting a tree costs time linear in its mounts, not quadratic.
+  Backported from main (`6d6034b5`).
+  Adapted to the 4.0 line: the commit `b86cd20d` says what differs.
+
+- Slinit-runner: the mount on top of a path is told by parent id, not by line order.
+  Backported from main (`1e9f2488`).
+  Adapted to the 4.0 line: the commit `95b1a972` says what differs.
+
+- Slinit-runner: a working directory lost on the way to a mount is not replaced in silence.
+  Backported from main (`4db654a5`).
+  Adapted to the 4.0 line: the commit `9082ff62` says what differs.
+
+- Slinit-runner: by the table, a mount under another one is judged by the mounts on its way only.
+  Backported from main (`e1592b1c`).
+  Adapted to the 4.0 line: the commit `1d2992c3` says what differs.
+
+- Slinit-runner: what a read-write path turns back is told by mount id, not by a path read earlier.
+  Backported from main (`d3358984`).
+  Adapted to the 4.0 line: the commit `27732fb5` says what differs.
+
+- Slinit-runner: a kept mount that stays protected is said on stderr.
+  Backported from main (`649be42c`).
+  Adapted to the 4.0 line: the commit `06d0e13c` says what differs.
+
+- Slinit-runner: by the table, a covered mount behind a directory root cannot enter is out of reach.
+  Backported from main (`5991d4ad`).
+  Adapted to the 4.0 line: the commit `bafc4728` says what differs.
+
+- Slinit-runner tests: no warning for a kept mount that is under another one.
+  Backported from main (`fa4b6870`).
+  Adapted to the 4.0 line: the commit `0d78076d` says what differs.
+
+- Slinit-runner tests: the cost ratio is taken over nine times the mounts, not four.
+  Backported from main (`dac460f4`).
+  Adapted to the 4.0 line: the commit `9ee9574b` says what differs.
+
+- Slinit-runner: the two-user namespace tests set umask 022 for their stand-in root.
+  Backported from main (`0928511e`).
+  Adapted to the 4.0 line: the commit `167337b6` says what differs.
+
+- Runner, config: a service run as nobody, and a tmpfs uid in octal.
+  Backported from main (`15871e79`).
+  Adapted to the 4.0 line: the commit `0bf7f079` says what differs.
 
 - The `cron-command`, health check, `unhealthy-command` and `log-processor`
   of such a service went on as the user it had before the reload. They are
