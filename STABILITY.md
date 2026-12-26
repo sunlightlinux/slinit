@@ -309,6 +309,16 @@ Either way, the change is listed under `Security` or `Changed` with a
 
 Changes this policy would not have allowed:
 
+- **v4.24.1 changed the default respawn period of `slinit-supervise-daemon`
+  in a patch.** It went from 12 to 120 seconds, so a daemon that crashes
+  every few seconds is given up on after ten respawns where it used to be
+  restarted without end, and the stepped delay starts over only after 120
+  seconds up. Under the rules above a changed default belongs in a minor.
+  It is a patch because the tool's defaults are documented as OpenRC's,
+  OpenRC made the same change (ae3f7ad7a8), and what the old default did
+  with the limit was not to apply it. `--respawn-period 12` is the old
+  behaviour.
+
 - **v4.24.0 changed exit statuses and three other things, in a minor.**
   Each corrects a wrong answer, and each is in the CHANGELOG, most with a
   *Compat* note:

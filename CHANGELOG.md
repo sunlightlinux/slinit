@@ -24,6 +24,15 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.24.1] — 2026-12-26
+
+**`slinit-supervise-daemon` follows OpenRC's new default respawn period,
+and a test fix.** One change on top of 4.24.0, from the upstream watch
+of the week to 2026-12-21: a daemon that took more than about a second to
+crash was respawned forever under the default limits. It changes a default,
+so it is listed under *History* in [STABILITY.md](STABILITY.md#history).
+The control protocol stays at version 7.
+
 ### Changed
 
 - **`slinit-supervise-daemon`: the default `--respawn-period` is 120
