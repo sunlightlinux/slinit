@@ -94,6 +94,14 @@ func TestRunUnitNameTaken(t *testing.T) {
 		t.Errorf("over one that was unloaded: %v", err)
 	}
 
+	// Nor has one that waits for its path.
+	if err := cmdRun(conn, []string{"--unit", "path", "--path-property", "PathExists=" + filepath.Join(root, "nothing"), "--", "/bin/true"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("path", "never"); err == nil || !strings.Contains(err.Error(), "a path that is to start it") || set.FindService("path", false) == nil {
+		t.Errorf("over one with a path: %v", err)
+	}
+
 	// The refusal of an instance leaves nothing loaded behind.
 	for n, body := range map[string]string{
 		"tmpl": "type = internal\ndepends-on = dep1\nwaits-for = loaded\n",
