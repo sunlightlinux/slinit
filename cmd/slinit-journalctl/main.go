@@ -150,6 +150,7 @@ type options struct {
 	exceptBoot  string           // boot whose entries selectFromFiles leaves out (see olderBoots)
 	cursor      string           // -c CURSOR — resume from a cursor produced by --show-cursor
 	showCursor  bool             // --show-cursor — print a resumable cursor after output
+	emptyArg    string           // the last option of emptyVerifyArg given an empty argument
 	verify      bool             // --verify — walk FSS tag chain on a --file binary journal
 	fssKeyPath  string           // --fss-key PATH — key for --verify
 
@@ -275,6 +276,9 @@ func parseArgs(args []string) (options, error) {
 	now := time.Now() // --since and --until are relative to one instant
 	for len(args) > 0 {
 		a := args[0]
+		if emptyVerifyArg(args) {
+			opts.emptyArg, _, _ = strings.Cut(a, "=")
+		}
 		switch {
 		case a == "-h" || a == "--help":
 			opts.showHelp = true
@@ -995,6 +999,9 @@ func parseArgs(args []string) (options, error) {
 			return opts, fmt.Errorf("unknown argument %q (try -h)", a)
 		}
 	}
+	if opts.verify && opts.emptyArg != "" {
+		return opts, fmt.Errorf("--verify: %s has an empty argument", opts.emptyArg)
+	}
 	if len(opts.matchArgs) > 0 {
 		m, err := parseMatches(opts)
 		if err != nil {
@@ -1021,6 +1028,23 @@ func parseArgs(args []string) (options, error) {
 		return opts, errors.New("--lines=+N is unsupported when --reverse or --follow is specified")
 	}
 	return opts, nil
+}
+
+// emptyVerifyArg reports whether args starts with an option that names
+// what is read, and an empty argument for it, as --file="$UNSET" gives.
+// Such an option is passed over; --verify refuses it, or the system's
+// journal would be checked, and pass, for one that was not looked at.
+func emptyVerifyArg(args []string) bool {
+	name, val, ok := strings.Cut(args[0], "=")
+	if !ok && len(args) > 1 {
+		val = args[1]
+		ok = true
+	}
+	switch name {
+	case "-i", "--file", "-D", "--directory", "-M", "--machine", "--root", "--image":
+		return ok && val == ""
+	}
+	return false
 }
 
 // addFiles takes one --file, which may be given several times and be a
@@ -1699,6 +1723,9 @@ func runQuery(opts options) error {
 			if err != nil {
 				return err
 			}
+			if opts.verify {
+				return runVerifyMachine(opts, m)
+			}
 			// Prefer control-socket dial: the container's slinit
 			// itself binds /run/slinit.socket during PID-1 setup, so
 			// this works even when the optional slinit-journald
@@ -1851,6 +1878,9 @@ func runQuery(opts options) error {
 		if opts.directory == "" {
 			if opts.namespace != "" {
 				return errors.New("--verify of a namespace requires --file PATH or --directory DIR")
+			}
+			if opts.userMode && !opts.systemMode {
+				return errors.New("--verify: a user's slinit keeps no journal files; name some with --file PATH or --directory DIR")
 			}
 			return runVerifySystem(opts, listBootsJournalDirs)
 		}
@@ -3033,7 +3063,16 @@ func runFromImage(opts options) error {
 	imgOpts.image = ""
 	imgOpts.directory = journalDir
 	imgOpts.foreignDir = true
-	return runFromDirectory(imgOpts)
+	return runImageJournal(imgOpts)
+}
+
+// runImageJournal is the query of an image whose journal is mounted at
+// opts.directory. --verify used to print the journal and exit 0.
+func runImageJournal(opts options) error {
+	if opts.verify {
+		return runVerifyDir(opts)
+	}
+	return runFromDirectory(opts)
 }
 
 // --- Sprint 3: journal namespaces ---
@@ -4007,6 +4046,119 @@ func runVerifySystem(opts options, dirs []string) error {
 	return runVerifyFiles(files, opts)
 }
 
+// runVerifyMachine is runVerifyFiles for the journal of the container m.
+// The key has to be given: the default one is this host's, and with it an
+// intact journal of a container that has its own would look changed.
+func runVerifyMachine(opts options, m *machine.Machine) error {
+	if opts.namespace != "" {
+		return errors.New("--verify of a namespace requires --file PATH or --directory DIR")
+	}
+	if opts.fssKeyPath == "" && opts.verifyKey == "" {
+		return fmt.Errorf("-M %s: --verify needs the container's key: --fss-key PATH or --verify-key KEY", m.Name)
+	}
+	files, err := machineJournalFiles(m)
+	if err != nil {
+		return fmt.Errorf("-M %s: %w", m.Name, err)
+	}
+	// As for a query: the PID may have been reused since lookupMachine.
+	if err := checkMachine(m); err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		return fmt.Errorf("-M %s: no binary journal files in the container", m.Name)
+	}
+	opts.foreignDir = true
+	return runVerifyFiles(files, opts)
+}
+
+// machineJournalFiles lists the binary journal files of m. The root
+// recorded for it does not have what is mounted in the container, such as
+// its /run, so the root of its process is looked in too, unless that is
+// this host's.
+func machineJournalFiles(m *machine.Machine) ([]string, error) {
+	var views []*machine.Machine
+	if m.Root != "" {
+		views = append(views, m)
+	}
+	host, err := os.Stat("/")
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.Stat(fmt.Sprintf("/proc/%d/root/", m.PID))
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(host, root) {
+		inside := *m
+		inside.Root = ""
+		views = append(views, &inside)
+	}
+	if len(views) == 0 {
+		return nil, errors.New("its root is this host's")
+	}
+	var files []string
+	var seen []os.FileInfo
+	for _, v := range views {
+		found, err := v.ListJournalFiles()
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range found {
+			if !strings.HasSuffix(f, ".journal") {
+				continue
+			}
+			st, err := os.Lstat(f)
+			if errors.Is(err, os.ErrNotExist) {
+				continue // rotated or vacuumed meanwhile
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !slices.ContainsFunc(seen, func(o os.FileInfo) bool { return os.SameFile(o, st) }) {
+				seen = append(seen, st)
+				files = append(files, f)
+			}
+		}
+	}
+	return files, nil
+}
+
+// verifyName is what --verify calls a file. One of a container is reached
+// through a descriptor, whose number says nothing, and was named there.
+func verifyName(opts options) string {
+	name := opts.sourceFile
+	if opts.machineTarget == "" || !opts.foreignDir {
+		return name
+	}
+	dir, base := filepath.Split(name)
+	if d, err := os.Readlink(filepath.Clean(dir)); err == nil {
+		base = filepath.Join(d, base)
+	}
+	name = opts.machineTarget + ":" + base
+	if q := strconv.Quote(name); q != `"`+name+`"` {
+		return q
+	}
+	return name
+}
+
+// openForVerify opens the file to verify. In another system's directory it
+// may have been replaced since it was listed: a link there is not followed,
+// and a pipe not waited for.
+func openForVerify(opts options) (*os.File, error) {
+	if !opts.foreignDir {
+		return os.Open(opts.sourceFile)
+	}
+	f, err := os.OpenFile(opts.sourceFile, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("%s: not a regular file", opts.sourceFile)
+	}
+	return f, nil
+}
+
 // runVerifyFiles is runVerify for each of files. Every file is checked and
 // reported; the result is an error when any failed.
 func runVerifyFiles(files []string, opts options) error {
@@ -4016,7 +4168,7 @@ func runVerifyFiles(files []string, opts options) error {
 		o.sourceFile = f
 		if err := runVerify(o); err != nil {
 			failed++
-			fmt.Fprintf(os.Stderr, "slinit-journalctl: %s: %v\n", f, err)
+			fmt.Fprintf(os.Stderr, "slinit-journalctl: %s: %v\n", verifyName(o), err)
 		}
 	}
 	if failed > 0 {
@@ -4035,32 +4187,38 @@ func runVerify(opts options) error {
 	if err != nil {
 		return err
 	}
-	res, err := journalbin.Verify(opts.sourceFile, key)
+	f, err := openForVerify(opts)
 	if err != nil {
 		return err
 	}
+	defer f.Close()
+	res, err := journalbin.VerifyFile(f, key)
+	if err != nil {
+		return err
+	}
+	name := verifyName(opts)
 	// A key was supplied, so the file is meant to be sealed. The flag
 	// saying it is lives in the unsealed header; clearing it made this a
 	// pass with nothing checked. systemd's journalctl still checks an
 	// unsealed file's structure and passes it; here --verify checks
 	// seals only, so a file without them fails.
 	if !res.SealingEnabled {
-		fmt.Printf("%s: FAIL: FSS not enabled on this file, nothing could be verified\n", opts.sourceFile)
+		fmt.Printf("%s: FAIL: FSS not enabled on this file, nothing could be verified\n", name)
 		return errors.New("verify: file is not sealed")
 	}
 	if res.OK() {
 		fmt.Printf("%s: OK (%d tags verified, %d entries sealed)\n",
-			opts.sourceFile, res.TagsChecked, res.EntriesSealed)
+			name, res.TagsChecked, res.EntriesSealed)
 		// Say what was NOT checked. A tail after the last tag is sealed
 		// by nothing — normal for a journal whose daemon was killed —
 		// and an unqualified "OK" would imply otherwise.
 		if res.UnsealedTailBytes > 0 {
 			fmt.Printf("%s: note: %d bytes after the last tag are unsealed and "+
-				"cannot be verified\n", opts.sourceFile, res.UnsealedTailBytes)
+				"cannot be verified\n", name, res.UnsealedTailBytes)
 		}
 		if res.NotClosed {
 			fmt.Printf("%s: note: the file was not closed (it is being written, or its "+
-				"daemon was killed)", opts.sourceFile)
+				"daemon was killed)", name)
 			switch {
 			case res.DamagedAt != 0:
 				fmt.Printf("; it is damaged from byte %d on, after its last seal, as a "+
@@ -4089,19 +4247,19 @@ func runVerify(opts options) error {
 		fmt.Printf("%s: TAMPER DETECTED: %d sealed entries are unreachable via the "+
 			"entry-array chain (%d tags verified) — entries were hidden without "+
 			"altering sealed bytes\n",
-			opts.sourceFile, res.HiddenEntries, res.TagsChecked)
+			name, res.HiddenEntries, res.TagsChecked)
 		return fmt.Errorf("verify: %d sealed entries hidden from the entry-array chain",
 			res.HiddenEntries)
 	}
 	if res.ForeignEntries > 0 {
 		fmt.Printf("%s: TAMPER DETECTED: the entry-array chain names %d offsets that "+
 			"are not ENTRY objects of the file (%d tags verified)\n",
-			opts.sourceFile, res.ForeignEntries, res.TagsChecked)
+			name, res.ForeignEntries, res.TagsChecked)
 		return fmt.Errorf("verify: %d foreign entries in the entry-array chain",
 			res.ForeignEntries)
 	}
 	fmt.Printf("%s: TAMPER DETECTED at tag offset %d (seqnum %d, %d prior tags OK)\n",
-		opts.sourceFile, res.FirstBadTagOffset, res.FirstBadTagSeqnum, res.TagsChecked)
+		name, res.FirstBadTagOffset, res.FirstBadTagSeqnum, res.TagsChecked)
 	return fmt.Errorf("verify: tamper at offset %d", res.FirstBadTagOffset)
 }
 

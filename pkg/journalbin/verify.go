@@ -119,14 +119,19 @@ func (v VerifyResult) OK() bool {
 // taken out whole, seal and all. The numbers of the entries are sealed with
 // them, and must follow each other.
 func Verify(path string, key *FSSKey) (VerifyResult, error) {
-	if key == nil {
-		return VerifyResult{}, fmt.Errorf("journalbin: verify needs an FSS key")
-	}
 	f, err := os.Open(path)
 	if err != nil {
 		return VerifyResult{}, fmt.Errorf("journalbin: verify open %s: %w", path, err)
 	}
 	defer f.Close()
+	return VerifyFile(f, key)
+}
+
+// VerifyFile is Verify for a file already open. It stays the caller's.
+func VerifyFile(f *os.File, key *FSSKey) (VerifyResult, error) {
+	if key == nil {
+		return VerifyResult{}, fmt.Errorf("journalbin: verify needs an FSS key")
+	}
 
 	// The size before the header: were the file being written, entries
 	// finished in between are then in the header, not after its tail.

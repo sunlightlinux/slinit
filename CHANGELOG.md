@@ -124,6 +124,10 @@ verified with `git tag -v`.
   The default stores all, as before.
 - **`slinit-journalctl --verify` alone checks the system's journal**, as
   journalctl does. It was an error without `--file` or `--directory`.
+  With `-M` it checks the container's files, with the key given by
+  `--fss-key` or `--verify-key`. With `--user`, or an empty argument to an
+  option that says what is read (`--verify --file="$UNSET"`), it is an
+  error.
 
 ### Fixed
 
@@ -182,6 +186,8 @@ verified with `git tag -v`.
   file is sealed with it. When the key cannot be read the events are
   written unsealed and a warning says so. The unsealed files of earlier
   releases still fail until they are vacuumed.
+- **`slinit-journalctl --image FILE --verify` printed the journal and
+  exited 0**, with nothing verified. It now verifies the image's files.
 - **`slinit-journald`: a journal that `-fss-key` was given for only later
   could not be verified that day.** The current file went on with seals in
   it and a header that says it has none. It is now rotated, and a sealed

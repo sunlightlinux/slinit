@@ -537,9 +537,17 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     **--fss-key**. With **--directory** every binary journal file under
     it is checked and reported, and the exit status is 1 when any fails
     (since 4.23.0). With neither, the system's journal is checked, as
-    with journalctl (since 4.25.0; before, it was an error). A file without seals fails: that is one written
-    before sealing was turned on, and the *shutdown-\** files that a
-    release before 4.25.0 wrote, until they are vacuumed.
+    with journalctl (since 4.25.0; before, it was an error). A file
+    without seals fails: that is one written before sealing was turned
+    on, and the *shutdown-\** files that a release before 4.25.0 wrote,
+    until they are vacuumed.
+
+    With **-M**, the journal files of the container are checked; its key
+    has to be given, with **--fss-key** or **--verify-key**, as the default
+    is this host's. With **--user** it is an error, as a user's slinit
+    keeps no journal files, and so is an empty argument to an option that
+    says what is read (**--file=**, **--directory=**, **--machine=**,
+    **--root=**, **--image=**), as an unset variable of a script gives.
 
     Two things are checked, and one is reported but not checkable. Each
     TAG's HMAC is recomputed over the entry and data bytes it covers, so
