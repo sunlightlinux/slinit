@@ -360,6 +360,8 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 		// rc-local.service, which slinit did not start.
 		{name: "remain forking, no main process", unit: "Type=forking\nGuessMainPID=no\nRemainAfterExit=yes",
 			want: []string{"remain-after-exit = yes", "guess-main-pid = no", "slice = system.slice"}},
+		{name: "remain forking", unit: "Type=forking\nRemainAfterExit=yes",
+			want: []string{"remain-after-exit = yes", "guess-main-pid = yes"}, warn: []string{"NOTE", "also after a crash"}},
 		{name: "remain forking, restart", unit: "Type=forking\nPIDFile=/run/x.pid\nRemainAfterExit=yes\nRestart=on-failure",
 			want: []string{"remain-after-exit = yes"}, warn: []string{"NOTE", "cannot tell how a daemon ended"}},
 		{name: "remain bad", unit: "RemainAfterExit=perhaps", warn: []string{"WARN", "RemainAfterExit=perhaps ignored"}},
@@ -405,6 +407,7 @@ func TestSystemdLifecycleQuietDefaults(t *testing.T) {
 		"RemainAfterExit=no", "WatchdogSec=0", "WatchdogSec=infinity", "SendSIGHUP=no",
 		"PermissionsStartOnly=false", "RestartSteps=0", "KillMode=control-group", "BusPolicy=talk org.x",
 		"SysVStartPriority=5", "TimeoutCleanSec=10",
+		"RemainAfterExit=yes\nType=forking\nGuessMainPID=no\nKillMode=process", // no daemon to follow
 	} {
 		_, warns, _ := lcConvert(t, unit)
 		for _, w := range warns {

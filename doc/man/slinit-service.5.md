@@ -2115,7 +2115,8 @@ error. Repeat the line for several targets.
     A **bgprocess** service may then have neither **pid-file** nor
     **guess-main-pid**: it is started when its launcher has succeeded.
     slinit cannot tell how a daemon ended, so one that ends is restarted
-    if **restart** is set, and leaves the service started if not. A
+    if **restart** is set, and leaves the service started if not, also
+    after a crash. A
     **scripted** service stays started in any case and does not need the
     setting. systemd's **RemainAfterExit=**. Default *no*.
 

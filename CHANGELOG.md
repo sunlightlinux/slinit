@@ -111,6 +111,8 @@ verified with `git tag -v`.
   `GuessMainPID=no`, no `PIDFile=`) did not start at all. Compatibility:
   such a converted unit now stays started until it is stopped, and is
   given `slice = system.slice` for its own cgroup, as in systemd.
+  slinit cannot tell how the daemon of a `Type=forking` unit ended, and
+  keeps the service started after a crash too; the converter says so.
   `slinitctl run -r` gives it to a `process` service, for which it was
   refused.
 

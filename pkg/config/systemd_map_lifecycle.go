@@ -927,11 +927,18 @@ func lcFinishRemain(cfg *SystemdConfig) []SystemdWarning {
 		return nil
 	}
 	cfg.setMapped("remain-after-exit", "yes")
-	if cfg.svcType == "bgprocess" && cfg.restart != "" && cfg.restart != "no" {
+	if cfg.svcType != "bgprocess" {
+		return nil
+	}
+	if cfg.restart != "" && cfg.restart != "no" {
 		return []SystemdWarning{{"NOTE", "RemainAfterExit=yes with Restart= on Type=forking: slinit cannot tell how a daemon " +
 			"ended, and restarts the service, where systemd keeps it active after a clean end"}}
 	}
-	return nil
+	if guess, _ := cfg.hasMapped("guess-main-pid"); cfg.pidFile != "" || guess == "yes" {
+		return []SystemdWarning{{"NOTE", "RemainAfterExit=yes on Type=forking: slinit cannot tell how a daemon ended, and " +
+			"keeps the service started also after a crash, where systemd marks it failed"}}
+	}
+	return nil // no daemon is followed, in systemd either
 }
 
 // lcLoneRef is a word that is one $VAR reference, which systemd splits
