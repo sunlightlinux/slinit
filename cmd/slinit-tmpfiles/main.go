@@ -1678,23 +1678,32 @@ func applyWrite(e entry) error {
 	// one, as systemd-tmpfiles does ("Not writing missing file"). It
 	// used to create it. O_NOFOLLOW refuses a symlink at the final
 	// component; symlinked directories on the way, such as
-	// /sys/class/backlight/*, are root's and still followed. O_NONBLOCK
-	// keeps a FIFO from blocking the open forever; anything but a
-	// regular file is then refused (sysfs and procfs knobs are regular
-	// files). O_TRUNC does nothing to a FIFO or device.
-	// w+ appends instead of replacing.
-	mode := unix.O_TRUNC
-	if e.plus {
-		mode = unix.O_APPEND
-	}
-	fd, err := unix.Openat(pfd, name, unix.O_WRONLY|mode|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	// /sys/class/backlight/*, are root's and still followed.
+	pathfd, err := unix.Openat(pfd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err == unix.ENOENT {
 		return nil
 	}
 	if err != nil {
 		return &os.PathError{Op: "open", Path: e.path, Err: err}
 	}
-	f, _, err := regularFile(fd, e.path)
+	defer unix.Close(pathfd)
+	var st unix.Stat_t
+	if err := unix.Fstat(pathfd, &st); err != nil {
+		return &os.PathError{Op: "stat", Path: e.path, Err: err}
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
+		return &os.PathError{Op: "open", Path: e.path, Err: unix.ELOOP}
+	}
+	// Anything but a regular file is refused (sysfs and procfs knobs are
+	// regular files), and so is a hard link a user may have made to
+	// another file: both before the file is opened and emptied.
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("%s: not a regular file", e.path)
+	}
+	if err := checkHardlink(&st, e.path); err != nil {
+		return err
+	}
+	f, err := openChecked(pathfd, &st, pfd, name, e)
 	if err != nil {
 		return err
 	}
@@ -1704,6 +1713,44 @@ func applyWrite(e entry) error {
 	}
 	return f.Close()
 }
+
+// openChecked opens for writing the file applyWrite has looked at, once: a
+// few of the kernel's files take one open at a time, or act on each. w
+// empties it, by O_TRUNC, which some of them act on (tracefs' filters); w+
+// appends. The file is reached through /proc, so it is that one whatever
+// the name is now; without /proc, by the name again and then compared.
+func openChecked(pathfd int, st *unix.Stat_t, pfd int, name string, e entry) (*os.File, error) {
+	flags := unix.O_WRONLY | unix.O_NONBLOCK | unix.O_NOCTTY | unix.O_CLOEXEC
+	trunc := unix.O_TRUNC
+	if e.plus {
+		flags, trunc = flags|unix.O_APPEND, 0
+	}
+	fd, err := unix.Open(filepath.Join(procSelfFD, strconv.Itoa(pathfd)), flags|trunc, 0)
+	byName := err == unix.ENOENT
+	if byName {
+		fd, err = unix.Openat(pfd, name, flags|unix.O_NOFOLLOW, 0)
+	}
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: e.path, Err: err}
+	}
+	f, now, err := regularFile(fd, e.path)
+	if err != nil || !byName {
+		return f, err
+	}
+	if now.Dev != st.Dev || now.Ino != st.Ino {
+		err = fmt.Errorf("%s changed while being opened", e.path)
+	} else if !e.plus {
+		err = f.Truncate(0)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// procSelfFD is a variable for the test without /proc.
+var procSelfFD = "/proc/self/fd"
 
 // missingPath reports an error resolving a line's parent that means the
 // path does not exist: a parent missing, or one that is not a directory.

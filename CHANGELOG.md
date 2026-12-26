@@ -178,6 +178,10 @@ verified with `git tag -v`.
   that wait at the same time now share the answer, which is never older
   than the question, and a `slinitctl` without an answer is ended after
   10 seconds.
+- **`slinit-tmpfiles`: `w` and `w+` refuse a file with more than one hard
+  link while `fs.protected_hardlinks` is off**, as `f`, `F`, `z` and the
+  other types already did. Such a link can be a user's, to a file that is
+  not theirs. The file is emptied only once it has passed the checks.
 
 ## [4.24.2] — 2026-12-26
 
