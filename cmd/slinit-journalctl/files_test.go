@@ -55,3 +55,19 @@ func TestSeveralFiles(t *testing.T) {
 		t.Error("a pattern that matches nothing gave no error")
 	}
 }
+
+// An empty --file sorted before the others and stood for "no file": the
+// live journal was read and the files named were not.
+func TestEmptyFileArgument(t *testing.T) {
+	for _, args := range [][]string{
+		{"--file=", "--file=x.journal"}, {"-i", "x.journal", "-i", ""},
+	} {
+		opts, err := parseArgs(args)
+		if err != nil || opts.sourceFile != "x.journal" || !slices.Equal(opts.fileList(), []string{"x.journal"}) {
+			t.Errorf("%q: %q, %q, %v", args, opts.sourceFile, opts.files, err)
+		}
+	}
+	if opts, err := parseArgs([]string{"--file="}); err != nil || opts.sourceFile != "" || len(opts.files) != 0 {
+		t.Errorf("only an empty one: %q, %q, %v", opts.sourceFile, opts.files, err)
+	}
+}

@@ -1026,8 +1026,11 @@ func parseArgs(args []string) (options, error) {
 // addFiles takes one --file, which may be given several times and be a
 // shell pattern, as journalctl's. A pattern that matches nothing is a name:
 // opening it gives the error. A second --file used to replace the first
-// without a word.
+// without a word. An empty one, as --file="$UNSET" gives, names no file.
 func (o *options) addFiles(arg string) {
+	if arg == "" {
+		return
+	}
 	names := []string{arg}
 	if _, err := os.Lstat(arg); err != nil {
 		if m, err := filepath.Glob(arg); err == nil {
