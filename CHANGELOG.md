@@ -26,6 +26,11 @@ verified with `git tag -v`.
 
 ### Security
 
+- **`slinit-supervise-daemon`: `--user` with a numeric uid takes that
+  user's group.** The uid was looked up as a name only, so without
+  `--group` the daemon kept the caller's primary group, root's for a
+  service script. The user's name worked, as both do in
+  `slinit-start-stop-daemon`.
 - **`sd_notify`: a message from a sender that is gone is not taken for
   that of the process which has its pid now.** The kernel says when the
   sender of a message had been reaped before slinit read it (Linux 6.5);

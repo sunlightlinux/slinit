@@ -429,14 +429,9 @@ func daemonCredential(opts Options) (*syscall.Credential, error) {
 // added; just gid when the user has no entry to look the list up in.
 func userGroups(name string, gid uint32) []uint32 {
 	groups := []uint32{gid}
-	u, err := user.Lookup(name)
+	u, err := lookupUser(name)
 	if err != nil {
-		if _, nerr := strconv.Atoi(name); nerr != nil {
-			return groups
-		}
-		if u, err = user.LookupId(name); err != nil {
-			return groups
-		}
+		return groups
 	}
 	ids, err := u.GroupIds()
 	if err != nil {
@@ -494,12 +489,20 @@ func lookupGID(s string) (int, error) {
 	return strconv.Atoi(g.Gid)
 }
 
-func lookupPrimaryGID(u string) (int, error) {
-	usr, err := user.Lookup(u)
+func lookupPrimaryGID(name string) (int, error) {
+	u, err := lookupUser(name)
 	if err != nil {
 		return -1, err
 	}
-	return strconv.Atoi(usr.Gid)
+	return strconv.Atoi(u.Gid)
+}
+
+// lookupUser finds the passwd entry of a user given by name or uid.
+func lookupUser(name string) (*user.User, error) {
+	if _, nerr := strconv.Atoi(name); nerr == nil {
+		return user.LookupId(name)
+	}
+	return user.Lookup(name)
 }
 
 func processAlive(pid int) bool {

@@ -98,3 +98,28 @@ func TestDaemonCredentialGroupOnly(t *testing.T) {
 		t.Errorf("unknown uid: groups %v, want [4000000002]", cred.Groups)
 	}
 }
+
+// --user with a uid takes that user's group, as with the name: looked up as
+// a name only, the uid left the caller's (root's) group on the daemon.
+func TestDaemonCredentialNumericUser(t *testing.T) {
+	// A user whose group is not ours, or the test could not tell.
+	var u *user.User
+	for _, name := range []string{"nobody", "daemon", "bin", "mail", "root"} {
+		if e, err := user.Lookup(name); err == nil && e.Gid != strconv.Itoa(os.Getgid()) {
+			u = e
+			break
+		}
+	}
+	if u == nil {
+		t.Skip("no user with another group")
+	}
+	for _, spec := range []string{u.Username, u.Uid} {
+		cred, err := daemonCredential(Options{User: spec})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strconv.Itoa(int(cred.Gid)); got != u.Gid {
+			t.Errorf("--user %s: gid %s, want %s's %s", spec, got, u.Username, u.Gid)
+		}
+	}
+}
