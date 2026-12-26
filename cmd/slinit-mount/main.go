@@ -643,7 +643,15 @@ func main() {
 	for key := range d.pending {
 		d.cancelPending(key)
 	}
-	if single != nil && shuttingDown() {
+	stopping := false
+	if single != nil {
+		var err error
+		if stopping, err = shuttingDown(); err != nil {
+			logger.Printf("%v; what is mounted stays", err)
+			stopping = true
+		}
+	}
+	if stopping {
 		// Services may still use what is mounted there: slinit unmounts
 		// it once they are gone (cmdUmount).
 		for _, mi := range d.fdMap {

@@ -51,7 +51,11 @@ them. They call **mount**(8), **umount**(8), **swapon**(8) and
 **slinit-mount umount** [**-l**] [**-f**] *WHERE*
 :   Unmounts every mount stacked on *WHERE*. During a shutdown a local
     one is left to slinit, which unmounts what is left when all processes
-    are gone.
+    are gone. slinit is asked whether one is under way; while its boot
+    service is stopped it counts as one. Without an answer within 5 seconds
+    nothing is unmounted and the exit status is 1. **swapoff** does the
+    same. Under a slinit whose control socket is not at the default path,
+    *$SLINIT_SOCKET_PATH* has to be in its environment for it to be asked.
 
 **slinit-mount swapon** [**-o** *OPTIONS*] [**\--device-timeout** *SECONDS*] *WHAT*, **slinit-mount swapoff** *WHAT*
 :   Start and stop swapping on a device or a file.

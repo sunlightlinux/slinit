@@ -18,6 +18,7 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/fstab"
 	"github.com/sunlightlinux/slinit/pkg/mounts"
+	"github.com/sunlightlinux/slinit/pkg/service"
 	"golang.org/x/sys/unix"
 )
 
@@ -402,9 +403,15 @@ func cmdUmount(args []string) error {
 	// At shutdown the services that use the mount without naming it may
 	// still run. slinit unmounts every filesystem once no process is left;
 	// one that needs the network has to go before that is taken down.
-	if !mounts.IsNetwork(on.VFSType) && !hasOption(on.MntOps, "_netdev") && shuttingDown() {
-		fmt.Printf("slinit-mount: %s is left to the end of the shutdown\n", where)
-		return nil
+	// Without an answer it stays too: an unmount under running services
+	// loses them their files, a mount left behind only stays.
+	if !mounts.IsNetwork(on.VFSType) && !hasOption(on.MntOps, "_netdev") {
+		if stopping, err := shuttingDown(); err != nil {
+			return fmt.Errorf("%s is left mounted: %w", where, err)
+		} else if stopping {
+			fmt.Printf("slinit-mount: %s is left to the end of the shutdown\n", where)
+			return nil
+		}
 	}
 	argv := []string{"umount"}
 	if !fromBusybox("umount") {
@@ -480,7 +487,9 @@ func cmdSwapoff(args []string) error {
 	if on, err := swapIsOn(rest[0]); err != nil || !on {
 		return err
 	}
-	if shuttingDown() {
+	if stopping, err := shuttingDown(); err != nil {
+		return fmt.Errorf("%s is left in use as swap: %w", rest[0], err)
+	} else if stopping {
 		// Reading it all back takes memory the running services use.
 		fmt.Printf("slinit-mount: %s is left to the end of the shutdown\n", rest[0])
 		return nil
@@ -528,39 +537,63 @@ func sameNode(a, b os.FileInfo) bool {
 	return ok1 && ok2 && a.Mode().Type() == os.ModeDevice && b.Mode().Type() == os.ModeDevice && x.Rdev == y.Rdev
 }
 
-// systemStopping asks slinit whether a shutdown is under way: it then
-// answers a wake of its boot service with that, whatever state the service
-// is in by now. Outside of one the wake does nothing, as nothing depends on
-// the boot service. No answer is a no.
-func systemStopping() bool {
-	conn, err := net.DialTimeout("unix", resolveSocketPath(""), 2*time.Second)
+// systemStopping asks slinit whether a shutdown is under way, by reading the
+// state of its boot service: a shutdown wants that one stopped from its
+// first moment on. A boot service stopped by hand, or one that failed, looks
+// the same and counts as a shutdown: what stays mounted then can be unmounted
+// with umount(8). An error means no answer.
+func systemStopping() (bool, error) {
+	stopping, err := bootServiceDown(resolveSocketPath(""), shutdownAnswer)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("slinit does not say whether the system is shutting down: %w", err)
+	}
+	return stopping, nil
+}
+
+// shutdownAnswer is how long slinit may take to answer.
+const shutdownAnswer = 5 * time.Second
+
+func bootServiceDown(socket string, limit time.Duration) (bool, error) {
+	conn, err := net.DialTimeout("unix", socket, limit)
+	if err != nil {
+		return false, err
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	conn.SetDeadline(time.Now().Add(limit))
 	s := &controlSession{conn: conn}
-	ask := func(cmd uint8, payload []byte) (uint8, []byte) {
-		if control.WritePacket(conn, cmd, payload) != nil {
-			return 0, nil
-		}
-		rply, data, err := s.readReply()
-		if err != nil {
-			return 0, nil
-		}
-		return rply, data
+	if err := s.handshake(); err != nil {
+		return false, err
 	}
-	if s.handshake() != nil || control.WritePacket(conn, control.CmdBootTime, nil) != nil {
-		return false
+	if err := control.WritePacket(conn, control.CmdBootTime, nil); err != nil {
+		return false, err
 	}
 	boot, err := control.ReadBootTime(s.readReply)
-	if err != nil || boot.BootSvcName == "" {
-		return false
+	if err != nil {
+		return false, err
 	}
-	rply, data := ask(control.CmdFindService, control.EncodeServiceName(boot.BootSvcName))
+	// Of a service that is loaded: this command loads none.
+	if err := control.WritePacket(conn, control.CmdFindService, control.EncodeServiceName(boot.BootSvcName)); err != nil {
+		return false, err
+	}
+	rply, data, err := s.readReply()
+	if err != nil {
+		return false, err
+	}
 	if rply != control.RplyServiceRecord || len(data) < 5 {
-		return false
+		return false, fmt.Errorf("boot service %q: %s", boot.BootSvcName, control.ReplyWord(rply))
 	}
-	rply, _ = ask(control.CmdWakeService, append(data[1:5:5], 0))
-	return rply == control.RplyShuttingDown
+	if err := control.WritePacket(conn, control.CmdServiceStatus5, data[1:5]); err != nil {
+		return false, err
+	}
+	if rply, data, err = s.readReply(); err != nil {
+		return false, err
+	}
+	if rply != control.RplyServiceStatus {
+		return false, fmt.Errorf("status of the boot service: %s", control.ReplyWord(rply))
+	}
+	st, err := control.DecodeServiceStatus5(data)
+	if err != nil {
+		return false, err
+	}
+	return st.State == service.StateStopping || st.TargetState == service.StateStopped, nil
 }

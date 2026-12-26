@@ -32,7 +32,7 @@ func tools(t *testing.T, busybox bool) *[][]string {
 	execTool, runTool = run, run
 	fromBusybox = func(string) bool { return busybox }
 	optionSupported = func(_, o string) bool { return o == "has" }
-	shuttingDown = func() bool { return false }
+	shuttingDown = func() (bool, error) { return false, nil }
 	swapsPath, udevRunDir, devicePoll = filepath.Join(t.TempDir(), "swaps"), t.TempDir(), time.Millisecond
 	return &ran
 }
@@ -174,11 +174,15 @@ func TestSwapCommands(t *testing.T) {
 	if err := cmdSwapon([]string{file}); err != nil || len(*ran) != 0 {
 		t.Errorf("%v, ran %q", err, *ran)
 	}
-	shuttingDown = func() bool { return true }
+	shuttingDown = func() (bool, error) { return true, nil }
 	if err := cmdSwapoff([]string{file}); err != nil || len(*ran) != 0 {
 		t.Errorf("at shutdown: %v, ran %q", err, *ran)
 	}
-	shuttingDown = func() bool { return false }
+	shuttingDown = func() (bool, error) { return false, errors.New("no answer") }
+	if err := cmdSwapoff([]string{file}); err == nil || len(*ran) != 0 {
+		t.Errorf("without an answer: %v, ran %q", err, *ran)
+	}
+	shuttingDown = func() (bool, error) { return false, nil }
 	if err := cmdSwapoff([]string{file}); err != nil || len(*ran) != 1 {
 		t.Errorf("%v, ran %q", err, *ran)
 	}
@@ -205,11 +209,15 @@ func TestUmountCommand(t *testing.T) {
 			t.Skipf("no tmpfs mount here: %v", err)
 		}
 	}
-	shuttingDown = func() bool { return true }
+	shuttingDown = func() (bool, error) { return true, nil }
 	if err := cmdUmount([]string{where}); err != nil || len(*ran) != 0 {
 		t.Errorf("at shutdown: %v, ran %q", err, *ran)
 	}
-	shuttingDown = func() bool { return false }
+	shuttingDown = func() (bool, error) { return false, errors.New("no answer") }
+	if err := cmdUmount([]string{where}); err == nil || len(*ran) != 0 {
+		t.Errorf("without an answer: %v, ran %q", err, *ran)
+	}
+	shuttingDown = func() (bool, error) { return false, nil }
 	failed := errors.New("busy")
 	runTool = func([]string) error { return failed }
 	if err := cmdUmount([]string{where}); !errors.Is(err, failed) {
