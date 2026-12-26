@@ -2273,8 +2273,9 @@ apply OS-level changes:
     directly. With fs.protected_hardlinks off, a file
     with more than one hard link is refused in a directory a non-root
     user owns or that is group- or other-writable, whoever owns it
-    (*root:foo 0770*, a sticky */tmp*); in one only root can write it
-    opens. So is a symbolic link of root's with more than one hard
+    (*root:foo 0770*, a sticky */tmp*), and so is one whose name is
+    changed while slinit opens it (since 4.25.0); in one only root can
+    write it opens. So is a symbolic link of root's with more than one hard
     link in a group- or other-writable directory, which that user
     could have linked there from elsewhere.
 

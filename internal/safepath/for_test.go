@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -178,5 +179,47 @@ func TestHardlinkedSymlinkInWritableDir(t *testing.T) {
 			t.Errorf("mode %v hardlink %v protected %v: file in the link's target: %v",
 				c.mode, c.hardlink, c.protected, serr)
 		}
+	}
+}
+
+// A file whose name goes right after the open is another's by its one name
+// left, and is not opened; one made that moment is, and one just written to.
+func TestOpenFileForNameGone(t *testing.T) {
+	old, oldSleep := HardlinksProtected, soleNameSleep
+	defer func() { HardlinksProtected, soleNameSleep, afterOpenHook = old, oldSleep, nil }()
+	HardlinksProtected = func() bool { return false }
+	soleNameSleep = func(time.Duration) { t.Error("waited, which PID 1 must not") }
+	self := uint32(os.Geteuid())
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	other, name := filepath.Join(t.TempDir(), "other"), filepath.Join(dir, "out.log")
+	if err := os.WriteFile(other, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(other, name); err != nil {
+		t.Skip(err)
+	}
+	open := func() (*os.File, error) {
+		fd, err := OpenFileFor(name, unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND, 0o600, self)
+		if err != nil {
+			return nil, err
+		}
+		return os.NewFile(uintptr(fd), name), nil
+	}
+	afterOpenHook = func() { os.Remove(name) }
+	if f, err := open(); err == nil {
+		f.Close()
+		t.Error("opened a file by a name that is gone")
+	}
+	afterOpenHook = nil
+	for i := 0; i < 50; i++ { // made, then opened again as soon as written
+		f, err := open()
+		if err != nil {
+			t.Fatalf("open %d: %v", i, err)
+		}
+		f.WriteString("line\n")
+		f.Close()
 	}
 }

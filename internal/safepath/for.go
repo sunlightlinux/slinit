@@ -51,10 +51,9 @@ func OpenFileFor(path string, flags int, perm, self uint32) (int, error) {
 	return openFileFor(path, flags, perm, self, false)
 }
 
-// openFileFor is OpenFileFor; with sole the file must also have no name but
-// path in a directory others can write (SoleName, which may wait a little:
-// not for PID 1).
-func openFileFor(path string, flags int, perm, self uint32, sole bool) (int, error) {
+// openFileFor is OpenFileFor; with wait it may wait a little to make sure
+// that the file has no name but path (SoleName): not for PID 1.
+func openFileFor(path string, flags int, perm, self uint32, wait bool) (int, error) {
 	pfd, name, err := OpenParentFor(path, self)
 	if err != nil {
 		return -1, err
@@ -77,17 +76,26 @@ func openFileFor(path string, flags int, perm, self uint32, sole bool) (int, err
 	// directory only root (or self) can write, an administrator's own,
 	// keeps working.
 	var dst, st unix.Stat_t
-	if unix.Fstat(pfd, &dst) == nil && othersCanWrite(&dst, self) &&
-		unix.Fstat(fd, &st) == nil && st.Mode&unix.S_IFMT != unix.S_IFDIR &&
-		(st.Nlink > 1 || sole && !SoleName(pfd, name, &st)) && !HardlinksProtected() {
+	if unix.Fstat(pfd, &dst) != nil || !othersCanWrite(&dst, self) || unix.Fstat(fd, &st) != nil ||
+		st.Mode&unix.S_IFMT == unix.S_IFDIR || HardlinksProtected() {
+		return fd, nil
+	}
+	if st.Nlink > 1 {
 		unix.Close(fd)
-		if st.Nlink <= 1 {
-			return -1, &os.PathError{Op: "open", Path: path,
-				Err: errors.New("its names changed while it was looked at (fs.protected_hardlinks is off)")}
-		}
 		return -1, &os.PathError{Op: "open", Path: path,
 			Err: fmt.Errorf("refusing a file with %d hard links in a directory others can write "+
 				"(owner %d, mode %#o; fs.protected_hardlinks is off)", st.Nlink, dst.Uid, dst.Mode&0o7777)}
+	}
+	// One link, but by this name? It may be gone since the open, and the
+	// one left be another file's.
+	sole := soleNameAtOnce
+	if wait {
+		sole = SoleName
+	}
+	if !sole(pfd, name, &st) {
+		unix.Close(fd)
+		return -1, &os.PathError{Op: "open", Path: path,
+			Err: errors.New("its names changed while it was looked at (fs.protected_hardlinks is off)")}
 	}
 	return fd, nil
 }

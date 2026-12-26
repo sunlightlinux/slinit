@@ -185,3 +185,52 @@ func TestSoleNameHalfRemoved(t *testing.T) {
 		t.Error("settleDir read a directory that is gone")
 	}
 }
+
+// soleNameAtOnce never waits. It takes a file that is written to all the time,
+// and a name that is missing at any one of its looks is not the file's.
+func TestSoleNameAtOnce(t *testing.T) {
+	oldStat, oldSettle, oldSleep, oldClock := soleNameStat, soleNameSettle, soleNameSleep, soleNameClock
+	t.Cleanup(func() {
+		soleNameStat, soleNameSettle, soleNameSleep, soleNameClock = oldStat, oldSettle, oldSleep, oldClock
+	})
+	dirfd, _, st := soleNameDir(t)
+	soleNameSleep = func(time.Duration) { t.Error("waited") }
+	const now = int64(1_000_000_000_500_000_000)
+	soleNameClock = func(_ int32, ts *unix.Timespec) error { *ts = unix.NsecToTimespec(now); return nil }
+	settles := 0
+	soleNameSettle = func(fd int) error { settles++; return oldSettle(fd) }
+	const old = -time.Hour
+	for _, c := range []struct {
+		name    string
+		ctime   time.Duration // from now, old or how much later at each look
+		gone    int           // the look, from 0, that does not find it
+		want    bool
+		settles int
+	}{
+		{"an old one", old, 100, true, 1},
+		{"an old one, gone", old, 1, false, 1},
+		{"written to all the time", time.Microsecond, 100, true, soleNameLooks},
+		{"just made", 0, 100, true, soleNameLooks},
+		{"just made, gone at once", 0, 0, false, 0},
+		{"just made, gone at the last look", 0, soleNameLooks, false, soleNameLooks},
+	} {
+		looks := 0
+		settles = 0
+		soleNameStat = func(fd int, name string, cur *unix.Stat_t, flags int) error {
+			*cur = st
+			ctime := now + int64(c.ctime)
+			if c.ctime != old {
+				ctime = now + int64(c.ctime)*int64(looks)
+			}
+			cur.Ctim = unix.NsecToTimespec(ctime)
+			looks++
+			if looks > c.gone {
+				return unix.ENOENT
+			}
+			return nil
+		}
+		if got := soleNameAtOnce(dirfd, "f", &st); got != c.want || settles != c.settles {
+			t.Errorf("%s: %v after %d looks, want %v after %d", c.name, got, settles, c.want, c.settles)
+		}
+	}
+}

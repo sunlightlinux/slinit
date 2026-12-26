@@ -1,6 +1,7 @@
 package safepath
 
 import (
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -106,13 +107,7 @@ func SoleName(dirfd int, name string, st *unix.Stat_t) bool {
 			soleNameClock(unix.CLOCK_REALTIME, &to) != nil {
 			return false
 		}
-		ctime := unix.TimespecToNsec(cur.Ctim)
-		// Less what a file system that keeps microseconds rounds off.
-		begin := unix.TimespecToNsec(from) - int64(time.Microsecond)
-		if cur.Ctim.Nsec == 0 { // the file system may keep whole seconds
-			begin -= from.Nano() % int64(time.Second)
-		}
-		if ctime < begin || ctime > unix.TimespecToNsec(to) {
+		if notSetBetween(cur.Ctim, from, to) {
 			if soleNameSettle(dirfd) != nil || !isSoleName(dirfd, name, st, &again) {
 				return false
 			}
@@ -128,4 +123,50 @@ func SoleName(dirfd int, name string, st *unix.Stat_t) bool {
 		}
 		soleNameSleep(step)
 	}
+}
+
+// notSetBetween reports whether ctime cannot be one the kernel set from
+// from, by the coarse clock, to to.
+func notSetBetween(ctime, from, to unix.Timespec) bool {
+	// Less what a file system that keeps microseconds rounds off.
+	begin := unix.TimespecToNsec(from) - int64(time.Microsecond)
+	if ctime.Nsec == 0 { // the file system may keep whole seconds
+		begin -= from.Nano() % int64(time.Second)
+	}
+	ns := unix.TimespecToNsec(ctime)
+	return ns < begin || ns > unix.TimespecToNsec(to)
+}
+
+// soleNameLooks is how often soleNameAtOnce looks again at a file whose ctime
+// does not settle it.
+const soleNameLooks = 32
+
+// soleNameAtOnce is SoleName for a caller that must not wait, such as PID 1
+// opening a log-file. A ctime older than the first look settles it as there.
+// A log written to until a moment ago has a newer one, and refusing it would
+// keep the service from starting. Its name is looked up several times then,
+// with settleDir before each: a name that is not the file's one name would
+// have to be back, and half removed again, at every single look. That is not
+// proof, as the ctime is, but close to it, in some 200 microseconds. The looks
+// come at random moments, not in step with whoever changes the names.
+func soleNameAtOnce(dirfd int, name string, st *unix.Stat_t) bool {
+	var from, to unix.Timespec
+	var first, again unix.Stat_t
+	if soleNameClock(unix.CLOCK_REALTIME_COARSE, &from) != nil ||
+		!isSoleName(dirfd, name, st, &first) ||
+		soleNameClock(unix.CLOCK_REALTIME, &to) != nil {
+		return false
+	}
+	old := notSetBetween(first.Ctim, from, to)
+	for i := 0; i < soleNameLooks; i++ {
+		if soleNameSettle(dirfd) != nil || !isSoleName(dirfd, name, st, &again) {
+			return false
+		}
+		if old && again.Ctim == first.Ctim {
+			return true
+		}
+		for end := time.Now().Add(rand.N(8 * time.Microsecond)); time.Now().Before(end); {
+		}
+	}
+	return true
 }
