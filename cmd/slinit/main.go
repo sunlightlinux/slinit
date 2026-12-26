@@ -3917,8 +3917,9 @@ var (
 // about to reset anyway, instead of holding it for ever. Every other
 // kind disarms it as before, as systemd does: a halted machine must
 // stay halted, and a soft-rebooted slinit may not feed it. A kexec'd
-// kernel may not either, so a kexec keeps it only when asked to. Nor does a container hand it over: its reboot ends the
-// container, not the machine the device would reset.
+// kernel may not either, so a kexec keeps it only when asked to. Nor does
+// a container hand it over: its reboot ends the container, not the machine
+// the device would reset.
 func watchdogForShutdown(wd *watchdog.Late, st service.ShutdownType, containerMode bool, logger *logging.Logger) {
 	var timeout time.Duration
 	switch st {
