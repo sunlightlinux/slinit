@@ -288,11 +288,7 @@ func (m *manager) sweepOrphanScopes() {
 			_ = os.Remove(stoppingNote(n.Name()))
 		}
 	}
-	b, err := os.ReadFile(filepath.Join(stateRoot, "next-session-id"))
-	if err != nil {
-		return
-	}
-	last, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+	last, err := lastSessionNumber()
 	if err != nil {
 		return
 	}

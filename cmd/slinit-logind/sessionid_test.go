@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -81,23 +80,59 @@ func TestSessionIDSkipsLiveSessions(t *testing.T) {
 	}
 }
 
-// A counter that cannot be read says nothing about which ids are taken, so
-// there is no session: it counted as 0, and the counter was then written
-// anew from there.
-func TestSessionIDUnreadableCounterIsAnError(t *testing.T) {
+// A counter that cannot be read keeps nobody from logging in: ids go on
+// after those in use, and it is replaced.
+func TestSessionIDUnreadableCounterIsReplaced(t *testing.T) {
 	sessionRoots(t)
+	orig := readSessionCounter
+	t.Cleanup(func() { readSessionCounter = orig })
+	readSessionCounter = func(path string) ([]byte, error) {
+		return nil, &os.PathError{Op: "read", Path: path, Err: syscall.EIO}
+	}
 	counter := filepath.Join(stateRoot, "next-session-id")
-	if err := os.Mkdir(counter, 0o755); err != nil { // read fails with EISDIR, for root too
+	if err := os.WriteFile(counter, []byte("1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Were the error taken for a 0, the write after it would fail as well,
-	// on the rename: what is asked for is that it is not tried.
-	id, err := nextSessionID()
-	if !errors.Is(err, syscall.EISDIR) {
-		t.Errorf("nextSessionID: %q, %v, want the error of the read", id, err)
+	writeRecord(t, "c4", "")
+	makeScope(t, sessionCgroupRoot, "c9", true)
+	for _, want := range []string{"c10", "c11"} {
+		id, err := nextSessionID()
+		if err != nil || id != want {
+			t.Fatalf("next id %q, %v, want %s (c4 and c9 are in use)", id, err, want)
+		}
+		writeRecord(t, id, "")
 	}
-	if fileExists(counter + ".tmp") {
-		t.Error("a new counter was written")
+	if b, err := os.ReadFile(counter); err != nil || string(b) != "11" {
+		t.Errorf("the counter is %q, %v, want 11", b, err)
+	}
+}
+
+// After the last number there is comes the first that is free, not c0.
+func TestSessionIDPastTheLastNumber(t *testing.T) {
+	sessionRoots(t)
+	if err := os.WriteFile(filepath.Join(stateRoot, "next-session-id"), []byte("18446744073709551614"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeRecord(t, "c18446744073709551615", "")
+	writeRecord(t, "c1", "")
+	if id, err := nextSessionID(); err != nil || id != "c2" {
+		t.Errorf("next id %q, %v, want c2", id, err)
+	}
+}
+
+// A start without the counter still removes the scopes that are left.
+func TestSweepOrphanScopesWithoutTheCounter(t *testing.T) {
+	sessionRoots(t)
+	left := makeScope(t, sessionCgroupRoot, "c3", false)
+	live := makeScope(t, sessionCgroupRoot, "c4", false)
+	writeRecord(t, "c4", live)
+	m := &manager{scopes: testReaper(t, &fakeCgroup{})}
+	m.sweepOrphanScopes()
+	if fileExists(left) {
+		t.Error("the empty scope c3 is still there")
+	}
+	if !fileExists(live) {
+		t.Error("the scope of session c4 is gone")
 	}
 }
 

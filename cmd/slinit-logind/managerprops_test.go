@@ -264,6 +264,9 @@ func TestNCurrentInhibitorsCountsHeldLocks(t *testing.T) {
 // which is what findSessionByCgroup and libelogind's first-component
 // parse rely on.
 func TestSessionCgroupPrefix(t *testing.T) {
+	orig := sessionCgroupRoot
+	sessionCgroupRoot = shippedSessionCgroupRoot
+	t.Cleanup(func() { sessionCgroupRoot = orig })
 	m := &manager{inhibitors: newInhibitRegistry()}
 	var got any
 	for _, mp := range managerPropSpec {

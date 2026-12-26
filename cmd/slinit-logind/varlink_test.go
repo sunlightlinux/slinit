@@ -678,7 +678,9 @@ func TestInvalidArgsAllNamed(t *testing.T) {
 // that D-Bus names, not EIO whatever it was.
 func TestVarlinkCreateSessionErrno(t *testing.T) {
 	m, path := vlRootManager(t)
-	if err := os.Mkdir(filepath.Join(stateRoot, "next-session-id"), 0o755); err != nil {
+	// The counter cannot be written: a directory, not empty so that it stays,
+	// is where the new one is to go. This fails for root too.
+	if err := os.MkdirAll(filepath.Join(stateRoot, "next-session-id.tmp", "x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	pid := liveChild(t)

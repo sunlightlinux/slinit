@@ -378,9 +378,10 @@ verified with `git tag -v`.
   counted as 0. The ids then started again at the first with no session
   of that name, while the scope of an earlier session, or the note that
   it was being stopped, could still be there under the same id. Now a
-  counter that cannot be read refuses the login, one that is lost or of
-  no use goes on after the highest id in use, and an id with a session,
-  a scope or such a note is always skipped.
+  counter that is lost, cannot be read or is of no use goes on after the
+  highest id in use, and an id with a session, a scope or such a note is
+  always skipped. Scopes left from before a restart are looked after
+  without the counter too.
 - **slinit-logind: Varlink `ListUsers` does not wait for a directory
   server.** It asked libc for the group of each user who is not in
   `/etc/passwd`. With LDAP or the like not answering, that took two

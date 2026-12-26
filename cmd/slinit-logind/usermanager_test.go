@@ -47,6 +47,7 @@ func TestMain(m *testing.M) {
 	stateRoot = noStateRoot
 	// Nor look among its cgroups for session ids in use: one may well be
 	// a c1, the session the tests run in.
+	shippedSessionCgroupRoot = sessionCgroupRoot
 	sessionCgroupRoot = filepath.Join(rt, "cgroup")
 	// Nor write the host's sleep modes: HibernateMode= has a default
 	// (platform shutdown), written before every hibernation. Stand-ins
@@ -75,6 +76,9 @@ const swapsHeader = "Filename Type Size Used Priority\n"
 
 // shippedUserStopDelay is the default as built, before TestMain.
 var shippedUserStopDelay time.Duration
+
+// shippedSessionCgroupRoot is where sessions go, before TestMain.
+var shippedSessionCgroupRoot string
 
 func TestUserStopDelayDefault(t *testing.T) {
 	if shippedUserStopDelay != 10*time.Second {

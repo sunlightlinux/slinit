@@ -144,29 +144,19 @@ var sessionMu sync.Mutex
 // /run/slinit-logind/next-session-id — a bare integer counter file.
 //
 // The counter is replaced through a temporary file and a rename, so a
-// write that fails on a full /run leaves the last one. One that cannot be
-// read is an error, and the login is refused: any number made up here could
-// be a session's. One that is not there (the first login of a boot) or
-// makes no sense starts after the highest id anything still goes by.
-// Whatever it says, an id in use is skipped (sessionIDInUse).
+// write that fails on a full /run leaves the last one. An id in use is
+// skipped whatever the counter says (sessionIDInUse).
 func nextSessionID() (string, error) {
 	path := filepath.Join(stateRoot, "next-session-id")
-	b, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	n, err := lastSessionNumber()
+	if err != nil {
 		return "", err
-	}
-	n, perr := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
-	if err != nil || perr != nil || n == math.MaxUint64 {
-		if err == nil {
-			fmt.Fprintf(os.Stderr, "slinit-logind: %s holds %s, not a session number; counting on from the sessions there are\n", path, logQuote(string(b)))
-		}
-		if n, err = highestSessionID(); err != nil {
-			return "", err
-		}
 	}
 	var id string
 	for {
-		n++
+		if n++; n == 0 { // past the last number there is
+			n = 1
+		}
 		id = "c" + strconv.FormatUint(n, 10)
 		used, err := sessionIDInUse(id)
 		if err != nil {
@@ -187,12 +177,35 @@ func nextSessionID() (string, error) {
 	return id, nil
 }
 
+// readSessionCounter is a variable for the tests.
+var readSessionCounter = os.ReadFile
+
+// lastSessionNumber is the number of the last id given out. A counter that
+// is not there (the first login of a boot), cannot be read or makes no
+// sense does not keep anyone from logging in: the highest id that anything
+// still goes by stands in for it, and the next id replaces the file.
+func lastSessionNumber() (uint64, error) {
+	path := filepath.Join(stateRoot, "next-session-id")
+	b, err := readSessionCounter(path)
+	if err == nil {
+		n, perr := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+		if perr == nil && n < math.MaxUint64 {
+			return n, nil
+		}
+		err = fmt.Errorf("%s holds %s, not a session number", path, logQuote(string(b)))
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "slinit-logind: %v; counting on from the sessions there are\n", err)
+	}
+	return highestSessionID()
+}
+
 // sessionIDInUse reports whether something still goes by a session id: a
 // session's record, a scope, which outlives its session while a process is
 // left in it, or the note that a scope is being stopped, which would have
 // the next daemon stop a new session of that name (sweepOrphanScopes).
 func sessionIDInUse(id string) (bool, error) {
-	scope := filepath.Join(sessionCgroupRoot, sessionCgroupPrefix, id)
+	scope := sessionScopePath(id)
 	for _, p := range []string{sessionFile(id), scope, stoppingNote(scope)} {
 		if _, err := os.Lstat(p); err == nil {
 			return true, nil
@@ -1964,7 +1977,7 @@ const sessionCgroupPrefix = ""
 
 // sessionScopePath is the cgroup CreateSession makes for session id.
 func sessionScopePath(id string) string {
-	return filepath.Join("/sys/fs/cgroup", sessionCgroupPrefix, id)
+	return filepath.Join(sessionCgroupRoot, sessionCgroupPrefix, id)
 }
 
 // scopeUnderCgroupFS reports whether a scope path read back from a
