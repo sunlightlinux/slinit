@@ -126,6 +126,48 @@ func TestRestartLeaderPIDReused(t *testing.T) {
 	}
 }
 
+// stubbornSession is a session of root's with no leader, whose one
+// process ignores SIGTERM and SIGHUP. done is closed when it ends.
+func stubbornSession(t *testing.T, id string) (cmd *exec.Cmd, done chan struct{}) {
+	t.Helper()
+	cmd = exec.Command("sh", "-c", `trap "" TERM HUP; exec sleep 60`)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done = make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-done })
+	comm := fmt.Sprintf("/proc/%d/comm", cmd.Process.Pid)
+	waitUntil(t, 10*time.Second, "the helper to exec sleep", func() bool {
+		b, _ := os.ReadFile(comm)
+		return string(b) == "sleep\n"
+	})
+	scope := sessionScopePath(id)
+	if err := os.MkdirAll(scope, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scope, "cgroup.procs"), fmt.Appendln(nil, cmd.Process.Pid), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSONAtomic(sessionFile(id), SessionRecord{ID: id, UserID: 0, Scope: scope}); err != nil {
+		t.Fatal(err)
+	}
+	return cmd, done
+}
+
+// wasKilled waits for the process of a stubbornSession to be SIGKILLed.
+func wasKilled(t *testing.T, cmd *exec.Cmd, done chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the terminated session's process outlived the restart")
+	}
+	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signal() != syscall.SIGKILL {
+		t.Errorf("it ended with %v, want SIGKILL", cmd.ProcessState)
+	}
+}
+
 // A daemon that ends between the SIGTERM of TerminateSession and the
 // SIGKILL leaves the rest to the next one. What a session that ended by
 // itself left running is not stopped.
@@ -139,33 +181,8 @@ func TestRestartFinishesStoppingAScope(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(stateRoot, "next-session-id"), []byte("2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	stubborn := func(id string) (*exec.Cmd, chan struct{}) {
-		cmd := exec.Command("sh", "-c", `trap "" TERM HUP; exec sleep 60`)
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		done := make(chan struct{})
-		go func() { _ = cmd.Wait(); close(done) }()
-		t.Cleanup(func() { _ = cmd.Process.Kill(); <-done })
-		comm := fmt.Sprintf("/proc/%d/comm", cmd.Process.Pid)
-		waitUntil(t, 10*time.Second, "the helper to exec sleep", func() bool {
-			b, _ := os.ReadFile(comm)
-			return string(b) == "sleep\n"
-		})
-		scope := sessionScopePath(id)
-		if err := os.MkdirAll(scope, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(scope, "cgroup.procs"), fmt.Appendln(nil, cmd.Process.Pid), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := writeJSONAtomic(sessionFile(id), SessionRecord{ID: id, UserID: 0, Scope: scope}); err != nil {
-			t.Fatal(err)
-		}
-		return cmd, done
-	}
-	c1, c1done := stubborn("c1")
-	_, c2done := stubborn("c2")
+	c1, c1done := stubbornSession(t, "c1")
+	_, c2done := stubbornSession(t, "c2")
 
 	// The first daemon does not live to see the end of the grace period.
 	terminateGrace = time.Hour
@@ -177,17 +194,21 @@ func TestRestartFinishesStoppingAScope(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	terminateGrace = 50 * time.Millisecond
+	// Nor does the second, so which scopes a restart stops can be read off
+	// the notes, with no kill of c2 still to come.
 	next := &manager{scopes: testReaper(t, &fakeCgroup{})}
 	next.adoptSessions()
-	select {
-	case <-c1done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the terminated session's process outlived the restart")
+	if !fileExists(stoppingNote(sessionScopePath("c1"))) {
+		t.Error("the restart forgot that c1 was being stopped")
 	}
-	if ws, ok := c1.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signal() != syscall.SIGKILL {
-		t.Errorf("it ended with %v, want SIGKILL", c1.ProcessState)
+	if fileExists(stoppingNote(sessionScopePath("c2"))) {
+		t.Error("the restart stops what c2 left running")
 	}
+
+	terminateGrace = 50 * time.Millisecond
+	next = &manager{scopes: testReaper(t, &fakeCgroup{})}
+	next.adoptSessions()
+	wasKilled(t, c1, c1done)
 	waitUntil(t, 10*time.Second, "the note to go", func() bool { return !fileExists(stoppingNote(sessionScopePath("c1"))) })
 	select {
 	case <-c2done:
