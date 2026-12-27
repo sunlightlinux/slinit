@@ -5,29 +5,16 @@ import (
 	"math/rand"
 	"testing"
 	"time"
-)
 
-// costRatio is how many times longer run(4*n) takes than run(n), each
-// taken as its fastest of several turns, the two in alternation. Linear
-// work gives 4 or a little more, quadratic work 16. run returns the time
-// of the part that counts, without its setup.
-func costRatio(n int, run func(n int) time.Duration) float64 {
-	small, big := time.Duration(1<<62), time.Duration(1<<62)
-	for range 7 {
-		small = min(small, run(n))
-		big = min(big, run(4*n))
-	}
-	return float64(big) / float64(small)
-}
+	"github.com/sunlightlinux/slinit/internal/costtest"
+)
 
 // A stop waiting for N dependents that go down one by one went through
 // those already down again after each: N^2.
 func TestStopWaitCostLinear(t *testing.T) {
-	ratio := costRatio(2000, func(n int) time.Duration {
+	ratio := costtest.Ratio(9, 2000, func(n int) time.Duration {
 		set, base, leaves := stoppingBase(n)
-		begin := time.Now()
-		stopOneByOne(t, set, base, leaves, false)
-		return time.Since(begin)
+		return costtest.Time(func() { stopOneByOne(t, set, base, leaves, false) })
 	})
 	if ratio > 9 {
 		t.Errorf("4 times the dependents cost %.1f times the stop, want about 4", ratio)

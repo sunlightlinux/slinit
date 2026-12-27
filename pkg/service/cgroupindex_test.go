@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/costtest"
 )
 
 // The index answers as a look at every service does, whatever has changed
@@ -140,24 +142,18 @@ func TestCgroupHoldersCostLinear(t *testing.T) {
 			all[i].Record().SetSlice("x.slice")
 			set.AddService(all[i])
 		}
-		begin := time.Now()
-		for _, s := range all {
-			r := s.Record()
-			r.enterCgroup()
-			if by := r.cgroupHolders()("/sys/fs/cgroup/x.slice"); by != "" {
-				t.Fatal(by)
+		return costtest.Time(func() {
+			for _, s := range all {
+				r := s.Record()
+				r.enterCgroup()
+				if by := r.cgroupHolders()("/sys/fs/cgroup/x.slice"); by != "" {
+					t.Fatal(by)
+				}
 			}
-		}
-		return time.Since(begin)
+		})
 	}
 	const n = 300
-	small, big := time.Duration(1<<62), time.Duration(1<<62)
-	for range 5 {
-		small = min(small, run(n))
-		big = min(big, run(4*n))
-	}
-	t.Logf("%d: %v, %d: %v", n, small, 4*n, big)
-	if ratio := float64(big) / float64(small); ratio > 9 {
+	if ratio := costtest.Ratio(9, n, run); ratio > 9 {
 		t.Errorf("4 times the services cost %.1f times the look, want about 4", ratio)
 	}
 }

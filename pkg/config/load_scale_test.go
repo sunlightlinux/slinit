@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/costtest"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
@@ -36,19 +37,13 @@ func TestLoadCycleCheckCostLinear(t *testing.T) {
 		set, all := layeredServices(n)
 		dl := NewDirLoader(set, nil)
 		dl.touched = all
-		begin := time.Now()
-		if err := dl.settleLoad(all[n-1], nil); err != nil {
-			t.Fatal(err)
-		}
-		return time.Since(begin)
+		return costtest.Time(func() {
+			if err := dl.settleLoad(all[n-1], nil); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
-	const n = 500
-	small, big := time.Duration(1<<62), time.Duration(1<<62)
-	for range 7 {
-		small = min(small, run(n))
-		big = min(big, run(4*n))
-	}
-	if ratio := float64(big) / float64(small); ratio > 9 {
+	if ratio := costtest.Ratio(9, 500, run); ratio > 9 {
 		t.Errorf("4 times the services cost %.1f times the check, want about 4", ratio)
 	}
 }
@@ -227,33 +222,27 @@ func TestLoadSharedCgroupCheckCostLinear(t *testing.T) {
 	run := func(setting string, n int) time.Duration {
 		set := service.NewServiceSet(&testReloadLogger{})
 		dl := NewDirLoader(set, nil)
-		begin := time.Now()
-		for i := range n {
-			name := fmt.Sprintf("s%d", i)
-			desc, err := Parse(strings.NewReader(fmt.Sprintf(
-				"type = process\ncommand = /bin/true\ncgroup = /sys/fs/cgroup/z/%s\n%s\n", name, setting)), name, name)
-			if err != nil {
-				t.Fatal(err)
+		work := func() {
+			for i := range n {
+				name := fmt.Sprintf("s%d", i)
+				desc, err := Parse(strings.NewReader(fmt.Sprintf(
+					"type = process\ncommand = /bin/true\ncgroup = /sys/fs/cgroup/z/%s\n%s\n", name, setting)), name, name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if msg := dl.cgroupFilterShared(name, desc) + dl.managedOOMCgroupProblem(name, desc); msg != "" {
+					t.Fatal(msg)
+				}
+				s := service.NewProcessService(set, name)
+				s.Record().SetCgroupPath(desc.CgroupPath)
+				set.AddService(s)
 			}
-			if msg := dl.cgroupFilterShared(name, desc) + dl.managedOOMCgroupProblem(name, desc); msg != "" {
-				t.Fatal(msg)
-			}
-			s := service.NewProcessService(set, name)
-			s.Record().SetCgroupPath(desc.CgroupPath)
-			set.AddService(s)
 		}
-		return time.Since(begin)
+		return costtest.Time(work)
 	}
 	for _, setting := range []string{"device-policy = closed", "managed-oom-memory-pressure = kill"} {
-		const n = 500
-		small, big := time.Duration(1<<62), time.Duration(1<<62)
-		// More rounds while it looks bad: on a loaded machine five may all
-		// have been disturbed. A quadratic check stays bad.
-		for round := 0; round < 5 || round < 30 && big > 9*small; round++ {
-			small = min(small, run(setting, n))
-			big = min(big, run(setting, 4*n))
-		}
-		if ratio := float64(big) / float64(small); ratio > 9 {
+		of := func(n int) time.Duration { return run(setting, n) }
+		if ratio := costtest.Ratio(9, 500, of); ratio > 9 {
 			t.Errorf("%s: 4 times the services cost %.1f times the check, want about 4", setting, ratio)
 		}
 	}

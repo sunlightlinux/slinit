@@ -6,17 +6,17 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/costtest"
 )
 
 // Starting and stopping N services looked at every loaded service at each
 // start and stop for one that names it in part-of or conflicts: N^2, with
 // the scheduling lock held, whether or not any service declares one.
 func TestRelationsCostLinear(t *testing.T) {
-	ratio := costRatio(1000, func(n int) time.Duration {
+	ratio := costtest.Ratio(9, 1000, func(n int) time.Duration {
 		set, boot, base, leaves := sharedBaseSet(n, true)
-		begin := time.Now()
-		startStopShared(t, set, boot, base, leaves)
-		return time.Since(begin)
+		return costtest.Time(func() { startStopShared(t, set, boot, base, leaves) })
 	})
 	if ratio > 9 {
 		t.Errorf("4 times the services cost %.1f times the start and stop, want about 4", ratio)
@@ -127,7 +127,7 @@ func TestRelationsCostLinearWhereAllDeclareOne(t *testing.T) {
 		{"part-of", func(rec *ServiceRecord, i int) { rec.SetPartOf([]string{fmt.Sprintf("not%d", i)}) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ratio := costRatio(1000, func(n int) time.Duration {
+			ratio := costtest.Ratio(9, 1000, func(n int) time.Duration {
 				set, _ := newTestSet()
 				all := make([]Service, n)
 				for i := range all {
@@ -135,14 +135,14 @@ func TestRelationsCostLinearWhereAllDeclareOne(t *testing.T) {
 					c.set(all[i].Record(), i)
 					set.AddService(all[i])
 				}
-				begin := time.Now()
-				for _, s := range all {
-					set.StartService(s)
-				}
-				for _, s := range all {
-					set.StopService(s)
-				}
-				return time.Since(begin)
+				return costtest.Time(func() {
+					for _, s := range all {
+						set.StartService(s)
+					}
+					for _, s := range all {
+						set.StopService(s)
+					}
+				})
 			})
 			if ratio > 9 {
 				t.Errorf("4 times the services cost %.1f times the start and stop, want about 4", ratio)

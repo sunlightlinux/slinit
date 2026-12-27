@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/costtest"
 )
 
 // CompileUnits bounds the -u names a request may carry and classifies
@@ -52,19 +54,13 @@ func TestUnitMatchCostIndependentOfPatterns(t *testing.T) {
 		if err := f.CompileUnits(); err != nil {
 			t.Fatal(err)
 		}
-		best := time.Duration(1 << 62)
-		for r := 0; r < 5; r++ {
-			start := time.Now()
+		return costtest.Time(func() {
 			if evs, _ := buf.Query(f, 0); len(evs) != 0 {
 				t.Fatalf("%d events matched", len(evs))
 			}
-			best = min(best, time.Since(start))
-		}
-		return best
+		})
 	}
-	small, large := run(MaxUnitNames/4), run(MaxUnitNames)
-	if ratio := float64(large) / float64(small); ratio > 2.5 {
-		t.Errorf("%d patterns took %v, %d took %v: ratio %.1f, want about 1",
-			MaxUnitNames/4, small, MaxUnitNames, large, ratio)
+	if ratio := costtest.Ratio(2.5, MaxUnitNames/4, run); ratio > 2.5 {
+		t.Errorf("4 times the patterns cost %.1f times the query, want about 1", ratio)
 	}
 }
