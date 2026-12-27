@@ -83,12 +83,19 @@ func TestOnDemandFirstClientIsServedAndRearms(t *testing.T) {
 		}
 
 		// The helper exits after one client; the service must stay up
-		// and go back to listening.
-		deadline := time.Now().Add(3 * time.Second)
-		for svc.PID() != 0 && time.Now().Before(deadline) {
-			time.Sleep(20 * time.Millisecond)
+		// and go back to listening. The client can be answered before
+		// the launch has published the pid, so a zero pid alone does not
+		// say the process is gone: wait for a watcher as well. The
+		// activation took it away, under the lock, before the fork.
+		rearmed := func() bool {
+			set.queueMu.RLock()
+			defer set.queueMu.RUnlock()
+			return svc.pid <= 0 && svc.demandWake != nil || svc.State() != StateStarted
 		}
-		time.Sleep(100 * time.Millisecond)
+		// Not fatal: what is wrong is said below.
+		for end := time.Now().Add(20 * time.Second); !rearmed() && time.Now().Before(end); {
+			time.Sleep(5 * time.Millisecond)
+		}
 		if st := svc.State(); st != StateStarted {
 			t.Fatalf("round %d: state after process exit = %v, want STARTED", round, st)
 		}
