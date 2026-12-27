@@ -63,3 +63,29 @@ func TestApplyChangingFileInOwnDirectory(t *testing.T) {
 		}
 	}
 }
+
+// With fs.protected_hardlinks on, a name that goes is no reason to refuse:
+// no such link can have been a user's.
+func TestApplyNameGoneWithHardlinksProtected(t *testing.T) {
+	saved := safepath.HardlinksProtected
+	t.Cleanup(func() { safepath.HardlinksProtected, afterOpenHook = saved, nil })
+	safepath.HardlinksProtected = func() bool { return true }
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	other, name := filepath.Join(t.TempDir(), "other"), filepath.Join(dir, "name")
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(other, name); err != nil {
+		t.Skip(err)
+	}
+	afterOpenHook = func() { os.Remove(name) }
+	if _, err := Apply(Spec{Path: name, Type: TypeFile, Mode: 0o640, Owner: Owner{-1, -1}}); err != nil {
+		t.Error(err)
+	}
+	if fi, err := os.Stat(other); err != nil || fi.Mode() != 0o640 {
+		t.Errorf("the file is now %v (%v), want mode 0640", fi.Mode(), err)
+	}
+}
