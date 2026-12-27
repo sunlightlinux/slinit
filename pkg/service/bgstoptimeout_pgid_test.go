@@ -88,9 +88,12 @@ func TestBGProcessAbortStillKills(t *testing.T) {
 	set, _ := newTestSet()
 	dir := t.TempDir()
 	svc := NewBGProcessService(set, "d")
-	svc.SetCommand(trappingDaemon(t, dir, "TERM:", "INT:", "ABRT:touch "+dir+"/aborted"))
+	// The shell takes SIGABRT once its sleep, which the signal to the
+	// group dumps core of, has ended: give the trap seconds, not a moment,
+	// before the SIGKILL. A builtin, so that it forks nothing.
+	svc.SetCommand(trappingDaemon(t, dir, "TERM:", "INT:", "ABRT:: >"+dir+"/aborted"))
 	svc.SetStopTimeout(300 * time.Millisecond)
-	svc.SetTimeoutAbortSec(300 * time.Millisecond)
+	svc.SetTimeoutAbortSec(3 * time.Second)
 	daemon := startBgStopTest(t, set, svc, dir)
 	stopWithin(t, set, svc, 20*time.Second)
 	if !pathExists(dir+"/aborted") || processAlive(daemon) {
