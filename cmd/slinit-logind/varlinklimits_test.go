@@ -482,10 +482,14 @@ func TestVarlinkPeerGoneIsNotLookedUpByNumber(t *testing.T) {
 	}
 	// The child has been reaped, and its number is this process's, say.
 	peer.pid = int32(os.Getpid())
+	// Either the kernel refuses (EINVAL on 6.12), or it gives a pidfd of
+	// the process that has gone, which names no process (later kernels).
 	if got, err := peer.pidfd(); err == nil {
-		pid, _ := pidFromPidfd(got)
+		pid, perr := pidFromPidfd(got)
 		unix.Close(got)
-		t.Errorf("a peer that has gone is process %d", pid)
+		if perr == nil {
+			t.Errorf("a peer that has gone is process %d", pid)
+		}
 	}
 }
 
