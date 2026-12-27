@@ -103,9 +103,13 @@ verified with `git tag -v`.
   the checks.
 
 - **`remain-after-exit = yes`** keeps a `process` or `bgprocess` service
-  started once its process has ended cleanly, as systemd's
-  `RemainAfterExit=` does; its stop runs the `stop-command`, ends what is
-  left in the service's cgroup and runs the `finish-command`. A converted
+  started once its process has ended cleanly, for systemd's
+  `RemainAfterExit=`; unlike there, a process ended by `SIGHUP`,
+  `SIGINT`, `SIGTERM` or `SIGPIPE` counts as failed unless
+  `success-exit-status` lists the signal (the converter says so), and
+  `socket-activation = on-demand` ignores the setting. Its stop runs the
+  `stop-command`, ends what is left in the service's cgroup and runs the
+  `finish-command`. A converted
   unit with `RemainAfterExit=yes` that is no oneshot stopped as soon as its
   command had ended, and one like `rc-local.service` (`Type=forking`,
   `GuessMainPID=no`, no `PIDFile=`) did not start at all. Compatibility:

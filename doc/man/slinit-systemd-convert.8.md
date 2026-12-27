@@ -515,8 +515,10 @@ and a forking service too since 4.21.0; a oneshot without
 **RemainAfterExit=yes** gets a warning, since it stays started here and
 runs it at its stop, not when its commands have ended),
 **RemainAfterExit=yes** outside a oneshot is **remain-after-exit = yes**
-(since 4.25.0; before, a note; a *forking* unit still gets one, as slinit
-cannot tell a daemon's crash from its clean end), and so on);
+(since 4.25.0; before, a note; there still is one, as slinit cannot tell
+the crash of a *forking* unit's daemon from its clean end, and takes a
+process that *SIGHUP*, *SIGINT*, *SIGTERM* or *SIGPIPE* ended for a
+failed one unless **SuccessExitStatus=** lists them), and so on);
 or reported with what to use instead, when slinit does without it
 (**RestrictFileSystems=**, **PAMName=**, the disk-image
 directives, among others); or skipped as meaningless outside systemd

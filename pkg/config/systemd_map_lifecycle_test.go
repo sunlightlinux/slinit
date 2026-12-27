@@ -353,7 +353,8 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 			want: []string{`exec-condition = set -f; '/bin/test' $$A || :`}},
 
 		// RemainAfterExit= and WatchdogSec=.
-		{name: "remain", unit: "RemainAfterExit=yes", want: []string{"remain-after-exit = yes", "slice = system.slice"}},
+		{name: "remain", unit: "RemainAfterExit=yes", want: []string{"remain-after-exit = yes", "slice = system.slice"},
+			warn: []string{"NOTE", "SIGPIPE ended"}},
 		{name: "remain, kill mode", unit: "RemainAfterExit=yes\nKillMode=process",
 			want: []string{"remain-after-exit = yes"}, none: []string{"slice"}},
 		{name: "remain oneshot", unit: "RemainAfterExit=yes\nType=oneshot", none: []string{"remain-after-exit", "slice"}},
@@ -408,6 +409,7 @@ func TestSystemdLifecycleQuietDefaults(t *testing.T) {
 		"PermissionsStartOnly=false", "RestartSteps=0", "KillMode=control-group", "BusPolicy=talk org.x",
 		"SysVStartPriority=5", "TimeoutCleanSec=10",
 		"RemainAfterExit=yes\nType=forking\nGuessMainPID=no\nKillMode=process", // no daemon to follow
+		"RemainAfterExit=yes\nKillMode=process\nSuccessExitStatus=SIGHUP SIGINT SIGTERM SIGPIPE",
 	} {
 		_, warns, _ := lcConvert(t, unit)
 		for _, w := range warns {

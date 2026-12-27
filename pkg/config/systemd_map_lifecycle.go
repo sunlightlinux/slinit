@@ -928,6 +928,15 @@ func lcFinishRemain(cfg *SystemdConfig) []SystemdWarning {
 	}
 	cfg.setMapped("remain-after-exit", "yes")
 	if cfg.svcType != "bgprocess" {
+		success, _ := cfg.hasMapped("success-exit-status")
+		listed := strings.Fields(success)
+		for _, sig := range []string{"SIGHUP", "SIGINT", "SIGTERM", "SIGPIPE"} {
+			if !slices.Contains(listed, sig) {
+				return []SystemdWarning{{"NOTE", "RemainAfterExit=yes: slinit takes a process that SIGHUP, SIGINT, SIGTERM or " +
+					"SIGPIPE ended for a failed one, and does not keep the service started then, where systemd does. " +
+					"SuccessExitStatus= with the four has slinit keep it too"}}
+			}
+		}
 		return nil
 	}
 	if cfg.restart != "" && cfg.restart != "no" {

@@ -2101,7 +2101,12 @@ error. Repeat the line for several targets.
     its process has ended with a clean exit status (0, or one that
     **success-exit-status** lists), whatever **restart** says, and so do
     its dependents (since 4.25.0). An end that failed is handled as
-    without the setting. The processes the main one left in the service's
+    without the setting; so is one by a signal that
+    **success-exit-status** does not list, where systemd takes *SIGHUP*,
+    *SIGINT*, *SIGTERM* and *SIGPIPE* for a clean end. With
+    **socket-activation** = *on-demand* the setting does nothing: the
+    service listens again after each process, where systemd keeps it up
+    and starts no other. The processes the main one left in the service's
     own cgroup go on; without a cgroup of its own, a **process** service's
     process group is killed at the end of the main process as ever. The
     stop runs the **stop-command**, sends the stop signal to what is left
