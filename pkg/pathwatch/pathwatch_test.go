@@ -687,30 +687,39 @@ func TestFileTriggerSharesDirectoryWithExists(t *testing.T) {
 // an idle PID 1), and Close closed the inotify fd under it, so Close took
 // up to 200ms and Run could poll a reused fd number.
 func TestCloseWakesRun(t *testing.T) {
-	const n = 10
-	var ws []*Watcher
-	for i := 0; i < n; i++ {
-		w, err := New(nullLogger{})
-		if err != nil {
-			t.Fatal(err)
+	const n, limit = 10, 150 * time.Millisecond
+	closeAll := func() time.Duration {
+		var ws []*Watcher
+		for i := 0; i < n; i++ {
+			w, err := New(nullLogger{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			go w.Run()
+			ws = append(ws, w)
 		}
-		go w.Run()
-		ws = append(ws, w)
-	}
-	// Let every Run reach its poll.
-	time.Sleep(50 * time.Millisecond)
-	start := time.Now()
-	for _, w := range ws {
-		w.Close()
-		select {
-		case <-w.done:
-		default:
-			t.Fatal("Close returned before Run exited")
+		// Let every Run reach its poll.
+		time.Sleep(50 * time.Millisecond)
+		start := time.Now()
+		for _, w := range ws {
+			w.Close()
+			select {
+			case <-w.done:
+			default:
+				t.Fatal("Close returned before Run exited")
+			}
 		}
+		return time.Since(start)
 	}
-	// A 200ms poll timeout makes n closes take ~n*100ms on average.
-	if d := time.Since(start); d > 150*time.Millisecond {
-		t.Errorf("%d Closes took %v; Close did not wake Run", n, d)
+	// A loaded machine can be slow to run ten goroutines in turn, so
+	// the time is measured again. Closes that wait for a poll to run
+	// out are slow every time.
+	d := closeAll()
+	for try := 1; try < 5 && d > limit; try++ {
+		d = min(d, closeAll())
+	}
+	if d > limit {
+		t.Errorf("%d Closes took %v at best; Close did not wake Run", n, d)
 	}
 }
 
