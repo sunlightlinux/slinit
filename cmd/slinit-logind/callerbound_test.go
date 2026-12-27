@@ -19,7 +19,7 @@ func TestCallerQuestionsHaveABound(t *testing.T) {
 	m := &manager{conn: conn}
 	for what, ask := range map[string]func() (uint32, error){
 		"the uid": func() (uint32, error) { return m.callerUID(":1.5") },
-		"the pid": func() (uint32, error) { return m.callerPID(":1.5") },
+		"the pid": func() (uint32, error) { p, err := m.callerProc(":1.5"); return p.pid, err },
 	} {
 		done := make(chan error, 1)
 		go func() { _, err := ask(); done <- err }()

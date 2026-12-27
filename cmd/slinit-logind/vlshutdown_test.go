@@ -241,8 +241,8 @@ func TestVarlinkSenderResolves(t *testing.T) {
 	if uid, err := m.callerUIDOf(s); err != nil || uid != 0 {
 		t.Errorf("uid %d %v", uid, err)
 	}
-	if pid, err := m.callerPIDOf(s); err != nil || pid != 77 {
-		t.Errorf("pid %d %v", pid, err)
+	if p, err := m.callerProcOf(s); err != nil || p.pid != 77 {
+		t.Errorf("process %+v %v", p, err)
 	}
 	if _, err := m.callerUIDOf(":1.5"); err == nil {
 		t.Error("a bus name resolved without a bus")
@@ -318,10 +318,13 @@ func TestVarlinkShutdownGateBeforeDecision(t *testing.T) {
 	varlinkPeerPrivileged = func(*varlinkPeer) bool { return false }
 	t.Cleanup(func() { varlinkPeerPrivileged = orig })
 	var asked []dbus.Sender
-	ou, op := senderUID, senderPID
+	ou, op := senderUID, senderProc
 	senderUID = func(_ *manager, s dbus.Sender) (uint32, error) { asked = append(asked, s); return 0, nil }
-	senderPID = func(_ *manager, s dbus.Sender) (uint32, error) { asked = append(asked, s); return 1, nil }
-	t.Cleanup(func() { senderUID, senderPID = ou, op })
+	senderProc = func(_ *manager, s dbus.Sender) (callerProc, error) {
+		asked = append(asked, s)
+		return callerProc{pid: 1}, nil
+	}
+	t.Cleanup(func() { senderUID, senderProc = ou, op })
 	f := w.polkitd(func(string) (bool, bool, error) { return true, false, nil })
 	v := vlDial(t, vlServe(t, w.m))
 	for _, meth := range []string{"PowerOff", "Reboot", "Halt", "KExec", "SoftReboot"} {

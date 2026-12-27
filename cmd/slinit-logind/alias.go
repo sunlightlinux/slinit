@@ -45,19 +45,28 @@ func (m *manager) resolveAlias(sender dbus.Sender, name string) (SessionRecord, 
 		return rec, validSessionID(name) && readJSON(sessionFile(name), &rec)
 	}
 
-	pid, err := m.callerPID(string(sender))
+	p, err := m.callerProc(string(sender))
 	if err != nil {
 		return SessionRecord{}, false
 	}
+	defer p.Close()
+	rec, ok := aliasOfProc(p, name)
+	if !ok || !p.stillThere() {
+		return SessionRecord{}, false
+	}
+	return rec, true
+}
 
+// aliasOfProc is the session name, "self" or "auto", means for p.
+func aliasOfProc(p callerProc, name string) (SessionRecord, bool) {
 	// The caller's own session, by cgroup then by leader pid.
-	if id := findSessionByCgroup(pid); id != "" {
+	if id := findSessionByCgroup(p.pid); id != "" {
 		var rec SessionRecord
 		if readJSON(sessionFile(id), &rec) {
 			return rec, true
 		}
 	}
-	if id, rec := findSessionByLeaderLocked(pid); id != "" && rec != nil {
+	if id, rec := findSessionByLeaderProc(p); id != "" && rec != nil {
 		return *rec, true
 	}
 
@@ -66,7 +75,7 @@ func (m *manager) resolveAlias(sender dbus.Sender, name string) (SessionRecord, 
 	}
 
 	// "auto": fall back to the display session of the caller's user.
-	uid, ok := procUID(pid)
+	uid, ok := procUID(p.pid)
 	if !ok {
 		return SessionRecord{}, false
 	}

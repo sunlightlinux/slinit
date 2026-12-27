@@ -70,16 +70,16 @@ func (m *manager) callerUIDOf(s dbus.Sender) (uint32, error) {
 	return m.callerUID(string(s))
 }
 
-// callerPIDOf is callerUIDOf for the pid.
-func (m *manager) callerPIDOf(s dbus.Sender) (uint32, error) {
+// callerProcOf is callerUIDOf for the process, which the caller closes.
+func (m *manager) callerProcOf(s dbus.Sender) (callerProc, error) {
 	if isVarlinkSender(s) {
 		_, pid, ok := parseVarlinkSender(s)
 		if !ok {
-			return 0, fmt.Errorf("bad Varlink sender %q", s)
+			return callerProc{}, fmt.Errorf("bad Varlink sender %q", s)
 		}
-		return pid, nil
+		return callerProc{pid: pid}, nil
 	}
-	return m.callerPID(string(s))
+	return m.callerProc(string(s))
 }
 
 // shutdownParams reads the shutdown methods' parameters: skipInhibitors

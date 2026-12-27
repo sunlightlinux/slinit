@@ -404,7 +404,7 @@ func (m *manager) CreateSessionWithPIDFD(
 // The leading `dbus.Sender` argument is godbus's magic-value injection
 // mechanism: at dispatch time it receives the caller's bus name so we
 // can resolve pid=0 (the systemd convention meaning "use my PID") to
-// the actual PID via org.freedesktop.DBus.GetConnectionUnixProcessID.
+// the process the bus daemon names (callerProc).
 // Without this fallback pam_elogind's usual invocation lands with
 // leader_pid=0, no cgroup migration happens, and every downstream
 // PID→session lookup fails.
@@ -438,6 +438,8 @@ func (m *manager) CreateSession(
 	if err := m.authorize(sender, noGoodUser, "CreateSession"); err != nil {
 		return "", "", "", -1, 0, "", 0, false, err
 	}
+	var caller callerProc
+	defer func() { caller.Close() }()
 	rec, derr := m.createSession(sessionRequest{
 		UID: uid, PID: pid,
 		Service: service, Type: sessionType, Class: sessionClass, Desktop: desktop,
@@ -449,12 +451,20 @@ func (m *manager) CreateSession(
 			if sender == "" {
 				return 0, false
 			}
-			p, err := m.callerPID(string(sender))
-			return p, err == nil
+			var err error
+			caller, err = m.callerProc(string(sender))
+			return caller.pid, err == nil
 		},
 	})
 	if derr != nil {
 		return "", "", "", -1, 0, "", 0, false, derr
+	}
+	if !caller.stillThere() {
+		// As in CreateSessionWithPIDFD: the number may be another
+		// process's by now, and what was moved into the scope with it.
+		m.dbgf("CreateSession %s: leader %d exited while the session was made; ending it", rec.ID, caller.pid)
+		_ = m.endSession(rec.ID, true)
+		return "", "", "", -1, 0, "", 0, false, errLeaderExited(caller.pid)
 	}
 	// The session ends with its leader (watchSessionLeader) or an
 	// explicit ReleaseSession; the fd slot is a placeholder, as in
@@ -747,10 +757,11 @@ func (m *manager) moveLeader(scope string, pid uint32) bool {
 // inside it) or root. systemd-logind refuses any other caller with the
 // same error.
 //
-// The caller's session is found by its pid, which can be reused between
-// the bus naming it and the lookup; systemd asks for a pidfd instead. So
-// the session must also be the caller's user's own: a reused pid can then
-// only release a session of the same user.
+// The caller is held by a pidfd where the bus daemon gives one
+// (callerProc). Elsewhere its session is found by its pid, which can be
+// reused between the bus naming it and the lookup. So the session must also
+// be the caller's user's own: a reused pid can then only release a session
+// of the same user.
 //
 // "", "self" and "auto" name the caller's own session, never its user's
 // display session: that one is not the caller's to release.
@@ -1074,20 +1085,6 @@ func (m *manager) reapDeadSessions() {
 			_ = m.releaseSession(rec.ID)
 		}
 	}
-}
-
-// callerPID asks the system bus daemon for the PID owning the given
-// well-known/unique bus name. Used to resolve CreateSession's pid=0
-// (systemd convention for "use my PID") to the actual client PID.
-func (m *manager) callerPID(sender string) (uint32, error) {
-	if m.conn == nil {
-		return 0, errors.New("no bus connection")
-	}
-	var pid uint32
-	if err := askBusDaemon(m.conn, "GetConnectionUnixProcessID", sender, &pid); err != nil {
-		return 0, err
-	}
-	return pid, nil
 }
 
 // compatSessionFile returns the libelogind/libsystemd path where
@@ -1862,17 +1859,7 @@ func sessionExistsLocked(id string) bool {
 }
 
 func findSessionByLeaderLocked(pid uint32) (string, *SessionRecord) {
-	files, _ := filepath.Glob(filepath.Join(stateRoot, "sessions", "*.json"))
-	for _, f := range files {
-		var rec SessionRecord
-		if !readJSON(f, &rec) {
-			continue
-		}
-		if rec.LeaderPID == pid {
-			return rec.ID, &rec
-		}
-	}
-	return "", nil
+	return findSessionByLeaderProc(callerProc{pid: pid})
 }
 
 func userHasOtherSessionsLocked(uid uint32, excludeID string) bool {

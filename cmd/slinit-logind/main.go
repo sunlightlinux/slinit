@@ -466,21 +466,24 @@ func (m *manager) GetSeat(sender dbus.Sender, id string) (dbus.ObjectPath, *dbus
 // resolves it from the bus message's credentials. Without that a client
 // asking about itself the short way gets NoSessionForPID for /proc/0.
 func (m *manager) GetSessionByPID(sender dbus.Sender, pid uint32) (dbus.ObjectPath, *dbus.Error) {
+	p := callerProc{pid: pid}
 	if pid == 0 {
-		callerPID, err := m.callerPID(string(sender))
-		if err != nil {
+		var err error
+		if p, err = m.callerProc(string(sender)); err != nil {
 			return "/", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
 				[]interface{}{"cannot resolve caller pid: " + err.Error()})
 		}
-		pid = callerPID
+		defer p.Close()
+		pid = p.pid
 	}
-	if id, _ := findSessionByLeaderLocked(pid); id != "" {
-		return sessionPath(id), nil
+	id, _ := findSessionByLeaderProc(p)
+	if id == "" {
+		// Fallback: derive session via /proc/PID/cgroup — the process may
+		// have been forked from the session leader without being the leader
+		// itself, but it inherits the session-<id>.scope cgroup.
+		id = findSessionByCgroup(pid)
 	}
-	// Fallback: derive session via /proc/PID/cgroup — the process may
-	// have been forked from the session leader without being the leader
-	// itself, but it inherits the session-<id>.scope cgroup.
-	if id := findSessionByCgroup(pid); id != "" {
+	if id != "" && p.stillThere() {
 		return sessionPath(id), nil
 	}
 	return "/", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
@@ -490,31 +493,41 @@ func (m *manager) GetSessionByPID(sender dbus.Sender, pid uint32) (dbus.ObjectPa
 // GetUserByPID resolves a PID → owning user's object path. XFCE
 // applications call this when talking to xdg-desktop-portal etc.
 func (m *manager) GetUserByPID(sender dbus.Sender, pid uint32) (dbus.ObjectPath, *dbus.Error) {
+	p := callerProc{pid: pid}
 	if pid == 0 {
-		callerPID, err := m.callerPID(string(sender))
-		if err != nil {
+		var err error
+		if p, err = m.callerProc(string(sender)); err != nil {
 			return "/", dbus.NewError("org.freedesktop.login1.NoUserForPID",
 				[]interface{}{"cannot resolve caller pid: " + err.Error()})
 		}
-		pid = callerPID
+		defer p.Close()
+		pid = p.pid
 	}
-	if id, rec := findSessionByLeaderLocked(pid); id != "" {
-		return userPath(rec.UserID), nil
-	}
-	if id := findSessionByCgroup(pid); id != "" {
-		var rec SessionRecord
-		if readJSON(sessionFile(id), &rec) {
-			return userPath(rec.UserID), nil
-		}
-	}
-	// Fallback: read /proc/PID/status Uid: line.
-	if uid, ok := procUID(pid); ok {
-		if _, err := os.Stat(userFile(uid)); err == nil {
-			return userPath(uid), nil
-		}
+	if uid, ok := userOfProc(p); ok && p.stillThere() {
+		return userPath(uid), nil
 	}
 	return "/", dbus.NewError("org.freedesktop.login1.NoUserForPID",
 		[]interface{}{fmt.Sprintf("PID %d does not belong to any logged in user or lingering user", pid)})
+}
+
+// userOfProc is the user GetUserByPID answers for p.
+func userOfProc(p callerProc) (uint32, bool) {
+	if id, rec := findSessionByLeaderProc(p); id != "" {
+		return rec.UserID, true
+	}
+	if id := findSessionByCgroup(p.pid); id != "" {
+		var rec SessionRecord
+		if readJSON(sessionFile(id), &rec) {
+			return rec.UserID, true
+		}
+	}
+	// Fallback: read /proc/PID/status Uid: line.
+	if uid, ok := procUID(p.pid); ok {
+		if _, err := os.Stat(userFile(uid)); err == nil {
+			return uid, true
+		}
+	}
+	return 0, false
 }
 
 // findSessionByCgroup extracts the session id from /proc/PID/cgroup.
@@ -976,13 +989,14 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 	// what it covers (block-weak, handle-*). A caller the bus no longer
 	// knows gets none, as in systemd; it was recorded as root's.
 	uid, uerr := senderUID(m, sender)
-	pid, perr := senderPID(m, sender)
+	p, perr := senderProc(m, sender)
+	defer p.Close()
 	if err := errors.Join(uerr, perr); err != nil {
 		m.dbgf("Inhibit: refused %s: %v", sender, err)
 		return -1, errAccessDenied("Inhibit: cannot identify the caller")
 	}
 
-	clientEnd, in, err := m.inhibitors.add(what, who, why, mode, uid, pid)
+	clientEnd, in, err := m.inhibitors.addFor(what, who, why, mode, uid, p)
 	if errors.Is(err, errTooManyInhibitors) {
 		return -1, dbus.NewError("org.freedesktop.DBus.Error.LimitsExceeded",
 			[]interface{}{err.Error()})
@@ -1046,7 +1060,7 @@ func (m *manager) buttonCfg() buttonConfig {
 }
 
 // callerUID asks the bus daemon which user owns a connection. Same
-// shape as callerPID.
+// shape as callerProc.
 func (m *manager) callerUID(sender string) (uint32, error) {
 	if m.conn == nil {
 		return 0, errors.New("no bus connection")

@@ -573,17 +573,17 @@ func (m *manager) powerAnswer(sender dbus.Sender, uid uint32, what string) (stri
 	return result, true
 }
 
-// senderPID and sessionOfPID are variables so tests can stand in for the
+// senderProc and sessionOfProc are variables so tests can stand in for the
 // bus daemon and for /proc.
 var (
-	senderPID = func(m *manager, sender dbus.Sender) (uint32, error) {
-		return m.callerPIDOf(sender)
+	senderProc = func(m *manager, sender dbus.Sender) (callerProc, error) {
+		return m.callerProcOf(sender)
 	}
-	sessionOfPID = func(pid uint32) string {
-		if id, _ := findSessionByLeaderLocked(pid); id != "" {
+	sessionOfProc = func(p callerProc) string {
+		if id, _ := findSessionByLeaderProc(p); id != "" {
 			return id
 		}
-		return findSessionByCgroup(pid)
+		return findSessionByCgroup(p.pid)
 	}
 )
 
@@ -591,9 +591,10 @@ var (
 // process belongs to when that session is uid's own, local and in the
 // foreground of its seat, and otherwise "" with the reason.
 //
-// The session must be uid's own because the process is found by pid, and
-// a pid can be reused between the bus naming it and this lookup: with the
-// uid check, a reused pid can only land in a session of the same user.
+// The session must be uid's own. Where the bus daemon gives no pidfd the
+// process is found by pid alone, which can be reused between the bus
+// naming it and this lookup: with the uid check, a reused pid can only land
+// in a session of the same user.
 func (m *manager) callerActiveLocalSession(sender dbus.Sender, uid uint32) (string, string) {
 	rec, why := m.callerLocalSession(sender, uid)
 	if rec == nil {
@@ -617,11 +618,18 @@ func (m *manager) callerActiveLocalSession(sender dbus.Sender, uid uint32) (stri
 // whether or not it is in the foreground: polkit's allow_inactive. It
 // returns nil and the reason otherwise.
 func (m *manager) callerLocalSession(sender dbus.Sender, uid uint32) (*SessionRecord, string) {
-	pid, err := senderPID(m, sender)
-	if err != nil || pid == 0 {
+	p, err := senderProc(m, sender)
+	if err != nil {
 		return nil, "caller pid unknown"
 	}
-	id := sessionOfPID(pid)
+	defer p.Close()
+	if p.pid == 0 {
+		return nil, "caller pid unknown"
+	}
+	id := sessionOfProc(p)
+	if !p.stillThere() {
+		return nil, "caller has exited"
+	}
 	if id == "" {
 		return nil, "caller is in no session"
 	}

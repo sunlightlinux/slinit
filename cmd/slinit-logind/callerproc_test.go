@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -82,5 +83,190 @@ func TestBusNameOwnerByProcessFD(t *testing.T) {
 	got, err := busNameOwner(m, ":1.5", busNameTimeout)
 	if want := (nameOwner{1000, me}); err != nil || got != want {
 		t.Errorf("owner %+v %v, want %+v", got, err, want)
+	}
+}
+
+// callerWorld has the session c1 of uid 1000, on seat0, led by this test's
+// process, and a bus on which every caller is b, which had that pid.
+func callerWorld(t *testing.T, b *credsBus) *manager {
+	t.Helper()
+	idleWorld(t)
+	b.uid, b.pid = 1000, uint32(os.Getpid())
+	putSession(t, SessionRecord{ID: "c1", UserID: 1000, UserName: "alice", Class: "user", SeatID: "seat0", VTNr: 2, LeaderPID: b.pid})
+	if err := writeJSONAtomic(userFile(1000), UserRecord{UID: 1000, Name: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	m := &manager{inhibitors: newInhibitRegistry()}
+	onCredsBus(t, m, b)
+	return m
+}
+
+// callerAnswers is what the daemon makes of the caller ":1.5", for every
+// question that goes by its process.
+func callerAnswers(m *manager) map[string]bool {
+	const who = dbus.Sender(":1.5")
+	ans := map[string]bool{}
+	_, err := m.GetSessionByPID(who, 0)
+	ans["GetSessionByPID"] = err == nil
+	_, err = m.GetUserByPID(who, 0)
+	ans["GetUserByPID"] = err == nil
+	_, ans["self"] = m.resolveAlias(who, "self")
+	_, ans["auto"] = m.resolveAlias(who, "auto")
+	_, ans["own session"] = callerOwnSession(m, who)
+	rec, _ := m.callerLocalSession(who, 1000)
+	ans["local session"] = rec != nil
+	return ans
+}
+
+// A caller that has exited does not become the process that has its pid
+// now: here the session's leader. Where the bus daemon gives no pidfd the
+// number is all there is.
+func TestCallerIsNotWhoHasItsPidNow(t *testing.T) {
+	for name, c := range map[string]struct {
+		fd   func(*testing.T) int
+		want bool
+	}{
+		"exited":   {exitedPidfd, false},
+		"alive":    {func(t *testing.T) int { return testPidfd(t, os.Getpid()) }, true},
+		"no pidfd": {func(*testing.T) int { return -1 }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := callerWorld(t, &credsBus{fd: c.fd(t)})
+			for what, got := range callerAnswers(m) {
+				if got != c.want {
+					t.Errorf("%s: found %v, want %v", what, got, c.want)
+				}
+			}
+			derr := m.ReleaseSession(":1.5", "c1")
+			if released := derr == nil; released != c.want {
+				t.Errorf("ReleaseSession: %v; want it done: %v", derr, c.want)
+			}
+		})
+	}
+}
+
+// dyingCaller is a process that exits and is reaped when its cgroup is
+// read; what is read is then of the process that has the pid next, one in
+// session c1.
+func dyingCaller(t *testing.T) int {
+	t.Helper()
+	orig := readProcCgroup
+	t.Cleanup(func() { readProcCgroup = orig })
+	cmd := exec.Command("cat")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Skipf("cannot start helper: %v", err)
+	}
+	t.Cleanup(func() { in.Close(); _ = cmd.Wait() })
+	fd := testPidfd(t, cmd.Process.Pid)
+	readProcCgroup = func(pid uint32) ([]byte, error) {
+		if pid != uint32(cmd.Process.Pid) {
+			t.Errorf("read the cgroup of %d, not of the pidfd's process", pid)
+		}
+		in.Close()
+		_ = cmd.Wait()
+		return []byte("0::/c1\n"), nil
+	}
+	return fd
+}
+
+// Nor when it exits while /proc is read.
+func TestCallerExitsWhileLookedAt(t *testing.T) {
+	const who = dbus.Sender(":1.5")
+	for name, found := range map[string]func(*manager) bool{
+		"GetSessionByPID": func(m *manager) bool { _, err := m.GetSessionByPID(who, 0); return err == nil },
+		"GetUserByPID":    func(m *manager) bool { _, err := m.GetUserByPID(who, 0); return err == nil },
+		"self":            func(m *manager) bool { _, ok := m.resolveAlias(who, "self"); return ok },
+		"auto":            func(m *manager) bool { _, ok := m.resolveAlias(who, "auto"); return ok },
+		"local session":   func(m *manager) bool { rec, _ := m.callerLocalSession(who, 1000); return rec != nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if found(callerWorld(t, &credsBus{fd: dyingCaller(t)})) {
+				t.Error("found by what was read of another process")
+			}
+		})
+	}
+}
+
+// The leader of a session had the caller's pid before it, and the daemon
+// has not yet heard that it exited: the caller leads nothing.
+func TestCallerWithAnOldLeadersPid(t *testing.T) {
+	me := pidfdID(uint32(os.Getpid()))
+	if me == 0 {
+		t.Skip("no pidfs on this kernel")
+	}
+	m := callerWorld(t, &credsBus{fd: testPidfd(t, os.Getpid())})
+	for id, want := range map[uint64]bool{me: true, me + 1: false} {
+		rec := readRec(t, "c1")
+		rec.LeaderPIDFDID = id
+		putSession(t, rec)
+		if _, err := m.GetSessionByPID(":1.5", 0); (err == nil) != want {
+			t.Errorf("leader's pidfd id %d, the caller's %d: %v", id, me, err)
+		}
+	}
+}
+
+// An inhibitor lock is its taker's: what holds it is recorded from the
+// pidfd, and a taker that has exited gets none.
+func TestInhibitTakerByProcessFD(t *testing.T) {
+	const who = dbus.Sender(":1.5")
+	m := callerWorld(t, &credsBus{fd: testPidfd(t, os.Getpid())})
+	inhibit := func() *dbus.Error {
+		fd, err := m.Inhibit(who, dbus.Message{}, "sleep", "test", "test", "delay")
+		if err == nil {
+			dbusservice.CloseUnsent(int(fd))
+		}
+		return err
+	}
+	if err := inhibit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range m.inhibitors.list() {
+		if in.PID != uint32(os.Getpid()) || in.PIDFDID != pidfdID(in.PID) {
+			t.Errorf("lock of pid %d, pidfd id %d", in.PID, in.PIDFDID)
+		}
+	}
+	m = callerWorld(t, &credsBus{fd: exitedPidfd(t)})
+	if err := inhibit(); err == nil {
+		t.Error("a caller that has exited took a lock")
+	}
+}
+
+// A CreateSession for pid 0 is the caller's: one that has exited gets no
+// session, and one that exits while it is made does not leave it to
+// whatever has its pid next.
+func TestCreateSessionCallerExits(t *testing.T) {
+	if !inMountNS(t) {
+		return
+	}
+	m := nsLogind(t)
+	onCredsBus(t, m, &credsBus{pid: uint32(os.Getpid()), fd: exitedPidfd(t)})
+	if _, err := createFor(m, 0); err == nil || !strings.Contains(err.Error(), "caller's PID") {
+		t.Errorf("a caller that has exited: %v", err)
+	}
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	onCredsBus(t, m, &credsBus{pid: uint32(cmd.Process.Pid), fd: testPidfd(t, cmd.Process.Pid)})
+	orig := leaderStillPinned
+	t.Cleanup(func() { leaderStillPinned = orig })
+	asked := false
+	leaderStillPinned = func(fd int, pid uint32) bool {
+		asked = true
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return orig(fd, pid)
+	}
+	_, err := createFor(m, 0)
+	if derr, ok := err.(*dbus.Error); !asked || !ok || derr.Name != "org.freedesktop.DBus.Error.UnixProcessIdUnknown" {
+		t.Errorf("a caller that exits meanwhile: %v (asked again: %v)", err, asked)
+	}
+	if recs := loadSessionRecords(); len(recs) != 0 {
+		t.Errorf("sessions left: %v", recs)
 	}
 }

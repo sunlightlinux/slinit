@@ -42,21 +42,21 @@ func newPowerWorld(t *testing.T, vt uint32) *powerWorld {
 
 	w := &powerWorld{t: t, m: &manager{inhibitors: newInhibitRegistry()},
 		uid: map[dbus.Sender]uint32{}, pid: map[dbus.Sender]uint32{}, ses: map[uint32]string{}}
-	ou, op, os_ := senderUID, senderPID, sessionOfPID
+	ou, op, os_ := senderUID, senderProc, sessionOfProc
 	senderUID = func(_ *manager, s dbus.Sender) (uint32, error) {
 		if u, ok := w.uid[s]; ok {
 			return u, nil
 		}
 		return 0, errors.New("no such name")
 	}
-	senderPID = func(_ *manager, s dbus.Sender) (uint32, error) {
+	senderProc = func(_ *manager, s dbus.Sender) (callerProc, error) {
 		if p, ok := w.pid[s]; ok {
-			return p, nil
+			return callerProc{pid: p}, nil
 		}
-		return 0, errors.New("no such name")
+		return callerProc{}, errors.New("no such name")
 	}
-	sessionOfPID = func(p uint32) string { return w.ses[p] }
-	t.Cleanup(func() { senderUID, senderPID, sessionOfPID = ou, op, os_ })
+	sessionOfProc = func(p callerProc) string { return w.ses[p.pid] }
+	t.Cleanup(func() { senderUID, senderProc, sessionOfProc = ou, op, os_ })
 	fixedCapability(t, "yes")
 	return w
 }

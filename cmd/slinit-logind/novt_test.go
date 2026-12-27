@@ -170,10 +170,10 @@ func TestOnlyTheFrontSessionActsForTheSeat(t *testing.T) {
 func TestNoPowerFromAFrontWithoutVT(t *testing.T) {
 	m := noVTWorld(t)
 	loadSeatFront()
-	origPID, origSession := senderPID, sessionOfPID
-	t.Cleanup(func() { senderPID, sessionOfPID = origPID, origSession })
-	senderPID = func(*manager, dbus.Sender) (uint32, error) { return 4242, nil }
-	sessionOfPID = func(uint32) string { return "c1" }
+	origPID, origSession := senderProc, sessionOfProc
+	t.Cleanup(func() { senderProc, sessionOfProc = origPID, origSession })
+	senderProc = func(*manager, dbus.Sender) (callerProc, error) { return callerProc{pid: 4242}, nil }
+	sessionOfProc = func(callerProc) string { return "c1" }
 	openOnSeat(t, m, "c1", 1000)
 	if id, why := m.callerActiveLocalSession(":1.alice", 1000); id != "" || why != "foreground VT unknown" {
 		t.Errorf("granted to %q (%s)", id, why)

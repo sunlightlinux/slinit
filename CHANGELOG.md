@@ -26,6 +26,11 @@ verified with `git tag -v`.
 
 ### Security
 
+- **`slinit-logind`: a D-Bus caller is held by its process descriptor, not
+  known by its pid alone.** Where the bus daemon gives one (dbus-broker, and
+  dbus-daemon since 1.15.8, on Linux 6.5 and later), a caller that has
+  exited is in no session, makes none and takes no inhibitor lock, whatever
+  process has its pid by then. With other bus daemons nothing changes.
 - **A symlink in the path of a service's file, or of a `slinit-tmpfiles` or
   `slinit-checkpath` one, is read as the link that was checked.** Its target
   was read by its name again after the check of its owner. While

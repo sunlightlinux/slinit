@@ -17,20 +17,20 @@ import (
 // name maps to a uid, and an unknown name fails as a vanished peer would.
 func fakeBus(t *testing.T, uids map[dbus.Sender]uint32) {
 	t.Helper()
-	orig, origPID := senderUID, senderPID
+	orig, origPID := senderUID, senderProc
 	senderUID = func(_ *manager, s dbus.Sender) (uint32, error) {
 		if uid, ok := uids[s]; ok {
 			return uid, nil
 		}
 		return 0, errors.New("no such name")
 	}
-	senderPID = func(_ *manager, s dbus.Sender) (uint32, error) {
+	senderProc = func(_ *manager, s dbus.Sender) (callerProc, error) {
 		if _, ok := uids[s]; ok {
-			return fakeBusPID, nil
+			return callerProc{pid: fakeBusPID}, nil
 		}
-		return 0, errors.New("no such name")
+		return callerProc{}, errors.New("no such name")
 	}
-	t.Cleanup(func() { senderUID, senderPID = orig, origPID })
+	t.Cleanup(func() { senderUID, senderProc = orig, origPID })
 }
 
 // fakeBusPID is every fakeBus caller's process: above any pid_max, so no

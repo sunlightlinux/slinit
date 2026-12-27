@@ -291,17 +291,22 @@ func (r *inhibitRegistry) userFullLocked(uid uint32, limit uint64) (n uint64, fu
 // pipe, with no store), which the caller owns: Inhibit hands a replyFD
 // of it back over D-Bus and closes it.
 func (r *inhibitRegistry) add(what, who, why, mode string, uid, pid uint32) (*os.File, *inhibitor, error) {
+	return r.addFor(what, who, why, mode, uid, callerProc{pid: pid})
+}
+
+// addFor is add for a holder that may be held by a pidfd.
+func (r *inhibitRegistry) addFor(what, who, why, mode string, uid uint32, p callerProc) (*os.File, *inhibitor, error) {
 	if err := checkInhibitArgs(what, mode); err != nil {
 		return nil, nil, err
 	}
-	clientEnd, in, err := r.addChecked(what, who, why, mode, uid, pid)
+	clientEnd, in, err := r.addChecked(what, who, why, mode, uid, p)
 	if err == nil {
 		r.changed(mode)
 	}
 	return clientEnd, in, err
 }
 
-func (r *inhibitRegistry) addChecked(what, who, why, mode string, uid, pid uint32) (*os.File, *inhibitor, error) {
+func (r *inhibitRegistry) addChecked(what, who, why, mode string, uid uint32, p callerProc) (*os.File, *inhibitor, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if limit := r.limitLocked(); uint64(len(r.m)) >= limit {
@@ -317,7 +322,7 @@ func (r *inhibitRegistry) addChecked(what, who, why, mode string, uid, pid uint3
 	}
 	in := &inhibitor{
 		ID: r.next, What: what, Who: who, Why: why, Mode: mode,
-		UID: uid, PID: pid, PIDFDID: pidfdID(pid), Since: time.Now(),
+		UID: uid, PID: p.pid, PIDFDID: p.pidfdID(), Since: time.Now(),
 	}
 	// Persisted when there is a store and the state fits its user's
 	// budget; otherwise a pipe held in memory.
