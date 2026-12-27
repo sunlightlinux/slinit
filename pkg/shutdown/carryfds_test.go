@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -79,6 +80,7 @@ func carrying(t *testing.T) (open func() string) {
 			}
 			found = append(found, what)
 		}
+		slices.Sort(found) // whichever got the lower number
 		return strings.Join(found, " ")
 	}
 }
