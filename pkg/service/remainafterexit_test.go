@@ -570,3 +570,37 @@ func TestRemainAfterExitSignal(t *testing.T) {
 		})
 	}
 }
+
+// The end of the process is past when a dependency takes the service down:
+// restart = on-success and restart-force-exit-status do not act on it.
+func TestRemainAfterExitDependencyDies(t *testing.T) {
+	for name, setup := range map[string]func(*ProcessService){
+		"on-success": func(s *ProcessService) { s.SetAutoRestart(RestartOnSuccess) },
+		"forced":     func(s *ProcessService) { s.SetRestartForceExitCodes([]int{0}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			set, _ := newTestSet()
+			log := filepath.Join(t.TempDir(), "log")
+			svc := newExited(set, "process", log).(*ProcessService)
+			setup(svc)
+			dep := NewProcessService(set, "dep")
+			dep.SetCommand([]string{"/bin/sleep", "60"})
+			set.AddService(dep)
+			svc.AddDep(dep, DepRegular)
+			set.StartService(svc)
+			waitExited(t, set, svc)
+			_ = syscall.Kill(dep.PID(), syscall.SIGKILL)
+			waitUnder(t, set, "the stop", func() bool { return !svc.hasExited() && svc.State() != StateStopping })
+			set.WithGraphLock(func() {
+				if svc.State() != StateStopped || svc.restartPending || svc.desired.Load() != StateStopped {
+					t.Errorf("state %v, restart pending %v, desired %v; want it left STOPPED",
+						svc.State(), svc.restartPending, svc.desired.Load())
+				}
+			})
+			set.StopService(svc)
+			set.StopService(dep)
+			mustReachState(t, svc, StateStopped)
+			mustReachState(t, dep, StateStopped)
+		})
+	}
+}

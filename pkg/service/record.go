@@ -7075,6 +7075,9 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 		// RestartAlways and RestartOnFailure uniformly.
 		exitStatus := sr.self.GetExitStatus()
 		normal := sr.IsNormalExit(exitStatus)
+		// With remain-after-exit that end is past, and left the service
+		// up: it is not what stops it now.
+		exited := sr.hasExited()
 
 		// Track whether auto-restart was asked for; if CheckRestart
 		// denies it (rate-limit exhausted) we land in the
@@ -7088,7 +7091,7 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 		// even a normal-exit code entry gets overridden — the
 		// operator's declared "always come back on THIS" wins
 		// over both `restart = no` and `normal-exit`.
-		if !sr.onceRun && sr.desired.Load() == StateStarted && sr.IsForceRestartExit(exitStatus) {
+		if !sr.onceRun && sr.desired.Load() == StateStarted && !exited && sr.IsForceRestartExit(exitStatus) {
 			wantedRestart = true
 			forRestart = sr.checkRestartOnce()
 			sr.inAutoRestart = forRestart
@@ -7132,7 +7135,7 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 				// the cycle ends rather than looping on an unknown.
 				// A status success-exit-status lists is a clean exit
 				// too, a signal included: the operator said so.
-				if sr.cleanEnd(exitStatus) {
+				if !exited && sr.cleanEnd(exitStatus) {
 					wantedRestart = true
 					forRestart = sr.checkRestartOnce()
 					sr.inAutoRestart = forRestart
