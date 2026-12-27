@@ -380,6 +380,7 @@ verified with `git tag -v`.
 - **`slinit-logind`: ending or signalling a session does not reach a
   process that has just got the pid of one of its processes.** The pids were
   read from the session's cgroup and signalled by number.
+  Processes started meanwhile are now signalled too.
 - **`slinit-logind`: a process with the pid of a session leader that has
   exited is not taken for the leader.** Until the session was gone, it was
   refused a session of its own (*Already running in a session*), was shown

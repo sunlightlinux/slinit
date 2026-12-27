@@ -4,6 +4,9 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -434,5 +437,168 @@ func TestSignalProcsWithoutADescriptor(t *testing.T) {
 	signalProcs("/sys/fs/cgroup/c1", func(string) []int { return []int{cmd.Process.Pid} }, unix.SIGTERM)
 	if sig := endedBy(t, cmd, done); sig != syscall.SIGTERM {
 		t.Errorf("ended by %v", sig)
+	}
+}
+
+// The descriptors of processes that are not in the scope any more are
+// closed too. No child ends while they are counted.
+func TestSignalProcsClosesWhatItDoesNotSignal(t *testing.T) {
+	var pids []int
+	for range 5 {
+		cmd := exec.Command("sleep", "60")
+		startInSession(t, cmd)
+		pids = append(pids, cmd.Process.Pid)
+	}
+	testPidfd(t, pids[0]) // or skip
+	before := openFDCount(t)
+	listed := 0
+	signalProcs("/sys/fs/cgroup/c1", func(string) []int {
+		if listed++; listed == 1 {
+			return pids
+		}
+		return nil
+	}, unix.SIGTERM)
+	if !settle(func() bool { return openFDCount(t) <= before }) {
+		t.Errorf("%d descriptors left open", openFDCount(t)-before)
+	}
+}
+
+// A pid of the scope that is by now a thread's of a process outside it, here
+// this test's: kill(2) would signal the process.
+func TestSignalProcsIsNotForAThreadsProcess(t *testing.T) {
+	ch := make(chan os.Signal, 8)
+	signal.Notify(ch, unix.SIGUSR1, unix.SIGUSR2)
+	t.Cleanup(func() { signal.Stop(ch) })
+	tids, err := os.ReadDir("/proc/self/task")
+	if err != nil {
+		t.Skip(err)
+	}
+	var threads []int
+	for _, e := range tids {
+		if tid, _ := strconv.Atoi(e.Name()); tid != os.Getpid() {
+			threads = append(threads, tid)
+		}
+	}
+	if len(threads) == 0 {
+		t.Skip("a process of one thread")
+	}
+	signalProcs("/sys/fs/cgroup/c1", func(string) []int { return threads }, unix.SIGUSR1)
+	if err := unix.Kill(os.Getpid(), unix.SIGUSR2); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-ch; got != unix.SIGUSR2 {
+		t.Errorf("the process of a thread was sent %v", got)
+	}
+	// Newer kernels say so with another error.
+	orig := openPidfd
+	t.Cleanup(func() { openPidfd = orig })
+	openPidfd = func(int) (int, error) { return -1, unix.ENOENT }
+	signalProcs("/sys/fs/cgroup/c1", func(string) []int { return threads }, unix.SIGUSR1)
+	if err := unix.Kill(os.Getpid(), unix.SIGUSR2); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-ch; got != unix.SIGUSR2 {
+		t.Errorf("on ENOENT, the process of a thread was sent %v", got)
+	}
+}
+
+// A process of a pid namespace not seen from here is listed as 0, which is
+// no process to signal. (The signal is 0 as well: it would reach the test's
+// own process group.)
+func TestSignalProcsSkipsPidZero(t *testing.T) {
+	orig := openPidfd
+	t.Cleanup(func() { openPidfd = orig })
+	openPidfd = func(pid int) (int, error) {
+		t.Errorf("pid %d was to be signalled", pid)
+		return -1, unix.ESRCH
+	}
+	signalProcs("/sys/fs/cgroup/c1", func(string) []int { return []int{0, 0} }, 0)
+}
+
+// What the scope's processes start meanwhile is signalled too, each one
+// once, and one that never stops starting others does not hold the daemon.
+func TestSignalProcsReachesWhatIsForkedMeanwhile(t *testing.T) {
+	parent, child := exec.Command("sleep", "60"), exec.Command("sleep", "60")
+	parentDone, childDone := startInSession(t, parent), startInSession(t, child)
+	listed := 0
+	signalProcs("/sys/fs/cgroup/c1", func(string) []int {
+		if listed++; listed == 1 {
+			return []int{parent.Process.Pid}
+		}
+		return []int{parent.Process.Pid, child.Process.Pid}
+	}, unix.SIGTERM)
+	for _, sig := range []syscall.Signal{endedBy(t, parent, parentDone), endedBy(t, child, childDone)} {
+		if sig != syscall.SIGTERM {
+			t.Errorf("ended by %v", sig)
+		}
+	}
+
+	orig := openPidfd
+	t.Cleanup(func() { openPidfd = orig })
+	asked := map[int]int{}
+	openPidfd = func(pid int) (int, error) { asked[pid]++; return -1, unix.EMFILE }
+	var pids []int
+	signalProcs("/sys/fs/cgroup/c1", func(string) []int {
+		if len(pids) > 1000 {
+			t.Fatal("no end to it")
+		}
+		pids = append(pids, fakeBusPID+len(pids)) // nobody's
+		return pids
+	}, unix.SIGTERM)
+	if len(asked) != signalRounds {
+		t.Errorf("%d processes signalled, want one in each of %d rounds", len(asked), signalRounds)
+	}
+	for pid, n := range asked {
+		if n != 1 {
+			t.Errorf("pid %d was signalled %d times", pid, n)
+		}
+	}
+}
+
+// The holder of a lock exits before the lock is made: it is still the one
+// recorded, not whoever has the pid by then.
+func TestInhibitHolderExitsBeforeTheLock(t *testing.T) {
+	fd := exitedPidfd(t)
+	id := pidfdInode(fd)
+	if id == 0 {
+		t.Skip("no pidfs on this kernel")
+	}
+	r := newInhibitRegistry()
+	end, in, err := r.addFor("sleep", "test", "test", "delay", 1000, callerProc{pid: uint32(os.Getpid()), fd: fd, held: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer end.Close()
+	if in.PIDFDID != id {
+		t.Errorf("recorded pidfd id %d, the holder's is %d", in.PIDFDID, id)
+	}
+}
+
+// The leader exits while its terminal is looked up: what was read may be of
+// the process with its pid now.
+func TestTTYIdleLeaderExitsWhileRead(t *testing.T) {
+	used, fake := leaderCttyWorld(t)
+	cmd := exec.Command("sleep", "60")
+	done := startInSession(t, cmd)
+	pid := uint32(cmd.Process.Pid)
+	id := pidfdID(pid)
+	if id == 0 {
+		t.Skip("no pidfs on this kernel")
+	}
+	if err := os.Rename(filepath.Join(procDir, strconv.Itoa(int(fake))), filepath.Join(procDir, strconv.Itoa(int(pid)))); err != nil {
+		t.Fatal(err)
+	}
+	rec := SessionRecord{ID: "c1", UserID: 1000, Type: "tty", LeaderPID: pid, LeaderPIDFDID: id}
+	if at, ok := leaderTTYAtime(rec); !ok || !at.Equal(used) {
+		t.Fatalf("the leader's terminal: %v %v, want %v", at, ok, used)
+	}
+	stat := ttyLstat // leaderCttyWorld restores it
+	ttyLstat = func(path string, st *unix.Stat_t) error {
+		_ = cmd.Process.Kill()
+		<-done
+		return stat(path, st)
+	}
+	if at, ok := leaderTTYAtime(rec); ok {
+		t.Errorf("read %v of a leader that has exited", at)
 	}
 }

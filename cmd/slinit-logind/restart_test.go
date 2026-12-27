@@ -272,9 +272,9 @@ func TestRestartStopsAScopeOnce(t *testing.T) {
 	if fileExists(sessionFile("c1")) {
 		t.Error("the session that was being terminated is back")
 	}
-	// A stop lists a scope with a process in it twice (signalProcs).
-	if listed != 2 {
-		t.Errorf("the scope's processes were listed %d times, want 2, for one stop", listed)
+	// A stop lists a scope with a process in it three times (signalProcs).
+	if listed != 3 {
+		t.Errorf("the scope's processes were listed %d times, want 3, for one stop", listed)
 	}
 }
 

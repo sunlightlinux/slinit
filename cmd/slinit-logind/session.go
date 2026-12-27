@@ -1815,49 +1815,88 @@ func (m *manager) killSession(id, who string, sig int32) *dbus.Error {
 	return nil
 }
 
-// signalBatch is how many processes signalProcs holds at a time.
-const signalBatch = 64
+// signalBatch is how many processes signalProcs holds at a time, and
+// signalRounds how often it looks for new ones.
+const (
+	signalBatch  = 64
+	signalRounds = 16
+)
 
-// signalProcs sends sigs, in turn, to each process procs lists in scope.
+// signalProcs sends sigs, in turn, to each process procs lists in scope,
+// and to those started meanwhile: like systemd's cg_kill_items it looks
+// again until there is no new one, but signalRounds times at most, so that
+// a scope that never stops forking does not hold it.
 //
 // A process listed can exit, and its pid be another's, before it is
 // signalled. So the processes are held by pidfds, a batch at a time, and
 // the list is read again: a pid still in it is that of a process of the
 // scope, and if the one held is another by then, the signal finds it gone.
-// One that cannot be held (no descriptor free, a kernel before 5.3) is
-// signalled by its number.
 func signalProcs(scope string, procs func(string) []int, sigs ...unix.Signal) {
-	for pids := range slices.Chunk(procs(scope), signalBatch) {
-		held := map[int]int{}
-		for _, pid := range pids {
-			if _, twice := held[pid]; twice {
-				continue
-			}
-			fd, err := openPidfd(pid)
-			if err == nil {
-				held[pid] = fd
-			} else if err != unix.ESRCH {
-				for _, sig := range sigs {
-					_ = killPID(pid, int32(sig))
-				}
-			}
-		}
-		if len(held) == 0 {
-			continue
-		}
+	seen := map[int]bool{}
+	for range signalRounds {
+		var fresh []int
 		for _, pid := range procs(scope) {
-			if fd, ok := held[pid]; ok {
-				for _, sig := range sigs {
-					_ = unix.PidfdSendSignal(fd, sig, nil, 0)
-				}
-				_ = unix.Close(fd)
-				delete(held, pid)
+			// 0 is a process of a pid namespace that is not seen from
+			// here; to kill(2) it is this daemon's own process group.
+			if pid > 0 && !seen[pid] {
+				fresh = append(fresh, pid)
 			}
 		}
+		again := false
+		for pids := range slices.Chunk(fresh, signalBatch) {
+			again = signalHeld(scope, procs, pids, sigs, seen) || again
+		}
+		if !again {
+			return
+		}
+	}
+}
+
+// signalHeld is signalProcs for one batch. It notes in seen those that were
+// signalled, and says whether there may be more to signal.
+//
+// One that cannot be held (no descriptor free, a kernel before 5.3) is
+// signalled by its number. Not one that has exited, nor a number that is a
+// thread's of another process by now, which kill(2) takes for the process:
+// pidfd_open says EINVAL to that, and ENOENT since Linux 6.16.
+func signalHeld(scope string, procs func(string) []int, pids []int, sigs []unix.Signal, seen map[int]bool) (again bool) {
+	held := map[int]int{}
+	defer func() {
 		for _, fd := range held {
 			_ = unix.Close(fd)
 		}
+	}()
+	for _, pid := range pids {
+		if _, twice := held[pid]; twice || seen[pid] {
+			continue
+		}
+		switch fd, err := openPidfd(pid); err {
+		case nil:
+			held[pid] = fd
+		case unix.ESRCH, unix.EINVAL, unix.ENOENT:
+		default:
+			for _, sig := range sigs {
+				_ = killPID(pid, int32(sig))
+			}
+			seen[pid], again = true, true
+		}
 	}
+	if len(held) == 0 {
+		return again
+	}
+	for _, pid := range procs(scope) {
+		fd, ok := held[pid]
+		if !ok || seen[pid] {
+			continue
+		}
+		// Gone: the pid listed may be a new process's of the scope.
+		gone := false
+		for _, sig := range sigs {
+			gone = unix.PidfdSendSignal(fd, sig, nil, 0) == unix.ESRCH
+		}
+		seen[pid], again = !gone, true
+	}
+	return again
 }
 
 // openPidfd is pidfd_open, a variable for the tests.

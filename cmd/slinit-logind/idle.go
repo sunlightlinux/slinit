@@ -250,6 +250,10 @@ func leaderTTYAtime(rec SessionRecord) (time.Time, bool) {
 			return time.Time{}, false
 		}
 	}
+	// Asked again: what was read by the number was the leader's only then.
+	if rec.LeaderPIDFDID != 0 && rec.leaderPIDFDID() == 0 {
+		return time.Time{}, false
+	}
 	return time.Unix(st.Atim.Unix()), true
 }
 
