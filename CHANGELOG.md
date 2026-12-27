@@ -221,7 +221,10 @@ verified with `git tag -v`.
 ### Added
 
 - `slinitctl mask --now` masks a service and then stops it, as
-  `systemctl mask --now` does (since 4.25.0). It was refused.
+  `systemctl mask --now` does (since 4.25.0). It was refused. Where no
+  daemon runs at the default socket it masks, says that nothing was
+  stopped and exits 0; a socket named with `-p` or in the environment
+  that cannot be reached is an error.
 - `slinitctl` takes `--no-reload`, `--no-warn` and `--no-wall` and does
   nothing with them (since 4.25.0), as systemd's package macros pass them:
   `--no-reload disable --now --no-warn x` was `Unknown command`.

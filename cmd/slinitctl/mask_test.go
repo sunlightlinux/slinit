@@ -2,9 +2,12 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/config"
 )
 
 func TestMaskUnmask(t *testing.T) {
@@ -197,6 +200,34 @@ func TestEnableLinkOfADistinctSuffixService(t *testing.T) {
 	}
 	if err := offlineDisable(dir, "", "ey"); err != nil || exists(old) {
 		t.Errorf("disable ey: %v, link ey.service left %v", err, exists(old))
+	}
+}
+
+// Without a daemon mask --now has nothing to stop: it exited 1 after
+// masking. A daemon the user named that is not there stays an error.
+func TestMaskNowWithoutDaemon(t *testing.T) {
+	conf := t.TempDir()
+	run := func(args ...string) (int, string, string) {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestMainHelper$")
+		cmd.Env = []string{"SLINITCTL_TEST_ARGS=" + strings.Join(args, "\x1f"),
+			"HOME=" + conf, "XDG_CONFIG_HOME=" + conf, "XDG_RUNTIME_DIR=" + conf}
+		var o, e strings.Builder
+		cmd.Stdout, cmd.Stderr = &o, &e
+		if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
+			t.Fatal(err)
+		}
+		return cmd.ProcessState.ExitCode(), o.String(), e.String()
+	}
+	rc, out, errs := run("--user", "mask", "--now", "a")
+	if rc != 0 || !strings.Contains(out, "Nothing stopped") {
+		t.Errorf("mask --now without a daemon: exit %d: %s%s", rc, out, errs)
+	}
+	if !config.IsMaskFile(filepath.Join(conf, "slinit.d", "a")) {
+		t.Error("a is not masked")
+	}
+	rc, out, errs = run("--user", "-p", filepath.Join(conf, "gone"), "mask", "--now", "b")
+	if rc != 1 || !strings.Contains(errs, "not stopped") {
+		t.Errorf("mask --now with a named socket that is not there: exit %d: %s%s", rc, out, errs)
 	}
 }
 

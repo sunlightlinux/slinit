@@ -432,8 +432,13 @@ doneFlags:
 		}
 		if now && len(masked) > 0 {
 			// Masked first: nothing can start them again in between.
-			err := stopMasked(resolveSocketPath(socketPath, systemMode, userMode), masked, noWait)
-			if err != nil {
+			sock := resolveSocketPath(socketPath, systemMode, userMode)
+			err := stopMasked(sock, masked, noWait)
+			switch {
+			case err != nil && !namedSocket(socketPath) && noDaemonAt(err):
+				// As systemctl mask --now where no systemd runs.
+				info("Nothing stopped: no daemon is running at %s.\n", sock)
+			case err != nil:
 				fmt.Fprintf(os.Stderr, "slinitctl: masked, but not stopped: %v\n", err)
 				rc = 1
 			}
@@ -1724,6 +1729,20 @@ func resolveSocketPath(flagValue string, systemMode, userMode bool) string {
 		return defaultUserSocket
 	}
 	return home + "/" + defaultUserSocket
+}
+
+// namedSocket says the user named the daemon to talk to, by -p or in the
+// environment: that it is not there is then an error.
+func namedSocket(flagValue string) bool {
+	return flagValue != "" || os.Getenv("DINIT_SOCKET_PATH") != "" || os.Getenv("SLINIT_SOCKET_PATH") != ""
+}
+
+// noDaemonAt says a failed connect found nobody to talk to: no socket, or
+// one nothing listens on. Permission refused is not that.
+func noDaemonAt(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial" &&
+		(errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED))
 }
 
 // readOnlyBootSocket returns the system manager's read-only socket when

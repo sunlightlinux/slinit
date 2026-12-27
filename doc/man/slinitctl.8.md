@@ -931,8 +931,12 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     **manual** and **refuse-manual-start** in it instead). No daemon is
     needed. **is-enabled** reports *masked*. **mask \--now** (since
     4.25.0) masks and then stops the service if the daemon has it loaded,
-    as **systemctl mask \--now** does; it needs the daemon. **unmask**
-    takes no **\--now**.
+    as **systemctl mask \--now** does. Where no daemon is running at
+    the default socket (a chroot, a package build) the mask is made, a
+    note says that nothing was stopped, and the exit status is 0; a
+    socket named with **-p** or in the environment that cannot be
+    reached is an error. With
+    **-o** it is refused. **unmask** takes no **\--now**.
     A **waits-for**, **after** or **before** naming a masked service is
     left out, as systemd ignores *Wants=*, *After=* and *Before=* of a
     masked unit; a **depends-on** on one fails. The mask acts when the
