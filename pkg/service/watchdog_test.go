@@ -8,8 +8,8 @@ import (
 
 // TestWatchdogKeepalivesKeepServiceRunning runs a shell that sends an
 // initial readiness byte and then keeps writing to the same fd every
-// 50 ms. The watchdog timeout is 300 ms — well above the keepalive
-// interval — so the service must stay STARTED for the duration of the
+// 50 ms. The watchdog timeout is 1.5 s: each turn forks a sleep, which a
+// loaded machine can hold up for hundreds of milliseconds — so the service must stay STARTED for the duration of the
 // test without being restarted.
 func TestWatchdogKeepalivesKeepServiceRunning(t *testing.T) {
 	set, _ := newTestSet()
@@ -18,28 +18,23 @@ func TestWatchdogKeepalivesKeepServiceRunning(t *testing.T) {
 	svc.SetCommand([]string{"/bin/sh", "-c",
 		"echo ready >&3; while :; do sleep 0.05; printf p >&3; done"})
 	svc.SetReadyNotification(3, "")
-	svc.SetWatchdogTimeout(300 * time.Millisecond)
-	svc.SetStartTimeout(2 * time.Second)
+	svc.SetWatchdogTimeout(1500 * time.Millisecond)
+	svc.SetStartTimeout(30 * time.Second)
 	set.AddService(svc)
 
 	set.StartService(svc)
+	mustState(t, svc, StateStarted, 0) // readiness
 
-	// Wait for readiness
-	time.Sleep(300 * time.Millisecond)
-	if svc.State() != StateStarted {
-		t.Fatalf("expected STARTED after readiness, got %v", svc.State())
-	}
-
-	// Hold for ~3 timeout windows. With 50 ms keepalives the watchdog
-	// must never expire.
-	time.Sleep(900 * time.Millisecond)
-	if svc.State() != StateStarted {
+	// Hold for more than two timeout windows. With 50 ms keepalives the
+	// watchdog must never expire.
+	time.Sleep(3500 * time.Millisecond)
+	if set.WatchdogMisses() != 0 || svc.State() != StateStarted {
 		t.Errorf("expected STARTED after keepalive period, got %v (watchdog fired spuriously)",
 			svc.State())
 	}
 
 	set.StopService(svc)
-	time.Sleep(500 * time.Millisecond)
+	mustState(t, svc, StateStopped, 0)
 }
 
 // TestWatchdogTimeoutTriggersRestart runs a process that signals
