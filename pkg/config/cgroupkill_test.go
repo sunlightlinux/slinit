@@ -4,8 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -100,5 +104,76 @@ func TestSharedCgroupKillWarned(t *testing.T) {
 				t.Errorf("warnings %q, want one with %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// The index of the services that signal their cgroup follows a reload.
+func TestSharedCgroupKillAfterReload(t *testing.T) {
+	set := service.NewServiceSet(&testConsumerLogger{})
+	a := service.NewProcessService(set, "a")
+	a.Record().SetCgroupPath("/sys/fs/cgroup/w")
+	set.AddService(a)
+	by := func() string {
+		if s, d := set.CgroupSignalledBy("/sys/fs/cgroup/w/b", "b"); s != nil {
+			return s.Name() + " " + d
+		}
+		return ""
+	}
+	const found = "a /sys/fs/cgroup/w"
+	for i, step := range []struct {
+		do   func()
+		want string
+	}{
+		{func() {}, ""},
+		{func() { a.Record().SetKillMode(service.KillModeMixed) }, found},
+		{func() { a.Record().SetKillMode(service.KillModeProcess) }, ""},
+		{func() { a.Record().SetFlags(service.ServiceFlags{KillAllOnStop: true}) }, found},
+		{func() { a.Record().SetFlags(service.ServiceFlags{}) }, ""},
+		{func() { a.Record().SetCgroupPath("/sys/fs/cgroup/v") }, ""},
+		{func() { a.Record().SetCgroupPath("/sys/fs/cgroup/w") }, ""},
+		{func() { set.RemoveService(a) }, ""},
+	} {
+		if step.do(); by() != step.want {
+			t.Errorf("step %d: %q, want %q", i, by(), step.want)
+		}
+	}
+}
+
+// Thousands of services in one cgroup that none of them signals: the check of
+// each looked at all the others. In CPU time of the thread, which other work
+// of the machine changes little.
+func TestSharedCgroupKillCostLinear(t *testing.T) {
+	old := OnServiceWarning
+	OnServiceWarning = func(_, msg string) { t.Error(msg) }
+	t.Cleanup(func() { OnServiceWarning = old })
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	cpu := func() time.Duration {
+		var u unix.Rusage
+		if err := unix.Getrusage(unix.RUSAGE_THREAD, &u); err != nil {
+			t.Fatal(err)
+		}
+		return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+	}
+	run := func(n int) time.Duration {
+		set := service.NewServiceSet(&testReloadLogger{})
+		dl := NewDirLoader(set, nil)
+		begin := cpu()
+		for i := range n {
+			name := fmt.Sprintf("s%d", i)
+			dl.warnCgroupKillsOthers(name, &ServiceDescription{Type: service.TypeProcess, CgroupPath: "/sys/fs/cgroup/z"})
+			s := service.NewProcessService(set, name)
+			s.Record().SetCgroupPath("/sys/fs/cgroup/z")
+			set.AddService(s)
+		}
+		return cpu() - begin
+	}
+	const n = 1000
+	small, big := time.Duration(1<<62), time.Duration(1<<62)
+	for round := 0; round < 5 || round < 30 && big > 9*small; round++ {
+		small, big = min(small, run(n)), min(big, run(4*n))
+	}
+	if ratio := float64(big) / float64(small); ratio > 9 {
+		t.Errorf("4 times the services cost %.1f times the check, want about 4", ratio)
 	}
 }

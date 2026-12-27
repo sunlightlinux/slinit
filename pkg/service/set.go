@@ -56,6 +56,7 @@ type ServiceSet struct {
 	aliases        map[string]Service // provides → service mapping
 	graphGen       atomic.Uint64      // see GraphGen
 	cgroups        pathIndex          // by cgroup
+	signalled      pathIndex          // by the cgroup it signals whole, where it does
 	svcDirs        pathIndex          // by state-directory and its like
 	activeServices int
 

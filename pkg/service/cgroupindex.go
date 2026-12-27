@@ -2,6 +2,7 @@ package service
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -111,10 +112,11 @@ func (x *pathIndex) refresh(ss *ServiceSet, with [2]string, paths func(*ServiceR
 	}
 }
 
-// notePaths marks svc, which has come into the set or left it, for both
+// notePaths marks svc, which has come into the set or left it, for the
 // indexes.
 func (ss *ServiceSet) notePaths(svc Service) {
 	ss.cgroups.note(svc)
+	ss.signalled.note(svc)
 	ss.svcDirs.note(svc)
 }
 
@@ -154,16 +156,18 @@ func (ss *ServiceSet) cgroupClaimed(dir, except string, paths func(*ServiceRecor
 }
 
 // CgroupSignalledBy returns a service, not the one named except, that
-// signals its whole cgroup at a stop (kill-all-on-stop, kill-mode), where
-// that is dir or holds it, and that cgroup; nil if there is none.
+// signals its whole cgroup (kill-all-on-stop, kill-mode), where
+// that is dir or holds it, and that cgroup; nil if there is none. Only such
+// services are in its index: thousands may share a cgroup that none signals.
 func (ss *ServiceSet) CgroupSignalledBy(dir, except string) (Service, string) {
-	x := ss.lockCgroups()
+	x := &ss.signalled
+	x.mu.Lock()
 	defer x.mu.Unlock()
+	slice, _ := ss.SliceRoot()
+	x.refresh(ss, [2]string{slice}, (*ServiceRecord).signalledCgroups)
 	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
 		for svc := range x.at[d] {
-			r := svc.Record()
-			// The shared default cgroup is never signalled as a service's.
-			if svc.Name() != except && filepath.Clean(r.configuredCgroup().own) == d && r.signalsWholeCgroup() {
+			if svc.Name() != except && slices.Contains(svc.Record().signalledCgroups(), d) {
 				return svc, d
 			}
 		}
@@ -173,7 +177,16 @@ func (ss *ServiceSet) CgroupSignalledBy(dir, except string) (Service, string) {
 	}
 }
 
-// signalsWholeCgroup reports a setting that has a stop signal every
+// signalledCgroups is the cgroup of its own the service signals as a whole,
+// in the next run; none for one that signals its processes alone.
+func (sr *ServiceRecord) signalledCgroups() []string {
+	if own := sr.configuredCgroup().own; own != "" && sr.signalsWholeCgroup() {
+		return []string{filepath.Clean(own)}
+	}
+	return nil
+}
+
+// signalsWholeCgroup reports a setting that has the service signal every
 // process of its cgroup.
 func (sr *ServiceRecord) signalsWholeCgroup() bool {
 	switch sr.Type() {
@@ -182,6 +195,13 @@ func (sr *ServiceRecord) signalsWholeCgroup() bool {
 		return false
 	}
 	return sr.Flags.KillAllOnStop || sr.killMode == KillModeControlGroup || sr.killMode == KillModeMixed
+}
+
+// signalsChanged marks the service for the index of CgroupSignalledBy.
+func (sr *ServiceRecord) signalsChanged() {
+	if sr.services != nil && sr.self != nil {
+		sr.services.signalled.note(sr.self)
+	}
 }
 
 // cgroupSpawner returns a service other than except that puts processes
@@ -217,10 +237,11 @@ func cgroupCovers(dir, other string) bool {
 	return other != "." && (other == dir || strings.HasPrefix(other, dir+"/"))
 }
 
-// cgroupChanged marks the service for the cgroup index.
+// cgroupChanged marks the service for the cgroup indexes.
 func (sr *ServiceRecord) cgroupChanged() {
 	if sr.services != nil && sr.self != nil {
 		sr.services.cgroups.note(sr.self)
+		sr.services.signalled.note(sr.self)
 	}
 }
 

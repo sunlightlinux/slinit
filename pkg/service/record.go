@@ -3037,11 +3037,14 @@ func (sr *ServiceRecord) SetSendSIGHUP(v bool)               { sr.sendSIGHUP = v
 func (sr *ServiceRecord) SetReloadSignal(sig syscall.Signal) { sr.reloadSignal = sig }
 func (sr *ServiceRecord) ReloadSignal() syscall.Signal       { return sr.reloadSignal }
 
-func (sr *ServiceRecord) SetFlags(flags ServiceFlags) { sr.Flags = flags }
-func (sr *ServiceRecord) SetProvides(name string)     { sr.provides = name }
-func (sr *ServiceRecord) Provides() string            { return sr.provides }
-func (sr *ServiceRecord) SetEnableVia(name string)    { sr.enableVia = name }
-func (sr *ServiceRecord) EnableVia() string           { return sr.enableVia }
+func (sr *ServiceRecord) SetFlags(flags ServiceFlags) {
+	sr.Flags = flags
+	sr.signalsChanged()
+}
+func (sr *ServiceRecord) SetProvides(name string)  { sr.provides = name }
+func (sr *ServiceRecord) Provides() string         { return sr.provides }
+func (sr *ServiceRecord) SetEnableVia(name string) { sr.enableVia = name }
+func (sr *ServiceRecord) EnableVia() string        { return sr.enableVia }
 
 func (sr *ServiceRecord) SetLogConsumer(svc Service)      { sr.logConsumer = svc }
 func (sr *ServiceRecord) LogConsumer() Service            { return sr.logConsumer }
@@ -3868,7 +3871,7 @@ func (sr *ServiceRecord) SetWatchdogSignal(s syscall.Signal)    { sr.watchdogSig
 func (sr *ServiceRecord) SetFinalKillSignal(s syscall.Signal)   { sr.finalKillSignal = s }
 func (sr *ServiceRecord) SetSurviveFinalKillSignal(b bool)      { sr.surviveFinalKillSignal = b }
 func (sr *ServiceRecord) SetRestartKillSignal(s syscall.Signal) { sr.restartKillSignal = s }
-func (sr *ServiceRecord) SetKillMode(m KillMode)                { sr.killMode = m }
+func (sr *ServiceRecord) SetKillMode(m KillMode)                { sr.killMode = m; sr.signalsChanged() }
 
 // TimeoutStopFailureMode returns the signal picker used when the stop
 // timeout expires.
