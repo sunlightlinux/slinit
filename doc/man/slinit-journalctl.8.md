@@ -458,7 +458,9 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     start time, is used while its PID is alive (**legacy** in
     **slinit-machinectl list**); restarting the container re-registers
     it with one. A container whose init does not answer within 10 seconds,
-    as it is stopped or frozen, is an error (since 4.24.0). Ignored, with
+    as it is stopped or frozen, is an error (since 4.24.0). A container
+    whose root is this host's own is refused: its journal would be the
+    host's under the container's name. Ignored, with
     a warning, when **--file**, **--directory**,
     **--root** or **--image** is also given.
 

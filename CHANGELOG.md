@@ -373,6 +373,11 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **On ppc64, mips and sparc64 the timeout of a hardware watchdog is read.**
+  slinit and `slinit-watchdogd` had the number of that request as it is on
+  the other architectures. A watchdog that counts a shorter time than was
+  asked for was pinged too seldom and reset the machine, and
+  `slinit-watchdogd` could not ping any. No release is built for these.
 - With `-max-level-store`, `slinit-journald` wrote no marker when the first
   event of a boot could not be stored and only events that are not to be
   stored followed, so nothing was written at the end of the shutdown. The
@@ -812,11 +817,6 @@ verified with `git tag -v`.
 - **`slinitctl unpin` restarts a service whose dependency was restarted
   while it was starting.** With `slinitctl start --pin` asked for during
   that start, the unpin stopped the service, and the dependency with it.
-- **On ppc64, mips and sparc64 the timeout of a hardware watchdog is read.**
-  slinit and `slinit-watchdogd` had the number of that request as it is on
-  the other architectures. A watchdog that counts a shorter time than was
-  asked for was pinged too seldom and reset the machine, and
-  `slinit-watchdogd` could not ping any. No release is built for these.
 
 ## [4.24.2] — 2026-12-26
 
