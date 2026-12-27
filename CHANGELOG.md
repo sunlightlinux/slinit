@@ -159,26 +159,6 @@ verified with `git tag -v`.
   `-t kernel`, or searched the message for `dracut:`, needs `-t dracut`.
 - **A syslog message that names another process than its sender keeps that
   pid**, in `SYSLOG_PID` (`logger --id=77`, a relay). It was dropped.
-- **A `.socket` unit's `BindToDevice=` is followed**
-  (`socket-bind-to-device`). It was left out with a warning, and the
-  port was open on every interface instead of the one named. Compat: a
-  service whose socket unit names an interface that does not exist when
-  the service starts does not start now (`socket-bind-to-device eth1:
-  no such device`), where it listened everywhere; systemd waits for the
-  interface and then does not open the socket either. To have it back,
-  give the unit a drop-in with `BindToDevice=*`.
-- **slinit-logind: one user can no longer hold every inhibitor lock.**
-  Anyone may take a delay lock, and once all of `InhibitorsMax=` were
-  taken the next user's screen locker got none. While a quarter or less
-  is left, a user other than root who holds half of all there may be, or
-  more, is refused with `LimitsExceeded`. systemd-logind has only the
-  common limit; nothing changes for a user below three quarters of it.
-- **`slinit-loginctl enable-linger` and `disable-linger` with no user, run
-  through sudo, act on the user of the session.** They acted on root,
-  who then lingered in the user's place; loginctl leaves the choice to
-  the login manager, and so does this now. Name the user to be sure of
-  another one (`enable-linger root`). From outside any login it is still
-  the user the command runs as.
 - **`slinit-journalctl -f --cursor-file FILE` stores the cursor** of the
   last entry it showed when it ends: at Ctrl-C, SIGTERM or SIGHUP, which it
   then exits 0 for, or when slinit closes the connection. The file was only
@@ -579,11 +559,6 @@ verified with `git tag -v`.
 - **slinit-logind: `terminate-session` is finished after a restart.**
   Programs that ignore SIGTERM are killed five seconds later, and a
   daemon restarted within those seconds forgot them: they ran on, in no
-  session. The next slinit-logind now stops them again.
-- **The end of a service could go unnoticed when it had not read its
-  `standard-input-data`** and had left a process behind that still has its
-  standard input open: slinit waited for that process to read the rest, or
-  to end.
   session. The next slinit-logind now stops them again, and ends the
   session if the last one had not come that far.
 - **A service whose end both stops and starts another one no longer leaves
