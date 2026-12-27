@@ -312,7 +312,7 @@ SVC
     # cases written against SeaBIOS, and one case needs it. The variable
     # store is a per-run copy; the system's file is only ever read.
     local firmware_args=""
-    local vm_mem=384
+    local vm_mem=512
     if [ -f "${services_dir}/firmware" ]; then
         local firmware
         firmware=$(grep -v '^#' "${services_dir}/firmware" | tr -d ' \t\n')
@@ -332,7 +332,8 @@ SVC
                 # "Initramfs unpacking failed: write error" under it and
                 # the kernel panicked with no root, while every SeaBIOS
                 # case still booted.
-                vm_mem=512
+                # The same headroom above the default, which is 512 now.
+                vm_mem=640
                 ;;
             *)
                 log_fail "${test_name} (unknown firmware '${firmware}' in ${test_name}.d/firmware)"
@@ -372,11 +373,14 @@ SVC
 
     # Launch QEMU in background.
     #
-    # -m 384 (512 under OVMF, see above), not 256: the initramfs is unpacked into RAM next to the
+    # -m 512 (640 under OVMF, see above): the initramfs is unpacked into RAM next to the
     # compressed copy, and at 256 MB the base image had about 3 MB of
     # headroom. Adding slinit-mount (3.4 MB) tipped it over: "Initramfs
     # unpacking failed: write error", the case's overlay never landed and
     # every case failed with "service 'boot' not found".
+    # 384 MB was the next size: with about 145 MB of image unpacked, the
+    # root file system (half of the RAM) had some 13 MB left, and case
+    # 290, which plants two 10 MiB files, got the second one cut short.
     qemu-system-x86_64 \
         ${kvm_args} \
         -kernel "${kernel_image}" \
