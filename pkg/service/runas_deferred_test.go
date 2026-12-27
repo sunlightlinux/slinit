@@ -40,15 +40,7 @@ func TestRunAsDeferredResolvesAtStart(t *testing.T) {
 	if err != nil {
 		t.Skip("no nobody user")
 	}
-	// t.TempDir sits under a 0700 directory nobody cannot enter.
-	dir, err := os.MkdirTemp("", "slinit-runas-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	if err := os.Chmod(dir, 0o777); err != nil {
-		t.Fatal(err)
-	}
+	dir := worldWritableDir(t)
 	out := filepath.Join(dir, "uid")
 	set, _ := newTestSet()
 	svc := NewProcessService(set, "runas-late")

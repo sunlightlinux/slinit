@@ -76,14 +76,48 @@ func idMapped(mapFile string, id uint64) bool {
 }
 
 // A writable directory the run-as user can reach, for the commands
-// under test to report `id` into.
+// under test to report `id` into. It is under TMPDIR, or under /tmp
+// when another user cannot reach TMPDIR.
 func worldWritableDir(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	for d := dir; d != os.TempDir() && d != "/"; d = filepath.Dir(d) {
-		os.Chmod(d, 0o777)
+	if othersReach(os.TempDir()) {
+		dir := t.TempDir()
+		for d := dir; d != os.TempDir() && d != "/"; d = filepath.Dir(d) {
+			os.Chmod(d, 0o777)
+		}
+		return dir
+	}
+	if !othersReach("/tmp") {
+		t.Skipf("another user can reach neither %s nor /tmp", os.TempDir())
+	}
+	dir, err := os.MkdirTemp("/tmp", "slinit-runas-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
 	}
 	return dir
+}
+
+// othersReach says whether a user who owns none of dir and its parents
+// may pass through all of them.
+func othersReach(dir string) bool {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	for {
+		st, err := os.Stat(dir)
+		if err != nil || st.Mode().Perm()&0o001 == 0 {
+			return false
+		}
+		if dir == "/" {
+			return true
+		}
+		dir = filepath.Dir(dir)
+	}
 }
 
 func waitForFile(path string) string {
