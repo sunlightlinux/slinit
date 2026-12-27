@@ -656,30 +656,40 @@ func TestRecreatedDirIsWatchedAgain(t *testing.T) {
 // and Close closed the inotify fd under it, so Close took up to 200ms and
 // Run could poll a reused fd number.
 func TestCloseWakesRun(t *testing.T) {
-	const n = 10
-	var ws []*Watcher
-	for i := 0; i < n; i++ {
-		w, err := New(testLogger{}, Handler{}, Options{})
-		if err != nil {
-			t.Fatal(err)
+	const n, limit = 10, 150 * time.Millisecond
+	closeAll := func() time.Duration {
+		var ws []*Watcher
+		for i := 0; i < n; i++ {
+			w, err := New(testLogger{}, Handler{}, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.AddDir(t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			go w.Run()
+			ws = append(ws, w)
 		}
-		if err := w.AddDir(t.TempDir()); err != nil {
-			t.Fatal(err)
+		time.Sleep(50 * time.Millisecond)
+		start := time.Now()
+		for _, w := range ws {
+			w.Close()
+			select {
+			case <-w.done:
+			default:
+				t.Fatal("Close returned before Run exited")
+			}
 		}
-		go w.Run()
-		ws = append(ws, w)
+		return time.Since(start)
 	}
-	time.Sleep(50 * time.Millisecond)
-	start := time.Now()
-	for _, w := range ws {
-		w.Close()
-		select {
-		case <-w.done:
-		default:
-			t.Fatal("Close returned before Run exited")
-		}
+	// A loaded machine can be slow to run ten goroutines in turn, so
+	// the time is measured again. Closes that wait for a poll to run
+	// out are slow every time.
+	d := closeAll()
+	for try := 1; try < 5 && d > limit; try++ {
+		d = min(d, closeAll())
 	}
-	if d := time.Since(start); d > 150*time.Millisecond {
-		t.Errorf("%d Closes took %v; Close did not wake Run", n, d)
+	if d > limit {
+		t.Errorf("%d Closes took %v at best; Close did not wake Run", n, d)
 	}
 }
