@@ -191,6 +191,28 @@ verified with `git tag -v`.
   services in the slice: the next start there lifts it. A `MemoryMax=` or
   `MemoryHigh=` below what the slice's running services use waits, with a
   warning, for a start that finds them using less.
+- **`condition-first-boot`** gives one answer for the whole boot, the one
+  `/etc/machine-id` had when slinit started, as systemd does. The service
+  that writes the machine ID used to end the first boot in the middle, and
+  what started after it was skipped.
+- **`load-credential = NAME:VALUE` with a value without a `/` names a
+  credential.** It was read as a file in the root directory
+  (`load-credential = key:secret` read `/secret`). If you have one, write
+  the path in full.
+- **A `logfile` in a directory others can write that another process keeps
+  writing to may not be opened, while `fs.protected_hardlinks` is 0.** Such
+  a setup used to work. The start fails, or with a log rotator goes on and
+  loses lines until the file can be opened; the error says that the file
+  kept changing. Set `fs.protected_hardlinks` to 1, or keep the log in a
+  directory only root can write.
+- **`slinit-supervise-daemon --user` with a numeric uid: a daemon that
+  relied on root's group loses it.** It now runs with the primary group of
+  that user, as it does with the user's name. Where it has to keep the
+  other group, say so with `--group`.
+- **`slinit-start-stop-daemon`, `slinit-supervise-daemon`: a pidfile path
+  that goes through a symlink of a user's is refused.** Such a path used to
+  work. A symlink root owns, in a directory of root's (`/var/run`), is
+  followed as before; for others name the real path.
 
 ### Added
 
@@ -248,6 +270,42 @@ verified with `git tag -v`.
   as journalctl does: red for errors, yellow for warnings, bold for notices,
   grey for debug, and what `--grep` found is lit. Output that is not a
   terminal is unchanged; `NO_COLOR` turns the colours off.
+- **PID 1 takes the credentials the machine was started with**, from
+  `systemd.set_credential=` / `systemd.set_credential_binary=` on the
+  kernel command line, SMBIOS OEM strings `io.systemd.credential:` and
+  QEMU's fw_cfg, as systemd does. A cloud or VM host passes a token or a
+  key that way, and `import-credential` and `condition-credential` never
+  found it: slinit's own credentials were only those of a container
+  manager. They are in `/run/credentials/@system`, read-only and root's
+  alone. In a confidential VM nothing the host writes is taken.
+  `systemd.import_credentials=no` turns it off, and
+  `systemd.import_credentials_filter=` limits what the firmware gives.
+- **`load-credential = NAME` and `NAME:CREDENTIAL`** take a credential by
+  name, slinit's own or one of a credential store, as systemd's
+  `LoadCredential=` does. One that is missing leaves the service with the
+  `set-credential` of that name, or without. The converter dropped such a
+  `LoadCredential=` with a warning, and now writes it.
+- **`--watchdog-pretimeout` and `--watchdog-pretimeout-governor`**: the
+  kernel can panic, and so leave a crash dump, some time before the
+  hardware watchdog resets a machine that hangs (systemd's
+  `RuntimeWatchdogPreSec=` and `RuntimeWatchdogPreGovernor=`). Off by
+  default.
+- **`--reboot-watchdog-timeout` and `--kexec-watchdog-timeout`** say how
+  long the watchdog gives the end of a reboot (10 minutes, as before) and
+  of a kexec (nothing, as before). A device that cannot count 10 minutes
+  was disarmed for every reboot, with no way to give it a time it has.
+- **The fd store over a soft reboot**: a service with
+  `file-descriptor-store-preserve = yes` (or `on-success`) finds its
+  stored descriptors again after `slinitctl softreboot`, as under systemd.
+  They were closed, so an upgrade of slinit by a soft reboot refused the
+  clients of every service for as long as it took. A soft reboot into an
+  older slinit, which does not know them, closes them as before.
+- **`FDPOLL=0`** from sd_notify is honoured. A full fd store gives the
+  place of a descriptor whose other end is gone to a new one; the new one
+  was refused, so a daemon that stores its clients' connections could keep
+  none of the live ones after a while.
+- **`systemd.condition_first_boot=`** on the kernel command line, which
+  cloud and image tooling sets, is honoured.
 
 ### Fixed
 
@@ -617,72 +675,6 @@ verified with `git tag -v`.
   command runs as.
 - **`slinit-journalctl --no-full` could cut a message inside a character**,
   which was then shown as `\xc3...`.
-### Added
-
-- **PID 1 takes the credentials the machine was started with**, from
-  `systemd.set_credential=` / `systemd.set_credential_binary=` on the
-  kernel command line, SMBIOS OEM strings `io.systemd.credential:` and
-  QEMU's fw_cfg, as systemd does. A cloud or VM host passes a token or a
-  key that way, and `import-credential` and `condition-credential` never
-  found it: slinit's own credentials were only those of a container
-  manager. They are in `/run/credentials/@system`, read-only and root's
-  alone. In a confidential VM nothing the host writes is taken.
-  `systemd.import_credentials=no` turns it off, and
-  `systemd.import_credentials_filter=` limits what the firmware gives.
-- **`load-credential = NAME` and `NAME:CREDENTIAL`** take a credential by
-  name, slinit's own or one of a credential store, as systemd's
-  `LoadCredential=` does. One that is missing leaves the service with the
-  `set-credential` of that name, or without. The converter dropped such a
-  `LoadCredential=` with a warning, and now writes it.
-- **`--watchdog-pretimeout` and `--watchdog-pretimeout-governor`**: the
-  kernel can panic, and so leave a crash dump, some time before the
-  hardware watchdog resets a machine that hangs (systemd's
-  `RuntimeWatchdogPreSec=` and `RuntimeWatchdogPreGovernor=`). Off by
-  default.
-- **`--reboot-watchdog-timeout` and `--kexec-watchdog-timeout`** say how
-  long the watchdog gives the end of a reboot (10 minutes, as before) and
-  of a kexec (nothing, as before). A device that cannot count 10 minutes
-  was disarmed for every reboot, with no way to give it a time it has.
-- **The fd store over a soft reboot**: a service with
-  `file-descriptor-store-preserve = yes` (or `on-success`) finds its
-  stored descriptors again after `slinitctl softreboot`, as under systemd.
-  They were closed, so an upgrade of slinit by a soft reboot refused the
-  clients of every service for as long as it took. A soft reboot into an
-  older slinit, which does not know them, closes them as before.
-- **`FDPOLL=0`** from sd_notify is honoured. A full fd store gives the
-  place of a descriptor whose other end is gone to a new one; the new one
-  was refused, so a daemon that stores its clients' connections could keep
-  none of the live ones after a while.
-- **`systemd.condition_first_boot=`** on the kernel command line, which
-  cloud and image tooling sets, is honoured.
-
-### Changed
-
-- **`condition-first-boot`** gives one answer for the whole boot, the one
-  `/etc/machine-id` had when slinit started, as systemd does. The service
-  that writes the machine ID used to end the first boot in the middle, and
-  what started after it was skipped.
-- **`load-credential = NAME:VALUE` with a value without a `/` names a
-  credential.** It was read as a file in the root directory
-  (`load-credential = key:secret` read `/secret`). If you have one, write
-  the path in full.
-
-### Changed
-
-- **A `logfile` in a directory others can write that another process keeps
-  writing to may not be opened, while `fs.protected_hardlinks` is 0.** Such
-  a setup used to work. The start fails, or with a log rotator goes on and
-  loses lines until the file can be opened; the error says that the file
-  kept changing. Set `fs.protected_hardlinks` to 1, or keep the log in a
-  directory only root can write.
-- **`slinit-supervise-daemon --user` with a numeric uid: a daemon that
-  relied on root's group loses it.** It now runs with the primary group of
-  that user, as it does with the user's name. Where it has to keep the
-  other group, say so with `--group`.
-- **`slinit-start-stop-daemon`, `slinit-supervise-daemon`: a pidfile path
-  that goes through a symlink of a user's is refused.** Such a path used to
-  work. A symlink root owns, in a directory of root's (`/var/run`), is
-  followed as before; for others name the real path.
 
 ## [4.24.2] — 2026-12-26
 
