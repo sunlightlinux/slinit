@@ -88,6 +88,50 @@ verified with `git tag -v`.
   read, so each follow showed the same entries again. `--show-cursor` is
   printed then too. A script that wants a fixed starting point can pass it
   with `--after-cursor "$(cat FILE)"`.
+- **What `systemctl set-property` wrote is read**:
+  `/etc/systemd/system.control` and `/run/systemd/system.control` are in
+  the unit search path, first as in systemd (`user.control` for a user
+  instance). A `MemoryMax=` set that way was lost when the machine came to
+  slinit. Compat: drop-ins left there apply now; delete them where they
+  should not.
+- **`RequiresMountsFor=` and `WantsMountsFor=` start the mount units of
+  `/etc` and `/run` on the way** (`depends-on:`, `waits-for:`); only
+  `/etc/fstab`'s mount points were looked at. Compat: a service whose path
+  is on a mount that a `.mount` unit in `/etc/systemd` or `/run/systemd`
+  describes now starts that unit first, and with `RequiresMountsFor=` does
+  not start when it fails. Where something is mounted already, whatever it
+  is, nothing is mounted over it. A mount unit of a package (`/usr/lib`,
+  `/lib`, `/usr/local/lib`, such as a `tmp.mount`) is not started for a
+  path, where systemd would: it would hide what is in the directory now.
+  Started by something else, it comes before the service. A note names it; add `depends-on:` or start it by name to have it. A mask on
+  the mount unit, or a slinit description of its name, keeps it out.
+- **Settings of `.timer` and `.path` units that were left out with a
+  warning now act** (`WakeSystem=yes`, every `OnBootSec=` and
+  `OnActiveSec=` line, `TriggerLimitBurst=` and
+  `TriggerLimitIntervalSec=`; see Added). Compat: a timer with
+  `WakeSystem=yes` wakes a suspended machine; a drop-in with
+  `WakeSystem=no` has it as it was.
+- **A `.socket` unit's `BindToDevice=` is followed**
+  (`socket-bind-to-device`). It was left out with a warning, and the
+  port was open on every interface instead of the one named. Compat: a
+  service whose socket unit names an interface that does not exist when
+  the service starts does not start now (`socket-bind-to-device eth1:
+  no such device`), where it listened everywhere; systemd waits for the
+  interface and then does not open the socket either. To have it back,
+  give the unit a drop-in with `BindToDevice=*`. slinit has one interface
+  for all the TCP and UDP listeners of a service: where several socket
+  units of it do not name the same one, none is bound and the warning
+  stays.
+- **The limits of `.slice` units are applied.** `Slice=db.slice` gave the
+  service its place in the slice, but nothing read `db.slice` or
+  `system.slice.d/*.conf`: a `MemoryMax=` or `TasksMax=` there limited
+  nothing, without a word. They become `slice-setting` now, for the slices
+  above as well. Compat: services that ran without such a limit have it
+  from the first start in the slice after the upgrade. To go without, take
+  it out of the slice unit, or mask it, and `slinitctl reload` the
+  services in the slice: the next start there lifts it. A `MemoryMax=` or
+  `MemoryHigh=` below what the slice's running services use waits, with a
+  warning, for a start that finds them using less.
 
 ### Added
 
@@ -275,56 +319,6 @@ verified with `git tag -v`.
   (`+=`), one start at each, and so do a timer's `OnBootSec=`,
   `OnStartupSec=` and `OnActiveSec=` lines. Of several the earliest alone
   was kept, with a warning.
-
-### Changed
-
-- **What `systemctl set-property` wrote is read**:
-  `/etc/systemd/system.control` and `/run/systemd/system.control` are in
-  the unit search path, first as in systemd (`user.control` for a user
-  instance). A `MemoryMax=` set that way was lost when the machine came to
-  slinit. Compat: drop-ins left there apply now; delete them where they
-  should not.
-- **`RequiresMountsFor=` and `WantsMountsFor=` start the mount units of
-  `/etc` and `/run` on the way** (`depends-on:`, `waits-for:`); only
-  `/etc/fstab`'s mount points were looked at. Compat: a service whose path
-  is on a mount that a `.mount` unit in `/etc/systemd` or `/run/systemd`
-  describes now starts that unit first, and with `RequiresMountsFor=` does
-  not start when it fails. Where something is mounted already, whatever it
-  is, nothing is mounted over it. A mount unit of a package (`/usr/lib`,
-  `/lib`, `/usr/local/lib`, such as a `tmp.mount`) is not started for a
-  path, where systemd would: it would hide what is in the directory now.
-  Started by something else, it comes before the service. A note names it; add `depends-on:` or start it by name to have it. A mask on
-  the mount unit, or a slinit description of its name, keeps it out.
-- **Settings of `.timer` and `.path` units that were left out with a
-  warning now act** (`WakeSystem=yes`, every `OnBootSec=` and
-  `OnActiveSec=` line, `TriggerLimitBurst=` and
-  `TriggerLimitIntervalSec=`; see Added). Compat: a timer with
-  `WakeSystem=yes` wakes a suspended machine; a drop-in with
-  `WakeSystem=no` has it as it was.
-- **A `.socket` unit's `BindToDevice=` is followed**
-  (`socket-bind-to-device`). It was left out with a warning, and the
-  port was open on every interface instead of the one named. Compat: a
-  service whose socket unit names an interface that does not exist when
-  the service starts does not start now (`socket-bind-to-device eth1:
-  no such device`), where it listened everywhere; systemd waits for the
-  interface and then does not open the socket either. To have it back,
-  give the unit a drop-in with `BindToDevice=*`. slinit has one interface
-  for all the TCP and UDP listeners of a service: where several socket
-  units of it do not name the same one, none is bound and the warning
-  stays.
-- **The limits of `.slice` units are applied.** `Slice=db.slice` gave the
-  service its place in the slice, but nothing read `db.slice` or
-  `system.slice.d/*.conf`: a `MemoryMax=` or `TasksMax=` there limited
-  nothing, without a word. They become `slice-setting` now, for the slices
-  above as well. Compat: services that ran without such a limit have it
-  from the first start in the slice after the upgrade. To go without, take
-  it out of the slice unit, or mask it, and `slinitctl reload` the
-  services in the slice: the next start there lifts it. A `MemoryMax=` or
-  `MemoryHigh=` below what the slice's running services use waits, with a
-  warning, for a start that finds them using less.
-
-### Fixed
-
 - **`socket-accept`: a connection has the keepalive of its listener.**
   slinit-inetd gave every TCP connection Go's own keepalive, a probe
   after 15 seconds, on an MPTCP listener too (what slinit opens where
