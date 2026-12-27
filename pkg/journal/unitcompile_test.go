@@ -41,7 +41,9 @@ func TestCompileUnitsLimits(t *testing.T) {
 // Ratio of 4n patterns to n, not an absolute time.
 func TestUnitMatchCostIndependentOfPatterns(t *testing.T) {
 	buf := NewEventBuffer(4096)
-	unit := strings.Repeat("a", 200)
+	// Long enough that a pattern takes far longer than looking a verdict
+	// up, short enough that judging it once is small beside the query.
+	unit := strings.Repeat("a", 20)
 	for i := 0; i < 4096; i++ {
 		buf.Push(&Event{Ts: int64(i + 1), Unit: unit, Msg: "m"})
 	}
