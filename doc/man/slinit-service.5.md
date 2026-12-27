@@ -2275,7 +2275,10 @@ apply OS-level changes:
     user owns or that is group- or other-writable, whoever owns it
     (*root:foo 0770*, a sticky */tmp*), and so is one whose name is
     changed while slinit opens it (since 4.25.0); in one only root can
-    write it opens. So is a symbolic link of root's with more than one hard
+    write it opens. For that the name is looked up before and after the
+    directory is read, and only once in a directory slinit may not read
+    (mode 0333, or NFS with root_squash). Set fs.protected_hardlinks to
+    1, there above all: the kernel then refuses such links itself. So is a symbolic link of root's with more than one hard
     link in a group- or other-writable directory, which that user
     could have linked there from elsewhere.
 

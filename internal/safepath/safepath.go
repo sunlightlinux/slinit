@@ -176,16 +176,23 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 			// user who can write two non-sticky directories can still move
 			// root's link from one to the other with rename(2); keeping
 			// links out of directories others can write is the admin's.
-			if trusted(st.Uid) && cur.Mode&0o022 != 0 && !HardlinksProtected() &&
-				(st.Nlink > 1 || !soleNameAtOnce(fd, comp, &st)) {
-				unix.Close(fd)
-				if st.Nlink <= 1 {
+			if trusted(st.Uid) && cur.Mode&0o022 != 0 && !HardlinksProtected() {
+				if st.Nlink > 1 {
+					unix.Close(fd)
+					return fail(refusal(descend, true,
+						"refusing symlink %q with %d hard links in a directory others can write (fs.protected_hardlinks is off)",
+						comp, st.Nlink))
+				}
+				sole, err := soleNameAtOnce(fd, comp, &st)
+				if err != nil {
+					unix.Close(fd)
+					return fail(fmt.Errorf("symlink %q: %w", comp, err))
+				}
+				if !sole {
+					unix.Close(fd)
 					return fail(refusal(descend, true,
 						"symlink %q changed its names while it was looked at (fs.protected_hardlinks is off)", comp))
 				}
-				return fail(refusal(descend, true,
-					"refusing symlink %q with %d hard links in a directory others can write (fs.protected_hardlinks is off)",
-					comp, st.Nlink))
 			}
 			if !trusted(st.Uid) {
 				tainted = true

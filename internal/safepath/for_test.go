@@ -1,6 +1,7 @@
 package safepath
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -288,5 +289,70 @@ func TestLinkChangedWhileFollowed(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: reached %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// A directory that may be written and searched but not read (0333, or an NFS
+// export with root_squash) keeps no service from starting, for a file or for
+// a link on the way to it. Any other failure to read it is named as what it
+// is.
+func TestDirectoryThatCannotBeRead(t *testing.T) {
+	old, oldSettle := HardlinksProtected, soleNameSettle
+	defer func() { HardlinksProtected, soleNameSettle, afterOpenHook = old, oldSettle, nil }()
+	HardlinksProtected = func() bool { return false }
+	self := uint32(os.Geteuid())
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("sub", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "out.log")
+	open := func(path string) error {
+		fd, err := OpenFileFor(path, unix.O_WRONLY|unix.O_CREAT, 0o600, self)
+		if err == nil {
+			unix.Close(fd)
+		}
+		return err
+	}
+	paths := []string{file, filepath.Join(dir, "link", "out.log")}
+	for _, errno := range []error{unix.EACCES, unix.EPERM} {
+		soleNameSettle = func(int) error { return errno }
+		for _, p := range paths {
+			if err := open(p); err != nil {
+				t.Errorf("%v: %v", errno, err)
+			}
+		}
+	}
+	soleNameSettle = func(int) error { return unix.EMFILE }
+	for _, p := range paths {
+		if err := open(p); !errors.Is(err, unix.EMFILE) {
+			t.Errorf("error %v, want %v", err, unix.EMFILE)
+		}
+	}
+	// The one look still counts.
+	soleNameSettle = func(int) error { return unix.EACCES }
+	afterOpenHook = func() { os.Remove(file) }
+	if err := open(file); err == nil {
+		t.Error("opened a file by a name that is gone")
+	}
+	afterOpenHook = nil
+
+	// The real thing; root may read any directory.
+	soleNameSettle = oldSettle
+	if err := os.Chmod(dir, 0o333); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range paths {
+		if err := open(p); err != nil {
+			t.Error("mode 0333:", err)
+		}
+	}
+	if err := os.Chmod(dir, 0o777); err != nil { // for the cleanup
+		t.Fatal(err)
 	}
 }

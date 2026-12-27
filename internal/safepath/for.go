@@ -88,11 +88,14 @@ func openFileFor(path string, flags int, perm, self uint32, wait bool) (int, err
 	}
 	// One link, but by this name? It may be gone since the open, and the
 	// one left be another file's.
-	sole := soleNameAtOnce
+	var sole bool
 	if wait {
-		sole = SoleName
+		sole = SoleName(pfd, name, &st)
+	} else if sole, err = soleNameAtOnce(pfd, name, &st); err != nil {
+		unix.Close(fd)
+		return -1, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	if !sole(pfd, name, &st) {
+	if !sole {
 		unix.Close(fd)
 		return -1, &os.PathError{Op: "open", Path: path,
 			Err: errors.New("its names changed while it was looked at (fs.protected_hardlinks is off)")}

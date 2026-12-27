@@ -221,9 +221,9 @@ func TestSoleNameAtOnce(t *testing.T) {
 				}
 				return c.second(cur)
 			}
-			if got := soleNameAtOnce(dirfd, "f", &st); got != c.want || settles != c.settles || looks != settles+1 {
-				t.Errorf("%s, changed %v ago: %v after %d looks and %d reads of the directory, want %v after %d reads",
-					c.name, age, got, looks, settles, c.want, c.settles)
+			if got, err := soleNameAtOnce(dirfd, "f", &st); err != nil || got != c.want || settles != c.settles || looks != settles+1 {
+				t.Errorf("%s, changed %v ago: %v after %d looks and %d reads of the directory, want %v after %d reads (%v)",
+					c.name, age, got, looks, settles, c.want, c.settles, err)
 			}
 		}
 	}

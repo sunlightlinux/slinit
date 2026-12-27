@@ -1,6 +1,7 @@
 package safepath
 
 import (
+	"fmt"
 	"sync"
 	"time"
 
@@ -138,10 +139,20 @@ func notSetBetween(ctime, from, to unix.Timespec) bool {
 
 // soleNameAtOnce is SoleName for a caller that must not wait, such as PID 1
 // opening a log-file: name must be there with one link and the same ctime
-// before and after the directory was read, however recent that ctime is.
-func soleNameAtOnce(dirfd int, name string, st *unix.Stat_t) bool {
+// before and after the directory was read, however recent that ctime is. In a
+// directory this process may not read, the first look has to do. The error is
+// one of reading the directory; the name was not judged then.
+func soleNameAtOnce(dirfd int, name string, st *unix.Stat_t) (bool, error) {
 	var first, again unix.Stat_t
-	return isSoleName(dirfd, name, st, &first) &&
-		soleNameSettle(dirfd) == nil &&
-		isSoleName(dirfd, name, st, &again) && again.Ctim == first.Ctim
+	if !isSoleName(dirfd, name, st, &first) {
+		return false, nil
+	}
+	switch err := soleNameSettle(dirfd); err {
+	case nil:
+	case unix.EACCES, unix.EPERM:
+		return true, nil
+	default:
+		return false, fmt.Errorf("reading its directory: %w", err)
+	}
+	return isSoleName(dirfd, name, st, &again) && again.Ctim == first.Ctim, nil
 }

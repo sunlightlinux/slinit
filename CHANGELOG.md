@@ -34,8 +34,9 @@ verified with `git tag -v`.
 - **A service's `logfile`, `lock-file` and socket-unit files: the path must
   be the file's one name, in a directory others can write.** Only the number
   of its links was checked. It is looked up twice, and both must show the
-  same file, one link and the same change time. Applies only while
-  `fs.protected_hardlinks` is 0.
+  same file, one link and the same change time; once only in a directory
+  slinit may not read, which keeps no service from starting. Applies only
+  while `fs.protected_hardlinks` is 0; 1 is the complete answer.
 - **`slinit-checkpath`, and the pidfiles of `slinit-start-stop-daemon` and
   `slinit-supervise-daemon`: the same check** that the name given is the
   file's one name, under the same conditions.
