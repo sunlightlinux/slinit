@@ -26,7 +26,12 @@ func startSleeper(t *testing.T, bin string, sys *syscall.SysProcAttr) int {
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	pid := cmd.Process.Pid
-	for deadline := time.Now().Add(10 * time.Second); commOf(pid) != commName(filepath.Base(bin)); time.Sleep(time.Millisecond) {
+	// The name is set, and Start returns, a moment before the new
+	// program's arguments are there, and they are matched too.
+	ready := func() bool {
+		return commOf(pid) == commName(filepath.Base(bin)) && slices.Equal(readArgv(pid), []string{bin})
+	}
+	for deadline := time.Now().Add(10 * time.Second); !ready(); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("pid %d is not %s", pid, bin)
 		}
