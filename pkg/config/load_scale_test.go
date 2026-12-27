@@ -113,24 +113,27 @@ func TestReloadAllCostLinear(t *testing.T) {
 		}
 		return dl, set.ListServices()
 	}
-	run := func(dl *DirLoader, all []service.Service) time.Duration {
-		begin := time.Now()
-		for _, s := range all {
-			if _, err := dl.ReloadService(s); err != nil {
-				t.Fatal(err)
-			}
+	type loaded struct {
+		dl  *DirLoader
+		all []service.Service
+	}
+	sets := map[int]loaded{}
+	run := func(n int) time.Duration {
+		l, ok := sets[n]
+		if !ok {
+			l.dl, l.all = setup(n)
+			sets[n] = l
 		}
-		return time.Since(begin)
+		return costtest.Time(func() {
+			for _, s := range l.all {
+				if _, err := l.dl.ReloadService(s); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
-	const n = 500
-	dlSmall, allSmall := setup(n)
-	dlBig, allBig := setup(4 * n)
-	small, big := time.Duration(1<<62), time.Duration(1<<62)
-	for range 5 {
-		small = min(small, run(dlSmall, allSmall))
-		big = min(big, run(dlBig, allBig))
-	}
-	if ratio := float64(big) / float64(small); ratio > 8 {
+	const n, limit = 500, 8
+	if ratio := costtest.Ratio(limit, n, run); ratio > limit {
 		t.Errorf("4 times the services cost %.1f times the reload, want about 4", ratio)
 	}
 }
