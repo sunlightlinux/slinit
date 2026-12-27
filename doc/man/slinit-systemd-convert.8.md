@@ -576,7 +576,10 @@ listed in the notes of a conversion. (**Environment** becomes
 **environment** and **PrivateDevices** **private-devices** since
 4.1.0. The device filter systemd adds with **PrivateDevices=yes** comes
 only with **DevicePolicy=** or **DeviceAllow=** in the unit; without
-either, a warning says so, since 4.24.0.)
+either, a warning says so, since 4.24.0. The same holds for the filter
+systemd adds with **ProtectClock=yes**, since 4.25.0; with either in the
+unit, **ProtectClock=yes** also adds **device-allow** = *char-rtc r*, as
+systemd does, so that the service can read the clock.)
 
 Warnings — something was dropped or will not behave as it did — are
 always printed on stderr; notes about mappings that did happen, or

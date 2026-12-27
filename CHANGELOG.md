@@ -234,6 +234,16 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`ProtectClock=yes` of a systemd unit: the device filter that comes with
+  it is reported, and complete where the unit has one** (since 4.25.0).
+  systemd adds `DeviceAllow=char-rtc r`, which without a `DevicePolicy=`
+  also closes every other device. A unit with a filter of its own now gets
+  that entry (`device-allow = char-rtc r`), so the service can read the
+  clock as under systemd. For a unit without one, such as NetworkManager's
+  or irqbalance's, the converter said nothing; it now warns that the
+  service, if it runs as root, can still open the host's devices, and that
+  `DevicePolicy=closed` adds the filter. Nothing else is changed for it.
+
 - Shell completions for `slinit-tmpfiles`, `slinit-sysusers`,
   `slinit-sysctl`, `slinit-checkpath`, `slinit-shutdown`,
   `slinit-notify`, `slinit-cat`, `slinit-detect-virt`,

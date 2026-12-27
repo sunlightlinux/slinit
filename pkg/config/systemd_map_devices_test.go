@@ -419,3 +419,58 @@ func TestSystemdPrivateDevicesUnfilteredWarned(t *testing.T) {
 		}
 	}
 }
+
+// systemd's ProtectClock=yes is DeviceAllow=char-rtc r as well: with a filter
+// in the unit the clock can be read, and without one DevicePolicy=auto becomes
+// closed, which slinit does not do and has to say.
+func TestSystemdProtectClockDevices(t *testing.T) {
+	for _, tc := range []struct {
+		lines, level string // of the warning, "" for none
+		allow        bool   // device-allow = char-rtc r
+	}{
+		{lines: "ProtectClock=yes", level: "WARN"},
+		{lines: "ProtectClock=yes\nUser=root", level: "WARN"},
+		{lines: "ProtectClock=yes\nDevicePolicy=auto", level: "WARN"},
+		{lines: "ProtectClock=yes\nDeviceAllow=/dev/null\nDeviceAllow=", level: "WARN"},
+		{lines: "ProtectClock=yes\nRootDirectory=/srv", level: "WARN"},
+		{lines: "ProtectClock=yes\nUser=nobody", level: "NOTE"},
+		{lines: "ProtectClock=yes\nDynamicUser=yes", level: "NOTE"},
+		{lines: "ProtectClock=yes\nDevicePolicy=closed", allow: true},
+		{lines: "DevicePolicy=strict\nProtectClock=yes", allow: true},
+		{lines: "ProtectClock=yes\nDeviceAllow=char-tty rw", allow: true},
+		{lines: "ProtectClock=yes\nPrivateDevices=yes\nDeviceAllow=char-tty rw", allow: true},
+		{lines: "ProtectClock=yes\nPrivateDevices=yes"}, // one warning, PrivateDevices='s
+		{lines: "ProtectClock=yes\nProtectClock=no\nDevicePolicy=closed"},
+		{lines: "ProtectClock=no"},
+	} {
+		out, warns, desc := lcConvert(t, tc.lines)
+		if got := slices.Contains(desc.DeviceAllow, "char-rtc r"); got != tc.allow {
+			t.Errorf("%q: char-rtc allowed = %v, want %v:\n%s", tc.lines, got, tc.allow, out)
+		}
+		level, private := "", 0
+		for _, w := range warns {
+			if strings.HasPrefix(w.Msg, "ProtectClock=yes: slinit") {
+				level += w.Level
+			}
+			if strings.HasPrefix(w.Msg, "PrivateDevices=yes: slinit") {
+				private++
+			}
+		}
+		if level != tc.level {
+			t.Errorf("%q: level %q, want %q: %v", tc.lines, level, tc.level, warns)
+		}
+		if want := tc.lines == "ProtectClock=yes\nPrivateDevices=yes"; (private == 1) != want {
+			t.Errorf("%q: %d PrivateDevices= warnings", tc.lines, private)
+		}
+	}
+	p := writeUnit(t, t.TempDir(), "u.service", "[Service]\nExecStart=/bin/true\nProtectClock=yes\n")
+	_, warns, err := ConvertSystemdUnitFor(&ManagerScope{User: true}, p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range warns {
+		if strings.Contains(w.Msg, "ProtectClock=") {
+			t.Errorf("user instance: %v", w)
+		}
+	}
+}

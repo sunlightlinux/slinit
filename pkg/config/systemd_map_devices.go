@@ -204,7 +204,10 @@ func mapBindInterface(cfg *SystemdConfig, key, val string) []SystemdWarning {
 // of its own: the slice systemd puts the unit in, as cgroupSlice does
 // for the resource settings (app.slice for a user instance).
 func finishDeviceFilter(cfg *SystemdConfig) []SystemdWarning {
-	warns := privateDevicesUnfiltered(cfg)
+	warns := protectClockDevices(cfg)
+	if w := privateDevicesUnfiltered(cfg); len(w) > 0 {
+		warns = w // the same filter is missing: said once
+	}
 	any := false
 	for _, k := range []string{"device-allow", "ip-address-allow", "ip-address-deny", "socket-bind-allow", "socket-bind-deny",
 		"restrict-network-interfaces", "bind-network-interface"} {
@@ -233,14 +236,58 @@ func finishDeviceFilter(cfg *SystemdConfig) []SystemdWarning {
 	return append(warns, SystemdWarning{"NOTE", filterSliceNote(slice)})
 }
 
+// deviceFiltered reports whether the unit has a device filter: a policy, or
+// auto with a device allowed, which is closed.
+func deviceFiltered(cfg *SystemdConfig) bool {
+	if _, ok := cfg.hasMapped("device-allow"); ok {
+		return true
+	}
+	v, ok := cfg.hasMapped("device-policy")
+	return ok && v != "auto"
+}
+
+// deviceGapLevel is the level of a warning about a filter systemd has and
+// slinit does not: for a service that is not root the nodes' permissions
+// remain, which makes it a note.
+func deviceGapLevel(cfg *SystemdConfig) string {
+	if user, _, _ := strings.Cut(cfg.runAs, ":"); (user != "" && user != "root" && user != "0") || secStateOf(cfg).dyn.on {
+		return "NOTE"
+	}
+	return "WARN"
+}
+
+// protectClockDevices is the DeviceAllow=char-rtc r that systemd adds with
+// ProtectClock= (unit_patch_contexts). Beside a filter of the unit's own it
+// lets the service read the clock; without one it makes DevicePolicy=auto
+// into closed, so that a service that only asks for ProtectClock= opens no
+// disk either. slinit's protect-clock has no filter, and that is said. A user
+// instance attaches none, nor does systemd's.
+func protectClockDevices(cfg *SystemdConfig) []SystemdWarning {
+	on := false
+	for _, kv := range cfg.mapped { // each line is there, and the last one counts
+		if kv.key == "protect-clock" {
+			on = kv.value == "yes"
+		}
+	}
+	if !on || cfg.scope.IsUser() {
+		return nil
+	}
+	if deviceFiltered(cfg) {
+		cfg.mapped = append(cfg.mapped, kvPair{"device-allow", "char-rtc r"})
+		return nil
+	}
+	return []SystemdWarning{{deviceGapLevel(cfg), "ProtectClock=yes: slinit keeps the service from setting the clock, but does not " +
+		"add the device filter systemd adds with it, so one that runs as root can still open the host's devices, its disks too; " +
+		"DevicePolicy=closed in the unit adds the filter"}}
+}
+
 // privateDevicesUnfiltered warns of a unit whose PrivateDevices= brings
 // systemd's device filter along: unit_patch_contexts turns DevicePolicy=
 // auto into closed. slinit's private-devices is the /dev alone. With
 // DeviceAllow= there is a filter here too. With RootDirectory= the /dev is
 // not made either, and secFinish warns of that. A user instance cannot
 // attach a filter, systemd's no more than this one: nothing is missing
-// there, and a DevicePolicy= would keep the service from starting. For a
-// service that is not root the nodes' permissions remain: a note.
+// there, and a DevicePolicy= would keep the service from starting.
 func privateDevicesUnfiltered(cfg *SystemdConfig) []SystemdWarning {
 	if cfg.scope.IsUser() {
 		return nil
@@ -248,17 +295,10 @@ func privateDevicesUnfiltered(cfg *SystemdConfig) []SystemdWarning {
 	if v, ok := cfg.hasMapped("private-devices"); !ok || v != "yes" || strings.TrimSpace(cfg.chroot) != "" {
 		return nil
 	}
-	if _, ok := cfg.hasMapped("device-allow"); ok {
+	if deviceFiltered(cfg) {
 		return nil
 	}
-	if v, ok := cfg.hasMapped("device-policy"); ok && v != "auto" {
-		return nil
-	}
-	level := "WARN"
-	if user, _, _ := strings.Cut(cfg.runAs, ":"); (user != "" && user != "root" && user != "0") || secStateOf(cfg).dyn.on {
-		level = "NOTE"
-	}
-	return []SystemdWarning{{level, "PrivateDevices=yes: slinit gives the service a private /dev but not the device " +
+	return []SystemdWarning{{deviceGapLevel(cfg), "PrivateDevices=yes: slinit gives the service a private /dev but not the device " +
 		"filter systemd adds, so one that runs as root can still open a host device it reaches elsewhere; " +
 		"DevicePolicy=closed in the unit adds the filter"}}
 }

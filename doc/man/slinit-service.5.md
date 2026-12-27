@@ -3454,9 +3454,10 @@ these hide or make read-only that do not exist are skipped.
 :   Deny **clock_settime**(2), **clock_adjtime**(2),
     **settimeofday**(2), **adjtimex**(2), and drop *CAP_SYS_TIME* and
     *CAP_WAKE_ALARM* from the bounding set (since 4.0.3). systemd's
-    **ProtectClock=** also makes the RTC devices read-only through its
-    device filter, which slinit does not add with it (**device-policy**
-    can, given the devices to allow).
+    **ProtectClock=** also adds a device filter, which lets the service
+    read the RTC and open no other device but the pseudo devices; slinit
+    does not add one with it (**device-policy** = *closed* and
+    **device-allow** = *char-rtc r* do).
 
 **protect-control-groups**=*yes*|*no*
 :   Read-only remount */sys/fs/cgroup*. Equivalent to systemd's
