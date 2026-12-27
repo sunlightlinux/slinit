@@ -152,6 +152,9 @@ func TestWatchdogActsAfterTheExtension(t *testing.T) {
 	if _, err := s.readyPipeRead.Read(make([]byte, 1)); err != nil {
 		t.Fatal(err)
 	}
+	// Counted before the watcher runs: once the lock is released it may
+	// act before this goroutine is run again.
+	before := set.WatchdogMisses()
 	set.queueMu.Lock() // a miss waits for it
 	s.state.Store(StateStarted)
 	s.readyCh = nil
@@ -160,7 +163,6 @@ func TestWatchdogActsAfterTheExtension(t *testing.T) {
 	s.extendRunLocked(until)
 	done := s.watchdogDone
 	set.queueMu.Unlock()
-	before := set.WatchdogMisses()
 	<-done
 	if time.Now().Before(until) {
 		t.Error("acted before the end of the extension")
