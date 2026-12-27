@@ -318,6 +318,7 @@ Send an sd_notify message to the service manager ($NOTIFY_SOCKET).
   --fdstore-wipe=GLOB  remove the stored descriptors whose names match
   --exec             after the message, run the command that follows ";"
   --version          print the version
+  --help             show this help
 
 Any VARIABLE=VALUE is sent as it is, e.g. WATCHDOG=1.
 `)

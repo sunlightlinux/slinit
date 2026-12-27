@@ -329,6 +329,7 @@ func shutdownVerb(st service.ShutdownType) string {
 func printUsage(execName string) {
 	fmt.Fprintf(os.Stderr, `%s: shut down the system
   --help             show this help
+  --version          print the version, as the only argument
   -r, --reboot       reboot the machine
   -h, --halt         halt the machine
   -p, --poweroff     power down the machine (default)

@@ -220,6 +220,13 @@ verified with `git tag -v`.
 
 ### Added
 
+- Shell completions for `slinit-tmpfiles`, `slinit-sysusers`,
+  `slinit-sysctl`, `slinit-checkpath`, `slinit-shutdown`,
+  `slinit-notify`, `slinit-cat`, `slinit-detect-virt`,
+  `slinit-start-stop-daemon` and `slinit-supervise-daemon`, in
+  `completions/`. `slinit-shutdown --help` and `slinit-notify --help`
+  now list `--version` and `--help`.
+
 - `slinit-hostnamectl tags --apply` applies the `machine-tags.d/*.tags`
   files to the machine tags, as systemd 263 (since 4.25.0). Nothing
   applies them at boot.
