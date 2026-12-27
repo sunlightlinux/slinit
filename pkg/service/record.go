@@ -6207,15 +6207,8 @@ func (sr *ServiceRecord) undoRun() {
 // confirm; a "no" declared the service STOPPED with its process running.
 // Caller holds queueMu.
 func (sr *ServiceRecord) runGoesOn() bool {
-	switch s := sr.self.(type) {
-	case *ProcessService:
-		if s.drain != nil || s.exited != nil {
-			return true // exit-type = cgroup or remain-after-exit, its main process gone
-		}
-	case *BGProcessService:
-		if s.exited {
-			return true
-		}
+	if ps, ok := sr.self.(*ProcessService); ok && ps.drain != nil {
+		return true // exit-type = cgroup, its main process gone
 	}
 	return sr.hasExited() || sr.self.PID() > 0 || sr.upWithoutProcess()
 }
@@ -6250,7 +6243,9 @@ func (sr *ServiceRecord) keepRun() bool {
 // STOPPING: it asks for a run of the job, so a start that takes the stop
 // back runs a scripted service's command again and does not keep the run
 // before. That one is still there to undo should the start not get that
-// far. Caller holds queueMu.
+// far. A service that remains after its process has a run to end first: its
+// stop goes on, and the start follows (CanInterruptStop). Caller holds
+// queueMu.
 func (sr *ServiceRecord) wantNewRun() {
 	if (sr.recordType == TypeScripted || sr.hasExited()) && sr.state.Load() == StateStopping {
 		sr.runAnew = true

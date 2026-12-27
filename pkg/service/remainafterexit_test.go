@@ -489,3 +489,29 @@ func TestRemainAfterExitNewRunWhileStopping(t *testing.T) {
 		}
 	}
 }
+
+// With reload-notify nobody is left to report the end of the reload: that of
+// the command is it, and the reload-post-command follows.
+func TestRemainAfterExitReloadNotify(t *testing.T) {
+	for _, kind := range exitedKinds {
+		t.Run(kind, func(t *testing.T) {
+			set, _ := newTestSet()
+			log := filepath.Join(t.TempDir(), "log")
+			svc := newExited(set, kind, log)
+			svc.(interface{ SetReloadPostCommand([]string) }).SetReloadPostCommand([]string{"/bin/sh", "-c", "echo post >> " + log})
+			svc.Record().SetReloadNotify(true)
+			set.StartService(svc)
+			waitExited(t, set, svc)
+			if out, err := set.ReloadSignal(svc); out != ReloadDone || err != nil {
+				t.Errorf("reload = %v, %v; want it done", out, err)
+			}
+			if st := svc.Record().ReloadState(); st != "done" {
+				t.Errorf("ReloadState = %q, want done", st)
+			}
+			if got := wordsIn(t, log); got != "run reload post" {
+				t.Errorf("ran %q, want %q", got, "run reload post")
+			}
+			stopWithin(t, set, svc, 5*time.Second)
+		})
+	}
+}
