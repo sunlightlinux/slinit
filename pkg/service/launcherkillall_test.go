@@ -104,10 +104,16 @@ func TestDaemonEndKillAllOnStop(t *testing.T) {
 			_ = syscall.Kill(daemon, syscall.SIGKILL)
 		}},
 		"daemon dies, the stop waits": {"", func(t *testing.T, set *ServiceSet, s *BGProcessService, daemon int) {
-			release := stopHeldByDependent(t, set, s)
+			app := addTestSvcs(t, set, "app")[0]
+			set.WithGraphLock(func() { app.Record().AddDep(s, DepRegular) }) // s runs already
+			set.StartService(app)
+			mustReachState(t, app, StateStarted)
+			app.autoStop = false
+			set.StopService(s)
+			wantState(t, s, StateStopping)
 			_ = syscall.Kill(daemon, syscall.SIGKILL)
 			waitUnder(t, set, "the daemon's end", func() bool { return s.daemonPID == 0 })
-			release()
+			stoppedNow(set, app)
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
