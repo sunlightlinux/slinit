@@ -145,8 +145,8 @@ func TestPresetNativeAndMasked(t *testing.T) {
 
 // The disable of a template is that of all its enabled instances.
 func TestPresetDisablesInstances(t *testing.T) {
-	units := map[string]string{"in@.service": presetInstall, "in@own.service": presetInstall, "inn@.service": presetInstall}
-	r := newPresetRoot(t, units, map[string]string{"usr-preset/a.preset": "enable in@own.service\ndisable *\n"})
+	units := map[string]string{"in@.service": presetInstall, "in@own.service": presetInstall, "in@-own.service": presetInstall, "inn@.service": presetInstall}
+	r := newPresetRoot(t, units, map[string]string{"usr-preset/a.preset": "enable in@own.service\nenable in@-own.service\ndisable *\n"})
 	for _, n := range []string{"in@one", "in@two", "in@native", "in@own", "inn@one"} {
 		r.enable(n)
 	}
@@ -158,10 +158,11 @@ func TestPresetDisablesInstances(t *testing.T) {
 	}
 	r.want("one instance", r.run([]string{"in@one.service"}, false, r.presets), 0, "in@native", "in@own", "in@two.service", "inn@one")
 	r.enable("in@one")
-	r.want("all", r.run(nil, true, r.presets), 0, "in@native", "in@own")
+	// Each file has its own turn, in@-own's before the template's.
+	r.want("all", r.run(nil, true, r.presets), 0, "in@-own", "in@native", "in@own")
 	r.enable("in@one", "inn@one")
 	r.mode = "enable-only"
-	r.want("enable-only", r.run([]string{"in@.service"}, false, r.presets), 0, "in@native", "in@one", "in@own", "inn@one")
+	r.want("enable-only", r.run([]string{"in@.service"}, false, r.presets), 0, "in@-own", "in@native", "in@one", "in@own", "inn@one")
 	r.mode = "full"
 	r.want("the template by name", r.run([]string{"in@.service"}, false, r.presets), 0, "in@native", "inn@one")
 }

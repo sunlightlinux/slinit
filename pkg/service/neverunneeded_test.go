@@ -119,3 +119,27 @@ func TestNeverUnneededStoppedWhileStarting(t *testing.T) {
 		t.Errorf("%v with %d active, want STOPPED and none", base.State(), set.CountActiveServices())
 	}
 }
+
+// Nor one that was asked to stop while a start pin holds it up: once its
+// dependent has let go, the unpin stops it.
+func TestNeverUnneededStoppedWhilePinned(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "app", "base")
+	app, base := sv[0], sv[1]
+	base.SetNeverUnneeded(true)
+	app.AddDep(base, DepWaitsFor)
+	set.StartService(app)
+	set.PinStartService(base)
+	set.queueMu.Lock()
+	set.stopForAnother(base, "test") // conflicts, part-of
+	set.processQueuesLocked()
+	set.queueMu.Unlock()
+	set.StopService(app)
+	if base.State() != StateStarted || base.TargetState() != StateStopped || base.IsMarkedActive() || base.RequiredBy() != 0 {
+		t.Errorf("pinned: %v, wants %v, explicit %v, held by %d", base.State(), base.TargetState(), base.IsMarkedActive(), base.RequiredBy())
+	}
+	set.UnpinService(base)
+	if base.State() != StateStopped {
+		t.Errorf("after the unpin: %v", base.State())
+	}
+}

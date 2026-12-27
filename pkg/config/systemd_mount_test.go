@@ -288,6 +288,25 @@ func TestMountUnitStaysWhenReleased(t *testing.T) {
 	}
 }
 
+// The setting reaches the service: let go of, it stays up.
+func TestNeverUnneededLoaded(t *testing.T) {
+	const internal = "type = internal\n"
+	dl, _ := mountLoader(t, nil, map[string]string{
+		"app": internal + "depends-on: kept\ndepends-on: other\n", "kept": internal + "stop-when-unneeded = never\n", "other": internal})
+	app, err := dl.LoadService("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := dl.set
+	set.StartService(app)
+	set.StopService(app)
+	for name, want := range map[string]service.ServiceState{"kept": service.StateStarted, "other": service.StateStopped} {
+		if svc, err := dl.LoadService(name); err != nil || svc.State() != want {
+			t.Errorf("%s: %v (%v), want %v", name, svc.State(), err, want)
+		}
+	}
+}
+
 // A slinit description, a mask and a .service of the very name keep
 // their places.
 func TestMountUnitNames(t *testing.T) {
