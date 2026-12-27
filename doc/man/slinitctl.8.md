@@ -339,7 +339,8 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     SIGKILL. Requires a configured **cgroup** for the service and
     cgroup v2. The service stays in *running* from slinit's
     perspective. Stopping it thaws it first, and a service that is
-    stopping is not frozen (since 4.22.0). Its **watchdog-timeout**
+    stopping is not frozen (since 4.22.0), nor one whose cgroup slinit
+    itself is in (since 4.25.0). Its **watchdog-timeout**
     does not run while it is frozen, and starts over at the thaw, and
     its **healthcheck-command** is not run (since 4.22.0; before, they
     ended it). Until it is thawed no

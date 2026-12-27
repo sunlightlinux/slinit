@@ -440,6 +440,9 @@ verified with `git tag -v`.
   1.15.8, answer who has a name with a process descriptor in the reply, and
   such a reply was dropped with its descriptor. A compositor then lost
   control of its session when `slinit-logind` was restarted.
+- `slinitctl freeze` of a service whose `cgroup =` is the one slinit runs
+  in, or one above it, is refused. It froze slinit with the service, and
+  nothing was left to thaw it.
 - A test of the socket units' commands set their time limit while a
   command of an earlier test's service could still be reading it, which
   the race detector reported now and then. The limit is read atomically.

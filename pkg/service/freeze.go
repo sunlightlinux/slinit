@@ -31,6 +31,10 @@ func (sr *ServiceRecord) Freeze() error {
 	if sr.state.Load() == StateStopping {
 		return fmt.Errorf("service '%s' is stopping: not frozen", sr.serviceName)
 	}
+	// Frozen with the service, slinit could not thaw it.
+	if own := sr.OwnCgroupPath(); own != "" && cgroupHoldsSelf(own) {
+		return fmt.Errorf("service '%s': slinit itself is in its cgroup %s, or cannot tell: not frozen", sr.serviceName, own)
+	}
 	// The flag first: the watchdog's timeout may fall in the write.
 	was := sr.frozen.Swap(true)
 	if err := sr.writeFreezerState("1"); err != nil {
