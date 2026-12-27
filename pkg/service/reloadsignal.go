@@ -93,8 +93,9 @@ func (ss *ServiceSet) reloadSignalOne(svc Service) (ReloadOutcome, error) {
 		// With remain-after-exit nobody is there to signal, nor to report
 		// the end of the reload: the command was the reload.
 		if ss.hasExited(svc) {
-			if notify {
-				rec.reloadState.Store(reloadDone)
+			if notify && !rec.reloadState.CompareAndSwap(reloadSignalled, reloadDone) &&
+				!rec.reloadState.CompareAndSwap(reloadReloading, reloadDone) {
+				return ReloadDone, nil // its end has (endReloadExitedLocked)
 			}
 			return ss.runReloadPost(svc)
 		}

@@ -638,28 +638,57 @@ func TestRemainAfterExitWhileTheStartWaits(t *testing.T) {
 				}
 			},
 		} {
-			t.Run(kind+", "+name, func(t *testing.T) {
-				set, _ := newTestSet()
-				dir := t.TempDir()
-				log, gate := filepath.Join(dir, "log"), filepath.Join(dir, "gate")
-				svc := newExitedAfter(set, kind, log, gate)
-				release := stopHeldByDependent(t, set, svc)
-				grant := hold(t, set, svc)
-				set.StartService(svc)
-				wantState(t, svc, StateStarting)
-				if err := os.WriteFile(gate, nil, 0o644); err != nil {
-					t.Fatal(err)
+			for _, tc := range []struct {
+				name string
+				code int
+				stop bool // instead of the start's turn
+				want string
+			}{
+				{"", 0, false, "run stop"},
+				{", stopped", 0, true, "run stop"},
+				{", failed", 3, false, "run run"},
+				{", failed, stopped", 3, true, "run"},
+			} {
+				if tc.code != 0 && kind == "bgprocess" {
+					continue // how a daemon ends is not known
 				}
-				waitUnder(t, set, "the end of the process", func() bool { return svc.PID() <= 0 })
-				wantState(t, svc, StateStarting)
-				grant()
-				mustReachState(t, svc, StateStarted)
-				release()
-				stopWithin(t, set, svc, 10*time.Second)
-				if got := wordsIn(t, log); got != "run stop" {
-					t.Errorf("ran %q, want %q", got, "run stop")
-				}
-			})
+				t.Run(kind+", "+name+tc.name, func(t *testing.T) {
+					set, _ := newTestSet()
+					dir := t.TempDir()
+					log, gate := filepath.Join(dir, "log"), filepath.Join(dir, "gate")
+					svc := newExitedAfter(set, kind, log, gate)
+					if p, ok := svc.(*ProcessService); ok {
+						p.command[2] += "; exit " + strconv.Itoa(tc.code)
+					}
+					noProcess := func() bool { return svc.PID() <= 0 }
+					release := stopHeldByDependent(t, set, svc)
+					grant := hold(t, set, svc)
+					set.StartService(svc)
+					wantState(t, svc, StateStarting)
+					if err := os.WriteFile(gate, nil, 0o644); err != nil {
+						t.Fatal(err)
+					}
+					waitUnder(t, set, "the end of the process", noProcess)
+					wantState(t, svc, StateStarting)
+					switch {
+					case tc.stop:
+						set.StopService(svc)
+						defer grant()
+					case tc.code != 0:
+						grant()
+						waitUntil(t, "the second run", func() bool { return linesIn(log) == 2 })
+						waitUnder(t, set, "its end", noProcess)
+					default:
+						grant()
+						mustReachState(t, svc, StateStarted)
+					}
+					release()
+					stopWithin(t, set, svc, 10*time.Second)
+					if got := wordsIn(t, log); got != tc.want {
+						t.Errorf("ran %q, want %q", got, tc.want)
+					}
+				})
+			}
 		}
 	}
 }
@@ -732,6 +761,54 @@ func TestRemainAfterExitReloadNotifyExits(t *testing.T) {
 			}
 			waitUntil(t, "the reload-post-command", func() bool { return wordsIn(t, log) == "post" })
 			stopWithin(t, set, svc, 5*time.Second)
+		})
+	}
+}
+
+// A reload-command that ends the process: its end and that of the process both
+// end the reload, and one of them runs the reload-post-command. Which comes
+// first is chance, so this is done a number of times.
+func TestRemainAfterExitReloadCommandEndsProcess(t *testing.T) {
+	for _, kind := range exitedKinds {
+		t.Run(kind, func(t *testing.T) {
+			type run struct {
+				set *ServiceSet
+				svc Service
+				log string
+			}
+			var runs []run
+			for i := 0; i < 60; i++ {
+				set, _ := newTestSet()
+				dir := t.TempDir()
+				r := run{set, newExitedAfter(set, kind, filepath.Join(dir, "log"), filepath.Join(dir, "gate")), filepath.Join(dir, "log")}
+				r.svc.(interface{ SetReloadCommand([]string) }).SetReloadCommand([]string{"/bin/sh", "-c", "kill $MAINPID"})
+				r.svc.(interface{ SetReloadPostCommand([]string) }).SetReloadPostCommand([]string{"/bin/sh", "-c", "echo post >> " + r.log})
+				r.svc.Record().SetReloadNotify(true)
+				r.svc.Record().SetSuccessExitStatus(nil, []syscall.Signal{syscall.SIGTERM})
+				set.StartService(r.svc)
+				mustReachState(t, r.svc, StateStarted)
+				if out, err := set.ReloadSignal(r.svc); out != ReloadDone || err != nil {
+					t.Fatalf("reload = %v, %v; want it done", out, err)
+				}
+				runs = append(runs, r)
+			}
+			twice := 0
+			for _, r := range runs {
+				waitExited(t, r.set, r.svc)
+				waitUntil(t, "the reload-post-command", func() bool { return strings.Contains(wordsIn(t, r.log), "post") })
+				if st := r.svc.Record().ReloadState(); st != "done" {
+					t.Errorf("ReloadState = %q, want done", st)
+				}
+			}
+			for _, r := range runs {
+				stopWithin(t, r.set, r.svc, 5*time.Second)
+				if strings.Count(wordsIn(t, r.log), "post") != 1 {
+					twice++
+				}
+			}
+			if twice > 0 {
+				t.Errorf("the reload-post-command ran twice in %d of %d reloads", twice, len(runs))
+			}
 		})
 	}
 }

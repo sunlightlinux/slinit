@@ -698,7 +698,6 @@ func (s *BGProcessService) BringDown() {
 			s.stopExitedLocked()
 			return
 		}
-		s.killLeftLocked()
 		s.Stopped()
 		return
 	}
