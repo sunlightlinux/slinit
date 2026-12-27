@@ -111,7 +111,7 @@ func unitNames(cfg *SystemdConfig, n string) (pulls, after, before bool) {
 	if cfg.isUnit != nil && !cfg.isUnit(n) {
 		return
 	}
-	unit := n + ".service"
+	unit := unitOfService(n)
 	dirs := append(slices.Clone(cfg.unitDirs), filepath.Dir(cfg.unitPath))
 	path := findOwnUnit(unit, func(n string) string { return findUnitFile(n, dirs) })
 	if path == "" {
@@ -122,11 +122,12 @@ func unitNames(cfg *SystemdConfig, n string) (pulls, after, before bool) {
 	if err != nil {
 		return
 	}
+	self := unitOfService(cfg.svcName)
 	other := &SystemdConfig{svcName: n, specUnit: unit, scope: cfg.scope, live: cfg.live}
 	for _, text := range texts {
 		for _, v := range unitValues(text, "Install", "Alias") {
 			v, _ = expandSpecifiers(other, "Alias", v)
-			if slices.Contains(strings.Fields(v), cfg.svcName+".service") {
+			if slices.Contains(strings.Fields(v), self) {
 				return
 			}
 		}
@@ -136,7 +137,8 @@ func unitNames(cfg *SystemdConfig, n string) (pulls, after, before bool) {
 			for _, key := range keys {
 				for _, v := range unitValues(text, "Unit", key) {
 					v, _ = expandUnitRefs(other, key, v)
-					if refs, _, _ := splitUnitRefs(v, ""); slices.Contains(refs, cfg.svcName) {
+					// A mount unit goes by its whole name (mountRefs).
+					if refs, whole, _ := splitUnitRefs(v, ""); slices.Contains(refs, cfg.svcName) || slices.Contains(whole, self) {
 						return true
 					}
 				}
@@ -145,4 +147,13 @@ func unitNames(cfg *SystemdConfig, n string) (pulls, after, before bool) {
 		return false
 	}
 	return names("Requires", "BindsTo", "Wants"), names("After"), names("Before")
+}
+
+// unitOfService is the name of the unit a service is read from: a mount,
+// automount or swap unit's service has the unit's whole name.
+func unitOfService(name string) string {
+	if mountUnitSuffix(name) != "" {
+		return name
+	}
+	return name + ".service"
 }

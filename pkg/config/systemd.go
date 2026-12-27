@@ -214,6 +214,10 @@ type SystemdConfig struct {
 	conditions  []condDir
 	comments    []string
 
+	// packagedMounts are the mount units of packages that Requires=,
+	// BindsTo= and Wants= name: not started, only waited for (mountRefs).
+	packagedMounts []string
+
 	// acceptTmpl: this is foo@.service read as service foo for
 	// foo.socket's Accept=yes (ConvertSystemdAcceptUnitIn).
 	acceptTmpl bool
@@ -1064,16 +1068,15 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 
 		switch section {
 		case "Unit":
-			if cfg.mount != nil {
-				if key == "DefaultDependencies" {
-					warns = append(warns, setBool(&cfg.mount.defaultDeps, cfg.svcName, key, val)...)
-				}
-				if rest := cfg.mount.refs(cfg, key, val); rest == "" && val != "" {
-					continue
-				} else {
-					val = rest
-				}
+			if cfg.mount != nil && key == "DefaultDependencies" {
+				warns = append(warns, setBool(&cfg.mount.defaultDeps, cfg.svcName, key, val)...)
 			}
+			rest, w := cfg.mountRefs(key, val)
+			warns = append(warns, w...)
+			if rest == "" && val != "" {
+				continue
+			}
+			val = rest
 			noteSocketPulls(cfg, key, val)
 			warns = append(warns, applyUnitKey(cfg, key, val)...)
 		case "Service":
@@ -3124,9 +3127,10 @@ var systemdUnitTypes = []string{
 // honest option; the operator adds depends-on: for a service that
 // actually exists on their system.
 //
-// The other unit types are no different: a .mount, .device, .slice,
-// .path or .timer is not a service, and sysroot.mount cut down to
-// "sysroot" named something else, while an escaped device name
+// The other unit types are no different: a .device, .slice, .path or
+// .timer is not a service, nor is a .mount, .automount or .swap there is
+// no unit of (mountRefs takes the others out first), and sysroot.mount cut
+// down to "sysroot" named something else, while an escaped device name
 // (dev-virtio\x2dports-...device) is not a valid service name at all,
 // so the unit did not load. Neither is a name slinit cannot spell.
 //
@@ -3182,8 +3186,8 @@ func noteDroppedTargets(key string, targets, self []string) []SystemdWarning {
 	}
 	if len(targets) > 0 {
 		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
-			"%s=%s dropped — only .service and .socket units become slinit dependencies (slinit has no targets, mounts or devices as services); "+
-				"add `depends-on:`/`waits-for:` naming a real service if the ordering matters",
+			"%s=%s dropped — only .service and .socket units, and .mount, .automount and .swap units that load, become slinit "+
+				"dependencies (slinit has no targets or devices as services); add `depends-on:`/`waits-for:` naming a real service if the ordering matters",
 			key, strings.Join(targets, " "))})
 	}
 	if len(self) > 0 {

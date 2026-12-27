@@ -386,9 +386,10 @@ directly (an empty `CapabilityBoundingSet=` is `capability-bounding-set
 confinement slinit cannot express (a `RestrictAddressFamilies=~` naming
 a family slinit does not know) refuses the unit. Dependency names lose their
 `.service` or `.socket` suffix (a socket stands for the service it
-activates, and a unit's own socket is dropped); references to any other
-unit type — `.target`, `.mount`, `.device`, `.path`, `.timer` — are
-dropped with a note. A service's own `.socket`, `.timer` and `.path`
+activates, and a unit's own socket is dropped); a `.mount`,
+`.automount` or `.swap` unit that loads keeps its whole name (since
+4.25.0); references to any other unit type — `.target`, `.device`,
+`.path`, `.timer` — are dropped with a note. A service's own `.socket`, `.timer` and `.path`
 units are read beside it and become its `socket-listen`,
 `start-on-calendar` and `start-on-path-*` lines. Given on their own,
 timer, path and target unit files are rejected, and so is a

@@ -121,7 +121,7 @@ func newUnitGraph(cfg *SystemdConfig) *unitGraph {
 				continue
 			}
 			g.names[to] = nil
-			path := findOwnUnit(to+".service", func(n string) string { return findUnitFile(n, dirs) })
+			path := findOwnUnit(unitOfService(to), func(n string) string { return findUnitFile(n, dirs) })
 			if path == "" {
 				continue
 			}

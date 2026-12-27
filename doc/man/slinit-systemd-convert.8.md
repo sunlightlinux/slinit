@@ -408,10 +408,15 @@ dropped with a note, or with a warning where the socket belongs to the
 service of its own name, or to one that is not there: slinit may have a
 description of its own
 (since 4.24.0), and **Requires** and **BindsTo** name
-the service its **Service=** does. A reference to a **.target**, **.mount**, **.device**, **.slice**,
-**.path**, **.timer** or any other unit type is dropped with a note,
-since slinit has no such services (and **sysroot.mount** is no
-**sysroot** service). A note names the services that a target in **Wants**,
+the service its **Service=** does. A **.mount**, **.automount** or **.swap** unit
+that loads is named by its whole name in **After**, **Before**, **Requires**,
+**BindsTo**, **Wants** and **PartOf** (since 4.25.0). One of a package,
+outside */etc* and */run*, is not started for the service: it becomes
+**after:** and a note, as for **RequiresMountsFor** below. A mount there is no
+unit of (one of */etc/fstab* alone, **-.mount**), and a reference to a
+**.target**, **.device**, **.slice**, **.path**, **.timer** or any other unit
+type, is dropped with a note, since slinit has no such services (and
+**sysroot.mount** is no **sysroot** service). A note names the services that a target in **Wants**,
 **Requires** or **BindsTo** would start (since 4.24.0), such as the host key
 services of sshd's **sshd-keygen.target**: slinit does not start them. It gives
 the number where there are more than five, and is printed once in a run that

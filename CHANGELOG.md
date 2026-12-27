@@ -188,6 +188,15 @@ verified with `git tag -v`.
   path, where systemd would: it would hide what is in the directory now.
   Started by something else, it comes before the service. A note names it; add `depends-on:` or start it by name to have it. A mask on
   the mount unit, or a slinit description of its name, keeps it out.
+- **A service's `After=`, `Before=`, `Requires=`, `BindsTo=`, `Wants=` and
+  `PartOf=` follow the `.mount`, `.automount` and `.swap` units they name.**
+  The names were dropped with a note. Compat: a service that names such a
+  unit of `/etc/systemd` or `/run/systemd` in `Requires=`, `BindsTo=` or
+  `Wants=` now starts it, and with the first two does not start when it
+  fails, and stops with it. A package's unit is not started for the
+  service, which only comes after it, as with `RequiresMountsFor=`. A name
+  no unit loads for, such as `-.mount` or one in `/etc/fstab` alone, is
+  dropped as before.
 - **Settings of `.timer` and `.path` units that were left out with a
   warning now act** (`WakeSystem=yes`, every `OnBootSec=` and
   `OnActiveSec=` line, `TriggerLimitBurst=` and

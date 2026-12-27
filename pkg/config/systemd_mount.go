@@ -307,6 +307,9 @@ func convertMountUnit(cfg *SystemdConfig, abs, unit string, unitDirs []string) (
 		}
 	}
 	warns = append(warns, finishSystemdUnit(cfg)...)
+	if !cfg.live {
+		warns = append(warns, openLoops(cfg)...)
+	}
 
 	if applied := read[1:]; len(applied) > 0 {
 		warns = append(warns, SystemdWarning{"NOTE", "drop-ins applied: " + strings.Join(applied, " ")})
@@ -555,6 +558,11 @@ func inFstab(where string) bool {
 // mapWantsMountsFor have made checks of /etc/fstab's mount points.
 func finishMountsFor(cfg *SystemdConfig) []SystemdWarning {
 	var warns []SystemdWarning
+	for _, u := range cfg.packagedMounts {
+		if !slices.Contains(cfg.before, u) && !slices.Contains(cfg.after, u) {
+			cfg.after = append(cfg.after, u)
+		}
+	}
 	add := func(key, path, setting string, list *[]string) {
 		units, packaged := mountUnitsOn(cfg, path)
 		// Where something else starts them, this unit still comes after:
@@ -562,8 +570,7 @@ func finishMountsFor(cfg *SystemdConfig) []SystemdWarning {
 		cfg.after = append(cfg.after, packaged...)
 		for _, u := range packaged {
 			if !slices.Contains(cfg.depends, u) && !slices.Contains(cfg.waitsFor, u) {
-				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s=%s: %s, a package's mount unit on the way, comes before it but is not started for it, "+
-					"as systemd would: the mount would hide what is in the directory now. To have it, add `%s %s`", key, path, u, setting, u)})
+				warns = append(warns, packagedMountNote(key+"="+path, u, setting))
 			}
 		}
 		for _, u := range units {
@@ -609,35 +616,97 @@ func (m *sdMount) implicitMounts(cfg *SystemdConfig) []SystemdWarning {
 	return nil
 }
 
-// refs handles the unit names systemd's dependency settings list in one of
-// these units: the mount and swap units among them, which are services
-// here, become the dependency; the rest is returned for applyUnitKey. In a
-// .service unit those references are left out (splitUnitRefs).
-func (m *sdMount) refs(cfg *SystemdConfig, key, val string) string {
+// mountRefs handles the .mount, .automount and .swap units a dependency
+// setting of any unit names, and returns the other names, for applyUnitKey.
+// One that the loader reads as a service becomes that dependency, under its
+// whole name. One there is no unit of (a mount of /etc/fstab alone, -.mount,
+// which slinit does not mount), a masked one and one that does not load stay
+// among the others, which leaves them out with a note.
+//
+// A package's is not started for the unit, as in mountUnitsOn: the unit only
+// comes after it.
+func (cfg *SystemdConfig) mountRefs(key, val string) (string, []SystemdWarning) {
 	var list *[]string
+	pulls := "" // the setting that starts the other unit
 	switch key {
 	case "After":
 		list = &cfg.after
 	case "Before":
 		list = &cfg.before
-	case "Requires", "BindsTo":
-		list = &cfg.depends
+	case "PartOf":
+		list = &cfg.partOf
+	case "Requires", "RequiresOverridable", "BindsTo", "BindTo":
+		list, pulls = &cfg.depends, "depends-on:"
 	case "Wants":
-		list = &cfg.waitsFor
+		list, pulls = &cfg.waitsFor, "waits-for:"
 	default:
-		return val
+		return val, nil
 	}
 	var rest []string
+	var warns []SystemdWarning
 	for _, u := range strings.Fields(val) {
 		if mountUnitSuffix(u) == "" || u == cfg.svcName {
 			rest = append(rest, u)
-		} else if cfg.mountUnitFile(u) != "" {
-			*list = append(*list, u)
-		} else {
+			continue
+		}
+		file, where := cfg.mountUnitLoads(u)
+		switch {
+		case file == "":
 			rest = append(rest, u)
+		case pulls != "" && packagedUnit(file):
+			if slices.Contains(cfg.packagedMounts, u) {
+				continue
+			}
+			cfg.packagedMounts = append(cfg.packagedMounts, u)
+			// The services that mount /etc/fstab see to one it has.
+			if where == "" || !inFstab(where) {
+				warns = append(warns, packagedMountNote(key+"="+u, u, pulls))
+			}
+		default:
+			if !slices.Contains(*list, u) {
+				*list = append(*list, u)
+			}
+			if key == "BindsTo" || key == "BindTo" {
+				cfg.bindsTo = append(cfg.bindsTo, u)
+			}
 		}
 	}
-	return strings.Join(rest, " ")
+	return strings.Join(rest, " "), warns
+}
+
+// mountUnitLoads is the file of a mount, automount or swap unit that loads
+// as a service, and its mount point; "" where it does not.
+func (cfg *SystemdConfig) mountUnitLoads(unit string) (file, where string) {
+	file = cfg.mountUnitFile(unit)
+	if file == "" {
+		return "", ""
+	}
+	m, _, err := cfg.readMountUnit(file, unit)
+	if err != nil {
+		return "", ""
+	}
+	if base, ok := strings.CutSuffix(unit, ".automount"); ok {
+		// It mounts what the .mount unit beside it says.
+		mnt := cfg.mountUnitFile(base + ".mount")
+		if mnt == "" {
+			return "", ""
+		}
+		if _, _, err := cfg.readMountUnit(mnt, base+".mount"); err != nil {
+			return "", ""
+		}
+	}
+	return file, m.where
+}
+
+// packagedMountNote says that unit, a package's, is not started for the
+// setting that asks for it, and what to add to have it.
+func packagedMountNote(setting, unit, add string) SystemdWarning {
+	why := "the mount would hide what is in the directory now"
+	if strings.HasSuffix(unit, ".swap") {
+		why = "a package's file alone does not change the swap of a running system"
+	}
+	return SystemdWarning{"NOTE", fmt.Sprintf("%s: %s, a package's unit, comes before it but is not started for it, "+
+		"as systemd would: %s. To have it, add `%s %s`", setting, unit, why, add, unit)}
 }
 
 // mountOrder is what a mount or swap unit is ordered after by default, by

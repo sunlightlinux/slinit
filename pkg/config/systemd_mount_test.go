@@ -260,13 +260,114 @@ func TestPackagedMountUnitsOnTheWay(t *testing.T) {
 	}
 	var notes []string
 	for _, w := range warns {
-		if strings.Contains(w.Msg, "a package's mount unit") {
+		if strings.Contains(w.Msg, "a package's unit") {
 			notes = append(notes, w.Level+" "+w.Msg)
 		}
 	}
 	if len(notes) != 2 || !strings.HasPrefix(notes[0], "NOTE RequiresMountsFor=/tmp/x: tmp.mount,") || !strings.Contains(notes[0], "`depends-on: tmp.mount`") ||
 		!strings.HasPrefix(notes[1], "NOTE WantsMountsFor=/var/tmp: var-tmp.mount,") {
 		t.Errorf("notes %q", notes)
+	}
+}
+
+// A service may name mount, automount and swap units in its dependencies.
+// A package's is ordered but not started, and a name that no unit loads for
+// is left out.
+func TestServiceNamesMountUnits(t *testing.T) {
+	const svc = "[Service]\nExecStart=/bin/true\n"
+	dl, dir := mountLoader(t, map[string]string{
+		"srv.mount":      "[Mount]\nWhat=tmpfs\n",
+		"auto.mount":     "[Mount]\nWhat=tmpfs\n",
+		"auto.automount": "[Automount]\n",
+		"lone.automount": "[Automount]\n",
+		"swapfile.swap":  "[Swap]\nWhat=/swapfile\n",
+		"broken.mount":   "[Mount]\nWhat=tmpfs\nWhere=/elsewhere\n",
+		"-.mount":        "[Mount]\nWhat=/dev/sda1\nWhere=/\n",
+		"native.mount":   "[Mount]\nWhat=tmpfs\n",
+		"after.service":  "[Unit]\nAfter=srv.mount auto.automount swapfile.swap tmp.mount\nBefore=auto.mount\n" + svc,
+		"req.service":    "[Unit]\nRequires=srv.mount auto.automount\nAfter=srv.mount\nWants=swapfile.swap\n" + svc,
+		"binds.service":  "[Unit]\nBindsTo=srv.mount\nPartOf=auto.mount tmp.mount\n" + svc,
+		"vendor.service": "[Unit]\nRequires=tmp.mount\nWants=var-tmp.mount tab.mount\nBindsTo=tmp.mount\n" + svc,
+		"first.service":  "[Unit]\nRequires=tmp.mount\nBefore=tmp.mount\n" + svc,
+		"inst@.service":  "[Unit]\nBindsTo=%i.mount\nAfter=%i.mount\n" + svc,
+		"srv-in.mount":   "[Unit]\nRequires=tmp.mount srv.mount\n[Mount]\nWhat=tmpfs\n",
+		"dropped.service": "[Unit]\nRequires=none.mount -.mount broken.mount masked.mount lone.automount native.mount dev-sda1.device\n" +
+			"After=none.mount -.mount none.swap dev-sda1.device\n" + svc,
+		"fstab": "/dev/sda3 /tab ext4 defaults 0 0\n",
+	}, map[string]string{"native.mount": "type = internal\n"})
+	vendor := t.TempDir()
+	for _, n := range []string{"tmp", "var-tmp", "tab"} {
+		writeUnit(t, vendor, n+".mount", "[Mount]\nWhat=tmpfs\nType=tmpfs\n")
+	}
+	if err := os.Symlink("/dev/null", filepath.Join(dir, "masked.mount")); err != nil {
+		t.Fatal(err)
+	}
+	dl.SetSystemdDirs([]string{dir, vendor})
+	type deps struct{ depends, waits, after, before, partOf []string }
+	for name, want := range map[string]deps{
+		"after":        {after: []string{"srv.mount", "auto.automount", "swapfile.swap", "tmp.mount"}, before: []string{"auto.mount"}},
+		"req":          {depends: []string{"srv.mount", "auto.automount"}, waits: []string{"swapfile.swap"}},
+		"binds":        {depends: []string{"srv.mount"}, partOf: []string{"auto.mount", "tmp.mount"}},
+		"vendor":       {after: []string{"tmp.mount", "var-tmp.mount", "tab.mount"}},
+		"first":        {before: []string{"tmp.mount"}},
+		"inst@srv":     {depends: []string{"srv.mount"}},
+		"srv-in.mount": {depends: []string{"srv.mount"}, after: []string{"tmp.mount"}},
+		"dropped":      {},
+	} {
+		d := mountDesc(t, dl, name)
+		got := deps{d.DependsOn, d.WaitsFor, d.After, d.Before, d.PartOf}
+		if !slices.Equal(got.depends, want.depends) || !slices.Equal(got.waits, want.waits) || !slices.Equal(got.after, want.after) ||
+			!slices.Equal(got.before, want.before) || !slices.Equal(got.partOf, want.partOf) {
+			t.Errorf("%s: %+v, want %+v", name, got, want)
+		}
+		if _, err := dl.LoadService(name); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	notes := func(unit, text string) (n int) {
+		_, warns, err := ConvertSystemdUnitIn(filepath.Join(dir, unit), []string{dir, vendor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range warns {
+			if strings.Contains(w.Msg, text) {
+				n++
+			}
+		}
+		return n
+	}
+	// Not for tab.mount, which /etc/fstab's services mount.
+	if notes("vendor.service", "a package's unit, comes before it but is not started") != 2 ||
+		notes("vendor.service", "Requires=tmp.mount: tmp.mount, a package's unit") != 1 {
+		t.Error("vendor.service: want a note for tmp.mount and one for var-tmp.mount")
+	}
+	if notes("dropped.service", "Requires=none.mount -.mount broken.mount masked.mount lone.automount") != 1 {
+		t.Error("dropped.service: the names left out are not told")
+	}
+}
+
+// A service that pulls in a mount unit which waits for the service: the
+// service goes first, as it does with a service in the mount's place.
+func TestMountUnitAfterItsPuller(t *testing.T) {
+	dl, dir := mountLoader(t, map[string]string{
+		"srv.mount":      "[Unit]\nAfter=agent.service\n[Mount]\nWhat=tmpfs\n",
+		"agent.service":  "[Unit]\nRequires=srv.mount\n[Service]\nExecStart=/bin/true\n",
+		"img.mount":      "[Unit]\nRequires=helper.service\n[Mount]\nWhat=tmpfs\n",
+		"helper.service": "[Unit]\nAfter=img.mount\n[Service]\nExecStart=/bin/true\n",
+	}, nil)
+	for name, pulled := range map[string]string{"agent": "srv.mount", "img.mount": "helper"} {
+		d := mountDesc(t, dl, name)
+		if len(d.DependsOn) != 0 || !slices.Equal(d.Wants, []string{pulled}) || !slices.Equal(d.PartOf, []string{pulled}) {
+			t.Errorf("%s: depends-on %q, wants %q, part-of %q, want the last two of %s", name, d.DependsOn, d.Wants, d.PartOf, pulled)
+		}
+		if _, err := dl.LoadService(name); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		unit := unitOfService(name)
+		if cfg, _, err := ConvertSystemdUnitIn(filepath.Join(dir, unit), []string{dir}); err != nil || !slices.Equal(cfg.wants, []string{pulled}) {
+			t.Errorf("%s converted: %v, wants %+v", unit, err, cfg)
+		}
 	}
 }
 
