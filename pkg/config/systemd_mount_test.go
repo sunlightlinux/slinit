@@ -347,6 +347,75 @@ func TestServiceNamesMountUnits(t *testing.T) {
 	}
 }
 
+// What refuses a mount unit does not refuse the service that names it: it is
+// left out, as one that is not there. Only a Requires= of one that slinit
+// can read, and whose own requirement is missing, holds the service back.
+func TestUnloadableMountUnitsNamed(t *testing.T) {
+	const tmpfs = "[Mount]\nWhat=tmpfs\n"
+	const needs = "[Unit]\nRequires=gone.service\n" + tmpfs
+	for _, tc := range []struct {
+		name, unit    string
+		admin, vendor map[string]string
+		after         []string // of the description
+	}{
+		{name: "a name slinit cannot have", unit: "After=srv-a:b.mount\nRequires=srv-a:b.mount\n", admin: map[string]string{"srv-a:b.mount": tmpfs}},
+		{name: "the same on the way to a path", unit: "RequiresMountsFor=/srv/a:b\n", admin: map[string]string{"srv-a:b.mount": tmpfs}},
+		{name: "the same of a package", unit: "RequiresMountsFor=/srv/a:b\n", vendor: map[string]string{"srv-a:b.mount": tmpfs}},
+		{name: "ExtraOptions=", unit: "After=srv-q.automount\nRequires=srv-q.automount\n",
+			admin: map[string]string{"srv-q.mount": tmpfs, "srv-q.automount": "[Automount]\nExtraOptions=fd=3\n"}},
+		{name: "a [Unit] setting", unit: "Requires=srv-q.mount\nRequiresMountsFor=/srv/q\n",
+			admin: map[string]string{"srv-q.mount": "[Unit]\nAssertSecurity=nosuch\n" + tmpfs}},
+		{name: "After= of one with a missing service", unit: "After=opt-x.mount\n", vendor: map[string]string{"opt-x.mount": needs}, after: []string{"opt-x.mount"}},
+		{name: "BindsTo= in it", unit: "After=opt-x.mount\n",
+			vendor: map[string]string{"opt-x.mount": "[Unit]\nBindsTo=gone.service\n" + tmpfs}, after: []string{"opt-x.mount"}},
+		{name: "a package's in Requires=", unit: "Requires=opt-x.mount\n", vendor: map[string]string{"opt-x.mount": needs}, after: []string{"opt-x.mount"}},
+		{name: "a package's on the way", unit: "RequiresMountsFor=/opt/x\n", vendor: map[string]string{"opt-x.mount": needs}, after: []string{"opt-x.mount"}},
+		{name: "Wants=", unit: "Wants=opt-x.mount\n", admin: map[string]string{"opt-x.mount": needs}},
+		{name: "Before=", unit: "Before=opt-x.mount\n", admin: map[string]string{"opt-x.mount": needs}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dl, dir := mountLoader(t, tc.admin, nil)
+			vendor := t.TempDir()
+			for n, text := range tc.vendor {
+				writeUnit(t, vendor, n, text)
+			}
+			writeUnit(t, vendor, "s.service", "[Unit]\n"+tc.unit+"[Service]\nExecStart=/bin/true\n")
+			dl.SetSystemdDirs([]string{dir, vendor})
+			svc, err := dl.LoadService("s")
+			if err != nil {
+				t.Fatalf("the service is refused: %v", err)
+			}
+			if n := len(svc.Record().Dependencies()); n != 0 {
+				t.Errorf("%d dependencies on a unit that does not load", n)
+			}
+			if d := mountDesc(t, dl, "s"); !slices.Equal(d.After, tc.after) || len(d.DependsOn) != 0 {
+				t.Errorf("after %q, depends-on %q, want %q and none", d.After, d.DependsOn, tc.after)
+			}
+		})
+	}
+	// systemd does not start it either.
+	dl, dir := mountLoader(t, map[string]string{"opt-x.mount": needs}, nil)
+	writeUnit(t, dir, "s.service", "[Unit]\nRequires=opt-x.mount\n[Service]\nExecStart=/bin/true\n")
+	if _, err := dl.LoadService("s"); err == nil {
+		t.Error("a Requires= that cannot be had is passed over")
+	}
+}
+
+// Two mount units that name each other are looked at once each.
+func TestMountUnitsNameEachOther(t *testing.T) {
+	dl, _ := mountLoader(t, map[string]string{
+		"a.mount":   "[Unit]\nAfter=b.mount\nRequiresMountsFor=/b\n[Mount]\nWhat=tmpfs\n",
+		"b.mount":   "[Unit]\nBefore=a.mount\nWants=a.mount\n[Mount]\nWhat=tmpfs\n",
+		"s.service": "[Unit]\nRequires=a.mount\n[Service]\nExecStart=/bin/true\n",
+	}, nil)
+	if d := mountDesc(t, dl, "s"); !slices.Equal(d.DependsOn, []string{"a.mount"}) {
+		t.Errorf("depends-on %q", d.DependsOn)
+	}
+	if d := mountDesc(t, dl, "a.mount"); !slices.Equal(d.DependsOn, []string{"b.mount"}) {
+		t.Errorf("a.mount: depends-on %q", d.DependsOn)
+	}
+}
+
 // A service that pulls in a mount unit which waits for the service: the
 // service goes first, as it does with a service in the mount's place.
 func TestMountUnitAfterItsPuller(t *testing.T) {

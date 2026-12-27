@@ -524,7 +524,7 @@ func mountUnitsOn(cfg *SystemdConfig, path string) (units, packaged []string) {
 		if file == "" || packagedUnit(file) && inFstab(p) {
 			continue
 		}
-		if _, _, err := cfg.readMountUnit(file, unit); err != nil {
+		if f, _ := cfg.mountUnitLoads(unit); f == "" {
 			continue
 		}
 		if packagedUnit(file) {
@@ -557,6 +557,9 @@ func inFstab(where string) bool {
 // paths of RequiresMountsFor= and WantsMountsFor=, which mapRequiresMountsFor and
 // mapWantsMountsFor have made checks of /etc/fstab's mount points.
 func finishMountsFor(cfg *SystemdConfig) []SystemdWarning {
+	if cfg.probe {
+		return nil
+	}
 	var warns []SystemdWarning
 	for _, u := range cfg.packagedMounts {
 		if !slices.Contains(cfg.before, u) && !slices.Contains(cfg.after, u) {
@@ -642,6 +645,9 @@ func (cfg *SystemdConfig) mountRefs(key, val string) (string, []SystemdWarning) 
 	default:
 		return val, nil
 	}
+	if cfg.probe {
+		return val, nil
+	}
 	var rest []string
 	var warns []SystemdWarning
 	for _, u := range strings.Fields(val) {
@@ -685,15 +691,11 @@ func (cfg *SystemdConfig) mountUnitLoads(unit string) (file, where string) {
 	if err != nil {
 		return "", ""
 	}
-	if base, ok := strings.CutSuffix(unit, ".automount"); ok {
-		// It mounts what the .mount unit beside it says.
-		mnt := cfg.mountUnitFile(base + ".mount")
-		if mnt == "" {
-			return "", ""
-		}
-		if _, _, err := cfg.readMountUnit(mnt, base+".mount"); err != nil {
-			return "", ""
-		}
+	// All that refuses it when it is loaded: its name, its [Unit] settings,
+	// the .mount unit beside a .automount.
+	probe := &SystemdConfig{scope: cfg.scope, live: cfg.live, isUnit: cfg.isUnit, sources: cfg.sources, noLoops: true, probe: true}
+	if _, _, err := convertMountUnit(probe, file, unit, cfg.unitDirs); err != nil {
+		return "", ""
 	}
 	return file, m.where
 }

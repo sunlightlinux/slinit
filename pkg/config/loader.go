@@ -2780,6 +2780,14 @@ func (dl *DirLoader) resolveDependencies(svc service.Service, desc *ServiceDescr
 				depSvc, err = dl.loadServiceLocked(depName)
 			}
 			if err != nil {
+				// A mount unit that a systemd unit is only ordered with, or
+				// wants, is no reason to refuse that one, whatever keeps the
+				// mount from loading (a Requires= of a service that is not
+				// installed): systemd starts it too.
+				if soft && systemd && mountUnitSuffix(depName) != "" && !errors.Is(err, ErrServiceMasked) {
+					fmt.Fprintf(os.Stderr, "slinit: service '%s': %s '%s' left out: %v\n", svc.Name(), spec.depType, depName, err)
+					continue
+				}
 				if spec.optional && errors.Is(err, ErrServiceNotFound) {
 					if dl.descriptionExists(depName) { // what it needs is missing
 						fmt.Fprintf(os.Stderr, "slinit: service '%s': %s '%s' left out: %v\n", svc.Name(), spec.depType, depName, err)

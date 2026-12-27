@@ -80,6 +80,10 @@ type SystemdConfig struct {
 	// noLoops: read for openLoops, by the conversion of another unit.
 	noLoops bool
 
+	// probe: converted only to see whether it loads (mountUnitLoads). It
+	// looks at no other mount unit in turn, of which two may name each other.
+	probe bool
+
 	// sources, when set, notes the unit files and drop-ins read.
 	sources *sourceList
 
