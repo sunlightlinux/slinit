@@ -76,7 +76,7 @@ func policyOrderBus(t *testing.T, files ...string) string {
 		_ = cmd.Wait()
 	})
 	for i := 0; i < 200; i++ {
-		if _, err := os.Stat(sock); err == nil {
+		if busListens(sock) {
 			return "unix:path=" + sock
 		}
 		time.Sleep(10 * time.Millisecond)

@@ -58,13 +58,52 @@ func privateBus(t *testing.T) (string, *os.Process) {
 		_ = cmd.Wait()
 	})
 	for i := 0; i < 200; i++ {
-		if _, err := os.Stat(sock); err == nil {
+		if busListens(sock) {
 			return "unix:path=" + sock, cmd.Process
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("dbus-daemon did not listen")
 	return "", nil
+}
+
+// busListens says whether a connection to the socket is taken. The
+// socket's file is no sign of it: the file is there from bind(), and
+// until listen() a connection is refused. A test that went by the file
+// failed now and then with "connect: connection refused".
+func busListens(sock string) bool {
+	c, err := net.DialTimeout("unix", sock, time.Second)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// A socket that is bound and not yet listened on has its file, and is
+// not ready: the window in which the tests' own bus was dialled.
+func TestBusListensNeedsMoreThanTheFile(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "bus")
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	if err := unix.Bind(fd, &unix.SockaddrUnix{Name: sock}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(sock); err != nil {
+		t.Fatalf("a bound socket has no file: %v", err)
+	}
+	if busListens(sock) {
+		t.Error("a socket that is bound and not listened on counts as ready")
+	}
+	if err := unix.Listen(fd, 1); err != nil {
+		t.Fatal(err)
+	}
+	if !busListens(sock) {
+		t.Error("a listening socket does not count as ready")
+	}
 }
 
 func busConnect(t *testing.T, addr string, opts ...dbus.ConnOption) *dbus.Conn {
