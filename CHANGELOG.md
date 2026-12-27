@@ -309,6 +309,13 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- `slinit-journalctl -f --cursor-file F | head` died of `SIGPIPE` without
+  storing the cursor, so the next run showed the same entries again. A
+  reader that leaves now ends the follow with status 0 and the cursor of
+  the last entry written whole, at the next entry at the latest. A follow
+  with `--cursor-file` or `--show-cursor` held up by a reader that takes
+  nothing ends on one `SIGINT`, `SIGTERM` or `SIGHUP`, not two, and keeps
+  the cursor.
 - A test of the socket units' commands set their time limit while a
   command of an earlier test's service could still be reading it, which
   the race detector reported now and then. The limit is read atomically.

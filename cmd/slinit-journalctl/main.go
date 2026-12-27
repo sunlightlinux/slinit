@@ -4816,6 +4816,48 @@ func serverError(text []byte) error {
 // --show-cursor, when the follow ends: the server is gone, or SIGINT,
 // SIGTERM or SIGHUP came. A follow that is killed otherwise leaves the
 // file as it was, so the next one repeats entries but misses none.
+// followStopGrace is how long a signalled follow waits for a write that
+// is under way: a reader that takes nothing must not hold up its end.
+const followStopGrace = time.Second
+
+var errOutputHeld = errors.New("the output was not read")
+
+// stoppableWriter gives up on a write that is still blocked grace after
+// stop is closed. Every write after that fails as well.
+type stoppableWriter struct {
+	w     io.Writer
+	stop  <-chan struct{}
+	grace time.Duration
+	held  bool
+}
+
+func (s *stoppableWriter) Write(p []byte) (int, error) {
+	if s.held {
+		return 0, errOutputHeld
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := s.w.Write(p)
+		done <- result{n, err}
+	}()
+	select {
+	case r := <-done:
+		return r.n, r.err
+	case <-s.stop:
+	}
+	select {
+	case r := <-done:
+		return r.n, r.err
+	case <-time.After(s.grace):
+		s.held = true
+		return 0, errOutputHeld
+	}
+}
+
 func runFollow(conn net.Conn, opts options) error {
 	if opts.cursorFile == "" && !opts.showCursor {
 		_, err := follow(conn, opts, os.Stdout)
@@ -4827,25 +4869,41 @@ func runFollow(conn net.Conn, opts options) error {
 	if len(sigs) > 0 { // none would be all of them
 		signal.Notify(sig, sigs...)
 	}
-	ended := make(chan struct{})
+	if opts.cursorFile != "" {
+		// A reader that left, as in "| head", is an error of the write
+		// and not the end of the program: the cursor is still to store.
+		pipe := make(chan os.Signal, 1)
+		signal.Notify(pipe, syscall.SIGPIPE)
+		defer signal.Stop(pipe)
+	}
+	ended, stop := make(chan struct{}), make(chan struct{})
 	defer close(ended)
 	go func() {
 		select {
 		case <-sig:
-			// A second one ends the program, were it held up writing.
+			// A second one ends the program.
 			signal.Reset(sigs...)
+			close(stop)
 			_ = conn.SetReadDeadline(time.Unix(1, 0))
 		case <-ended:
 			signal.Stop(sig)
 		}
 	}()
-	last, err := follow(conn, opts, os.Stdout)
+	out := &stoppableWriter{w: os.Stdout, stop: stop, grace: followStopGrace}
+	last, err := follow(conn, opts, out)
+	// The end of the follow, as for journalctl, and not its failure.
+	if errors.Is(err, errOutputHeld) || opts.cursorFile != "" && errors.Is(err, syscall.EPIPE) {
+		err = nil
+	}
 	if last == nil {
 		return err
 	}
 	cur := formatCursor(*last)
 	if opts.showCursor && err == nil {
-		_, err = fmt.Printf("-- cursor: %s\n", cur)
+		_, err = fmt.Fprintf(out, "-- cursor: %s\n", cur)
+		if errors.Is(err, errOutputHeld) || opts.cursorFile != "" && errors.Is(err, syscall.EPIPE) {
+			err = nil
+		}
 	}
 	if opts.cursorFile != "" {
 		if werr := writeCursorFile(opts.cursorFile, cur); werr != nil && err == nil {
@@ -4886,6 +4944,7 @@ func follow(conn net.Conn, opts options, out io.Writer) (last *entryRef, err err
 	matches := journal.QueryFilter{MinPriority: -1, Matches: req.Matches,
 		PriorityFrom: journal.Priority(req.PriorityFrom)}
 	_ = matches.CompileMatches() // checked by parseArgs
+	var line bytes.Buffer
 	for {
 		typ, body, err := control.ReadPacket(conn)
 		if err != nil {
@@ -4909,8 +4968,14 @@ func follow(conn net.Conn, opts options, out io.Writer) (last *entryRef, err err
 			if !matches.Match(evt) {
 				continue
 			}
-			if err := render(out, opts.format, evt, ro); err != nil {
+			// In one write, and its error looked at: only an entry that
+			// was written whole may be the cursor's.
+			line.Reset()
+			if err := render(&line, opts.format, evt, ro); err != nil {
 				return last, fmt.Errorf("render: %w", err)
+			}
+			if _, err := out.Write(line.Bytes()); err != nil {
+				return last, fmt.Errorf("write: %w", err)
 			}
 			last = &entryRef{ts: evt.Ts, mts: evt.Mts, boot: evt.BootID}
 		case control.RplyJournalErr:
