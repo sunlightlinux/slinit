@@ -24,6 +24,21 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.26.1] — 2026-12-27
+
+**`slinitctl reboot` for a user who is not root.** One commit on top of
+4.26.0, which made `reboot` and `poweroff` ask the login manager for such
+a user: `slinitctl reboot`, `poweroff`, `halt` and `kexec` now do the
+same, as `systemctl reboot` does.
+
+**Upgrading from 4.26.0.** No service file needs a change, and PID 1 is the
+same: the change is in `slinitctl`, and `slinit-shutdown` takes its calls
+on the login manager from a package it now shares with it. The control
+protocol stays at version 7. A user who ran `slinitctl reboot` or
+`slinitctl poweroff` to stop their own slinit shuts the machine down now,
+where polkit allows it; `slinitctl --user` names their own slinit as
+before. Going back to 4.26.0 needs no step beyond installing it.
+
 ### Changed
 
 - **`slinitctl reboot`, `poweroff`, `halt` and `kexec` from a user who is
