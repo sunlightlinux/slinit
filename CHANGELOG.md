@@ -362,7 +362,8 @@ verified with `git tag -v`.
   rebase that ran the tests got their commits on its own branch.
 - `slinit-openrc-convert`: a `supervise-daemon` service that does not set
   `respawn_max` or `respawn_period` was limited to slinit's 3 restarts in
-  10 seconds instead of OpenRC's 10 in 120. Both are now written out.
+  10 seconds instead of OpenRC's. Both are now written out: 10 in 120,
+  the default of OpenRC's development branch (0.64.4 has 10 in 12).
   Durations with a unit (`respawn_period=2min`), which made the converted
   file fail to load, are written in seconds, and `respawn_period=0` as
   `infinity`. Files converted earlier are unchanged.

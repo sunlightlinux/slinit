@@ -51,8 +51,12 @@ which is also the only supervisor that reads **respawn_\***;
 start-stop-daemon, the default, starts the daemon once and leaves it
 stopped when it exits. So such a script gets **restart = yes** and its
 **respawn_\*** values. An unset **respawn_max** or **respawn_period**
-is written as supervise-daemon's default, 10 in 120 seconds (since
-4.25.0; before, slinit's own 3 in 10 seconds applied), durations with a
+is written as the default of supervise-daemon on OpenRC's development
+branch, 10 in 120 seconds (since 4.25.0; before, slinit's own 3 in 10
+seconds applied). Released OpenRC up to 0.64.4 has the same count of 10
+with a period of 12 seconds; set **respawn_period=12** in the script, or
+**restart-limit-interval = 12** in the converted file, to keep that.
+Durations with a
 unit (*500ms*, *2min*) are written in seconds, and **respawn_period=0**,
 which counts for as long as the supervisor runs, as *infinity*. An unset
 **respawn_delay** keeps slinit's own delay. Any other script gets **restart = no**,

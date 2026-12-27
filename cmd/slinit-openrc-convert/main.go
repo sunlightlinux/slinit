@@ -1171,8 +1171,9 @@ func superviseRespawn(cfg *slinitConfig) []warning {
 	return warns
 }
 
-// supervise-daemon's defaults (supervise-daemon.c; the period has been
-// 120 seconds since OpenRC ae3f7ad7a8, as in slinit-supervise-daemon).
+// supervise-daemon's defaults (supervise-daemon.c). The period is that
+// of OpenRC master since ae3f7ad7a8, as in slinit-supervise-daemon; the
+// releases up to 0.64.4 have 12.
 const (
 	superviseRespawnMax    = "10"
 	superviseRespawnPeriod = "120"
