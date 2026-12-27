@@ -24,6 +24,23 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.26.3] — 2026-12-27
+
+**No change in the programs.** One commit on top of 4.26.2, in the tests
+of `slinit-logind`. The programs are built from the same sources as in
+4.26.2 and differ by the version they print.
+
+**Upgrading from 4.26.2.** Nothing to do. The control protocol stays at
+version 7.
+
+### Tests
+
+- **A test of `slinit-logind` failed now and then with `connect: connection
+  refused`**, as it did once in the unit tests of the 4.26.2 cut. Two
+  helpers start a `dbus-daemon` of their own and went on as soon as its
+  socket's file was there; the file is there before the daemon listens.
+  Both now wait until a connection is taken.
+
 ## [4.26.2] — 2026-12-27
 
 **`slinitctl shutdown -c` for a user who is not root.** One commit on top
