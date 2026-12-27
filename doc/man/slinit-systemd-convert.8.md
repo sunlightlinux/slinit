@@ -427,7 +427,7 @@ equivalent and is reported with what to use instead;
 the start about a missing mount and starts the service anyway; the
 **.mount** units in */etc* and */run* on the way to the path become
 **depends-on:** and **waits-for:** (since 4.25.0), and one of a package only
-a note;
+**after:** and a note;
 **WantedBy** / **RequiredBy** produce a note suggesting **slinitctl
 enable**. **Alias** is not written as a second name: as in systemd it
 takes effect where its symlink exists, which **slinit**(8) follows

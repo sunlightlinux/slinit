@@ -736,7 +736,8 @@ an API filesystem such as */dev/shm*. The mount units in */etc* and
 those on the way to a **RequiresMountsFor=** (**depends-on**) or
 **WantsMountsFor=** (**waits-for**) path of any unit. One of a package, in
 any other directory, is not: mounted for the first time, it would hide what
-is in the directory, so a note names it instead. Where something is mounted
+is in the directory, so a note names it instead; the service is only
+ordered after it (**after**), for when something else starts it. Where something is mounted
 already nothing is mounted over it. A device is waited for, 90
 seconds. Unless **DefaultDependencies=no** a unit is ordered after the
 services *root-rw*, *system-mounts*, *filesystems*, *local-fs* and

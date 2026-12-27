@@ -292,8 +292,8 @@ verified with `git tag -v`.
   not start when it fails. Where something is mounted already, whatever it
   is, nothing is mounted over it. A mount unit of a package (`/usr/lib`,
   `/lib`, `/usr/local/lib`, such as a `tmp.mount`) is not started for a
-  path, where systemd would: it would hide what is in the directory now. A
-  note names it; add `depends-on:` or start it by name to have it. A mask on
+  path, where systemd would: it would hide what is in the directory now.
+  Started by something else, it comes before the service. A note names it; add `depends-on:` or start it by name to have it. A mask on
   the mount unit, or a slinit description of its name, keeps it out.
 - **Settings of `.timer` and `.path` units that were left out with a
   warning now act** (`WakeSystem=yes`, every `OnBootSec=` and

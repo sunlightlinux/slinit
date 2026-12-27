@@ -228,6 +228,7 @@ func TestPackagedMountUnitsOnTheWay(t *testing.T) {
 		"srv.mount":     "[Mount]\nWhat=tmpfs\n",
 		"needs.service": "[Unit]\nRequiresMountsFor=/tmp/x /srv/x /tab /over\nWantsMountsFor=/var/tmp\n[Service]\nExecStart=/bin/true\n",
 		"over.mount":    "[Mount]\nWhat=tmpfs\n",
+		"tmp-in.mount":  "[Mount]\nWhat=tmpfs\n",
 		"fstab":         "/dev/sda3 /tab ext4 defaults 0 0\n",
 	}, nil)
 	vendor := t.TempDir()
@@ -238,6 +239,17 @@ func TestPackagedMountUnitsOnTheWay(t *testing.T) {
 	d := mountDesc(t, dl, "needs")
 	if want := []string{"srv.mount", "over.mount"}; !slices.Equal(d.DependsOn, want) || len(d.WaitsFor) != 0 {
 		t.Errorf("depends-on %q, waits-for %q, want %q and none", d.DependsOn, d.WaitsFor, want)
+	}
+	// Started by something else, they come first.
+	if want := []string{"tmp.mount", "var-tmp.mount"}; !slices.Equal(d.After, want) {
+		t.Errorf("after %q, want %q", d.After, want)
+	}
+	// So does the packaged parent of an administrator's mount.
+	if d := mountDesc(t, dl, "tmp-in.mount"); !slices.Equal(d.After, []string{"tmp.mount"}) || len(d.DependsOn)+len(d.WaitsFor) != 0 {
+		t.Errorf("tmp-in.mount: after %q, depends-on %q, waits-for %q, want tmp.mount in the first alone", d.After, d.DependsOn, d.WaitsFor)
+	}
+	if _, err := dl.LoadService("needs"); err != nil {
+		t.Error(err)
 	}
 	if d := mountDesc(t, dl, "tmp.mount"); d.Type != service.TypeScripted {
 		t.Errorf("tmp.mount by its name: %v", d.Type)

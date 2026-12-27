@@ -557,9 +557,12 @@ func finishMountsFor(cfg *SystemdConfig) []SystemdWarning {
 	var warns []SystemdWarning
 	add := func(key, path, setting string, list *[]string) {
 		units, packaged := mountUnitsOn(cfg, path)
+		// Where something else starts them, this unit still comes after:
+		// what it wrote before the mount would be hidden by it.
+		cfg.after = append(cfg.after, packaged...)
 		for _, u := range packaged {
 			if !slices.Contains(cfg.depends, u) && !slices.Contains(cfg.waitsFor, u) {
-				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s=%s: %s, a package's mount unit on the way, is not started for it, "+
+				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s=%s: %s, a package's mount unit on the way, comes before it but is not started for it, "+
 					"as systemd would: the mount would hide what is in the directory now. To have it, add `%s %s`", key, path, u, setting, u)})
 			}
 		}

@@ -64,6 +64,22 @@ assert_eq "$(mnt /srv/t655pkg)" "" "and nothing is mounted over the directory"
 timeout 20 slinitctl --system start srv-t655pkg.mount 2>&1
 assert_contains "$(mnt /srv/t655pkg)" "tmpfs" "started by name, it is mounted"
 timeout 20 slinitctl --system stop srv-t655pkg.mount 2>&1
+wait_for_service srv-t655pkg.mount STOPPED 10
+
+# Started by something else, it still comes before a service on it.
+printf '[Unit]\nRequiresMountsFor=/srv/t655pkg\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/touch /srv/t655pkg/f\n' \
+    > /etc/systemd/system/test-655wr.service
+printf 'type = internal\nwaits-for: test-655wr\nwaits-for: srv-t655pkg.mount\n' > /etc/slinit.d/test-655both
+timeout 20 slinitctl --system start test-655both 2>&1
+assert_service_state test-655both STARTED "both are started by one service"
+assert_contains "$(mnt /srv/t655pkg)" "tmpfs" "the packaged mount is there"
+assert_exit_code "test -e /srv/t655pkg/f" 0 "and the service wrote on it, not under it"
+timeout 20 slinitctl --system stop test-655both 2>&1
+timeout 20 slinitctl --system stop srv-t655pkg.mount 2>&1
+wait_for_service srv-t655pkg.mount STOPPED 10
+assert_eq "$(mnt /srv/t655pkg)" "" "it is unmounted again"
+assert_exit_code "test -e /srv/t655pkg/f" 1 "with nothing left under it"
+rm -f /etc/slinit.d/test-655both /etc/systemd/system/test-655wr.service
 rm -f /usr/lib/systemd/system/srv-t655pkg.mount /etc/systemd/system/test-655pkg.service
 
 out=$(timeout 20 slinitctl --system start srv-t655wrong.mount 2>&1); rc=$?
