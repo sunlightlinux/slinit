@@ -98,8 +98,9 @@ find_ovmf() {
 
 # Build the base VM image (once).
 #
-# Staleness check: rebuild if anything under cmd/ or pkg/ is newer than
-# the cached initramfs. Previously we only watched cmd/slinit/main.go,
+# Staleness check: rebuild if anything the image is made of is newer than
+# the cached initramfs: cmd/, pkg/, internal/ (every file, as some are
+# embedded), go.mod, go.sum and what is listed below. Previously we only watched cmd/slinit/main.go,
 # which silently kept stale binaries in the VM when only a pkg/ file
 # changed — leading to confusing "fix doesn't work" sessions when in
 # fact the new code never reached the VM.
@@ -113,7 +114,8 @@ build_base() {
         # the cache looking fresh while the image was missing whatever
         # had just been added.
         newest_src=$(find "${PROJECT_DIR}/cmd" "${PROJECT_DIR}/pkg" "${PROJECT_DIR}/internal" \
-            -name '*.go' -type f -newer "${OUTPUT_DIR}/initramfs-base.cpio.gz" \
+            "${PROJECT_DIR}/go.mod" "${PROJECT_DIR}/go.sum" \
+            -type f -newer "${OUTPUT_DIR}/initramfs-base.cpio.gz" \
             -print -quit 2>/dev/null)
         # The project's lib/ too, and not only its Go. build-vm.sh
         # compiles lib/slinit-mlock/slinit-mlock.c into the
