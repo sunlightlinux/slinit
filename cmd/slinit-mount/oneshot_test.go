@@ -37,6 +37,25 @@ func tools(t *testing.T, busybox bool) *[][]string {
 	return &ran
 }
 
+// stderrOf is what f writes to standard error.
+func stderrOf(t *testing.T, f func()) string {
+	t.Helper()
+	w, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	old := os.Stderr
+	os.Stderr = w
+	defer func() { os.Stderr = old }()
+	f()
+	b, err := os.ReadFile(w.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func TestMountCommand(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -175,8 +194,13 @@ func TestSwapCommands(t *testing.T) {
 		t.Errorf("%v, ran %q", err, *ran)
 	}
 	shuttingDown = func() (bool, error) { return true, nil }
-	if err := cmdSwapoff([]string{file}); err != nil || len(*ran) != 0 {
-		t.Errorf("at shutdown: %v, ran %q", err, *ran)
+	said := stderrOf(t, func() {
+		if err := cmdSwapoff([]string{file}); err != nil || len(*ran) != 0 {
+			t.Errorf("at shutdown: %v, ran %q", err, *ran)
+		}
+	})
+	if !strings.Contains(said, file+" is left in use as swap: slinit's boot service is not up") {
+		t.Errorf("at shutdown: said %q", said)
 	}
 	shuttingDown = func() (bool, error) { return false, errors.New("no answer") }
 	if err := cmdSwapoff([]string{file}); err == nil || len(*ran) != 0 {
@@ -210,11 +234,16 @@ func TestUmountCommand(t *testing.T) {
 		}
 	}
 	shuttingDown = func() (bool, error) { return true, nil }
-	if err := cmdUmount([]string{where}); err != nil || len(*ran) != 0 {
-		t.Errorf("at shutdown: %v, ran %q", err, *ran)
+	said := stderrOf(t, func() {
+		if err := cmdUmount([]string{where}); err != nil || len(*ran) != 0 {
+			t.Errorf("at shutdown: %v, ran %q", err, *ran)
+		}
+	})
+	if !strings.Contains(said, where+" is left mounted: slinit's boot service is not up") {
+		t.Errorf("at shutdown: said %q", said)
 	}
 	shuttingDown = func() (bool, error) { return false, errors.New("no answer") }
-	if err := cmdUmount([]string{where}); err == nil || len(*ran) != 0 {
+	if err := cmdUmount([]string{where}); err == nil || !strings.Contains(err.Error(), where+" is left mounted: no answer") || len(*ran) != 0 {
 		t.Errorf("without an answer: %v, ran %q", err, *ran)
 	}
 	shuttingDown = func() (bool, error) { return false, nil }

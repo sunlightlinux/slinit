@@ -383,6 +383,13 @@ func tryMkdir(dir string, mode os.FileMode) {
 	}
 }
 
+// sayLeft says that a stop has left what it is for, and why: the service is
+// STOPPED all the same, and it need not be a shutdown (systemStopping).
+func sayLeft(what, how, tool string) {
+	fmt.Fprintf(os.Stderr, "slinit-mount: WARNING: %s is left %s: slinit's boot service is not up, which is taken for a shutdown, "+
+		"at the end of which slinit sees to it; in a system that goes on, run %s %s\n", what, how, tool, what)
+}
+
 // maxUmount is systemd's RETRY_UMOUNT_MAX: how many mounts one above the
 // other are taken off a mount point.
 const maxUmount = 32
@@ -409,7 +416,7 @@ func cmdUmount(args []string) error {
 		if stopping, err := shuttingDown(); err != nil {
 			return fmt.Errorf("%s is left mounted: %w", where, err)
 		} else if stopping {
-			fmt.Printf("slinit-mount: %s is left to the end of the shutdown\n", where)
+			sayLeft(where, "mounted", "umount")
 			return nil
 		}
 	}
@@ -491,7 +498,7 @@ func cmdSwapoff(args []string) error {
 		return fmt.Errorf("%s is left in use as swap: %w", rest[0], err)
 	} else if stopping {
 		// Reading it all back takes memory the running services use.
-		fmt.Printf("slinit-mount: %s is left to the end of the shutdown\n", rest[0])
+		sayLeft(rest[0], "in use as swap", "swapoff")
 		return nil
 	}
 	return execTool([]string{"swapoff", "--", rest[0]})
