@@ -83,6 +83,15 @@ func carrying(t *testing.T) (open func() string) {
 	}
 }
 
+// canFork checks that the soft reboot has let go of the fork lock.
+func canFork(t *testing.T) {
+	t.Helper()
+	if !syscall.ForkLock.TryLock() {
+		t.Fatal("no child can be started any more")
+	}
+	syscall.ForkLock.Unlock()
+}
+
 // The stored descriptors go to the next image as --stored-fds, ahead of the
 // kernel's words, and one generation's number never reaches the next. They
 // are copied before what the exec would close is closed. No child gets them:
@@ -117,10 +126,7 @@ func TestSoftRebootPassesTheStoredFDs(t *testing.T) {
 	if got := open(); got != "" {
 		t.Errorf("after the failed exec: %q still open", got)
 	}
-	if !syscall.ForkLock.TryLock() {
-		t.Fatal("no child can be started any more")
-	}
-	syscall.ForkLock.Unlock()
+	canFork(t)
 
 	carryFDs = func() *process.Carried { return nil }
 	beforeExec = func() {}
@@ -195,5 +201,45 @@ func TestSoftRebootToAnOlderSlinitPassesNoStoredFDs(t *testing.T) {
 	}
 	if asked != self {
 		t.Errorf("looked at %q, not at what is executed, %q", asked, self)
+	}
+}
+
+// Where one of them cannot be handed over, none is, and the full reboot that
+// follows a failed exec can still start its children.
+func TestSoftRebootWithAStoredFDItCannotPass(t *testing.T) {
+	open := carrying(t)
+	prepare := carryFDs
+	var c *process.Carried
+	// Lower numbers than the copy's, free again once it is closed: what is
+	// opened after that, a console for the log, takes one of those.
+	var lower []*os.File
+	carryFDs = func() *process.Carried {
+		for range 4 {
+			f, err := os.Open(os.DevNull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lower = append(lower, f)
+		}
+		c = prepare()
+		return c
+	}
+	beforeExec = func() {
+		unix.Close(c.FDs()[0])
+		for _, f := range lower {
+			f.Close()
+		}
+	}
+	argv := ""
+	execFunc = func(_ string, args, _ []string) error {
+		argv = strings.Join(args, " ")
+		if got := open(); got != "" {
+			t.Errorf("at the exec: %q still open", got)
+		}
+		canFork(t)
+		return errors.New("exec refused")
+	}
+	if err := SoftReboot(testLogger(), nil); err == nil || err.Error() != "exec refused" || argv != "/sbin/slinit -t a quiet" {
+		t.Errorf("argv %q, %v", argv, err)
 	}
 }
