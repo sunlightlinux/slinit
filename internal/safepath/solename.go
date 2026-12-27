@@ -1,7 +1,6 @@
 package safepath
 
 import (
-	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -137,36 +136,12 @@ func notSetBetween(ctime, from, to unix.Timespec) bool {
 	return ns < begin || ns > unix.TimespecToNsec(to)
 }
 
-// soleNameLooks is how often soleNameAtOnce looks again at a file whose ctime
-// does not settle it.
-const soleNameLooks = 32
-
 // soleNameAtOnce is SoleName for a caller that must not wait, such as PID 1
-// opening a log-file. A ctime older than the first look settles it as there.
-// A log written to until a moment ago has a newer one, and refusing it would
-// keep the service from starting. Its name is looked up several times then,
-// with settleDir before each: a name that is not the file's one name would
-// have to be back, and half removed again, at every single look. That is not
-// proof, as the ctime is, but close to it, in some 200 microseconds. The looks
-// come at random moments, not in step with whoever changes the names.
+// opening a log-file: name must be there with one link and the same ctime
+// before and after the directory was read, however recent that ctime is.
 func soleNameAtOnce(dirfd int, name string, st *unix.Stat_t) bool {
-	var from, to unix.Timespec
 	var first, again unix.Stat_t
-	if soleNameClock(unix.CLOCK_REALTIME_COARSE, &from) != nil ||
-		!isSoleName(dirfd, name, st, &first) ||
-		soleNameClock(unix.CLOCK_REALTIME, &to) != nil {
-		return false
-	}
-	old := notSetBetween(first.Ctim, from, to)
-	for i := 0; i < soleNameLooks; i++ {
-		if soleNameSettle(dirfd) != nil || !isSoleName(dirfd, name, st, &again) {
-			return false
-		}
-		if old && again.Ctim == first.Ctim {
-			return true
-		}
-		for end := time.Now().Add(rand.N(8 * time.Microsecond)); time.Now().Before(end); {
-		}
-	}
-	return true
+	return isSoleName(dirfd, name, st, &first) &&
+		soleNameSettle(dirfd) == nil &&
+		isSoleName(dirfd, name, st, &again) && again.Ctim == first.Ctim
 }

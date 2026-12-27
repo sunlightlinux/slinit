@@ -33,8 +33,9 @@ verified with `git tag -v`.
   also have no other name than that one.
 - **A service's `logfile`, `lock-file` and socket-unit files: the path must
   be the file's one name, in a directory others can write.** Only the number
-  of its links was checked. Applies only while `fs.protected_hardlinks` is 0.
-  Nothing waits for it, and a log that is being written to still opens.
+  of its links was checked. It is looked up twice, and both must show the
+  same file, one link and the same change time. Applies only while
+  `fs.protected_hardlinks` is 0.
 - **`slinit-checkpath`, and the pidfiles of `slinit-start-stop-daemon` and
   `slinit-supervise-daemon`: the same check** that the name given is the
   file's one name, under the same conditions.

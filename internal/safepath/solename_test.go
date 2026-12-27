@@ -186,51 +186,45 @@ func TestSoleNameHalfRemoved(t *testing.T) {
 	}
 }
 
-// soleNameAtOnce never waits. It takes a file that is written to all the time,
-// and a name that is missing at any one of its looks is not the file's.
+// soleNameAtOnce takes two looks with the directory read once in between, never
+// waits, and goes by the same rule whether the file is old or just changed.
 func TestSoleNameAtOnce(t *testing.T) {
-	oldStat, oldSettle, oldSleep, oldClock := soleNameStat, soleNameSettle, soleNameSleep, soleNameClock
-	t.Cleanup(func() {
-		soleNameStat, soleNameSettle, soleNameSleep, soleNameClock = oldStat, oldSettle, oldSleep, oldClock
-	})
+	oldStat, oldSettle, oldSleep := soleNameStat, soleNameSettle, soleNameSleep
+	t.Cleanup(func() { soleNameStat, soleNameSettle, soleNameSleep = oldStat, oldSettle, oldSleep })
 	dirfd, _, st := soleNameDir(t)
 	soleNameSleep = func(time.Duration) { t.Error("waited") }
-	const now = int64(1_000_000_000_500_000_000)
-	soleNameClock = func(_ int32, ts *unix.Timespec) error { *ts = unix.NsecToTimespec(now); return nil }
-	settles := 0
-	soleNameSettle = func(fd int) error { settles++; return oldSettle(fd) }
-	const old = -time.Hour
+	same := func(*unix.Stat_t) error { return nil }
+	gone := func(*unix.Stat_t) error { return unix.ENOENT }
 	for _, c := range []struct {
-		name    string
-		ctime   time.Duration // from now, old or how much later at each look
-		gone    int           // the look, from 0, that does not find it
-		want    bool
-		settles int
+		name          string
+		first, second func(*unix.Stat_t) error
+		want          bool
+		settles       int
 	}{
-		{"an old one", old, 100, true, 1},
-		{"an old one, gone", old, 1, false, 1},
-		{"written to all the time", time.Microsecond, 100, true, soleNameLooks},
-		{"just made", 0, 100, true, soleNameLooks},
-		{"just made, gone at once", 0, 0, false, 0},
-		{"just made, gone at the last look", 0, soleNameLooks, false, soleNameLooks},
+		{"nothing changed", same, same, true, 1},
+		{"gone at the first look", gone, same, false, 0},
+		{"gone at the second", same, gone, false, 1},
+		{"two links at the second", same, func(st *unix.Stat_t) error { st.Nlink = 2; return nil }, false, 1},
+		{"another file at the second", same, func(st *unix.Stat_t) error { st.Ino++; return nil }, false, 1},
+		{"another change time at the second", same, func(st *unix.Stat_t) error { st.Ctim.Nsec ^= 1; return nil }, false, 1},
 	} {
-		looks := 0
-		settles = 0
-		soleNameStat = func(fd int, name string, cur *unix.Stat_t, flags int) error {
-			*cur = st
-			ctime := now + int64(c.ctime)
-			if c.ctime != old {
-				ctime = now + int64(c.ctime)*int64(looks)
+		for _, age := range []time.Duration{0, time.Hour} {
+			ctime := unix.NsecToTimespec(time.Now().Add(-age).UnixNano())
+			looks, settles := 0, 0
+			soleNameSettle = func(fd int) error { settles++; return oldSettle(fd) }
+			soleNameStat = func(fd int, name string, cur *unix.Stat_t, flags int) error {
+				*cur = st
+				cur.Ctim = ctime
+				looks++
+				if settles == 0 {
+					return c.first(cur)
+				}
+				return c.second(cur)
 			}
-			cur.Ctim = unix.NsecToTimespec(ctime)
-			looks++
-			if looks > c.gone {
-				return unix.ENOENT
+			if got := soleNameAtOnce(dirfd, "f", &st); got != c.want || settles != c.settles || looks != settles+1 {
+				t.Errorf("%s, changed %v ago: %v after %d looks and %d reads of the directory, want %v after %d reads",
+					c.name, age, got, looks, settles, c.want, c.settles)
 			}
-			return nil
-		}
-		if got := soleNameAtOnce(dirfd, "f", &st); got != c.want || settles != c.settles {
-			t.Errorf("%s: %v after %d looks, want %v after %d", c.name, got, settles, c.want, c.settles)
 		}
 	}
 }
