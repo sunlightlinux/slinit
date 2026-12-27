@@ -19,6 +19,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -183,6 +185,19 @@ func runTags(out io.Writer, opts options) error {
 		return err
 	}
 	cur := hostname.ParseTags(mi.Get("TAGS"))
+	if opts.apply {
+		if len(opts.args) > 0 {
+			return errors.New("tags --apply takes no tags")
+		}
+		next, err := hostname.ApplyTagsConfig(cur, func(msg string) {
+			fmt.Fprintf(os.Stderr, "hostnamectl: %s\n", msg)
+		})
+		if err != nil || slices.Equal(next, cur) {
+			return err
+		}
+		mi.Set("TAGS", strings.Join(next, ":"))
+		return mi.Save()
+	}
 	if len(opts.args) == 0 {
 		fmt.Fprintln(out, strings.Join(cur, ":"))
 		return nil

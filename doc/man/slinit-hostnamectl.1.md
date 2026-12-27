@@ -104,8 +104,19 @@ variant is written.
     only the tag *role* that has none. One value is kept for each key, and
     *gpu* and *gpu=2* are two tags (since 4.22.0). A tag cannot have the
     characters of a glob. Put **--** first when the first argument
-    starts with **-**. systemd's **--apply** (machine-tags.d over Varlink)
-    is not supported.
+    starts with **-**.
+
+    With **\--apply** and no *TAG* (since 4.25.0) the files
+    *\*.tags* of */etc/machine-tags.d*, */run/machine-tags.d*,
+    */usr/local/lib/machine-tags.d* and */usr/lib/machine-tags.d* are
+    applied to the current tags, as systemd's **machine-tags.d**(5): all
+    files in the order of their names, a file hiding those of the same
+    name further down the list (an empty one or a link to */dev/null*
+    only hides). Each word of a line that is not a comment adds a tag
+    (*NAME* or *+NAME*, replacing one with the same key) or removes
+    those matching a pattern (*-PATTERN*). A word that is no tag is
+    reported and skipped. Nothing applies these files at boot: run the
+    command after changing them.
 
 **set-hostname** *NAME*, **set-icon-name**, **set-chassis**, **set-deployment**, **set-location** (since 4.6.0)
 :   The obsolete forms systemd still takes, the same as the commands
@@ -122,6 +133,9 @@ argument too many, such as an unquoted location of two words, are errors
 
 **\--version**
 :   Print the slinit version and exit.
+
+**\--apply**
+:   With **tags**: apply the *machine-tags.d* files (see above).
 
 **\--transient**
 :   Restrict the **hostname** setter to the transient (kernel) name;

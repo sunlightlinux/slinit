@@ -49,6 +49,7 @@ type options struct {
 	host          string // --host (rejected: not supported)
 	machine       string // --machine (rejected: not supported)
 	noAskPassword bool   // --no-ask-password (no-op)
+	apply         bool   // tags --apply
 	// Meta:
 	showHelp    bool
 	showVersion bool
@@ -114,6 +115,8 @@ func parseArgs(argv []string) (options, error) {
 			opts.scope |= scopeStatic
 		case a == "--pretty":
 			opts.scope |= scopePretty
+		case a == "--apply":
+			opts.apply = true
 		case a == "--no-ask-password":
 			opts.noAskPassword = true
 		case a == "-j":
@@ -167,6 +170,9 @@ func parseArgs(argv []string) (options, error) {
 		opts.args = positional[1:]
 	} else {
 		opts.cmd = "status"
+	}
+	if opts.apply && opts.cmd != "tags" {
+		return opts, errors.New("--apply is only taken with the tags command")
 	}
 	return opts, nil
 }
@@ -246,6 +252,7 @@ The obsolete set-hostname, set-icon-name, set-chassis, set-deployment and
 set-location are taken too.
 
 Options:
+      --apply                  With tags: apply the machine-tags.d/ files
   -h, --help                   Show this help
       --version                Show package version
       --no-ask-password        Do not prompt for password (accepted, no-op)

@@ -8,6 +8,7 @@ _comp_slinit_hostnamectl() {
     local -a opts verbs verbnames
     local verb w n
     opts=(
+        '--apply:With tags\: apply the machine-tags.d/ files'
         '-h:Show this help'
         '--help:Show this help'
         '-j:Equivalent to --json=pretty on TTY, else --json=short'

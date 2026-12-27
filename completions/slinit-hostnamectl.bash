@@ -18,7 +18,7 @@ _comp_slinit_hostnamectl() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        _comp_slinit_hostnamectl_words '-h' '--help' '-j' '--json=' '--no-ask-password' '--pretty' '--static' '--transient' '--version'
+        _comp_slinit_hostnamectl_words '--apply' '-h' '--help' '-j' '--json=' '--no-ask-password' '--pretty' '--static' '--transient' '--version'
         if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *= ]]; then
             compopt -o nospace 2>/dev/null
         fi

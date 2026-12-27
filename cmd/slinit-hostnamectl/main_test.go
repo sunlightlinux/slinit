@@ -264,3 +264,58 @@ func TestDoubleDash(t *testing.T) {
 		t.Errorf("parsed %+v, %v", o, err)
 	}
 }
+
+// systemd 263's tags --apply: the machine-tags.d files on top of the
+// current tags. It was an unknown flag.
+func TestTagsApply(t *testing.T) {
+	dir := t.TempDir()
+	oldMI, oldDirs := hostname.MachineInfoPath, hostname.MachineTagsDirs
+	hostname.MachineInfoPath = filepath.Join(dir, "machine-info")
+	etc, usr := filepath.Join(dir, "etc"), filepath.Join(dir, "usr")
+	hostname.MachineTagsDirs = []string{etc, filepath.Join(dir, "absent"), usr}
+	t.Cleanup(func() { hostname.MachineInfoPath, hostname.MachineTagsDirs = oldMI, oldDirs })
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(usr, "10-a.tags"), "# vendor\nrole=web env=prod\n; more\n+zone=eu -old*\nbad:tag\n")
+	write(filepath.Join(usr, "20-b.tags"), "role=db\n")
+	write(filepath.Join(etc, "20-b.tags"), "role=cache\n")
+	write(filepath.Join(usr, "30-c.tags"), "masked\n")
+	if err := os.Symlink(os.DevNull, filepath.Join(etc, "30-c.tags")); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(usr, "40-d.conf"), "notread\n")
+	apply := func() {
+		t.Helper()
+		opts, err := parseArgs([]string{"tags", "--apply"})
+		if err == nil {
+			err = dispatch(io.Discard, opts)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := dispatch(io.Discard, options{cmd: "tags", args: []string{"keep", "oldie", "env=dev"}}); err != nil {
+		t.Fatal(err)
+	}
+	apply()
+	var out bytes.Buffer
+	if err := dispatch(&out, options{cmd: "tags"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(out.String()), "env=prod:keep:role=cache:zone=eu"; got != want {
+		t.Errorf("after --apply: %q, want %q", got, want)
+	}
+	if _, err := parseArgs([]string{"status", "--apply"}); err == nil {
+		t.Error("--apply taken by status")
+	}
+	if err := dispatch(io.Discard, options{cmd: "tags", apply: true, args: []string{"x"}}); err == nil {
+		t.Error("--apply taken with tags")
+	}
+}

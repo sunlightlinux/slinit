@@ -220,6 +220,10 @@ verified with `git tag -v`.
 
 ### Added
 
+- `slinit-hostnamectl tags --apply` applies the `machine-tags.d/*.tags`
+  files to the machine tags, as systemd 263 (since 4.25.0). Nothing
+  applies them at boot.
+
 - `slinitctl mask --now` masks a service and then stops it, as
   `systemctl mask --now` does (since 4.25.0). It was refused. Where no
   daemon runs at the default socket it masks, says that nothing was

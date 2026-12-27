@@ -5,6 +5,7 @@
 
 for __c in slinit-hostnamectl hostnamectl
     complete -c $__c -f
+    complete -c $__c -l apply -d 'With tags: apply the machine-tags.d/ files'
     complete -c $__c -s h -l help -d 'Show this help'
     complete -c $__c -s j -d 'Equivalent to --json=pretty on TTY, else --json=short'
     complete -c $__c -l json -d 'Output as JSON (off|pretty|short)'
