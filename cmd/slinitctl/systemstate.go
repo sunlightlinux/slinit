@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -36,6 +37,7 @@ func listServices5(conn net.Conn) ([]control.SvcInfoEntry5, error) {
 			return nil, err
 		}
 		if rply == control.RplyListDone {
+			sort.SliceStable(out, func(i, j int) bool { return nameLess(out[i].Name, out[j].Name) })
 			return out, nil
 		}
 		if rply != control.RplySvcInfo {

@@ -27,10 +27,10 @@ _slinitctl_command_flags() {
         is-started) echo "-q --quiet --no-block" ;;
         is-system-running) echo "--wait -q --quiet --no-block" ;;
         kexec) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
-        list) echo "--failed -t --type --state --json -j" ;;
+        list) echo "--failed --tree -t --type --state --json -j" ;;
         list-dependencies) echo "-r --reverse --depth --level" ;;
         list-unit-files) echo "-t --type --state --no-legend --legend" ;;
-        ls) echo "--failed -t --type --state --json -j" ;;
+        ls) echo "--failed --tree -t --type --state --json -j" ;;
         mask) echo "--now" ;;
         poweroff) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         preset) echo "--preset-mode" ;;

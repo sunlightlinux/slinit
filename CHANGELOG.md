@@ -24,6 +24,26 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- **`slinitctl list --tree`** draws the loaded services as trees: each
+  service's line as `list` prints it, and below it the services it depends
+  on. The trees start at the services that nothing else depends on, or at
+  the ones a pattern names (`slinitctl ls --tree boot`). A service that
+  several depend on is drawn in full once; `(*)` after its name marks the
+  other places. `before` and `after` are left out, as in
+  `list-dependencies`.
+
+### Changed
+
+- **`slinitctl list` prints the services by name**, letters without their
+  case. The order was the
+  daemon's, which is no order and changed from one call to the next. The
+  same goes for `list --failed`, `--state`, `--json` and the other
+  listings that read the daemon's list. Compat: a script that took the
+  first or the last line of `list` gets another service; one that looks
+  for a name is not concerned.
+
 ### Fixed
 
 Two fixes that are in 4.25.0 and were given no entry there:

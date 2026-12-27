@@ -372,6 +372,15 @@ doneFlags:
 			printListHelp(&stdout, lf, listStateWords)
 			stdout.Exit("slinitctl", 0)
 		}
+		// --tree draws list's own lines for every service below a root:
+		// the forms that print something else, or leave services out,
+		// do not go with it.
+		if slices.Contains(cmdArgs, "--tree") {
+			mode, _, _ := parseJSONFlag(cmdArgs)
+			if mode != "" || lf.failed || len(lf.states) > 0 || lf.noneOfType {
+				usageFatal("list --tree takes patterns only, not --json, --failed, --state or -t")
+			}
+		}
 	}
 	if command == "list-unit-files" {
 		lf, err := parseListFilter(cmdArgs)
@@ -582,6 +591,8 @@ doneFlags:
 			lf.states = append(lf.states, "failed")
 		}
 		switch {
+		case slices.Contains(cmdArgs, "--tree"):
+			err = cmdListTree(&stdout, conn, lf.patterns)
 		case mode != "":
 			err = cmdListJSON(&stdout, conn, mode, lf.failed && len(lf.states) == 0, lf)
 		case lf.failed && len(lf.states) == 0:
@@ -1279,6 +1290,7 @@ var (
 // 4.15.0), and --json; the operands are patterns.
 var listArgs = cmdArity{max: -1, opts: append([]cmdOpt{
 	{names: "--failed", help: "Only the services that failed"},
+	{names: "--tree", help: "As a tree: below each service, the ones it depends on"},
 	typeOpt, stateOpt,
 }, jsonOpts...)}
 
@@ -2776,40 +2788,24 @@ func loadServiceHandle(conn net.Conn, name string) (uint32, error) {
 }
 
 func cmdList(conn net.Conn) error {
-	if err := control.WritePacket(conn, control.CmdListServices, nil); err != nil {
-		return err
-	}
 	// The reply is one packet per service, which ReadPacket takes in two
 	// reads each: read the stream through a buffer. Bytes it reads past
 	// RplyListDone are dropped with it, and nothing reads conn after a
 	// list.
-	conn = bufferedConn{conn, bufio.NewReaderSize(conn, 64<<10)}
-
-	for {
-		rply, payload, err := readReply(conn)
-		if err != nil {
-			return err
-		}
-
-		if rply == control.RplyListDone {
-			break
-		}
-
-		if rply != control.RplySvcInfo {
-			return fmt.Errorf("unexpected reply: %s", control.ReplyWord(rply))
-		}
-
-		entry, _, err := control.DecodeSvcInfo(payload)
-		if err != nil {
-			return err
-		}
-
-		indicator := formatIndicator(entry)
-		suffix := formatSuffix(entry)
-
-		fmt.Fprintf(&stdout, "[%s] %s%s\n", paint(stateColor(entry.State), indicator), entry.Name, suffix)
+	entries, err := listServiceEntries(bufferedConn{conn, bufio.NewReaderSize(conn, 64<<10)})
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		fmt.Fprintln(&stdout, listLine(entry, ""))
 	}
 	return nil
+}
+
+// listLine is a service's line in list: its state, then lead (the tree's
+// branch, for list --tree) and its name.
+func listLine(e control.SvcInfoEntry, lead string) string {
+	return fmt.Sprintf("[%s] %s%s%s", paint(stateColor(e.State), formatIndicator(e)), lead, e.Name, formatSuffix(e))
 }
 
 // bufferedConn is a net.Conn whose reads go through r.

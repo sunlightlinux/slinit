@@ -476,11 +476,22 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
 
 ### Status & queries
 
-**list** (alias **ls**, **list-units**) [**\--failed**] [**\--state**=*STATE*[,...]] [**-t** *TYPE*[,...]] [**\--json**=*MODE* | **-j**] [*PATTERN*...]
+**list** (alias **ls**, **list-units**) [**\--failed**] [**\--tree**] [**\--state**=*STATE*[,...]] [**-t** *TYPE*[,...]] [**\--json**=*MODE* | **-j**] [*PATTERN*...]
 :   List all loaded services and their state (started / stopped /
-    starting / stopping / failed). **\--failed** lists only the services
-    that show a failure, each with its stop reason (since 4.6.0), as
-    **systemctl \--failed** does.
+    starting / stopping / failed), by name (letters without their case). **\--failed** lists only the
+    services that show a failure, each with its stop reason (since 4.6.0),
+    as **systemctl \--failed** does.
+
+    **\--tree** draws the list as trees: each service's line, and below
+    it the services it depends on, by name at every level. The trees
+    start at the services that no other loaded service depends on; with
+    a *PATTERN*, at the services it matches. The edges are those of
+    **list-dependencies**: *before* and *after* only order two starts
+    and are left out. A service is drawn in full once; where it comes
+    again, **(\*)** after its name says that what it depends on is
+    drawn further up. **\--tree** takes patterns only: with
+    **\--failed**, **\--state**, **-t** or **\--json** it is a usage
+    error.
 
     As **systemctl list-units** (since 4.15.0): a *PATTERN* lists only
     the services whose name it matches, a shell glob (*web\**,

@@ -63,7 +63,18 @@ func cmdListPaths(conn net.Conn, patterns []string) error {
 	return nil
 }
 
-// listServiceEntries reads a CmdListServices reply.
+// nameLess orders service names as a reader looks for them: letters
+// without their case (NetworkManager between misc and polkitd), and two
+// names that differ only by case in a fixed order.
+func nameLess(a, b string) bool {
+	if la, lb := strings.ToLower(a), strings.ToLower(b); la != lb {
+		return la < lb
+	}
+	return a < b
+}
+
+// listServiceEntries reads a CmdListServices reply: the loaded services,
+// by name.
 func listServiceEntries(conn net.Conn) ([]control.SvcInfoEntry, error) {
 	if err := control.WritePacket(conn, control.CmdListServices, nil); err != nil {
 		return nil, err
@@ -75,6 +86,9 @@ func listServiceEntries(conn net.Conn) ([]control.SvcInfoEntry, error) {
 			return nil, err
 		}
 		if rply == control.RplyListDone {
+			// By name: the daemon lists in no order, and not in the
+			// same one twice.
+			sort.SliceStable(entries, func(i, j int) bool { return nameLess(entries[i].Name, entries[j].Name) })
 			return entries, nil
 		}
 		if rply != control.RplySvcInfo {

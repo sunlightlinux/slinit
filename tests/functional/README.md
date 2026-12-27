@@ -8,7 +8,7 @@ script inside the guest via a virtio-serial channel, and validates the output.
 ## Usage
 
 ```bash
-# Run all tests (485 cases)
+# Run all tests (486 cases)
 ./tests/functional/run-tests.sh
 
 # Run a single test
@@ -629,6 +629,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 671 | service-names-mount | mount units in a `.service`'s `Requires=` and `After=` (4.25.0): one of `/etc` is mounted before the service runs and stays when it stops; a package's is not mounted for the service, which comes after it when something else starts it; names no unit loads for, and `-.mount`, are left out |
 | 672 | enable-also | `slinitctl enable` of a systemd unit enables and starts what its `Also=` names, and what that names in turn (4.25.0); a unit wanted by `network-online.target` alone and a missing one are warnings; `disable` takes them back |
 | 696 | protect-clock-devices | a systemd unit with `ProtectClock=yes` and `DevicePolicy=closed` (4.25.0): the RTC opens for reading, not for writing, and `/dev/kmsg` does not open; with `ProtectClock=no` the RTC does not open either; skips without an RTC |
+| 697 | list-sorted-tree | `slinitctl list` prints the services by name, the same twice; `list --tree` draws what a service depends on below it, by name, without an `after:` edge, starting at the services nothing depends on; `--tree --failed` is a usage error |
 
 ## How It Works
 
