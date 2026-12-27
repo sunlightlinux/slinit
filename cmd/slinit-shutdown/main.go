@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -112,6 +113,16 @@ func main() {
 				fmt.Fprintln(os.Stderr, "shutdown: -f/--system cannot be combined with a scheduled time or -c")
 				os.Exit(1)
 			}
+			if asksLogind(o) {
+				handled, err := scheduleViaLogind(o, delay, message, o.cancel, time.Now())
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "shutdown: %v\n", util.EscapeLine(err.Error()))
+					os.Exit(1)
+				}
+				if handled {
+					return
+				}
+			}
 			if err := scheduleOrCancel(o.useCFD, o.shutdownType, delay, message, o.cancel); err != nil {
 				fmt.Fprintf(os.Stderr, "shutdown: %v\n", err)
 				os.Exit(1)
@@ -132,10 +143,27 @@ func main() {
 		os.Exit(1)
 	}
 
+	// A user who is not root asks the login manager, as systemd's reboot
+	// does; without one the socket below is tried, as before.
+	viaLogind := asksLogind(o)
+	if viaLogind {
+		handled, err := shutdownViaLogind(o, nowMessage)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", execName, util.EscapeLine(err.Error()))
+			os.Exit(1)
+		}
+		if handled {
+			return
+		}
+	}
+
 	// Connect to daemon and issue shutdown command
 	conn, err := connectToDaemon(o.useCFD)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to connect to slinit daemon: %v\n", err)
+		if viaLogind {
+			fmt.Fprintf(os.Stderr, "%s: no login manager answered on the system bus either; run it as root\n", execName)
+		}
 		os.Exit(1)
 	}
 	defer conn.Close()

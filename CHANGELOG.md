@@ -34,6 +34,19 @@ verified with `git tag -v`.
   other places. `before` and `after` are left out, as in
   `list-dependencies`.
 
+- **`reboot`, `poweroff`, `halt` and `shutdown` work for a user who is not
+  root**, as systemd's do: they ask the login manager
+  (`org.freedesktop.login1`, which is `slinit-logind` or elogind), and it
+  decides by its polkit actions. By default the user of an active local
+  session is allowed; anyone else is asked for an administrator's
+  password by the session's polkit agent, or refused where there is none,
+  as over ssh. `shutdown TIME` and `shutdown -c` go the same way. They
+  failed with `Failed to connect to slinit daemon: ... permission denied`,
+  which is still the answer where no login manager is on the bus. Root's
+  request goes to slinit itself, as before, and so do `-f`, `--system`,
+  `--use-passed-cfd`, a soft reboot and `shutdown -k`. `slinitctl` is not
+  changed.
+
 ### Changed
 
 - **`slinitctl list` prints the services by name**, letters without their

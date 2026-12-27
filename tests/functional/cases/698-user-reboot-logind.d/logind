@@ -1,0 +1,7 @@
+type = process
+command = /usr/bin/slinit-logind --debug
+depends-on: dbus
+restart = true
+file-descriptor-store-max = 256
+log-type = file
+logfile = /run/logind.log

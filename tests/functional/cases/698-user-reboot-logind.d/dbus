@@ -1,0 +1,6 @@
+type = process
+command = /bin/sh -c "mkdir -p /run/dbus; exec dbus-daemon --system --nofork --nopidfile"
+ready-check-command = /bin/sh -c "test -S /run/dbus/system_bus_socket"
+ready-check-interval = 100ms
+log-type = file
+logfile = /run/dbus.log

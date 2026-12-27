@@ -34,6 +34,22 @@ binary was invoked under (so the conventional **halt**, **reboot**,
 When invoked under a name ending in **reboot**, **--poweroff** is
 ignored, matching systemd.
 
+A user who is not root cannot open the control socket. For such a user
+**poweroff**, **reboot**, **halt** and **-k** (kexec), now or at a
+**shutdown** *time*, and **shutdown -c**, ask the login manager on the
+system bus (*org.freedesktop.login1*: **slinit-logind**(8), or elogind),
+as systemd's commands of these names do. It decides by its polkit
+actions (*org.freedesktop.login1.reboot*, *.power-off*, *.halt* and
+their *-multiple-sessions* and *-ignore-inhibit* forms): by default the
+user of an active local session is allowed, and anyone else is asked for
+an administrator's password by the polkit agent of the session, or
+refused where there is none, as over ssh. An inhibitor lock that blocks
+the shutdown refuses it too. The login manager's refusal is final and is
+printed in its words; only where no login manager answers is the socket
+tried, with its *permission denied*. Root's request goes to slinit
+itself, as do **-f**, **\--system**, **\--use-passed-cfd**, **-s** and
+**shutdown -k**, whoever runs them.
+
 Most operators should prefer **slinitctl shutdown** — it does the same
 thing through the same protocol. **slinit-shutdown** exists for the
 narrower class of contexts where slinitctl is unavailable: minimal
@@ -192,13 +208,15 @@ the shutdown, once the services are down (since 4.23.0).
 # EXIT STATUS
 
 **0**
-:   The daemon accepted the shutdown, which may end the process before it
+:   The daemon, or for a user the login manager, accepted the shutdown,
+    which may end the process before it
     has exited; **--help**, **--wtmp-only**, **--system -s** after the
     userspace teardown has finished, or a **shutdown** *time* or **-c**
     the daemon accepted.
 
 **1**
 :   Failed to connect to the daemon, the daemon refused the request,
+    the login manager refused a user's request,
     an unknown option, an invalid **--grace** value or *time*, the **-i** host
     name did not match, protocol version mismatch, or the **-f** /
     **--system** path returned instead of resetting the machine.
