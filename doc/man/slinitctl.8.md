@@ -304,7 +304,10 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     does, which is what a log rotation's HUP wants where a worker would
     die of it; *all* is the default. *control* is refused: slinitctl
     cannot single out a hook. A **control-command-**\**SIGNAL* of the
-    service runs in place of the signal in both cases. *signal* may be a
+    service runs in place of the signal in both cases. A service that
+    **remain-after-exit** keeps started without its process has the
+    signal sent to what is left in its cgroup (since 4.25.0). *signal*
+    may be a
     name (`HUP`, `TERM`, `USR1`, …) or a number. **-l** lists the
     accepted signal names. Each *service* named is signalled (since
     4.15.0; extra names used to be ignored), and the exit status is 1

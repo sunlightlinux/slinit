@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // ServiceLogger is the interface for logging service events.
@@ -976,7 +977,14 @@ func (ss *ServiceSet) SignalServiceMain(svc Service, sig syscall.Signal) (hasPID
 func (ss *ServiceSet) signalService(svc Service, sig syscall.Signal, mainOnly bool) (hasPID bool, err error) {
 	ss.queueMu.Lock()
 	var run func()
-	if ps, ok := svc.(*ProcessService); ok {
+	if r := svc.Record(); r.hasExited() {
+		// What the process left in the service's cgroup (remain-after-exit).
+		if path := r.OwnCgroupPath(); path != "" && !mainOnly && !r.Flags.SignalProcessOnly {
+			if left, _ := cgroupProcesses(path); left {
+				hasPID, err = true, process.KillCgroup(path, sig)
+			}
+		}
+	} else if ps, ok := svc.(*ProcessService); ok {
 		run, hasPID, err = ps.signalWithControl(sig, mainOnly || ps.Flags.SignalProcessOnly)
 	} else if pid := svc.PID(); pid > 0 {
 		hasPID, err = true, syscall.Kill(pid, sig)

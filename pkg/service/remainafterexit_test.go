@@ -515,3 +515,58 @@ func TestRemainAfterExitReloadNotify(t *testing.T) {
 		})
 	}
 }
+
+// `slinitctl signal` reaches what the process left in the cgroup, but not
+// for the main process alone, nor does a reload-signal.
+func TestRemainAfterExitSignal(t *testing.T) {
+	for _, kind := range exitedKinds {
+		t.Run(kind, func(t *testing.T) {
+			set, _ := newTestSet()
+			cg := filepath.Join(t.TempDir(), "cg")
+			if err := os.Mkdir(cg, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			worker := exec.Command("sleep", "60")
+			if err := worker.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = worker.Process.Kill() })
+			put := func(name, v string) {
+				if err := os.WriteFile(filepath.Join(cg, name), []byte(v), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			put("cgroup.events", "populated 1\n")
+			put("cgroup.procs", strconv.Itoa(worker.Process.Pid)+"\n")
+			svc := newExited(set, kind, filepath.Join(t.TempDir(), "log"))
+			set.StartService(svc)
+			waitExited(t, set, svc)
+			runsIn(svc.Record(), cg)
+
+			set.WithGraphLock(func() { svc.Record().SetReloadSignal(syscall.SIGKILL) })
+			if out, err := set.ReloadSignal(svc); out != ReloadDone || err != nil {
+				t.Errorf("reload = %v, %v; want it done", out, err)
+			}
+			svc.(interface{ SetReloadCommand([]string) }).SetReloadCommand(nil)
+			if out, err := set.ReloadSignal(svc); out != ReloadNoPID {
+				t.Errorf("reload by the signal alone = %v, %v; want no process found", out, err)
+			}
+			if has, _ := set.SignalServiceMain(svc, syscall.SIGKILL); has {
+				t.Error("a main process was found")
+			}
+			if has, err := set.SignalService(svc, syscall.SIGUSR1); !has || err != nil {
+				t.Errorf("signal = %v, %v; want it sent", has, err)
+				_ = worker.Process.Kill()
+			}
+			_ = worker.Wait()
+			if ws := worker.ProcessState.Sys().(syscall.WaitStatus); ws.Signal() != syscall.SIGUSR1 {
+				t.Errorf("ended with %v, want SIGUSR1", ws.Signal())
+			}
+			put("cgroup.events", "populated 0\n")
+			if has, _ := set.SignalService(svc, syscall.SIGUSR1); has {
+				t.Error("a process was found in an empty cgroup")
+			}
+			stopWithin(t, set, svc, 5*time.Second)
+		})
+	}
+}

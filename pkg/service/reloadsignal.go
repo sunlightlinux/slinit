@@ -108,7 +108,11 @@ func (ss *ServiceSet) reloadSignalOne(svc Service) (ReloadOutcome, error) {
 		rec.ForgetReload()
 		return ReloadNotConfigured, nil
 	}
-	if hasPID, err := ss.SignalService(svc, sig); !hasPID || err != nil {
+	send := ss.SignalService
+	if ss.hasExited(svc) {
+		send = ss.SignalServiceMain // not what the process left behind
+	}
+	if hasPID, err := send(svc, sig); !hasPID || err != nil {
 		if !hasPID && commandRan && ss.goesOnWithoutMain(svc) {
 			return ss.reloadPost(svc) // the command was the reload
 		}
