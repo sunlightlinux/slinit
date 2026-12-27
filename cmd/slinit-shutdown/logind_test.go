@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -9,35 +8,20 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
+	"github.com/sunlightlinux/slinit/internal/logindpower"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
-// fakeLogind records the calls and answers each method with what the test
-// set for it.
-type fakeLogind struct {
-	calls   []string
-	answers map[string]error
-	results map[string][]any
-}
-
-func (f *fakeLogind) Call(method string, args ...any) ([]any, error) {
-	f.calls = append(f.calls, fmt.Sprintf("%s%v", method, args))
-	return f.results[method], f.answers[method]
-}
+type fakeLogind = logindpower.Fake
 
 // asUser makes the caller a user who is not root, with login as the login
 // manager on the bus (nil: no bus).
 func asUser(t *testing.T, login *fakeLogind) {
 	t.Helper()
-	oldUID, oldConnect := geteuid, connectLogind
-	t.Cleanup(func() { geteuid, connectLogind = oldUID, oldConnect })
+	oldUID := geteuid
+	restore := logindpower.Use(login)
+	t.Cleanup(func() { geteuid = oldUID; restore() })
 	geteuid = func() int { return 1000 }
-	connectLogind = func() (logindCaller, func(), error) {
-		if login == nil {
-			return nil, nil, errors.New("no system bus")
-		}
-		return login, func() {}, nil
-	}
 }
 
 func busError(name, text string) error {
@@ -62,8 +46,8 @@ func TestAUserAsksTheLoginManager(t *testing.T) {
 			continue
 		}
 		handled, err := shutdownViaLogind(o, "")
-		if !handled || err != nil || !reflect.DeepEqual(login.calls, []string{tc.want}) {
-			t.Errorf("%v: handled=%v err=%v calls=%v; want %s alone", tc.st, handled, err, login.calls, tc.want)
+		if !handled || err != nil || !reflect.DeepEqual(login.Calls, []string{tc.want}) {
+			t.Errorf("%v: handled=%v err=%v calls=%v; want %s alone", tc.st, handled, err, login.Calls, tc.want)
 		}
 	}
 }
@@ -98,7 +82,7 @@ func TestALoginManagersRefusalIsFinal(t *testing.T) {
 		"org.freedesktop.login1.BlockedByInhibitorLock",
 		"org.freedesktop.DBus.Error.NotSupported",
 	} {
-		login := &fakeLogind{answers: map[string]error{"RebootWithFlags": busError(name, "Permission denied")}}
+		login := &fakeLogind{Answers: map[string]error{"RebootWithFlags": busError(name, "Permission denied")}}
 		asUser(t, login)
 		handled, err := shutdownViaLogind(options{shutdownType: service.ShutdownReboot}, "")
 		if !handled || err == nil || err.Error() != "Permission denied" {
@@ -119,7 +103,7 @@ func TestNoLoginManagerLeavesTheSocket(t *testing.T) {
 		"org.freedesktop.DBus.Error.NameHasNoOwner",
 		"org.freedesktop.DBus.Error.Spawn.ServiceNotFound",
 	} {
-		asUser(t, &fakeLogind{answers: map[string]error{"PowerOffWithFlags": busError(name, "no such name")}})
+		asUser(t, &fakeLogind{Answers: map[string]error{"PowerOffWithFlags": busError(name, "no such name")}})
 		if handled, err := shutdownViaLogind(options{shutdownType: service.ShutdownPoweroff}, ""); handled || err != nil {
 			t.Errorf("%s: handled=%v err=%v; want the socket to be tried", name, handled, err)
 		}
@@ -130,37 +114,37 @@ func TestNoLoginManagerLeavesTheSocket(t *testing.T) {
 // kexec has no old form that says so and stays refused.
 func TestAnOlderLoginManager(t *testing.T) {
 	unknown := busError("org.freedesktop.DBus.Error.UnknownMethod", "no such method")
-	login := &fakeLogind{answers: map[string]error{"RebootWithFlags": unknown}}
+	login := &fakeLogind{Answers: map[string]error{"RebootWithFlags": unknown}}
 	asUser(t, login)
 	handled, err := shutdownViaLogind(options{shutdownType: service.ShutdownReboot}, "")
-	if !handled || err != nil || !reflect.DeepEqual(login.calls, []string{"RebootWithFlags[0]", "Reboot[true]"}) {
-		t.Errorf("handled=%v err=%v calls=%v", handled, err, login.calls)
+	if !handled || err != nil || !reflect.DeepEqual(login.Calls, []string{"RebootWithFlags[0]", "Reboot[true]"}) {
+		t.Errorf("handled=%v err=%v calls=%v", handled, err, login.Calls)
 	}
-	login = &fakeLogind{answers: map[string]error{"RebootWithFlags": unknown}}
+	login = &fakeLogind{Answers: map[string]error{"RebootWithFlags": unknown}}
 	asUser(t, login)
 	handled, err = shutdownViaLogind(options{shutdownType: service.ShutdownKexec}, "")
-	if !handled || err == nil || len(login.calls) != 1 {
-		t.Errorf("kexec: handled=%v err=%v calls=%v; want a refusal and no plain Reboot", handled, err, login.calls)
+	if !handled || err == nil || len(login.Calls) != 1 {
+		t.Errorf("kexec: handled=%v err=%v calls=%v; want a refusal and no plain Reboot", handled, err, login.Calls)
 	}
 }
 
 // The wall message goes ahead of the call; its refusal (it is root's to
 // set) does not stop the shutdown.
 func TestWallMessageGoesFirst(t *testing.T) {
-	login := &fakeLogind{answers: map[string]error{
+	login := &fakeLogind{Answers: map[string]error{
 		"SetWallMessage": busError("org.freedesktop.DBus.Error.AccessDenied", "no"),
 	}}
 	asUser(t, login)
 	handled, err := shutdownViaLogind(options{shutdownType: service.ShutdownPoweroff}, "back at noon")
 	want := []string{"SetWallMessage[back at noon true]", "PowerOffWithFlags[0]"}
-	if !handled || err != nil || !reflect.DeepEqual(login.calls, want) {
-		t.Errorf("handled=%v err=%v calls=%v; want %v", handled, err, login.calls, want)
+	if !handled || err != nil || !reflect.DeepEqual(login.Calls, want) {
+		t.Errorf("handled=%v err=%v calls=%v; want %v", handled, err, login.Calls, want)
 	}
 	login = &fakeLogind{}
 	asUser(t, login)
 	_, _ = shutdownViaLogind(options{shutdownType: service.ShutdownPoweroff, noWall: true}, "")
-	if want := []string{"SetWallMessage[ false]", "PowerOffWithFlags[0]"}; !reflect.DeepEqual(login.calls, want) {
-		t.Errorf("--no-wall: calls=%v; want %v", login.calls, want)
+	if want := []string{"SetWallMessage[ false]", "PowerOffWithFlags[0]"}; !reflect.DeepEqual(login.Calls, want) {
+		t.Errorf("--no-wall: calls=%v; want %v", login.Calls, want)
 	}
 }
 
@@ -170,18 +154,18 @@ func TestScheduleAndCancelThroughTheLoginManager(t *testing.T) {
 	asUser(t, login)
 	handled, err := scheduleViaLogind(options{shutdownType: service.ShutdownReboot}, 5*time.Minute, "", false, now)
 	want := []string{fmt.Sprintf("ScheduleShutdown[reboot %d]", now.Add(5*time.Minute).UnixMicro())}
-	if !handled || err != nil || !reflect.DeepEqual(login.calls, want) {
-		t.Errorf("schedule: handled=%v err=%v calls=%v; want %v", handled, err, login.calls, want)
+	if !handled || err != nil || !reflect.DeepEqual(login.Calls, want) {
+		t.Errorf("schedule: handled=%v err=%v calls=%v; want %v", handled, err, login.Calls, want)
 	}
 
-	login = &fakeLogind{results: map[string][]any{"CancelScheduledShutdown": {true}}}
+	login = &fakeLogind{Results: map[string][]any{"CancelScheduledShutdown": {true}}}
 	asUser(t, login)
 	handled, err = scheduleViaLogind(options{shutdownType: service.ShutdownPoweroff}, 0, "", true, now)
-	if !handled || err != nil || !reflect.DeepEqual(login.calls, []string{"CancelScheduledShutdown[]"}) {
-		t.Errorf("cancel: handled=%v err=%v calls=%v", handled, err, login.calls)
+	if !handled || err != nil || !reflect.DeepEqual(login.Calls, []string{"CancelScheduledShutdown[]"}) {
+		t.Errorf("cancel: handled=%v err=%v calls=%v", handled, err, login.Calls)
 	}
 
-	login = &fakeLogind{answers: map[string]error{
+	login = &fakeLogind{Answers: map[string]error{
 		"ScheduleShutdown": busError("org.freedesktop.DBus.Error.AccessDenied", "Access denied"),
 	}}
 	asUser(t, login)

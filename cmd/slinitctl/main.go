@@ -529,6 +529,16 @@ doneFlags:
 		return
 	}
 
+	// A user's reboot, poweroff, halt or kexec is the machine's, and goes
+	// to the login manager (shutdownlogind.go); without one, on as before.
+	if full, ok := machineShutdownArgs(command, cmdArgs, systemMode || userMode || socketPath != "" || useCFD); ok {
+		if handled, err := shutdownViaLogind(full); err != nil {
+			fatal("Error: %v", err)
+		} else if handled {
+			return
+		}
+	}
+
 	sockPath := resolveSocketPath(socketPath, systemMode, userMode)
 
 	var conn net.Conn
@@ -5175,29 +5185,32 @@ func resetFailedOne(conn net.Conn, name string) error {
 	return nil
 }
 
-// cmdShutdownDispatch handles the shutdown command with optional time scheduling.
-// Usage:
-//
-//	shutdown [type] [time]    - schedule or immediate shutdown
-//	shutdown -c               - cancel pending shutdown
-//	shutdown --status         - query pending shutdown
-//
-// Type: halt, poweroff (default), reboot, kexec, softreboot
-// Time: now (default), +N (minutes), HH:MM (absolute time)
-func cmdShutdownDispatch(conn net.Conn, args []string) error {
-	// shutdownAccepted: PID 1 acknowledged the request, so the next-boot
-	// targets stay (see below).
-	shutdownAccepted := false
-	// Check for -c / --cancel
-	for _, a := range args {
-		if a == "-c" || a == "--cancel" {
-			return cmdCancelShutdown(conn)
-		}
-		if a == "--status" {
-			return cmdQueryShutdown(conn)
-		}
-	}
+func warnNoKexecKernel() {
+	fmt.Fprintf(os.Stderr,
+		"slinitctl: warning: no kexec kernel loaded (see /sys/kernel/kexec_loaded); "+
+			"the daemon will fall back to a normal reboot. "+
+			"Pre-load a kernel with `kexec -l <kernel> --reuse-cmdline` first "+
+			"to actually kexec.\n")
+}
 
+// shutdownRequest is a shutdown command line, read.
+type shutdownRequest struct {
+	shutType    string
+	typeNamed   bool // the type was typed, not the default
+	timeArg     string
+	timeGiven   string
+	interactive bool
+	warnOnly    bool
+	fast        bool
+	superFast   bool
+	message     string
+	targets     rebootTargets
+}
+
+// parseShutdownArgs reads the arguments of shutdown (not -c and --status,
+// which the caller takes first). It contacts nobody.
+func parseShutdownArgs(args []string) (r shutdownRequest, _ error) {
+	typeNamed := false
 	shutType := "poweroff"
 	timeArg := "now"
 	var (
@@ -5221,7 +5234,7 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 		a := args[i]
 		if ok, err := targets.parse(a); ok {
 			if err != nil {
-				return usagef("%v", err)
+				return r, usagef("%v", err)
 			}
 			continue
 		}
@@ -5238,7 +5251,7 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 			warnOnly = true
 		case a == "-m" || a == "--message":
 			if i+1 >= len(args) {
-				return fmt.Errorf("%s: missing message argument", a)
+				return r, fmt.Errorf("%s: missing message argument", a)
 			}
 			message = args[i+1]
 			i++
@@ -5259,6 +5272,7 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 		switch a {
 		case "halt", "poweroff", "reboot", "kexec", "softreboot", "soft-reboot":
 			shutType = a
+			typeNamed = true
 			positionalIdx++
 		default:
 			if _, err := parseShutdownTime(a); err == nil {
@@ -5272,7 +5286,7 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 			// a typo of the shutdown type. Guard so `shutdown wobble`
 			// still fails cleanly.
 			if positionalIdx == 0 {
-				return usagef("unknown shutdown type: %s (use halt, poweroff, reboot, kexec, or softreboot)", a)
+				return r, usagef("unknown shutdown type: %s (use halt, poweroff, reboot, kexec, or softreboot)", a)
 			}
 			// The message comes after the time, as with SysV shutdown
 			// and slinit-shutdown: a word in the time's place is a
@@ -5280,7 +5294,7 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 			// -k schedules nothing, so its words are only a message.
 			if timeGiven == "" && !warnOnly {
 				_, err := parseShutdownTime(a)
-				return err
+				return r, err
 			}
 			messageTokens = append(messageTokens, a)
 		}
@@ -5289,9 +5303,43 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 		message = strings.Join(messageTokens, " ")
 	}
 
+	return shutdownRequest{shutType, typeNamed, timeArg, timeGiven, interactive, warnOnly, fast, superFast, message, targets}, nil
+}
+
+// cmdShutdownDispatch handles the shutdown command with optional time scheduling.
+// Usage:
+//
+//	shutdown [type] [time]    - schedule or immediate shutdown
+//	shutdown -c               - cancel pending shutdown
+//	shutdown --status         - query pending shutdown
+//
+// Type: halt, poweroff (default), reboot, kexec, softreboot
+// Time: now (default), +N (minutes), HH:MM (absolute time)
+func cmdShutdownDispatch(conn net.Conn, args []string) error {
+	// shutdownAccepted: PID 1 acknowledged the request, so the next-boot
+	// targets stay (see below).
+	shutdownAccepted := false
+	// Check for -c / --cancel
+	for _, a := range args {
+		if a == "-c" || a == "--cancel" {
+			return cmdCancelShutdown(conn)
+		}
+		if a == "--status" {
+			return cmdQueryShutdown(conn)
+		}
+	}
+
+	req, err := parseShutdownArgs(args)
+	if err != nil {
+		return err
+	}
+	shutType, timeArg, timeGiven := req.shutType, req.timeArg, req.timeGiven
+	interactive, warnOnly, fast, superFast := req.interactive, req.warnOnly, req.fast, req.superFast
+	message, targets := req.message, req.targets
+
 	// -i / --interactive gate: prompt for hostname BEFORE contacting the
 	// daemon so a mis-typed hostname doesn't consume a scheduling slot.
-	if interactive {
+	if interactive && !shutdownPre.hostnameConfirmed {
 		if err := shutdown.ConfirmHostname(shutType); err != nil {
 			return err
 		}
@@ -5330,12 +5378,8 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 	// back to a normal reboot on EINVAL, but the operator staring
 	// at slinitctl might miss that log line if they're not on the
 	// console.
-	if st == service.ShutdownKexec && !kexecKernelLoaded() {
-		fmt.Fprintf(os.Stderr,
-			"slinitctl: warning: no kexec kernel loaded (see /sys/kernel/kexec_loaded); "+
-				"the daemon will fall back to a normal reboot. "+
-				"Pre-load a kernel with `kexec -l <kernel> --reuse-cmdline` first "+
-				"to actually kexec.\n")
+	if st == service.ShutdownKexec && !kexecKernelLoaded() && !shutdownPre.kexecWarned {
+		warnNoKexecKernel()
 	}
 
 	delay, err := parseShutdownTime(timeArg)

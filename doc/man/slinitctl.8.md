@@ -1571,6 +1571,23 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     from other init systems without having to type the *kind*
     argument.
 
+    From a user who is not root, **halt**, **poweroff**, **reboot** and
+    **kexec**, as commands or as the *kind* of **shutdown**, with a time
+    or without, are the machine's, as **systemctl reboot** is: they ask
+    the login manager on the system bus (**slinit-logind**(8), or
+    elogind), which decides by its polkit actions. The user of an active
+    local session is allowed; anyone else is asked for an administrator's
+    password by the session's polkit agent, or refused where there is
+    none, as over ssh. The refusal is final and is printed in the login
+    manager's words. Before, they reached the user's own slinit and
+    stopped it, and the machine stayed up; **\--user** still names that
+    one, and so does a **shutdown** without a *kind*, **softreboot**,
+    **\--fast**, **\--superfast**, **-k**, **-c** and **\--status**,
+    and any call that names a socket. Where no login manager answers, the
+    request goes on to the user's own slinit as before. A shutdown that a
+    user scheduled this way is cancelled with **shutdown -c**
+    (**slinit-shutdown**(8)). Root's request goes to slinit itself.
+
 **reboot** [**\--firmware-setup**] [**\--boot-loader-menu=**_SEC_] [**\--boot-loader-entry=**_NAME_|**help**] [**\--reboot-argument=**_ARG_]
 :   Say where the next boot goes, as **systemctl reboot** does (since
     4.6.0): into the firmware's setup screen, into the boot loader's menu

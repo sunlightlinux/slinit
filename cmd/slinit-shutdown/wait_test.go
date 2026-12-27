@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -12,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/logindpower"
 	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -21,9 +21,7 @@ func TestMain(m *testing.M) {
 	// Never the machine's own login manager: the tests run as a user, and
 	// a reboot asked of the real one may be granted. A test that wants a
 	// login manager gives its own (asUser).
-	connectLogind = func() (logindCaller, func(), error) {
-		return nil, nil, errors.New("the tests have no system bus")
-	}
+	logindpower.NoBus()
 	if args := os.Getenv("SLINIT_SHUTDOWN_TEST_ARGS"); args != "" {
 		defaultSystemSocket = os.Getenv("SLINIT_SHUTDOWN_TEST_SOCKET") // never the real one
 		os.Args = strings.Split(args, "\x1f")

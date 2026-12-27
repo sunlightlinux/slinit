@@ -24,6 +24,22 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Changed
+
+- **`slinitctl reboot`, `poweroff`, `halt` and `kexec` from a user who is
+  not root shut the machine down**, as `systemctl reboot` does: they ask
+  the login manager, and polkit decides, the way `reboot` and `poweroff`
+  do since 4.26.0. The same goes for `slinitctl shutdown reboot` and the
+  other kinds, with a time or without. By default the user of an active
+  local session is allowed; anyone else is asked for an administrator's
+  password by the session's polkit agent, or refused where there is none.
+  Compat: these commands reached the user's own slinit, the one that runs
+  the session's services, and stopped it, and the machine stayed up.
+  `slinitctl --user reboot` still does that, and so does a `shutdown`
+  without a kind, a soft reboot, `--fast`, `-k`, `-c`, `--status`, and any
+  call that names a socket (`-p`, `SLINIT_SOCKET_PATH`). Where no login
+  manager is on the bus, nothing changes. Root is not concerned.
+
 ## [4.26.0] — 2026-12-27
 
 **`reboot` and `poweroff` for a user who is not root, and a service list
