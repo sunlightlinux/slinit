@@ -606,6 +606,8 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 616 | bus-name-wait | `bus-name` on a real system bus: a service waits for a bus that comes later and is STARTED when its name appears, not before; its dependent waits as long; a name that never appears fails the start at `start-timeout` (4.24.0). Needs the bus image |
 | 617 | chained-restart-held | a service whose end both stops (`propagates-stop-to`) and starts (`chain-to`, `always-chain`) another one restarts it, also where a hard dependent or a `waits-for` holds that one (4.25.0) |
 | 618 | pinned-job-timeout | `job-timeout-sec` fails a start made with `start --pin`, and the pin goes with it (4.25.0) |
+| 644 | links-and-numeric-user | with `fs.protected_hardlinks` off, a file with a second name is left alone by `slinit-tmpfiles` and as a pidfile, while a plain one, one just made and one of `/proc` are written (4.25.0); `slinit-supervise-daemon --user UID` gives the daemon that user's group |
+| 645 | log-file-links | the same for a service's `logfile` and `lock-file` in a directory others can write (4.25.0): one with a second name fails the start and is left as it is; one made by the start works, and 20 restarts while it is being written to |
 | 652 | path-unit-glob | A `.path` unit's `PathExistsGlob=/run/test-652/*.{req,job}` (4.25.0): names that do not match start nothing, each file that does starts the service once with `TRIGGER_PATH` naming it, and `list-paths` shows the pattern |
 | 653 | slice-unit-limits | the limits of `.slice` units (4.25.0): `MemoryMax=`, a drop-in's `TasksMax=` and a nested slice's `MemoryHigh=` are in the slices' cgroups once a service of theirs runs, and a value written there by hand stays when another service of the slice starts; a `MemoryMax=` taken out of the slice unit is lifted by the next start |
 | 654 | socket-unit-bind | `FreeBind=` and `BindToDevice=` of a socket unit (4.25.0): a listener on an address the machine does not have opens with `FreeBind=yes` and fails without; `BindToDevice=lo` starts, an interface that does not exist fails the start and leaves the port closed |
@@ -613,8 +615,6 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 656 | automount-unit | a `.automount` unit (4.25.0): nothing is mounted until the first access, which mounts what the `.mount` unit says; an idle one is unmounted after `TimeoutIdleSec=` and mounted again; nothing is left after the stop; skips without `autofs4.ko` |
 | 659 | system-credentials | SMBIOS OEM strings and `systemd.set_credential=` on the kernel command line reach services through `load-credential = NAME`, `import-credential` and `condition-credential` (4.25.0); a `set-credential` is the default; `/run/credentials/@system` is root's alone and read-only |
 | 660 | first-boot | `condition-first-boot` keeps the answer the boot began with although a service writes `/etc/machine-id` in the middle of it; after the boot the file counts (4.25.0) |
-| 644 | links-and-numeric-user | with `fs.protected_hardlinks` off, a file with a second name is left alone by `slinit-tmpfiles` and as a pidfile, while a plain one, one just made and one of `/proc` are written (4.25.0); `slinit-supervise-daemon --user UID` gives the daemon that user's group |
-| 645 | log-file-links | the same for a service's `logfile` and `lock-file` in a directory others can write (4.25.0): one with a second name fails the start and is left as it is; one made by the start works, and 20 restarts while it is being written to |
 
 ## How It Works
 
