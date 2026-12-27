@@ -730,6 +730,9 @@ var readCgroupProcs = func(cgroupPath string) (data []byte, err error) {
 	return data, err
 }
 
+// killPID is a variable so that a test signals no real process.
+var killPID = syscall.Kill
+
 // killPIDsFromCgroupProcs reads <cgroup>/cgroup.procs and sends sig to
 // each PID listed, once. It looks again until no new one is there, as
 // systemd's cg_kill: one forked after the list was read, by a process not
@@ -756,7 +759,7 @@ func killPIDsFromCgroupProcs(cgroupPath string, sig syscall.Signal) error {
 			seen[pid], more = true, true
 			// ESRCH just means the PID already exited — perfectly
 			// fine during a teardown race.
-			if err := syscall.Kill(pid, sig); err != nil && err != syscall.ESRCH {
+			if err := killPID(pid, sig); err != nil && err != syscall.ESRCH {
 				lastErr = err
 			}
 		}

@@ -1,12 +1,10 @@
 package process
 
 import (
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 )
@@ -60,16 +58,26 @@ func TestCgroupHoldsSelf(t *testing.T) {
 	check(root, map[string]bool{"/unified": true, "/unified/init.scope": true, "/unified/web": false, "/memory": false})
 }
 
+// fakeKill has the signals of KillCgroup recorded in place of sent.
+func fakeKill(t *testing.T) *[]string {
+	t.Helper()
+	var sent []string
+	old := killPID
+	killPID = func(pid int, sig syscall.Signal) error {
+		sent = append(sent, fmt.Sprintf("%d %d", pid, sig))
+		return nil
+	}
+	t.Cleanup(func() { killPID = old })
+	return &sent
+}
+
 // Whatever the cgroup it is given, KillCgroup spares the process that calls
-// it: for PID 1 the signal is a reboot. cgroup.kill spares nobody.
+// it: for PID 1 the signal is a reboot. cgroup.kill spares nobody. No signal
+// is sent here: the kill is a fake, and the other pid one no kernel gives.
 func TestKillCgroupSparesSelf(t *testing.T) {
 	root := ownCgroupAt(t, "/m/init.scope", ".", "m", "m/init.scope")
-	child := exec.Command("sleep", "1000")
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { child.Process.Kill(); child.Wait() })
-	procs := fmt.Sprintf("%d\n%d\n", os.Getpid(), child.Process.Pid)
+	const other = 1 << 30
+	procs := fmt.Sprintf("%d\n%d\n", os.Getpid(), other)
 	if err := os.WriteFile(root+"/m/init.scope/cgroup.procs", []byte(procs), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -77,37 +85,18 @@ func TestKillCgroupSparesSelf(t *testing.T) {
 	if err := os.WriteFile(kill, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	// The signal is sent before KillCgroup returns, and a second one, sent
-	// here, comes after it.
-	got := make(chan os.Signal, 4)
-	signal.Notify(got, syscall.SIGUSR1, syscall.SIGWINCH)
-	defer signal.Stop(got)
-	if err := KillCgroup(root+"/m", syscall.SIGWINCH); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Kill(os.Getpid(), syscall.SIGUSR1); err != nil {
-		t.Fatal(err)
-	}
-	for s := range got {
-		if s == syscall.SIGUSR1 {
-			break
+	sent := fakeKill(t)
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		*sent = nil
+		if err := KillCgroup(root+"/m", sig); err != nil {
+			t.Fatal(err)
 		}
-		t.Errorf("the caller got %v", s)
+		if want := fmt.Sprintf("%d %d", other, sig); !slices.Equal(*sent, []string{want}) {
+			t.Errorf("sent %q, want %q alone", *sent, want)
+		}
 	}
-	if t.Failed() {
-		return // a SIGKILL would end the test
-	}
-
-	if err := KillCgroup(root+"/m", syscall.SIGKILL); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(kill); len(b) != 0 {
-		t.Fatal("cgroup.kill was written, with the caller in the cgroup")
-	}
-	var exit *exec.ExitError
-	if err := child.Wait(); !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
-		t.Errorf("the other process: %v, want it killed", err)
+	if b, err := os.ReadFile(kill); err != nil || len(b) != 0 {
+		t.Errorf("cgroup.kill: %q, %v; want it left alone, with the caller in the cgroup", b, err)
 	}
 }
 
@@ -116,6 +105,7 @@ func TestKillCgroupSparesSelf(t *testing.T) {
 // by one, without slinit.
 func TestOwnCgroupUnreadable(t *testing.T) {
 	setup := func(t *testing.T) (dir, kill string) {
+		fakeKill(t)
 		dir = ownCgroupAt(t, "/init.scope", ".", "init.scope") + "/init.scope"
 		kill = filepath.Join(dir, "cgroup.kill")
 		if err := os.WriteFile(kill, nil, 0o644); err != nil {
