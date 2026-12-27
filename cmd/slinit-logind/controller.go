@@ -27,6 +27,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
 
 // askBusDaemon asks the bus daemon about the connection name, within
@@ -65,9 +67,7 @@ var busNameOwner = func(m *manager, name string, timeout time.Duration) (nameOwn
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	var creds map[string]dbus.Variant
-	err := m.conn.Object("org.freedesktop.DBus", "/org/freedesktop/DBus").
-		CallWithContext(ctx, "org.freedesktop.DBus.GetConnectionCredentials", 0, name).Store(&creds)
+	creds, err := dbusservice.ConnectionCredentials(ctx, m.conn, name)
 	var derr dbus.Error
 	if errors.As(err, &derr) && derr.Name == "org.freedesktop.DBus.Error.NameHasNoOwner" {
 		return nameOwner{}, errNameGone
@@ -75,12 +75,17 @@ var busNameOwner = func(m *manager, name string, timeout time.Duration) (nameOwn
 	if err != nil {
 		return nameOwner{}, err
 	}
-	uid, ok1 := creds["UnixUserID"].Value().(uint32)
-	pid, ok2 := creds["ProcessID"].Value().(uint32)
-	if !ok1 || !ok2 {
+	defer creds.Close()
+	if !creds.HasUID || !creds.HasPID && creds.ProcessFD < 0 {
 		return nameOwner{}, errors.New("the bus daemon does not say whose the name is")
 	}
-	return nameOwner{uid: uid, pidfd: pidfdID(pid)}, nil
+	owner := nameOwner{uid: creds.UID}
+	if creds.ProcessFD >= 0 {
+		owner.pidfd = pidfdInode(creds.ProcessFD)
+	} else {
+		owner.pidfd = pidfdID(creds.PID)
+	}
+	return owner, nil
 }
 
 // rememberController writes the session's controller to its record. One

@@ -30,7 +30,7 @@ import (
 // descriptors: they are closed on arrival and its arguments dropped, so
 // it is refused, and the descriptors of the call it collided with stay
 // open until both are answered. Descriptors in signals and replies are closed on
-// arrival; no daemon here takes one from either.
+// arrival, but for those in the reply ConnectionCredentials waits for.
 //
 // A descriptor the message counts but its body does not name is closed
 // by nothing: godbus does not hand it over at all.
@@ -56,6 +56,7 @@ func closeReceivedFDs(calls *CallTracker) []dbus.ConnOption {
 	return []dbus.ConnOption{
 		func(conn *dbus.Conn) error {
 			o := objectsOf(conn)
+			o.fds = c
 			return dbus.WithIncomingInterceptor(func(msg *dbus.Message) {
 				c.incoming(msg)
 				if msg.Type == dbus.TypeMethodCall {
@@ -98,6 +99,8 @@ type fdCloser struct {
 	carried map[uint32][]int // CloseWhenSent descriptors, by the serial of the message carrying them
 	inbound map[uint32]int   // RetireSerial calls due from the reader, by serial
 
+	wanted []*wantedReply // calls whose reply's descriptors are taken
+
 	calls   *CallTracker    // nil without one
 	answers map[uint32]bool // the serials of answers to calls it counts
 }
@@ -105,16 +108,22 @@ type fdCloser struct {
 // incoming runs on godbus's reader goroutine, before the message is
 // dispatched.
 func (c *fdCloser) incoming(msg *dbus.Message) {
+	fds := collectFDs(reflect.ValueOf(msg.Body), nil)
 	if msg.Type == dbus.TypeMethodReply || msg.Type == dbus.TypeError {
 		// godbus retires the serial a reply names as soon as this
 		// returns, whether or not we ever used it: see RetireSerial.
 		if serial, ok := msg.Headers[dbus.FieldReplySerial].Value().(uint32); ok {
 			c.mu.Lock()
 			c.inbound[serial]++
+			for _, w := range c.wanted {
+				if w.serial == serial && msg.Type == dbus.TypeMethodReply {
+					w.fds = append(w.fds, fds...)
+					fds = nil
+				}
+			}
 			c.mu.Unlock()
 		}
 	}
-	fds := collectFDs(reflect.ValueOf(msg.Body), nil)
 	if msg.Type == dbus.TypeMethodCall && msg.Flags&dbus.FlagNoReplyExpected == 0 {
 		sender, _ := msg.Headers[dbus.FieldSender].Value().(string)
 		k := callKey{sender, msg.Serial()}
@@ -153,6 +162,15 @@ func (c *fdCloser) incoming(msg *dbus.Message) {
 // been answered, and notes which CloseWhenSent descriptors the message
 // carries.
 func (c *fdCloser) outgoing(msg *dbus.Message) {
+	if msg.Type == dbus.TypeMethodCall {
+		c.mu.Lock()
+		for _, w := range c.wanted {
+			if w.msg == msg {
+				w.serial = msg.Serial()
+			}
+		}
+		c.mu.Unlock()
+	}
 	if msg.Type != dbus.TypeMethodCall && unsent.n.Load() > 0 {
 		// A call's serial is retired by its reply, not by the send.
 		if fds := unsent.claim(collectFDs(reflect.ValueOf(msg.Body), nil)); len(fds) > 0 {

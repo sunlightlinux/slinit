@@ -49,6 +49,7 @@ const noObject = "NoObject"
 // not the routing; that is for tests.
 type objects struct {
 	conn *dbus.Conn
+	fds  *fdCloser // nil without CloseReceivedFDs's options
 
 	mu     sync.Mutex
 	ready  bool // introspectPath is exported

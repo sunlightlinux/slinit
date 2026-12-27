@@ -370,6 +370,11 @@ verified with `git tag -v`.
   with `--cursor-file` or `--show-cursor` held up by a reader that takes
   nothing ends on one `SIGINT`, `SIGTERM` or `SIGHUP`, not two, and keeps
   the cursor.
+- **`slinit-logind`: the controller of a session is remembered over a
+  restart on newer bus daemons too.** dbus-broker, and dbus-daemon since
+  1.15.8, answer who has a name with a process descriptor in the reply, and
+  such a reply was dropped with its descriptor. A compositor then lost
+  control of its session when `slinit-logind` was restarted.
 - A test of the socket units' commands set their time limit while a
   command of an earlier test's service could still be reading it, which
   the race detector reported now and then. The limit is read atomically.
