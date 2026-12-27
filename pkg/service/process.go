@@ -1800,8 +1800,8 @@ func (s *ProcessService) forceWatchdog() {
 // startWaitsLocked reports whether a start waits for its dependencies, a
 // start slot or the console. A process there is one of the run before,
 // whose stop the start has taken back. Caller holds queueMu.
-func (s *ProcessService) startWaitsLocked() bool {
-	return s.state.Load() == StateStarting && (s.waitingForDeps || s.waitingForStartSlot || s.waitingForConsole)
+func (sr *ServiceRecord) startWaitsLocked() bool {
+	return sr.state.Load() == StateStarting && (sr.waitingForDeps || sr.waitingForStartSlot || sr.waitingForConsole)
 }
 
 // readySentLocked reports whether READY=1 has come that the monitor has

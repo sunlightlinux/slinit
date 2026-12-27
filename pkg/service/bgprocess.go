@@ -2030,6 +2030,14 @@ func (s *BGProcessService) handleDaemonTermination() {
 	}
 
 	switch state {
+	case StateStarting:
+		// The daemon of the run before, whose stop the start has taken
+		// back. The start goes on, and launches a new one if need be.
+		if remains {
+			s.exited = true
+			s.cancelRuntimeMaxTimer()
+		}
+
 	case StateStopping:
 		// A stop-command still running is commonly still cleaning up
 		// after killing the daemon: its exit finishes the stop, as for

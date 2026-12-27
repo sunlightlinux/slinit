@@ -379,6 +379,20 @@ func waitGone(t *testing.T, set *ServiceSet, svc Service) {
 	waitUnder(t, set, "the end of the process", svc.Record().hasExited)
 }
 
+// newExitedAfter is newExited with a process that ends once gate is there.
+func newExitedAfter(set *ServiceSet, kind, log, gate string) Service {
+	svc := newExited(set, kind, log)
+	work := "until [ -e " + gate + " ]; do sleep 0.02; done"
+	switch s := svc.(type) {
+	case *ProcessService:
+		s.SetCommand([]string{"/bin/sh", "-c", "echo run >> " + log + "; " + work})
+	case *BGProcessService:
+		s.SetCommand([]string{"/bin/sh", "-c", "echo run >> " + log + "; (" + work + ") & echo $! > " + gate + ".pid"})
+		s.SetPIDFile(gate + ".pid")
+	}
+	return svc
+}
+
 // A process that ends while the stop of its service still waits for a
 // dependent leaves the stop its stop-command to run, as systemd does in
 // "active (exited)"; and a start that takes the stop back finds the run it
@@ -389,16 +403,8 @@ func TestRemainAfterExitWhileTheStopWaits(t *testing.T) {
 			t.Run(kind+map[bool]string{true: ", taken back"}[back], func(t *testing.T) {
 				set, _ := newTestSet()
 				dir := t.TempDir()
-				log, gate, pidFile := filepath.Join(dir, "log"), filepath.Join(dir, "gate"), filepath.Join(dir, "pid")
-				svc := newExited(set, kind, log)
-				work := "until [ -e " + gate + " ]; do sleep 0.02; done"
-				switch s := svc.(type) {
-				case *ProcessService:
-					s.SetCommand([]string{"/bin/sh", "-c", "echo run >> " + log + "; " + work})
-				case *BGProcessService:
-					s.SetCommand([]string{"/bin/sh", "-c", "echo run >> " + log + "; (" + work + ") & echo $! > " + pidFile})
-					s.SetPIDFile(pidFile)
-				}
+				log, gate := filepath.Join(dir, "log"), filepath.Join(dir, "gate")
+				svc := newExitedAfter(set, kind, log, gate)
 				release := stopHeldByDependent(t, set, svc)
 				if err := os.WriteFile(gate, nil, 0o644); err != nil {
 					t.Fatal(err)
@@ -601,6 +607,93 @@ func TestRemainAfterExitDependencyDies(t *testing.T) {
 			set.StopService(dep)
 			mustReachState(t, svc, StateStopped)
 			mustReachState(t, dep, StateStopped)
+		})
+	}
+}
+
+// The same with a start that has taken the stop back and waits for its turn:
+// it finds the run it had.
+func TestRemainAfterExitWhileTheStartWaits(t *testing.T) {
+	for _, kind := range exitedKinds {
+		for name, hold := range map[string]func(*testing.T, *ServiceSet, Service) (release func()){
+			"start slot": func(t *testing.T, set *ServiceSet, _ Service) func() {
+				set.SetStartLimiter(1, time.Hour)
+				slow := addTestSvcs(t, set, "slow")[0]
+				slow.autoStart = false
+				set.StartService(slow)
+				wantState(t, slow, StateStarting)
+				return func() { startedNow(set, slow) }
+			},
+			"console": func(_ *testing.T, set *ServiceSet, svc Service) func() {
+				set.WithGraphLock(func() {
+					svc.Record().Flags.StartsOnConsole = true
+					set.consoleHeld = true
+				})
+				return func() {
+					set.WithGraphLock(func() {
+						set.consoleHeld = false
+						set.PullConsoleQueue()
+						set.processQueuesLocked()
+					})
+				}
+			},
+		} {
+			t.Run(kind+", "+name, func(t *testing.T) {
+				set, _ := newTestSet()
+				dir := t.TempDir()
+				log, gate := filepath.Join(dir, "log"), filepath.Join(dir, "gate")
+				svc := newExitedAfter(set, kind, log, gate)
+				release := stopHeldByDependent(t, set, svc)
+				grant := hold(t, set, svc)
+				set.StartService(svc)
+				wantState(t, svc, StateStarting)
+				if err := os.WriteFile(gate, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				waitUnder(t, set, "the end of the process", func() bool { return svc.PID() <= 0 })
+				wantState(t, svc, StateStarting)
+				grant()
+				mustReachState(t, svc, StateStarted)
+				release()
+				stopWithin(t, set, svc, 10*time.Second)
+				if got := wordsIn(t, log); got != "run stop" {
+					t.Errorf("ran %q, want %q", got, "run stop")
+				}
+			})
+		}
+	}
+}
+
+// Where the end of a process is that of a run which stays up: not of a start
+// that never came up, nor one a stop has asked for.
+func TestUpLocked(t *testing.T) {
+	set, _ := newTestSet()
+	sr := newExited(set, "process", "/dev/null").Record()
+	for _, tc := range []struct {
+		state                           ServiceState
+		deps, slot, console, up, issued bool
+		want                            bool
+	}{
+		{state: StateStarted, up: true, want: true},
+		{state: StateStopping, deps: true, up: true, want: true},
+		{state: StateStopping, deps: true, want: false},
+		{state: StateStopping, deps: true, up: true, issued: true, want: false},
+		{state: StateStopping, up: true, want: false},
+		{state: StateStarting, deps: true, up: true, want: true},
+		{state: StateStarting, slot: true, up: true, want: true},
+		{state: StateStarting, console: true, up: true, want: true},
+		{state: StateStarting, slot: true, want: false},
+		{state: StateStarting, deps: true, up: true, issued: true, want: false},
+		{state: StateStarting, up: true, want: false},
+	} {
+		set.WithGraphLock(func() {
+			sr.state.Store(tc.state)
+			sr.waitingForDeps, sr.waitingForStartSlot, sr.waitingForConsole, sr.runUp = tc.deps, tc.slot, tc.console, tc.up
+			if got := sr.upLocked(tc.issued); got != tc.want {
+				t.Errorf("%+v: got %v", tc, got)
+			}
+			sr.state.Store(StateStopped)
+			sr.waitingForDeps, sr.waitingForStartSlot, sr.waitingForConsole, sr.runUp = false, false, false, false
 		})
 	}
 }

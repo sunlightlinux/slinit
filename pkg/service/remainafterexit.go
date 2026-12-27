@@ -35,11 +35,13 @@ func (sr *ServiceRecord) hasExited() bool {
 }
 
 // upLocked reports whether the service is up and no stop has reached it: one
-// may wait for the dependents still. A process that ends then ends for
-// itself, and leaves that stop its stop-command to run. Caller holds queueMu.
+// may wait for the dependents still, or a start that took one back for its
+// turn. A process that ends then ends for itself: the stop has its
+// stop-command to run, the start keeps the run. Caller holds queueMu.
 func (sr *ServiceRecord) upLocked(stopIssued bool) bool {
 	st := sr.state.Load()
-	return st == StateStarted || st == StateStopping && sr.waitingForDeps && sr.runUp && !stopIssued
+	return st == StateStarted || sr.runUp && !stopIssued &&
+		(st == StateStopping && sr.waitingForDeps || sr.startWaitsLocked())
 }
 
 // remainsAfterLocked reports whether the service stays started after this
