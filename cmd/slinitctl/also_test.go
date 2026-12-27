@@ -136,6 +136,43 @@ func TestPresetAlso(t *testing.T) {
 	r.want("disable-only", r.run([]string{"a-part", "b-main"}, false, r.presets), 0, "b-main", "z-part")
 }
 
+// Another name of a unit stands for the unit, as with enable: no link of that
+// name, which would be a second service.
+func TestPresetAliasName(t *testing.T) {
+	r := newPresetRoot(t, map[string]string{
+		"a.service": alsoInstall + "b.service\n", "b.service": alsoInstall + "a.service\n",
+	}, map[string]string{"usr-preset/a.preset": "enable a.service\ndisable *\n"})
+	if err := os.Symlink("a.service", filepath.Join(r.unitDirs[0], "nick.service")); err != nil {
+		t.Fatal(err)
+	}
+	r.want("enable", r.run([]string{"nick"}, false, r.presets), 0, "a", "b")
+
+	off := newPresetRoot(t, map[string]string{"a.service": presetInstall}, map[string]string{"usr-preset/a.preset": "disable *\n"})
+	if err := os.Symlink("a.service", filepath.Join(off.unitDirs[0], "nick.service")); err != nil {
+		t.Fatal(err)
+	}
+	off.enable("a", "nick")
+	off.want("disable", off.run([]string{"nick.service"}, false, off.presets), 0)
+}
+
+// What the targets that sysinit.target and multi-user.target want in turn
+// want starts at boot.
+func TestAlsoBootTargets(t *testing.T) {
+	for target, boot := range map[string]bool{
+		"cryptsetup.target": true, "veritysetup.target": true, "integritysetup.target": true, "remote-cryptsetup.target": true,
+		"remote-veritysetup.target": true, "remote-integritysetup.target": true, "graphical-session.target": false,
+	} {
+		r := newPresetRoot(t, map[string]string{
+			"a.service": alsoInstall + "b.service\n", "b.service": presetUnit + "[Install]\nWantedBy=" + target + "\n",
+		}, nil)
+		var got []string
+		captureStderr(t, func() { got = r.also("a", true) })
+		if slices.Contains(got, "b") != boot {
+			t.Errorf("%s: %q, want b %v", target, got, boot)
+		}
+	}
+}
+
 // enable and disable against the daemon, --now and a name given twice over
 // included: what goes with a unit follows it, and a part of it that cannot
 // be enabled fails nothing.

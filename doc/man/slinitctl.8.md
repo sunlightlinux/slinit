@@ -920,7 +920,8 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     changes, so nothing starts or stops before the next boot, and no
     daemon is needed. A unit without an **[Install]** section has nothing
     to enable; one that a timer or path unit starts is enabled by that
-    unit's preset (**preset** *logrotate.timer*). Of a template the
+    unit's preset (**preset** *logrotate.timer*). Another name of a unit
+    (an alias) stands for the unit (since 4.25.0). Of a template the
     instances the line names are enabled, or the unit's
     **DefaultInstance=**. **preset-all** goes through the systemd units
     alone, not slinit's own descriptions or units they stand in for, and

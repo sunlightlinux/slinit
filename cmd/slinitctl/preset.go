@@ -221,9 +221,21 @@ func (p *presetter) apply(unit, svc string, all bool) error {
 			}
 			return errors.New("no such service or unit, or it is masked")
 		}
-		// Another name of a unit: that one's own turn comes, or came.
-		if t, err := filepath.EvalSymlinks(path); err == nil && all && filepath.Base(t) != filepath.Base(path) {
-			return nil
+		if t, err := filepath.EvalSymlinks(path); err == nil && filepath.Base(t) != filepath.Base(path) {
+			if all {
+				return nil // another name of a unit: that one's own turn comes, or came
+			}
+			// The unit itself is what is enabled, as with enable.
+			if t = filepath.Base(t); !strings.Contains(unit, "@") && config.SystemdUnitTypeLoads(t) && p.unitFile(t) != "" {
+				n := len(p.disable)
+				if err := p.apply(t, strings.TrimSuffix(t, ".service"), all); err != nil {
+					return err
+				}
+				if len(p.disable) > n {
+					p.disable = append(p.disable, presetLink{"", svc}) // a link of that name
+				}
+				return nil
+			}
 		}
 		var err error
 		if in, err = config.ReadSystemdInstall(p.scope, unit, path, p.unitDirs); err != nil {
