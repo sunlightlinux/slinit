@@ -24,6 +24,17 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.26.4] — 2026-12-27
+
+**`slinitctl shutdown --status` for a user who is not root.** One commit on
+top of 4.26.3: `--status` shows the shutdown that such a user scheduled
+with `slinitctl reboot +5`, which is the login manager's since 4.26.1 and
+which `-c` cancels since 4.26.2.
+
+**Upgrading from 4.26.3.** No service file needs a change, and PID 1 is the
+same: the change is in `slinitctl`. The control protocol stays at
+version 7. Going back to 4.26.3 needs no step beyond installing it.
+
 ### Fixed
 
 - **`slinitctl shutdown --status` from a user who is not root shows the
