@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -16,7 +18,8 @@ import (
 // for the commands that name what the machine is to do: halt, poweroff,
 // reboot and kexec, alone or as the type of shutdown. The user's own
 // slinit is still stopped with --user, and with a plain `shutdown`.
-// A -c cancels what the login manager scheduled that way.
+// A -c cancels what the login manager scheduled that way, and --status
+// shows it.
 
 // shutdownPre says what the login manager's path has done already, for
 // the socket's path when the request falls through to it.
@@ -43,11 +46,6 @@ func machineShutdownArgs(command string, args []string, namedManager bool) ([]st
 	default:
 		return nil, false
 	}
-	for _, a := range full {
-		if a == "--status" {
-			return nil, false
-		}
-	}
 	return full, true
 }
 
@@ -63,6 +61,43 @@ func cancelsShutdown(args []string) bool {
 		}
 	}
 	return false
+}
+
+// asksShutdownStatus says whether the shutdown arguments are a --status,
+// which cmdShutdownDispatch takes before anything else on the line, as
+// it does a -c: the one that comes first.
+func asksShutdownStatus(args []string) bool {
+	for _, a := range args {
+		if a == "--status" {
+			return true
+		}
+		if a == "-c" || a == "--cancel" {
+			return false
+		}
+	}
+	return false
+}
+
+// statusViaLogind prints the shutdown that the login manager has
+// scheduled, which is where a user's `slinitctl reboot +5` is, in the
+// words the user's own slinit is answered with. shown is true when it had
+// one; none is true when it answered that it has none. In both other
+// cases, and when its answer cannot be read, the caller asks the user's
+// own slinit, as before.
+func statusViaLogind(w io.Writer, now time.Time) (shown, none bool) {
+	handled, pending, word, at, err := logindpower.Scheduled()
+	if !handled || err != nil {
+		return false, false
+	}
+	if !pending {
+		return false, true
+	}
+	left := at.Sub(now)
+	if left < 0 {
+		left = 0
+	}
+	fmt.Fprintf(w, "Shutdown (%s) scheduled in %s.\n", word, formatHumanDuration(left.Round(time.Second)))
+	return true, false
 }
 
 // cancelViaLogind cancels the shutdown the login manager scheduled for a

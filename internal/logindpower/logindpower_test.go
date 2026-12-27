@@ -148,3 +148,28 @@ func TestScheduleAndCancel(t *testing.T) {
 		t.Errorf("refused schedule: handled=%v err=%v; want the refusal", handled, err)
 	}
 }
+
+func TestScheduledReadsTheProperty(t *testing.T) {
+	at := time.Unix(1_800_000_300, 0)
+	use(t, &Fake{Props: map[string]any{"ScheduledShutdown": []any{"reboot", uint64(at.UnixMicro())}}})
+	handled, pending, word, got, err := Scheduled()
+	if !handled || !pending || err != nil || word != "reboot" || !got.Equal(at) {
+		t.Errorf("one pending: handled=%v pending=%v word=%q at=%v err=%v", handled, pending, word, got, err)
+	}
+	use(t, &Fake{Props: map[string]any{"ScheduledShutdown": []any{"", uint64(0)}}})
+	if handled, pending, _, _, err := Scheduled(); !handled || pending || err != nil {
+		t.Errorf("none pending: handled=%v pending=%v err=%v", handled, pending, err)
+	}
+	use(t, nil)
+	if handled, pending, _, _, err := Scheduled(); handled || pending || err != nil {
+		t.Errorf("no bus: handled=%v pending=%v err=%v", handled, pending, err)
+	}
+	use(t, &Fake{PropErr: busError("org.freedesktop.DBus.Error.ServiceUnknown", "no such name")})
+	if handled, _, _, _, err := Scheduled(); handled || err != nil {
+		t.Errorf("no login manager: handled=%v err=%v", handled, err)
+	}
+	use(t, &Fake{Props: map[string]any{"ScheduledShutdown": "nonsense"}})
+	if handled, pending, _, _, err := Scheduled(); !handled || pending || err == nil {
+		t.Errorf("a value of another shape: handled=%v pending=%v err=%v; want an error", handled, pending, err)
+	}
+}

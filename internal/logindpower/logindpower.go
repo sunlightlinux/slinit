@@ -36,6 +36,8 @@ const (
 // the bus with it.
 type Caller interface {
 	Call(method string, args ...any) ([]any, error)
+	// Get reads a property of the login manager.
+	Get(property string) (any, error)
 }
 
 // Connect opens the way to the login manager. It is a variable for the
@@ -76,6 +78,18 @@ func connectSystemBus() (Caller, func(), error) {
 func (b busCaller) Call(method string, args ...any) ([]any, error) {
 	call := dbusservice.CallMayPrompt(context.Background(), b.conn, dest, path, manager, method, args...)
 	return call.Body, call.Err
+}
+
+// Get has a bound: no property waits for a password.
+func (b busCaller) Get(property string) (any, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+	defer cancel()
+	var v dbus.Variant
+	err := b.conn.Object(dest, path).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, manager, property).Store(&v)
+	if err != nil {
+		return nil, err
+	}
+	return v.Value(), nil
 }
 
 // Method is the login manager's method for a shutdown type, its
@@ -210,4 +224,31 @@ func Cancel() (handled, was bool, err error) {
 		was, _ = res[0].(bool)
 	}
 	return true, was, nil
+}
+
+// Scheduled reads the shutdown the login manager has scheduled: its
+// ScheduleShutdown word (reboot, poweroff, halt, kexec, or what another
+// login manager names) and its time. handled is false when there is no
+// login manager to ask; pending is false when it has none scheduled.
+// Reading it needs no right: it is a property anyone may read.
+func Scheduled() (handled, pending bool, word string, at time.Time, err error) {
+	b, closeBus, err := Connect()
+	if err != nil {
+		return false, false, "", time.Time{}, nil
+	}
+	defer closeBus()
+	v, err := b.Get("ScheduledShutdown")
+	if handled, err = answer(err); !handled || err != nil {
+		return handled, false, "", time.Time{}, err
+	}
+	fields, _ := v.([]any)
+	if len(fields) != 2 {
+		return true, false, "", time.Time{}, fmt.Errorf("the login manager's ScheduledShutdown is %v, not a type and a time", v)
+	}
+	word, _ = fields[0].(string)
+	usec, _ := fields[1].(uint64)
+	if word == "" || usec == 0 {
+		return true, false, "", time.Time{}, nil
+	}
+	return true, true, word, time.UnixMicro(int64(usec)), nil
 }

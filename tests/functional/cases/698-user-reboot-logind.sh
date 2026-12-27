@@ -8,10 +8,10 @@
 # asked. Nothing here shuts the machine down.
 . /test/bus.sh
 
-_TESTS_RUN=$((_TESTS_RUN + 9))
+_TESTS_RUN=$((_TESTS_RUN + 10))
 if ! setup_bus; then
     echo "FAIL: no system bus"
-    _TESTS_FAILED=$((_TESTS_FAILED + 9))
+    _TESTS_FAILED=$((_TESTS_FAILED + 10))
     test_summary
     exit 0
 fi
@@ -95,9 +95,19 @@ else
     echo "$sched"
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
 fi
+# --status shows it, though bob's own slinit (he runs none) has nothing.
+st=$(as bob slinitctl shutdown --status 2>&1); rcst=$?
 # and slinitctl's -c cancels it there; a second one finds none, and says
 # so though bob runs no slinit of his own to ask.
 out=$(as bob slinitctl shutdown -c 2>&1); rc=$?
+st2=$(as bob slinitctl shutdown --status 2>&1); rcst2=$?
+if [ "$rcst" = 0 ] && echo "$st" | grep -Eq '^Shutdown \(reboot\) scheduled in (29|30)m' &&
+   [ "$rcst2" = 0 ] && [ "$st2" = "No shutdown is scheduled." ]; then
+    echo "OK: slinitctl shutdown --status shows the login manager's shutdown, and none after the cancel"
+else
+    echo "FAIL: slinitctl shutdown --status as bob: rc=$rcst out=$st; after the cancel rc=$rcst2 out=$st2"
+    _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
 sched=$(dbus-send --system --print-reply --dest=org.freedesktop.login1 /org/freedesktop/login1 \
     org.freedesktop.DBus.Properties.Get string:org.freedesktop.login1.Manager string:ScheduledShutdown 2>&1)
 out2=$(as bob slinitctl shutdown -c 2>&1); rc2=$?

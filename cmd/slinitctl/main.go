@@ -532,7 +532,8 @@ doneFlags:
 	// A user's reboot, poweroff, halt or kexec is the machine's, and goes
 	// to the login manager (shutdownlogind.go); without one, on as before.
 	// A -c first cancels the shutdown the login manager scheduled for
-	// them; the user's own slinit is asked after it, if it runs.
+	// them, and --status shows it; the user's own slinit is asked after
+	// it, if it runs.
 	noneAtLogind := false
 	if full, ok := machineShutdownArgs(command, cmdArgs, systemMode || userMode || socketPath != "" || useCFD); ok {
 		if cancelsShutdown(full) {
@@ -540,6 +541,12 @@ doneFlags:
 			if err != nil {
 				fatal("Error: %v", err)
 			} else if done {
+				return
+			}
+			noneAtLogind = none
+		} else if asksShutdownStatus(full) {
+			shown, none := statusViaLogind(&stdout, time.Now())
+			if shown {
 				return
 			}
 			noneAtLogind = none

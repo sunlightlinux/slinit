@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 
@@ -82,7 +84,7 @@ func TestWhatStaysOnTheSocket(t *testing.T) {
 			t.Errorf("%q: handled=%v err=%v; want it left to the socket", line, handled, err)
 		}
 	}
-	for _, line := range []string{"shutdown --status", "shutdown -c --status", "list"} {
+	for _, line := range []string{"list", "softreboot", "suspend"} {
 		words := strings.Fields(line)
 		if _, ok := machineShutdownArgs(words[0], words[1:], false); ok {
 			t.Errorf("%q is taken as the machine's shutdown", line)
@@ -168,5 +170,48 @@ func TestCancelAsksTheLoginManagerFirst(t *testing.T) {
 	}})
 	if done, _, err := cancelViaLogind(); !done || err == nil || err.Error() != "Permission denied" {
 		t.Errorf("refused: done=%v err=%v; want the refusal, final", done, err)
+	}
+}
+
+// --status shows the shutdown the login manager scheduled for the user;
+// when it has none the user's own slinit is asked, as before.
+func TestStatusAsksTheLoginManagerFirst(t *testing.T) {
+	for line, want := range map[string]bool{
+		"shutdown --status": true, "reboot --status": true, "shutdown --status -c": true,
+		"shutdown -c --status": false, "shutdown reboot +5": false,
+	} {
+		words := strings.Fields(line)
+		asUserWithLogind(t, &logindpower.Fake{})
+		full, ok := machineShutdownArgs(words[0], words[1:], false)
+		if !ok || asksShutdownStatus(full) != want {
+			t.Errorf("%q: taken=%v status=%v, want status=%v", line, ok, asksShutdownStatus(full), want)
+		}
+	}
+
+	now := time.Unix(1_800_000_000, 0)
+	at := now.Add(29*time.Minute + 30*time.Second)
+	login := &logindpower.Fake{Props: map[string]any{"ScheduledShutdown": []any{"reboot", uint64(at.UnixMicro())}}}
+	asUserWithLogind(t, login)
+	var out bytes.Buffer
+	shown, none := statusViaLogind(&out, now)
+	if got := out.String(); !shown || none || got != "Shutdown (reboot) scheduled in "+formatHumanDuration(at.Sub(now))+".\n" {
+		t.Errorf("one pending: shown=%v none=%v out=%q", shown, none, got)
+	}
+	if !reflect.DeepEqual(login.Calls, []string{"Get ScheduledShutdown"}) {
+		t.Errorf("calls = %v; want the property read and nothing else", login.Calls)
+	}
+
+	out.Reset()
+	asUserWithLogind(t, &logindpower.Fake{Props: map[string]any{"ScheduledShutdown": []any{"", uint64(0)}}})
+	if shown, none := statusViaLogind(&out, now); shown || !none || out.Len() != 0 {
+		t.Errorf("none pending: shown=%v none=%v out=%q; want the user's own slinit asked next", shown, none, out.String())
+	}
+	asUserWithLogind(t, nil)
+	if shown, none := statusViaLogind(&out, now); shown || none {
+		t.Errorf("no login manager: shown=%v none=%v", shown, none)
+	}
+	asUserWithLogind(t, &logindpower.Fake{Props: map[string]any{"ScheduledShutdown": 7}})
+	if shown, none := statusViaLogind(&out, now); shown || none {
+		t.Errorf("an answer that cannot be read: shown=%v none=%v; want the socket asked", shown, none)
 	}
 }

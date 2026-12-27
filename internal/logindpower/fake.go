@@ -11,6 +11,22 @@ type Fake struct {
 	Calls   []string
 	Answers map[string]error
 	Results map[string][]any
+	// Props are the properties; reading one that is not there fails
+	// with PropErr, or as an unknown property.
+	Props   map[string]any
+	PropErr error
+}
+
+func (f *Fake) Get(property string) (any, error) {
+	f.Calls = append(f.Calls, "Get "+property)
+	if f.PropErr != nil {
+		return nil, f.PropErr
+	}
+	v, ok := f.Props[property]
+	if !ok {
+		return nil, errors.New("no such property")
+	}
+	return v, nil
 }
 
 func (f *Fake) Call(method string, args ...any) ([]any, error) {

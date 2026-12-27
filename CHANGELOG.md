@@ -24,6 +24,16 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`slinitctl shutdown --status` from a user who is not root shows the
+  shutdown that `slinitctl reboot +5` scheduled.** That shutdown is the
+  login manager's, and `--status` asked the user's own slinit, which
+  answered `No shutdown is scheduled` while the machine was about to go
+  down (or the connection failed, where the user runs none). It now reads
+  the login manager's first, which anyone may; when that has none, the
+  user's own slinit is asked as before.
+
 ## [4.26.3] — 2026-12-27
 
 **No change in the programs.** One commit on top of 4.26.2, in the tests

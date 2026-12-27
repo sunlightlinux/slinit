@@ -1582,13 +1582,14 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     manager's words. Before, they reached the user's own slinit and
     stopped it, and the machine stayed up; **\--user** still names that
     one, and so does a **shutdown** without a *kind*, **softreboot**,
-    **\--fast**, **\--superfast**, **-k** and **\--status**,
+    **\--fast**, **\--superfast** and **-k**,
     and any call that names a socket. Where no login manager answers, the
     request goes on to the user's own slinit as before. **-c** from such a
     user cancels the shutdown that the login manager scheduled this way,
     as **shutdown -c** of **slinit-shutdown**(8) does; when it has none,
-    the user's own slinit is asked, as before.
-    Root's request goes to slinit itself.
+    the user's own slinit is asked, as before. **\--status** shows that
+    shutdown in the same way: the login manager's first, then the user's
+    own slinit. Root's request goes to slinit itself.
 
 **reboot** [**\--firmware-setup**] [**\--boot-loader-menu=**_SEC_] [**\--boot-loader-entry=**_NAME_|**help**] [**\--reboot-argument=**_ARG_]
 :   Say where the next boot goes, as **systemctl reboot** does (since
