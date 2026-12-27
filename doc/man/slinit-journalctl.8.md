@@ -381,8 +381,9 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 :   Restrict verbose/export/JSON output to the named field keys, named
     as **-o export** prints them (**MESSAGE**, **_PID**, ...). **-o cat**
     prints their values, one a line, in place of the message (since
-    4.21.0). The JSON modes keep the cursor, the timestamps and the boot
-    ID whatever the list, as journalctl's do.
+    4.21.0). The JSON and **export** modes keep the cursor, the
+    timestamps and the boot ID whatever the list, and **verbose** keeps
+    the cursor (since 4.25.0), as journalctl's do.
 
 ## Display modifiers
 

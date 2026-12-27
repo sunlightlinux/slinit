@@ -5649,7 +5649,9 @@ func renderVerbose(out io.Writer, e *journal.Event, ro renderOpts) error {
 	// Timestamp header line — human-readable + machine-readable.
 	fmt.Fprintf(out, "%s [%d.%09d]\n",
 		formatTime(e.Ts, timeISO, ro.utc), e.Ts/1_000_000_000, e.Ts%1_000_000_000)
-	writeFieldFiltered(out, ro, "__CURSOR", formatCursor(refOf(e)))
+	// Whatever --output-fields says, as journalctl's verbose header has
+	// the cursor. Escaped: the boot ID in it is the sender's.
+	writeField(out, "__CURSOR", ro.displayMsg(formatCursor(refOf(e)), 4+len("__CURSOR")+1))
 	writeFieldFiltered(out, ro, "TS_NSEC", strconv.FormatInt(e.Ts, 10))
 	writeFieldFiltered(out, ro, "MTS_NSEC", strconv.FormatInt(e.Mts, 10))
 	if e.Bts > 0 {
@@ -5716,6 +5718,10 @@ func renderExport(out io.Writer, e *journal.Event, ro renderOpts) error {
 			if ro.noHostname {
 				return
 			}
+		case "_BOOT_ID":
+			// Kept whatever --output-fields says, as by journalctl.
+			writeExportField(out, name, value)
+			return
 		}
 		writeExportFieldFiltered(out, ro, name, value)
 	})

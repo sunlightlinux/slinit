@@ -30,7 +30,7 @@ func TestNamespaceInBinaryJournal(t *testing.T) {
 		"_NAMESPACE=db":                            "in db\n",
 		"-F _NAMESPACE":                            "db\nweb\n",
 		"-o cat --output-fields=_NAMESPACE -n 1":   "db\n",
-		"-o export --output-fields=_NAMESPACE -n1": "_NAMESPACE=db\n",
+		"-o export --output-fields=_NAMESPACE -n1": "_BOOT_ID=" + testBoot1 + "\n_NAMESPACE=db\n",
 	} {
 		got, err := queryLive(t, "unused", append(strings.Fields(args), "-D", dir)...)
 		if strings.Contains(args, "export") {

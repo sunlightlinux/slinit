@@ -104,6 +104,10 @@ verified with `git tag -v`.
 
 ### Changed
 
+- `slinit-journalctl --output-fields=` keeps what journalctl keeps
+  whatever the list: `-o verbose` no longer drops `__CURSOR`, and `-o
+  export` no longer drops `_BOOT_ID`. A reader of the export output gets
+  that one line more when the list does not name it.
 - **An allow-list `system-call-filter` answers a system call newer than
   slinit's table with `ENOSYS`** instead of `system-call-error-number`
   (by default, a kill). A new C library tries new calls and falls back

@@ -131,8 +131,16 @@ func TestJSONCursor(t *testing.T) {
 			}
 		}
 	}
-	var out bytes.Buffer
-	if err := render(&out, fmtVerbose, e, renderOpts{}); err != nil || !strings.Contains(out.String(), "    __CURSOR="+want+"\n") {
-		t.Errorf("verbose: %v\n%s", err, out.String())
+	for _, ro := range []renderOpts{{}, {outputFields: map[string]bool{"MESSAGE": true}}} {
+		var out bytes.Buffer
+		if err := render(&out, fmtVerbose, e, ro); err != nil || !strings.Contains(out.String(), "    __CURSOR="+want+"\n") {
+			t.Errorf("verbose: %v\n%s", err, out.String())
+		}
+		out.Reset()
+		e.BootID = testBoot1
+		if err := render(&out, fmtExport, e, ro); err != nil || !strings.Contains(out.String(), "\n_BOOT_ID="+testBoot1+"\n") {
+			t.Errorf("export: %v\n%s", err, out.String())
+		}
+		want = formatCursor(refOf(e))
 	}
 }
