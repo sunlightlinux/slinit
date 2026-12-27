@@ -166,7 +166,9 @@ verbs that restart (**try-restart**, **condrestart**,
 :   Service directory used by **\--offline** mode. Defaults to
     */etc/slinit.d* with **\--system**, and otherwise — root included —
     to *$XDG_CONFIG_HOME/slinit.d* or *$HOME/.config/slinit.d*. A
-    relative path is resolved against the current directory.
+    relative path is resolved against the current directory. Without
+    **\--offline**, **enable** and **disable** act on the daemon, and
+    are refused when it does not load from *dir* (since 4.25.0).
 
 **\--from** *service*, **\--from=***service*
 :   For **enable** / **disable**: name of the *source* service the

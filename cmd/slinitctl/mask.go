@@ -194,9 +194,21 @@ func cmdUnmask(dir, name string) error {
 	return nil
 }
 
-// errForeignDir is stopMasked's for a mask made in a directory the
-// daemon does not load from.
+// errForeignDir is for a -d directory the daemon does not load from.
 var errForeignDir = errors.New("the running daemon does not load from this directory")
+
+// daemonLoadsFrom is nil when flagDir is one of the directories the
+// daemon at conn loads services from, else errForeignDir.
+func daemonLoadsFrom(conn net.Conn, flagDir string) error {
+	dirs, err := queryServiceDirs(conn)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(dirs, func(d string) bool { return sameDir(d, flagDir) }) {
+		return errForeignDir
+	}
+	return nil
+}
 
 // stopMasked stops those of names the daemon at sockPath has loaded. One
 // it has not loaded has nothing running, and masked it cannot be loaded.
@@ -212,12 +224,8 @@ func stopMasked(sockPath, flagDir string, names []string, noWait bool) error {
 		return err
 	}
 	if flagDir != "" {
-		dirs, err := queryServiceDirs(conn)
-		if err != nil {
+		if err := daemonLoadsFrom(conn, flagDir); err != nil {
 			return err
-		}
-		if !slices.ContainsFunc(dirs, func(d string) bool { return sameDir(d, flagDir) }) {
-			return errForeignDir
 		}
 	}
 	return eachServiceArg(names, func(name string) error {

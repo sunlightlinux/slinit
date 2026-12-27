@@ -138,6 +138,12 @@ verified with `git tag -v`.
 
 ### Changed
 
+- `slinitctl -d DIR enable` and `disable` without `--offline` are refused
+  (status 1) when the daemon does not load from `DIR`: they changed the
+  running system's links and services though another tree was named.
+  Compatibility: a script that passes such a `-d` and means the daemon
+  drops it; one that means `DIR` adds `--offline`. With a directory the
+  daemon loads from, or without `-d`, nothing changes.
 - `slinit-journalctl --output-fields=` keeps what journalctl keeps
   whatever the list: `-o verbose` no longer drops `__CURSOR`, and `-o
   export` no longer drops `_BOOT_ID`. A reader of the export output gets

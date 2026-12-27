@@ -911,6 +911,17 @@ doneFlags:
 		// Every name (since 4.15.0; extra names used to be ignored).
 		// --now, systemctl's: also start (stop) a service the enable
 		// (disable) left otherwise.
+		if servicesDir != "" {
+			// Both change links and services of the daemon, which for
+			// another tree's -d are not the ones meant.
+			if err = daemonLoadsFrom(conn, servicesDir); errors.Is(err, errForeignDir) {
+				err = fmt.Errorf("the daemon at %s does not load from %s: nothing %sd (--offline changes only the links, in that directory)",
+					sockPath, servicesDir, command)
+			}
+			if err != nil {
+				break
+			}
+		}
 		now := slices.Contains(cmdArgs, "--now")
 		enableNowFollows = now
 		cmdArgs = slices.DeleteFunc(cmdArgs, func(a string) bool { return a == "--now" })
