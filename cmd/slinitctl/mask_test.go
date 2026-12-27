@@ -231,6 +231,28 @@ func TestMaskNowWithoutDaemon(t *testing.T) {
 	}
 }
 
+// -d names another tree (a chroot's): mask --now masked there and then
+// stopped the running system's service of that name.
+func TestMaskNowOtherDirectoryStopsNothing(t *testing.T) {
+	ctl, _ := e2eDaemon(t, map[string]string{
+		"boot": "type = internal\n", "x": "type = process\ncommand = /bin/sleep 1000\n",
+	})
+	if rc, _, stderr := ctl("start", "x"); rc != 0 {
+		t.Fatalf("start x: exit %d: %s", rc, stderr)
+	}
+	other := t.TempDir()
+	rc, out, errs := ctl("-d", other, "mask", "--now", "x")
+	if rc != 0 || !strings.Contains(out, "Nothing stopped") {
+		t.Errorf("mask --now in another directory: exit %d: %s%s", rc, out, errs)
+	}
+	if rc, out, _ := ctl("is-active", "x"); rc != 0 {
+		t.Errorf("x after mask --now elsewhere: %s (exit %d), want still active", strings.TrimSpace(out), rc)
+	}
+	if !config.IsMaskFile(filepath.Join(other, "x")) {
+		t.Error("x is not masked in the other directory")
+	}
+}
+
 // mask --now stops what runs, as systemctl mask --now; it was refused, so
 // a package's removal hook masked nothing. A service that is not loaded
 // is masked all the same.

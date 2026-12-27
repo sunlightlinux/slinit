@@ -433,8 +433,10 @@ doneFlags:
 		if now && len(masked) > 0 {
 			// Masked first: nothing can start them again in between.
 			sock := resolveSocketPath(socketPath, systemMode, userMode)
-			err := stopMasked(sock, masked, noWait)
+			err := stopMasked(sock, servicesDir, masked, noWait)
 			switch {
+			case errors.Is(err, errForeignDir):
+				info("Nothing stopped: the daemon at %s does not load from %s.\n", sock, servicesDir)
 			case err != nil && !namedSocket(socketPath) && noDaemonAt(err):
 				// As systemctl mask --now where no systemd runs.
 				info("Nothing stopped: no daemon is running at %s.\n", sock)

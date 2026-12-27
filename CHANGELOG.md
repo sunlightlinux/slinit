@@ -224,7 +224,8 @@ verified with `git tag -v`.
   `systemctl mask --now` does (since 4.25.0). It was refused. Where no
   daemon runs at the default socket it masks, says that nothing was
   stopped and exits 0; a socket named with `-p` or in the environment
-  that cannot be reached is an error.
+  that cannot be reached is an error. With `-d` naming a directory the
+  daemon does not load from it masks there and stops nothing.
 - `slinitctl` takes `--no-reload`, `--no-warn` and `--no-wall` and does
   nothing with them (since 4.25.0), as systemd's package macros pass them:
   `--no-reload disable --now --no-warn x` was `Unknown command`.

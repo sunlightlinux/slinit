@@ -935,7 +935,9 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     the default socket (a chroot, a package build) the mask is made, a
     note says that nothing was stopped, and the exit status is 0; a
     socket named with **-p** or in the environment that cannot be
-    reached is an error. With
+    reached is an error. With **-d** *dir* naming a directory the daemon
+    does not load from, the running services are not that directory's:
+    the mask is made, nothing is stopped, and a note says so. With
     **-o** it is refused. **unmask** takes no **\--now**.
     A **waits-for**, **after** or **before** naming a masked service is
     left out, as systemd ignores *Wants=*, *After=* and *Before=* of a

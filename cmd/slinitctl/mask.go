@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -193,9 +194,15 @@ func cmdUnmask(dir, name string) error {
 	return nil
 }
 
+// errForeignDir is stopMasked's for a mask made in a directory the
+// daemon does not load from.
+var errForeignDir = errors.New("the running daemon does not load from this directory")
+
 // stopMasked stops those of names the daemon at sockPath has loaded. One
 // it has not loaded has nothing running, and masked it cannot be loaded.
-func stopMasked(sockPath string, names []string, noWait bool) error {
+// flagDir is -d's directory, "" without it: a daemon that does not load
+// from it runs other services, which only share their names.
+func stopMasked(sockPath, flagDir string, names []string, noWait bool) error {
 	conn, err := connectSocket(sockPath)
 	if err != nil {
 		return err
@@ -203,6 +210,15 @@ func stopMasked(sockPath string, names []string, noWait bool) error {
 	defer conn.Close()
 	if conn, err = versionHandshake(conn); err != nil {
 		return err
+	}
+	if flagDir != "" {
+		dirs, err := queryServiceDirs(conn)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(dirs, func(d string) bool { return sameDir(d, flagDir) }) {
+			return errForeignDir
+		}
 	}
 	return eachServiceArg(names, func(name string) error {
 		name = serviceName(maskSearchDirs, name)
