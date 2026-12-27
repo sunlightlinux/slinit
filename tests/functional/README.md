@@ -614,7 +614,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 659 | system-credentials | SMBIOS OEM strings and `systemd.set_credential=` on the kernel command line reach services through `load-credential = NAME`, `import-credential` and `condition-credential` (4.25.0); a `set-credential` is the default; `/run/credentials/@system` is root's alone and read-only |
 | 660 | first-boot | `condition-first-boot` keeps the answer the boot began with although a service writes `/etc/machine-id` in the middle of it; after the boot the file counts (4.25.0) |
 | 644 | links-and-numeric-user | with `fs.protected_hardlinks` off, a file with a second name is left alone by `slinit-tmpfiles` and as a pidfile, while a plain one, one just made and one of `/proc` are written (4.25.0); `slinit-supervise-daemon --user UID` gives the daemon that user's group |
-| 645 | log-file-links | the same for a service's `logfile` in a directory others can write (4.25.0): one with a second name fails the start and is left as it is; one made by the start works, and 20 restarts while it is being written to |
+| 645 | log-file-links | the same for a service's `logfile` and `lock-file` in a directory others can write (4.25.0): one with a second name fails the start and is left as it is; one made by the start works, and 20 restarts while it is being written to |
 
 ## How It Works
 
