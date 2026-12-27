@@ -697,3 +697,41 @@ func TestUpLocked(t *testing.T) {
 		})
 	}
 }
+
+// A process that ends cleanly on its reload-signal can report no end of the
+// reload: its own is it.
+func TestRemainAfterExitReloadNotifyExits(t *testing.T) {
+	for _, kind := range exitedKinds {
+		t.Run(kind, func(t *testing.T) {
+			set, _ := newTestSet()
+			dir := t.TempDir()
+			log := filepath.Join(dir, "log")
+			svc := newExited(set, kind, log)
+			main := trappingMain(t, dir, "HUP:exit 0")
+			switch s := svc.(type) {
+			case *ProcessService:
+				s.SetCommand(main)
+			case *BGProcessService:
+				s.SetCommand([]string{"/bin/sh", "-c", "setsid " + strings.Join(main, " ") + " &"})
+				s.SetPIDFile(filepath.Join(dir, "main.pid"))
+			}
+			svc.(interface{ SetReloadCommand([]string) }).SetReloadCommand(nil)
+			svc.(interface{ SetReloadPostCommand([]string) }).SetReloadPostCommand([]string{"/bin/sh", "-c", "echo post >> " + log})
+			svc.Record().SetReloadNotify(true)
+			svc.Record().SetReloadSignal(syscall.SIGHUP)
+			set.StartService(svc)
+			pid := waitPIDFile(t, filepath.Join(dir, "main.pid"))
+			t.Cleanup(func() { killIfAlive(pid) })
+			mustReachState(t, svc, StateStarted)
+			if out, err := set.ReloadSignal(svc); out != ReloadDone || err != nil {
+				t.Fatalf("reload = %v, %v; want it done", out, err)
+			}
+			waitExited(t, set, svc)
+			if st := svc.Record().ReloadState(); st != "done" {
+				t.Errorf("ReloadState = %q, want done", st)
+			}
+			waitUntil(t, "the reload-post-command", func() bool { return wordsIn(t, log) == "post" })
+			stopWithin(t, set, svc, 5*time.Second)
+		})
+	}
+}

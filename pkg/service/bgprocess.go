@@ -2034,8 +2034,7 @@ func (s *BGProcessService) handleDaemonTermination() {
 		// The daemon of the run before, whose stop the start has taken
 		// back. The start goes on, and launches a new one if need be.
 		if remains {
-			s.exited = true
-			s.cancelRuntimeMaxTimer()
+			s.remainLocked()
 		}
 
 	case StateStopping:
@@ -2051,8 +2050,7 @@ func (s *BGProcessService) handleDaemonTermination() {
 			return
 		}
 		if remains { // the stop waits for a dependent, and goes on then
-			s.exited = true
-			s.cancelRuntimeMaxTimer()
+			s.remainLocked()
 			return
 		}
 		// Waiting for a hard dependent: as for a process service, do
@@ -2072,8 +2070,7 @@ func (s *BGProcessService) handleDaemonTermination() {
 	case StateStarted:
 		s.runEnds()
 		if remains {
-			s.exited = true
-			s.cancelRuntimeMaxTimer()
+			s.remainLocked()
 			return
 		}
 		s.daemonDiedLocked()

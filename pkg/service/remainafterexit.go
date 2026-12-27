@@ -59,6 +59,7 @@ func (s *ProcessService) remainLocked(exit process.ChildExit) {
 	s.cancelRuntimeMaxTimer() // systemd caps a running service alone
 	s.services.logger.Info("Service '%s': process ended (%s), the service stays up (remain-after-exit)",
 		s.serviceName, exitDetail(exit))
+	s.endReloadExitedLocked()
 }
 
 // stopExitedLocked is the stop of a service that stayed started without its
@@ -104,6 +105,28 @@ func (s *ProcessService) endExitedLocked() {
 func (s *BGProcessService) remainsAfterDaemonLocked() bool {
 	return s.remainAfterExit && s.upLocked(s.stopIssued) &&
 		!s.failedBySlinit && !s.smoothRecovery && s.autoRestartThisRun() == RestartNever
+}
+
+// remainLocked notes the end of the daemon. Caller holds queueMu.
+func (s *BGProcessService) remainLocked() {
+	s.exited = true
+	s.cancelRuntimeMaxTimer()
+	s.endReloadExitedLocked()
+}
+
+// endReloadExitedLocked ends a reload-notify reload under way when the
+// process that was to report its end has ended itself, as one may on its
+// reload-signal: nobody is left to do it. The reload-post-command follows,
+// but where a reload-command still runs, whose end sees to both
+// (reloadSignalOne). Caller holds queueMu.
+func (sr *ServiceRecord) endReloadExitedLocked() {
+	sr.reloadMu.Lock()
+	defer sr.reloadMu.Unlock()
+	if sr.reloadCmdRunning || !sr.reloadState.CompareAndSwap(reloadSignalled, reloadDone) &&
+		!sr.reloadState.CompareAndSwap(reloadReloading, reloadDone) {
+		return
+	}
+	crashguard.Go1("service.endReloadExitedLocked/reloadNotifyDone", sr.services.reloadNotifyDone, sr.self)
 }
 
 // startedWithoutDaemonLocked ends the start of a service whose launcher has
