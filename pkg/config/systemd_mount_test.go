@@ -348,8 +348,7 @@ func TestServiceNamesMountUnits(t *testing.T) {
 }
 
 // What refuses a mount unit does not refuse the service that names it: it is
-// left out, as one that is not there. Only a Requires= of one that slinit
-// can read, and whose own requirement is missing, holds the service back.
+// left out, as one that is not there.
 func TestUnloadableMountUnitsNamed(t *testing.T) {
 	const tmpfs = "[Mount]\nWhat=tmpfs\n"
 	const needs = "[Unit]\nRequires=gone.service\n" + tmpfs
@@ -393,11 +392,44 @@ func TestUnloadableMountUnitsNamed(t *testing.T) {
 			}
 		})
 	}
-	// systemd does not start it either.
-	dl, dir := mountLoader(t, map[string]string{"opt-x.mount": needs}, nil)
-	writeUnit(t, dir, "s.service", "[Unit]\nRequires=opt-x.mount\n[Service]\nExecStart=/bin/true\n")
-	if _, err := dl.LoadService("s"); err == nil {
-		t.Error("a Requires= that cannot be had is passed over")
+}
+
+// Nor is a service refused that requires such a mount unit, and boot, which
+// waits for that service, least of all: PID 1 came up in the rescue menu,
+// where systemd fails the one start and boots.
+func TestBootWithUnloadableMountUnit(t *testing.T) {
+	for _, dep := range []string{"Requires=opt-x.mount", "BindsTo=opt-x.mount", "RequiresMountsFor=/opt/x/y"} {
+		for _, boot := range []string{"waits-for.d: b.d", "waits-for: s", "waits-for: w", "depends-on: s"} {
+			t.Run(dep+" "+boot, func(t *testing.T) {
+				_, dir := mountLoader(t, map[string]string{
+					"opt-x.mount": "[Unit]\nRequires=gone.service\n[Mount]\nWhat=tmpfs\n",
+					"s.service":   "[Unit]\n" + dep + "\n[Service]\nExecStart=/bin/true\n",
+					"w.service":   "[Unit]\nWants=s.service\n[Service]\nExecStart=/bin/true\n",
+				}, nil)
+				svcs := t.TempDir()
+				if err := os.Mkdir(filepath.Join(svcs, "b.d"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeUnit(t, filepath.Join(svcs, "b.d"), "s", "")
+				writeUnit(t, svcs, "boot", "type = internal\n"+boot+"\n")
+				set := service.NewServiceSet(&testConsumerLogger{})
+				dl := NewDirLoader(set, []string{svcs})
+				dl.SetSystemdDirs([]string{dir})
+				var err error
+				said := stderrOf(t, func() { _, err = dl.LoadService("boot") })
+				if err != nil {
+					t.Fatalf("boot is refused: %v", err)
+				}
+				if set.FindService("s", false) == nil {
+					t.Error("s is not loaded")
+				}
+				for _, w := range []string{"service 's'", "'opt-x.mount' left out", "gone"} {
+					if !strings.Contains(said, w) {
+						t.Errorf("said %q, want %q in it", said, w)
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -536,4 +568,23 @@ func TestMountUnitSettings(t *testing.T) {
 	if _, err := Parse(strings.NewReader(b.String()), "srv-x.mount", "srv-x.mount"); err != nil {
 		t.Error(err)
 	}
+}
+
+// stderrOf is what f prints there.
+func stderrOf(t *testing.T, f func()) string {
+	t.Helper()
+	file, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	old := os.Stderr
+	os.Stderr = file
+	defer func() { os.Stderr = old }()
+	f()
+	b, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

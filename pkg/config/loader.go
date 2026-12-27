@@ -2786,11 +2786,12 @@ func (dl *DirLoader) resolveDependencies(svc service.Service, desc *ServiceDescr
 				depSvc, err = dl.loadServiceLocked(depName)
 			}
 			if err != nil {
-				// A mount unit that a systemd unit is only ordered with, or
-				// wants, is no reason to refuse that one, whatever keeps the
-				// mount from loading (a Requires= of a service that is not
-				// installed): systemd starts it too.
-				if soft && systemd && mountUnitSuffix(depName) != "" && !errors.Is(err, ErrServiceMasked) {
+				// A mount unit that does not load (it has a Requires= of a
+				// service that is not installed) is left out of a systemd
+				// unit, be it required. systemd fails that one start and
+				// boots; refused here, the unit has all that waits for it
+				// refused too, and boot with them.
+				if systemd && mountUnitSuffix(depName) != "" {
 					fmt.Fprintf(os.Stderr, "slinit: service '%s': %s '%s' left out: %v\n", svc.Name(), spec.depType, depName, err)
 					continue
 				}

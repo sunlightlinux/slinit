@@ -213,9 +213,10 @@ verified with `git tag -v`.
   fails, and stops with it. A package's unit is not started for the
   service, which only comes after it, as with `RequiresMountsFor=`. A name
   no unit loads for, such as `-.mount` or one in `/etc/fstab` alone, is
-  dropped as before. A unit that is only ordered or wanted and does not
-  load, for a service it requires is not installed, is left out with a
-  message.
+  dropped as before. One that does not load itself, as with a `Requires=`
+  of a service that is not installed, is left out with a message and the
+  service starts without it, as before, where systemd would fail that
+  start; the same with `RequiresMountsFor=`.
 - **Settings of `.timer` and `.path` units that were left out with a
   warning now act** (`WakeSystem=yes`, every `OnBootSec=` and
   `OnActiveSec=` line, `TriggerLimitBurst=` and
