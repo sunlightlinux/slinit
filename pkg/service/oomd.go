@@ -359,10 +359,16 @@ func logWarn(l ServiceLogger, format string, args ...interface{}) {
 	l.Error(format, args...)
 }
 
+// cgroupHoldsSelf is a variable for the tests.
+var cgroupHoldsSelf = process.CgroupHoldsSelf
+
 // writeCgroupKill writes "1" to <cgroup>/cgroup.kill (Linux >= 5.14),
 // which SIGKILLs the whole subtree. The file is not created: one that
-// does not exist means a kernel without it.
+// does not exist means a kernel without it. Not for a cgroup slinit is in.
 func writeCgroupKill(cgPath string) error {
+	if cgroupHoldsSelf(cgPath) {
+		return errors.New("slinit is in this cgroup")
+	}
 	return process.WithDescriptorReserve(func() error {
 		f, err := os.OpenFile(cgPath+"/cgroup.kill", os.O_WRONLY, 0)
 		if err != nil {

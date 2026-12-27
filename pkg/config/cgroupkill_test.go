@@ -109,6 +109,49 @@ func TestSharedCgroupKillWarned(t *testing.T) {
 	}
 }
 
+// A symlink to the root is the root.
+func TestRootCgroupBySymlinkRefused(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "l")
+	if err := os.Symlink("/", link); err != nil {
+		t.Fatal(err)
+	}
+	desc := &ServiceDescription{Type: service.TypeProcess, KillMode: service.KillModeMixed, CgroupPath: link}
+	if rootCgroupProblem(desc) == "" {
+		t.Error("not refused")
+	}
+}
+
+// The cgroup slinit is in is no more a service's to signal than the root.
+func TestDaemonCgroupRefused(t *testing.T) {
+	const own = "/sys/fs/cgroup/m/init.scope"
+	for _, tc := range []struct{ text, refused string }{
+		{"cgroup = " + own + "\noptions = kill-all-on-stop\n", "options = kill-all-on-stop on cgroup = " + own},
+		{"cgroup = " + own + "/\nexit-type = cgroup\n", "would signal slinit too"},
+		{"cgroup = /sys/fs/cgroup/m\nkill-mode = mixed\n", "or one above it"},
+		{"cgroup = sys/fs/cgroup/m\ndelegate = yes\n", "would hand over slinit too"},
+		{"cgroup = " + own + "\n", ""},
+		{"cgroup = " + own + "/x\noptions = kill-all-on-stop\n", ""},
+		{"cgroup = /sys/fs/cgroup/web\ndelegate = yes\nkill-mode = control-group\n", ""},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "s"), []byte("type = process\ncommand = /bin/true\n"+tc.text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, daemon := range []bool{true, false} {
+			dl := NewDirLoader(service.NewServiceSet(&testConsumerLogger{}), []string{dir})
+			want := ""
+			if daemon {
+				dl.SetHoldsDaemon(func(p string) bool { return underPath(own, p) })
+				want = tc.refused
+			}
+			_, err := dl.LoadService("s")
+			if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+				t.Errorf("daemon %v, %q: error %v, want %q", daemon, tc.text, err, want)
+			}
+		}
+	}
+}
+
 // The index of the services that signal their cgroup follows a reload.
 func TestSharedCgroupKillAfterReload(t *testing.T) {
 	set := service.NewServiceSet(&testConsumerLogger{})

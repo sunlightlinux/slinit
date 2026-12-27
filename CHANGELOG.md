@@ -201,7 +201,9 @@ verified with `git tag -v`.
   hierarchy has every process of the machine in it, and a stop of the
   service signalled them all, slinit too. Compat: such a file no longer
   loads; give the service a cgroup of its own (`slice = system.slice`), or
-  take the setting out. A `cgroup =` that is, or holds, another service's
+  take the setting out. The daemon refuses the same with the cgroup it runs
+  in itself (`/sys/fs/cgroup/init.scope`) or one above it, and no longer
+  signals itself with a cgroup. A `cgroup =` that is, or holds, another service's
   loads as before, with a warning where a stop of one signals the other.
 - **A service's `After=`, `Before=`, `Requires=`, `BindsTo=`, `Wants=` and
   `PartOf=` follow the `.mount`, `.automount` and `.swap` units they name.**

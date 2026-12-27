@@ -28,6 +28,33 @@ func cgroupWideSetting(desc *ServiceDescription) string {
 	return ""
 }
 
+// daemonCgroupProblem is rootCgroupProblem, and the same of a cgroup = that is
+// slinit's own or holds it, as /sys/fs/cgroup/init.scope: signalled with the
+// rest, PID 1 reboots the machine or ends the container.
+func (dl *DirLoader) daemonCgroupProblem(desc *ServiceDescription) string {
+	if msg := rootCgroupProblem(desc); msg != "" {
+		return msg
+	}
+	if desc.CgroupPath == "" || dl.holdsDaemon == nil {
+		return ""
+	}
+	setting, does := wholeCgroupUse(desc)
+	if setting == "" || !dl.holdsDaemon(filepath.Clean("/"+desc.CgroupPath)) {
+		return ""
+	}
+	return fmt.Sprintf("%s on cgroup = %s, the cgroup slinit itself runs in or one above it, would %s slinit too; "+
+		"give the service a cgroup of its own (slice = system.slice)", setting, desc.CgroupPath, does)
+}
+
+// wholeCgroupUse is the setting by which the service has its whole cgroup
+// signalled or handed over, "" for none, and which of the two.
+func wholeCgroupUse(desc *ServiceDescription) (setting, does string) {
+	if desc.Delegate {
+		return "delegate = yes", "hand over"
+	}
+	return cgroupWideSetting(desc), "signal"
+}
+
 // rootCgroupProblem says why an explicit cgroup = that is the root of the
 // hierarchy, or a directory it is mounted below, does not go with a setting
 // that signals the whole cgroup, or with delegate, which hands it to the
@@ -39,14 +66,15 @@ func rootCgroupProblem(desc *ServiceDescription) string {
 		return ""
 	}
 	// A relative path is one from slinit's working directory, PID 1's "/".
-	if !underPath("/sys/fs/cgroup", filepath.Clean("/"+desc.CgroupPath)) && filepath.Clean("/"+desc.CgroupPath) != "/" {
+	setting, does := wholeCgroupUse(desc)
+	if setting == "" {
 		return ""
 	}
-	setting, does := cgroupWideSetting(desc), "signal"
-	if desc.Delegate {
-		setting, does = "delegate = yes", "hand over"
+	p := filepath.Clean("/" + desc.CgroupPath)
+	if to, err := filepath.EvalSymlinks(p); err == nil && !underPath("/sys/fs/cgroup", p) {
+		p = to // /proc/1/root/sys/fs/cgroup
 	}
-	if setting == "" {
+	if !underPath("/sys/fs/cgroup", p) && p != "/" {
 		return ""
 	}
 	return fmt.Sprintf("%s on cgroup = %s would %s every process of the machine; give the service a cgroup of "+

@@ -166,7 +166,8 @@ type DirLoader struct {
 	scope       *ManagerScope // the instance served; nil = system (SetScope)
 	overlayDirs []string      // conf.d overlay directories (default: /etc/slinit.conf.d)
 	set         *service.ServiceSet
-	loading     map[string]bool // tracks loading state for circular dependency detection
+	loading     map[string]bool   // tracks loading state for circular dependency detection
+	holdsDaemon func(string) bool // see SetHoldsDaemon
 	// lookupGaveUp is when a load last gave a look-up up (lookUpRunAs).
 	lookupGaveUp time.Time
 	// systemdLoaded names the services whose description came from a
@@ -211,6 +212,11 @@ func (dl *DirLoader) ReportAllParseErrors() { dl.allErrs = true }
 // socket. slinit passes service.VTTYSocketDir for its mode; unset means
 // the system instance's /run/slinit.
 func (dl *DirLoader) SetVTTYDir(dir string) { dl.vttyDir = dir }
+
+// SetHoldsDaemon gives the loader of the daemon the check whether a cgroup
+// is, or is above, the one the daemon runs in (process.CgroupHoldsSelf). A
+// tool, whose own cgroup says nothing about the daemon's, leaves it unset.
+func (dl *DirLoader) SetHoldsDaemon(holds func(cgroup string) bool) { dl.holdsDaemon = holds }
 
 func (dl *DirLoader) vttySockDir() string {
 	if dl.vttyDir == "" {
@@ -1934,7 +1940,7 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 	if msg := dl.managedOOMCgroupProblem(name, desc); msg != "" {
 		return &ServiceLoadError{ServiceName: name, Message: msg}
 	}
-	if msg := rootCgroupProblem(desc); msg != "" {
+	if msg := dl.daemonCgroupProblem(desc); msg != "" {
 		return &ServiceLoadError{ServiceName: name, Message: msg}
 	}
 	dl.warnSharedCgroupSettings(name, desc)

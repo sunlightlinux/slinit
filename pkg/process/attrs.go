@@ -644,8 +644,8 @@ func killCgroup(cgroupPath string, sig syscall.Signal, left int) error {
 
 	// Try cgroup.kill (cgroup v2, kernel ≥ 5.14) — sends SIGKILL to the
 	// whole subtree in one atomic write. Only valid for SIGKILL per the
-	// kernel interface contract.
-	if sig == syscall.SIGKILL {
+	// kernel interface contract, and never for a cgroup slinit is in.
+	if sig == syscall.SIGKILL && !CgroupHoldsSelf(cgroupPath) {
 		// Opened without O_CREAT: on a path that is not a cgroup (no
 		// cgroupfs mounted there, a wrong cgroup-path) WriteFile created
 		// a regular file, "succeeded", and nothing was killed.
@@ -735,10 +735,10 @@ var readCgroupProcs = func(cgroupPath string) (data []byte, err error) {
 // systemd's cg_kill: one forked after the list was read, by a process not
 // yet signalled, would get nothing. A missing procs file is not an error —
 // it simply means there are no processes left in that cgroup; ENODEV is
-// the same of one removed while it was read.
+// the same of one removed while it was read. slinit itself is passed over.
 func killPIDsFromCgroupProcs(cgroupPath string, sig syscall.Signal) error {
 	var lastErr error
-	seen := make(map[int]bool)
+	seen := map[int]bool{os.Getpid(): true}
 	for range maxKillRounds {
 		data, err := readCgroupProcs(cgroupPath)
 		if os.IsNotExist(err) || errors.Is(err, syscall.ENODEV) {

@@ -1571,6 +1571,7 @@ func main() {
 	// Create and configure the loader
 	loader := config.NewDirLoader(serviceSet, dirs)
 	loader.SetPlatform(detectedPlatform)
+	loader.SetHoldsDaemon(process.CgroupHoldsSelf)
 	loader.SetVTTYDir(service.VTTYSocketDir(!systemMode))
 
 	// Configure conf.d overlay directories.

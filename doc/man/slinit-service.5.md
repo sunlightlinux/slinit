@@ -3755,7 +3755,9 @@ kernel stacks filters and takes the most restrictive result.
     another service's too. Since 4.25.0 a description that has one of
     these, or **delegate**, with the root of the hierarchy
     (*/sys/fs/cgroup*, or a directory above it) is refused, for a stop
-    would signal every process of the machine; and the loader and
+    would signal every process of the machine; so is one with the cgroup
+    slinit itself runs in, or one above that (only the daemon knows it,
+    **slinit-check** does not say); and the loader and
     **slinit-check** warn where the cgroup is, or holds, that of another
     loaded service or the **\--cgroup-path** one.
 
