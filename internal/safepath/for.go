@@ -105,7 +105,9 @@ func openFileFor(path string, flags int, perm, self uint32, wait bool) (int, err
 
 // OthersCanWrite reports whether anybody but root and self can make and
 // remove names in the directory dirfd is open on: another user owns it, or
-// it is group- or other-writable. Also when it cannot be looked at.
+// it is group- or other-writable. Also when it cannot be looked at. An ACL
+// that does not show in the mode bits (NFSv4, or one the server keeps) is not
+// seen.
 func OthersCanWrite(dirfd int, self uint32) bool {
 	var st unix.Stat_t
 	return unix.Fstat(dirfd, &st) != nil || othersCanWrite(&st, self)

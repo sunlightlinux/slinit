@@ -51,7 +51,8 @@ var (
 // settleDir returns once every change to the names in dirfd (O_PATH will
 // do) that was under way when it was called is complete: the kernel makes,
 // renames and removes names with the directory locked, and reads its entries
-// under the same lock.
+// under the same lock. It reads one batch of them, of a kilobyte; on overlayfs
+// the first batch makes the kernel read the whole merged directory.
 func settleDir(dirfd int) error {
 	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC
 	fd, err := unix.Openat(dirfd, ".", flags|unix.O_NOATIME, 0)
@@ -80,22 +81,11 @@ func isSoleName(dirfd int, name string, st, cur *unix.Stat_t) bool {
 // SoleName reports whether name in dirfd is, at one moment during the
 // call, the one and only name of the inode st describes, not a directory.
 //
-// The link count of an open descriptor does not say that: the name it was
-// opened by may be gone by then, and the one that is left be a file
-// elsewhere. Nor does looking the name up again. Names come and go between
-// two looks, and one look can find a name that is no longer counted: the
-// kernel takes a removed name, or one another file is renamed over, off the
-// inode first, and only then out of what a lookup finds.
-//
-// So it takes two looks, with settleDir between them, that see one link and
-// the same ctime, one older than the first look. A removal the first look
-// saw half of is complete by the second, which then finds no such name; and
-// for the name to be back, or for any other change of the names since the
-// first look began, the ctime would be a later one. (Making a name has no
-// such half: the link is counted before the name can be found.) A file
-// changed too recently to tell is looked at again a little later. A ctime
-// ahead of the clock, as at boot before the clock is set, is as good as an
-// old one: a change made now would not leave it.
+// Checked are two looks at the name, with settleDir between them: both must
+// find the inode, with one link and the same ctime, and that ctime must be
+// older than the first look, or ahead of the clock. A file changed too
+// recently to tell is looked at again a little later, within soleNameWait
+// and soleNameBudget.
 func SoleName(dirfd int, name string, st *unix.Stat_t) bool {
 	const step = 5 * time.Millisecond
 	for waited := time.Duration(0); ; waited += step {
