@@ -57,21 +57,13 @@ const (
 	// on every byte write that is NOT 'V'. We use 0 for clarity.
 	keepAliveByte = 0
 
-	// wdiocSetTimeout is _IOWR('W', 6, int) — the WDIOC_SETTIMEOUT
-	// ioctl number from <linux/watchdog.h>. It takes a pointer to an
-	// int (seconds). We hard-code the constant rather than importing
-	// from linux/watchdog so the package builds on non-Linux GOOS for
-	// tests; the OS-conditional Open() never reaches the ioctl on
-	// other platforms anyway.
-	wdiocSetTimeout = 0xC0045706
-
-	// wdiocGetTimeout is _IOR('W', 7, int), WDIOC_GETTIMEOUT.
-	wdiocGetTimeout = 0x80045707
-
-	// WDIOC_SETPRETIMEOUT and WDIOC_GETPRETIMEOUT, _IOWR('W', 8, int) and
-	// _IOR('W', 9, int).
-	wdiocSetPretimeout = 0xC0045708
-	wdiocGetPretimeout = 0x80045709
+	// The ioctls of <linux/watchdog.h>, each of which takes a pointer to
+	// an int. From x/sys/unix and not written out: the direction bits of
+	// the two that read are others on mips, ppc64 and sparc64.
+	wdiocSetTimeout    = unix.WDIOC_SETTIMEOUT
+	wdiocGetTimeout    = unix.WDIOC_GETTIMEOUT
+	wdiocSetPretimeout = unix.WDIOC_SETPRETIMEOUT
+	wdiocGetPretimeout = unix.WDIOC_GETPRETIMEOUT
 )
 
 // The timeout ioctls, swappable so tests can stand a regular file in for

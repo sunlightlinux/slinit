@@ -12,12 +12,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// WDIOC_SETTIMEOUT: Linux watchdog driver ioctl to set the reset
-// countdown, defined in linux/watchdog.h as _IOWR('W', 6, int).
-// Hard-coded here rather than pulled from x/sys/unix so the build
-// doesn't tie to a particular version's constant name (kernels have
-// carried this since forever, and the number is stable).
-const wdiocSetTimeout = 0xC0045706
+// wdiocSetTimeout sets the reset countdown of a watchdog: an ioctl that
+// takes a pointer to an int, in seconds.
+const wdiocSetTimeout = unix.WDIOC_SETTIMEOUT
 
 // finit-parity: arm the hardware watchdog with a short timeout and
 // leave it armed at shutdown so the WDT peripheral resets the board

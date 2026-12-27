@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -13,30 +14,26 @@ import (
 	"unsafe"
 )
 
-// TestIoctlConstants: verify the WDIOC_* constants match what the
-// Linux watchdog API mandates. Kernel headers are authoritative,
-// but hardcoded numbers drift when someone accidentally edits the
-// constant; this test locks them in.
-//
-// Encoding recap (asm-generic/ioctl.h):
-//
-//	_IOWR(type, nr, sz) = 3 << 30 | sz << 16 | type << 8 | nr
-//	_IOR (type, nr, sz) = 2 << 30 | sz << 16 | type << 8 | nr
-//
-// WATCHDOG_IOCTL_BASE = 'W' = 0x57. sizeof(int) = 4.
-//
-//	WDIOC_SETTIMEOUT = _IOWR(0x57, 6, int) = 0xC0045706
-//	WDIOC_KEEPALIVE  = _IOR (0x57, 5, int) = 0x80045705
+// TestIoctlConstants compares the WDIOC_* numbers with what the kernel's
+// headers make of _IOR('W', 5, int) and so on for this architecture. mips,
+// ppc64 and sparc64 have three bits for the direction, not two
+// (arch/*/include/uapi/asm/ioctl.h), so that "read" is another bit there.
 func TestIoctlConstants(t *testing.T) {
-	cases := []struct {
+	read, readWrite := uint(2)<<30, uint(3)<<30
+	switch runtime.GOARCH {
+	case "mips", "mipsle", "mips64", "mips64le", "ppc64", "ppc64le", "sparc64":
+		read, readWrite = 2<<29, 6<<29
+	}
+	const intW = 4<<16 | 'W'<<8
+	for _, c := range []struct {
 		name string
 		got  uint
 		want uint
 	}{
-		{"WDIOC_SETTIMEOUT", wdiocSetTimeout, 0xC0045706},
-		{"WDIOC_KEEPALIVE", wdiocKeepalive, 0x80045705},
-	}
-	for _, c := range cases {
+		{"WDIOC_KEEPALIVE", wdiocKeepalive, read | intW | 5},
+		{"WDIOC_SETTIMEOUT", wdiocSetTimeout, readWrite | intW | 6},
+		{"WDIOC_GETTIMEOUT", wdiocGetTimeout, read | intW | 7},
+	} {
 		if c.got != c.want {
 			t.Errorf("%s = %#x, want %#x", c.name, c.got, c.want)
 		}

@@ -39,20 +39,18 @@ import (
 )
 
 const (
-	// WDIOC_SETTIMEOUT: Linux watchdog driver ioctl to set the
-	// reset countdown. _IOWR('W', 6, int) — stable across every
-	// kernel that ships the watchdog API (linux/watchdog.h).
-	// Duplicated from pkg/shutdown/watchdog.go rather than
-	// imported: cmd/ binaries stay independent of pkg/shutdown's
-	// larger surface (fs sync, wtmp write, reboot syscall).
-	wdiocSetTimeout uint = 0xC0045706
-	// WDIOC_GETTIMEOUT: _IOR('W', 7, int), the timeout the driver has.
-	wdiocGetTimeout uint = 0x80045707
-	// WDIOC_KEEPALIVE: pet the WDT. _IOR('W', 5, int). Any ioctl
-	// call resets the driver's countdown. Some drivers also
-	// accept a write() of any byte to the same effect; the ioctl
-	// is portable across every mainline driver.
-	wdiocKeepalive uint = 0x80045705
+	// The ioctls of <linux/watchdog.h>, each of which takes a pointer to
+	// an int. From x/sys/unix and not written out: the direction bits of
+	// the two that read are others on mips, ppc64 and sparc64.
+
+	// wdiocSetTimeout sets the reset countdown.
+	wdiocSetTimeout uint = unix.WDIOC_SETTIMEOUT
+	// wdiocGetTimeout reads the timeout the driver has.
+	wdiocGetTimeout uint = unix.WDIOC_GETTIMEOUT
+	// wdiocKeepalive pets the WDT: it resets the driver's countdown.
+	// Some drivers also accept a write() of any byte to the same
+	// effect; the ioctl is portable across every mainline driver.
+	wdiocKeepalive uint = unix.WDIOC_KEEPALIVE
 
 	// defaultTimeoutSec is a conservative default — 60 s gives
 	// the reset countdown enough runway that a hiccup in the
