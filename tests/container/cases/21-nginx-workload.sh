@@ -58,19 +58,35 @@ check $? "container started"
 ct_wait_ready $N 20
 check $? "boot service reached STARTED"
 
-# Serve traffic for a few seconds.
-ok=0 bad=0
+http_code() {
+    curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:$PORT/"
+}
+
+# STARTED says that slinit has launched nginx, which has no readiness
+# notification, not that nginx listens yet: wait for its first answer.
+end=$(( $(date +%s) + 30 ))
+until [ "$(http_code)" = "200" ]; do
+    [ "$(date +%s)" -lt "$end" ] || break
+    sleep 0.1
+done
+
+# Serve traffic for a few seconds. From the first answer on, every
+# request has to get one.
+ok=0 bad=0 codes=""
 end=$(( $(date +%s) + 5 ))
 while [ "$(date +%s)" -lt "$end" ]; do
-    if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$PORT/")" = "200" ]; then
+    code=$(http_code)
+    rc=$?
+    if [ "$code" = "200" ]; then
         ok=$((ok + 1))
     else
         bad=$((bad + 1))
+        codes="$codes $code/curl-$rc"
     fi
     sleep 0.3
 done
 [ "$ok" -ge 5 ] && [ "$bad" -eq 0 ]
-check $? "nginx served every request over 5s ($ok answered 200, $bad failed)"
+check $? "nginx served every request over 5s ($ok answered 200, $bad failed$codes)"
 
 served=$(ct_logs $N | grep -c 'GET / HTTP/1.1" 200')
 [ "$served" -ge "$ok" ]
