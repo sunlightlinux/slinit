@@ -206,7 +206,7 @@ func TestSoleNameAtOnce(t *testing.T) {
 		{"gone at the second", same, gone, false, 1},
 		{"two links at the second", same, func(st *unix.Stat_t) error { st.Nlink = 2; return nil }, false, 1},
 		{"another file at the second", same, func(st *unix.Stat_t) error { st.Ino++; return nil }, false, 1},
-		{"another change time at the second", same, func(st *unix.Stat_t) error { st.Ctim.Nsec ^= 1; return nil }, false, 1},
+		{"another change time at the second", same, func(st *unix.Stat_t) error { st.Ctim.Nsec ^= 1; return nil }, true, 2},
 	} {
 		for _, age := range []time.Duration{0, time.Hour} {
 			ctime := unix.NsecToTimespec(time.Now().Add(-age).UnixNano())
@@ -221,9 +221,9 @@ func TestSoleNameAtOnce(t *testing.T) {
 				}
 				return c.second(cur)
 			}
-			if got, err := soleNameAtOnce(dirfd, "f", &st); err != nil || got != c.want || settles != c.settles || looks != settles+1 {
+			if err := soleNameAtOnce(dirfd, "f", &st); (err == nil) != c.want || settles != c.settles || looks != settles+1 {
 				t.Errorf("%s, changed %v ago: %v after %d looks and %d reads of the directory, want %v after %d reads (%v)",
-					c.name, age, got, looks, settles, c.want, c.settles, err)
+					c.name, age, err == nil, looks, settles, c.want, c.settles, err)
 			}
 		}
 	}

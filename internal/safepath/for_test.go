@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -354,5 +355,47 @@ func TestDirectoryThatCannotBeRead(t *testing.T) {
 	}
 	if err := os.Chmod(dir, 0o777); err != nil { // for the cleanup
 		t.Fatal(err)
+	}
+}
+
+// A log that is written to has another change time at each look. That is tried
+// a few times, and then the error says that it is the file that changes.
+func TestOpenFileForChangingFile(t *testing.T) {
+	old, oldStat := HardlinksProtected, soleNameStat
+	defer func() { HardlinksProtected, soleNameStat = old, oldStat }()
+	HardlinksProtected = func() bool { return false }
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		changes, goneAt int // looks with a new change time; the look that finds nothing
+		want            string
+	}{
+		{0, 100, ""},
+		{3, 100, ""},
+		{4, 100, "kept changing while it was opened"},
+		{1000, 100, "kept changing while it was opened"},
+		{1000, 3, "names changed"},
+	} {
+		looks := 0
+		soleNameStat = func(fd int, name string, cur *unix.Stat_t, flags int) error {
+			if looks == c.goneAt {
+				return unix.ENOENT
+			}
+			err := oldStat(fd, name, cur, flags)
+			cur.Ctim.Sec += int64(min(looks, c.changes))
+			if looks++; looks > 5 {
+				t.Fatalf("%d changes: look %d", c.changes, looks)
+			}
+			return err
+		}
+		fd, err := OpenFileFor(filepath.Join(dir, "out.log"), unix.O_WRONLY|unix.O_CREAT, 0o600, uint32(os.Geteuid()))
+		if err == nil {
+			unix.Close(fd)
+		}
+		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%d changes, gone at look %d: error %v, want %q", c.changes, c.goneAt, err, c.want)
+		}
 	}
 }

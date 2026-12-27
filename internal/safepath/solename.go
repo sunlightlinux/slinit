@@ -1,6 +1,7 @@
 package safepath
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -127,22 +128,42 @@ func notSetBetween(ctime, from, to unix.Timespec) bool {
 	return ns < begin || ns > unix.TimespecToNsec(to)
 }
 
+// Why a name was not found to be the file's one name.
+var (
+	errNamesChanged = errors.New("its names changed while it was looked at")
+	errKeptChanging = errors.New("the file kept changing while it was opened")
+)
+
+// soleNameTries is how often soleNameAtOnce compares two looks.
+const soleNameTries = 4
+
 // soleNameAtOnce is SoleName for a caller that must not wait, such as PID 1
 // opening a log-file: name must be there with one link and the same ctime
-// before and after the directory was read, however recent that ctime is. In a
-// directory this process may not read, the first look has to do. The error is
-// one of reading the directory; the name was not judged then.
-func soleNameAtOnce(dirfd int, name string, st *unix.Stat_t) (bool, error) {
-	var first, again unix.Stat_t
-	if !isSoleName(dirfd, name, st, &first) {
-		return false, nil
+// before and after the directory was read, however recent that ctime is. Where
+// only the ctime differs, as in a log that is written to, that is tried again,
+// soleNameTries times in all. In a directory this process may not read, the
+// first look has to do. The error is errNamesChanged, errKeptChanging or one
+// of reading the directory.
+func soleNameAtOnce(dirfd int, name string, st *unix.Stat_t) error {
+	var last, cur unix.Stat_t
+	if !isSoleName(dirfd, name, st, &last) {
+		return errNamesChanged
 	}
-	switch err := soleNameSettle(dirfd); err {
-	case nil:
-	case unix.EACCES, unix.EPERM:
-		return true, nil
-	default:
-		return false, fmt.Errorf("reading its directory: %w", err)
+	for i := 0; i < soleNameTries; i++ {
+		switch err := soleNameSettle(dirfd); err {
+		case nil:
+		case unix.EACCES, unix.EPERM:
+			return nil
+		default:
+			return fmt.Errorf("reading its directory: %w", err)
+		}
+		if !isSoleName(dirfd, name, st, &cur) {
+			return errNamesChanged
+		}
+		if cur.Ctim == last.Ctim {
+			return nil
+		}
+		last = cur
 	}
-	return isSoleName(dirfd, name, st, &again) && again.Ctim == first.Ctim, nil
+	return errKeptChanging
 }

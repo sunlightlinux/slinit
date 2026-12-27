@@ -23,6 +23,7 @@
 package safepath
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -183,15 +184,13 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 						"refusing symlink %q with %d hard links in a directory others can write (fs.protected_hardlinks is off)",
 						comp, st.Nlink))
 				}
-				sole, err := soleNameAtOnce(fd, comp, &st)
-				if err != nil {
+				if err := soleNameAtOnce(fd, comp, &st); err != nil {
 					unix.Close(fd)
-					return fail(fmt.Errorf("symlink %q: %w", comp, err))
-				}
-				if !sole {
-					unix.Close(fd)
-					return fail(refusal(descend, true,
-						"symlink %q changed its names while it was looked at (fs.protected_hardlinks is off)", comp))
+					err = fmt.Errorf("symlink %q: %w (fs.protected_hardlinks is off)", comp, err)
+					if errors.Is(err, errNamesChanged) {
+						err = refusal(descend, true, "%w", err)
+					}
+					return fail(err)
 				}
 			}
 			if !trusted(st.Uid) {

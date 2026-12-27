@@ -35,8 +35,9 @@ verified with `git tag -v`.
   be the file's one name, in a directory others can write.** Only the number
   of its links was checked. It is looked up twice, and both must show the
   same file, one link and the same change time; once only in a directory
-  slinit may not read, which keeps no service from starting. A file that
-  another process is writing to at that moment can be refused. Applies only
+  slinit may not read, which keeps no service from starting. A log that
+  another process writes to without a pause can fail the start: it is tried
+  four times, and the error says that the file kept changing. Applies only
   while `fs.protected_hardlinks` is 0; 1 is the complete answer.
 - **`slinit-checkpath`, and the pidfiles of `slinit-start-stop-daemon` and
   `slinit-supervise-daemon`: the same check** that the name given is the

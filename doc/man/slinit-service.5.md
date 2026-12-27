@@ -2277,10 +2277,13 @@ apply OS-level changes:
     changed while slinit opens it (since 4.25.0); in one only root can
     write it opens. For that the name is looked up before and after the
     directory is read, and only once in a directory slinit may not read
-    (mode 0333, or NFS with root_squash). A file that another process is
-    writing to at that moment can be refused, as its change time moves. Set fs.protected_hardlinks to
-    1, there above all: the kernel then refuses such links itself. So is a symbolic link of root's with more than one hard
-    link in a group- or other-writable directory, which that user
+    (mode 0333, or NFS with root_squash). A log in a directory others can
+    write that another process writes to without a pause can so fail the
+    start (*the file kept changing while it was opened*). Set
+    fs.protected_hardlinks to 1 to avoid all of this: the kernel then
+    refuses such links itself. While it is 0, a symbolic link of root's
+    with more than one hard link is refused too in a group- or
+    other-writable directory, as that user
     could have linked there from elsewhere.
 
 **stderr-logfile**=*path*
