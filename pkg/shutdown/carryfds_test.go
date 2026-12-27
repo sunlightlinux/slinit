@@ -262,3 +262,29 @@ func TestSoftRebootPanicLetsForksGo(t *testing.T) {
 	}
 	canFork(t)
 }
+
+// The program is on a disk that does not answer: the soft reboot does not
+// wait for it, and becomes a full one, as the exec would wait as well.
+func TestSoftRebootBesideAHangingRead(t *testing.T) {
+	open := carrying(t)
+	origWait := knowsStoredFDsWait
+	t.Cleanup(func() { knowsStoredFDsWait = origWait })
+	knowsStoredFDsWait = 10 * time.Millisecond
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	knowsStoredFDs = func(string) bool { <-hold; return true }
+	execFunc = func(string, []string, []string) error { t.Error("executed"); return nil }
+	done := make(chan error, 1)
+	go func() { done <- SoftReboot(testLogger(), nil) }()
+	select {
+	case err := <-done:
+		if err != errLateWrite {
+			t.Errorf("SoftReboot: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the soft reboot waits for the read")
+	}
+	if got := open(); got != "" {
+		t.Errorf("%q still open", got)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -147,7 +148,10 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	settleStateWrites(logger)
 	carried := carryFDs()
 	defer func() { carried.Close() }() // no exec: a full reboot follows, with children of its own
-	if carried != nil && !knowsStoredFDs(execPath) {
+	if carried != nil && !takesStoredFDs(execPath, logger) {
+		if lateWriteStuck.Load() {
+			return errLateWrite // the exec would wait for that read
+		}
 		logger.Warn("%s is a slinit before 4.25.0: the descriptors that services have stored are not passed on", execPath)
 		carried.Close()
 		carried = nil
@@ -213,6 +217,29 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// syscall.Exec replaces the current process image entirely.
 	// If successful, this function never returns.
 	return execFunc(execPath, argv, os.Environ())
+}
+
+// knowsStoredFDsWait is more than process.KnowsStoredFDs takes on a disk that
+// is only slow. A var for tests.
+var knowsStoredFDsWait = 15 * time.Second
+
+// takesStoredFDs is knowsStoredFDs for a disk that may not answer: past the
+// limit its read is left behind, and lateWriteStuck set, as an exec would wait
+// for that thread.
+func takesStoredFDs(path string, logger *logging.Logger) bool {
+	knows := knowsStoredFDs
+	answer := make(chan bool, 1)
+	crashguard.Go("shutdown.takesStoredFDs", func() { answer <- knows(path) })
+	timer := time.NewTimer(knowsStoredFDsWait)
+	defer timer.Stop()
+	select {
+	case yes := <-answer:
+		return yes
+	case <-timer.C:
+		lateWriteStuck.Store(true)
+		logger.Error("Reading %s: not done after %v, going on without it", path, knowsStoredFDsWait)
+		return false
+	}
 }
 
 // execCarrying executes path with the descriptors of carried open. It returns
