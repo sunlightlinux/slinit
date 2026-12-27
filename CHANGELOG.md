@@ -752,6 +752,13 @@ verified with `git tag -v`.
   the `stop-command` and `finish-command` no longer found the
   `$TRIGGER_*` and `$MONITOR_*` variables of the run they ended.
 
+- **A `bgprocess` service with `kill-all-on-stop` keeps its daemon.**
+  When the launcher had ended, everything in the service's cgroup was
+  killed, as after a launcher that failed: the daemon it had just forked
+  went with it, and the service stopped again. What a
+  launcher leaves in the cgroup is killed now when it failed, or when no
+  daemon is found.
+
 ## [4.24.2] — 2026-12-26
 
 No change to slinit or to any of its programs: one test fix on top of

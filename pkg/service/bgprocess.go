@@ -1126,8 +1126,10 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 		process.KillProcessGroup(exit.PID)
 	}
 
-	// Kill entire cgroup tree to clean up orphaned processes
-	if flags.KillAllOnStop {
+	// Kill entire cgroup tree to clean up orphaned processes. As with the
+	// group, not after a clean launcher: the daemon it forked is in there,
+	// and a start that finds none kills what is left (killLeftLocked).
+	if flags.KillAllOnStop && !clean {
 		s.killCgroupTree(syscall.SIGKILL)
 	}
 
@@ -1384,6 +1386,7 @@ func (s *BGProcessService) failPIDDiscoveryLocked(err error) {
 		return
 	}
 	s.services.logger.Error("Service '%s': %v", s.serviceName, err)
+	s.killLeftLocked()
 	if s.state.Load() == StateStarted {
 		s.failSmoothRecoveryLocked()
 		return
@@ -1392,6 +1395,15 @@ func (s *BGProcessService) failPIDDiscoveryLocked(err error) {
 	s.stopReason = ReasonFailed
 	s.failedToStart(false, true)
 	s.services.processQueuesLocked()
+}
+
+// killLeftLocked ends, with kill-all-on-stop, what a launcher that succeeded
+// left in the service's cgroup, where no daemon to supervise was found.
+// Caller holds queueMu.
+func (s *BGProcessService) killLeftLocked() {
+	if s.Flags.KillAllOnStop && s.followPID == "" {
+		s.killCgroupTree(syscall.SIGKILL)
+	}
 }
 
 // failSmoothRecoveryLocked ends a smooth recovery that could not bring a
@@ -1762,6 +1774,7 @@ func (s *BGProcessService) stoppedWithoutDaemonLocked() {
 		s.daemonGoneDuringStop = true
 		return
 	}
+	s.killLeftLocked()
 	s.Stopped()
 	s.services.processQueuesLocked()
 }
