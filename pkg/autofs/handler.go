@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // The system calls that touch the mount table, swappable for tests.
@@ -189,13 +191,13 @@ func (mh *MountHandler) Dispatch(am *AutofsMount, pkt *V5Packet) {
 		am.slots = make(chan struct{}, maxRequests)
 	}
 	slots := am.slots
-	go func() {
+	crashguard.Go("autofs.Dispatch", func() {
 		slots <- struct{}{}
 		defer func() { <-slots }()
 		if err := mh.HandlePacket(am, pkt); err != nil {
 			mh.logger.Printf("handle packet: %v", err)
 		}
-	}()
+	})
 }
 
 // HandlePacket dispatches a packet to the appropriate handler.
