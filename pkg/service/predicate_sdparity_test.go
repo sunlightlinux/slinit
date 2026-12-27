@@ -219,7 +219,12 @@ func TestAuditUsable(t *testing.T) {
 // then the mount id, then the device; the device alone is wrong both
 // ways (a bind mount within one filesystem, a btrfs subvolume).
 func TestPathIsMountPointStatx(t *testing.T) {
-	dir := t.TempDir()
+	// The fake answers by path, and pathIsMountPoint asks about the
+	// resolved one: TMPDIR may be a symbolic link.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	sub := filepath.Join(dir, "sub")
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
