@@ -4495,7 +4495,9 @@ mlockall       = current+future
     * **always-chain** — apply **chain-to** whenever the service stops, dropping all three of its conditions (see **chain-to**); the only way a **scripted** service can chain.
     * **kill-all-on-stop** — deliver the stop signal (and any later
       escalation) to every process in the service's cgroup, not just
-      the main process.
+      the main process. What is left there once the main process, or a
+      *bgprocess* service's daemon, has ended gets **SIGKILL** at once;
+      with **remain-after-exit** the stop ends it.
     * **unmask-intr** — unblock SIGINT before exec.
     * **starts-rwfs** — this service marks the read-write filesystem as ready (boot bootstrap).
     * **starts-log** — this service marks the system logger as ready.

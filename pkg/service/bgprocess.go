@@ -698,6 +698,7 @@ func (s *BGProcessService) BringDown() {
 			s.stopExitedLocked()
 			return
 		}
+		s.killLeftLocked()
 		s.Stopped()
 		return
 	}
@@ -888,6 +889,7 @@ func (s *BGProcessService) execStopCommand() bool {
 				s.endExitedLocked()
 			} else if s.state.Load() == StateStopping {
 				s.stopIssued = false
+				s.killLeftLocked()
 				s.Stopped()
 				s.services.processQueuesLocked()
 			}
@@ -1320,6 +1322,7 @@ func (s *BGProcessService) launcherEndedStopWaitsLocked(clean bool) {
 			return
 		}
 	}
+	s.killLeftLocked()
 	if s.desired.Load() == StateStarted && !s.pinnedStopped && !s.restartLimitExhausted {
 		s.stopReason = ReasonTerminated
 		s.Stopped()
@@ -1397,9 +1400,10 @@ func (s *BGProcessService) failPIDDiscoveryLocked(err error) {
 	s.services.processQueuesLocked()
 }
 
-// killLeftLocked ends, with kill-all-on-stop, what a launcher that succeeded
-// left in the service's cgroup, where no daemon to supervise was found.
-// Caller holds queueMu.
+// killLeftLocked ends, with kill-all-on-stop, what is left in the service's
+// cgroup once its daemon has ended, or where a launcher that succeeded left
+// none to supervise. Not while a hook or the stop-command is at work in
+// there: what follows that ends them. Caller holds queueMu.
 func (s *BGProcessService) killLeftLocked() {
 	if s.Flags.KillAllOnStop && s.followPID == "" {
 		s.killCgroupTree(syscall.SIGKILL)
@@ -1431,6 +1435,7 @@ func (s *BGProcessService) recoveredDaemonDiedLocked(pid int) {
 		s.serviceName, pid)
 	s.exitStatus = ExitStatus{Vanished: true}
 	s.lastDaemonPID = pid
+	s.killLeftLocked()
 	s.daemonDiedLocked()
 }
 
@@ -2020,6 +2025,9 @@ func (s *BGProcessService) handleDaemonTermination() {
 	s.daemonPID, s.endedDaemon = 0, 0
 	s.publishPID()
 	s.cancelTimer()
+	if !remains && s.stopPID <= 0 && !s.stateHookRunning() {
+		s.killLeftLocked()
+	}
 
 	switch state {
 	case StateStopping:

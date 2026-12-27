@@ -759,9 +759,9 @@ verified with `git tag -v`.
 - **A `bgprocess` service with `kill-all-on-stop` keeps its daemon.**
   When the launcher had ended, everything in the service's cgroup was
   killed, as after a launcher that failed: the daemon it had just forked
-  went with it, and the service stopped again. What a
-  launcher leaves in the cgroup is killed now when it failed, or when no
-  daemon is found.
+  went with it, and the service stopped again. What a launcher leaves in
+  the cgroup is killed now when it failed, when no daemon is found, and
+  once the daemon has ended.
 
 ## [4.24.2] — 2026-12-26
 

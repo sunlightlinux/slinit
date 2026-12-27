@@ -72,3 +72,81 @@ func TestLauncherKillAllOnStop(t *testing.T) {
 func processRuns(pid int) bool {
 	return syscall.Kill(pid, 0) == nil && !procIsZombie(pid)
 }
+
+// What else the launcher left ends with the daemon, whichever way that does,
+// also where no stop signal reaches it or it ignores the one there is.
+func TestDaemonEndKillAllOnStop(t *testing.T) {
+	for name, tc := range map[string]struct {
+		trap string
+		end  func(*testing.T, *ServiceSet, *BGProcessService, int)
+	}{
+		"stop-command": {"", func(t *testing.T, set *ServiceSet, s *BGProcessService, daemon int) {
+			set.WithGraphLock(func() { s.SetStopCommand([]string{"/bin/sh", "-c", "kill " + strconv.Itoa(daemon)}) })
+			set.StopService(s)
+		}},
+		"slow stop-command": {"", func(t *testing.T, set *ServiceSet, s *BGProcessService, daemon int) {
+			pid := strconv.Itoa(daemon)
+			// It is at work still when the daemon's end is seen.
+			gate := filepath.Join(t.TempDir(), "gate")
+			set.WithGraphLock(func() {
+				s.SetStopCommand([]string{"/bin/sh", "-c", "kill " + pid + "; until [ -e " + gate + " ]; do sleep 0.02; done"})
+			})
+			set.StopService(s)
+			waitUnder(t, set, "the daemon's end", func() bool { return s.daemonGoneDuringStop })
+			if err := os.WriteFile(gate, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"ignores TERM": {`trap "" TERM; `, func(t *testing.T, set *ServiceSet, s *BGProcessService, _ int) {
+			set.StopService(s)
+		}},
+		"daemon dies": {"", func(t *testing.T, _ *ServiceSet, _ *BGProcessService, daemon int) {
+			_ = syscall.Kill(daemon, syscall.SIGKILL)
+		}},
+		"daemon dies, the stop waits": {"", func(t *testing.T, set *ServiceSet, s *BGProcessService, daemon int) {
+			release := stopHeldByDependent(t, set, s)
+			_ = syscall.Kill(daemon, syscall.SIGKILL)
+			waitUnder(t, set, "the daemon's end", func() bool { return s.daemonPID == 0 })
+			release()
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			set, _ := newTestSet()
+			dir := t.TempDir()
+			cg, pidFile := filepath.Join(dir, "cg"), filepath.Join(dir, "pid")
+			gate, left := filepath.Join(dir, "gate"), filepath.Join(dir, "left")
+			if err := os.Mkdir(cg, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cg, "cgroup.events"), []byte("populated 1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			svc := NewBGProcessService(set, "b")
+			// The helper's pid is told once its trap is set.
+			svc.SetCommand([]string{"/bin/sh", "-c", "setsid sleep 60 & echo $! >> " + cg + "/cgroup.procs; echo $! > " + pidFile +
+				"; setsid sh -c '" + tc.trap + "echo $$ >> " + cg + "/cgroup.procs; echo $$ > " + left +
+				"; while :; do sleep 0.05; done' & until [ -e " + gate + " ]; do sleep 0.02; done"})
+			svc.SetPIDFile(pidFile)
+			svc.Flags.KillAllOnStop = true
+			set.AddService(svc)
+			set.StartService(svc)
+			helper := waitPIDFile(t, left)
+			t.Cleanup(func() { killIfAlive(helper) })
+			daemon := waitPIDFile(t, pidFile)
+			t.Cleanup(func() { killIfAlive(daemon) })
+			runsIn(svc.Record(), cg)
+			if err := os.WriteFile(gate, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			mustReachState(t, svc, StateStarted)
+			if !processRuns(helper) {
+				t.Fatal("the helper is gone")
+			}
+			tc.end(t, set, svc, daemon)
+			if got := waitState(t, svc, StateStopped, 10*time.Second); got != StateStopped {
+				t.Errorf("state = %v, want STOPPED", got)
+			}
+			waitUntil(t, "the end of the helper", func() bool { return !processRuns(helper) })
+		})
+	}
+}
