@@ -96,3 +96,26 @@ func TestNeverUnneededWhileStarting(t *testing.T) {
 		t.Errorf("%v and its dependent %v, want STARTED and STOPPED", base.State(), app.State())
 	}
 }
+
+// A stop asked of the service itself while it starts stands, also when its
+// dependent lets go after that.
+func TestNeverUnneededStoppedWhileStarting(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "app", "base")
+	app, base := sv[0], sv[1]
+	base.SetNeverUnneeded(true)
+	base.autoStart, app.interruptible = false, true
+	app.AddDep(base, DepRegular)
+	set.StartService(app)
+	set.ForceStopService(base)
+	set.StopService(app)
+	set.queueMu.Lock()
+	if base.State() == StateStarting {
+		base.Started()
+	}
+	set.processQueuesLocked()
+	set.queueMu.Unlock()
+	if base.State() != StateStopped || set.CountActiveServices() != 0 {
+		t.Errorf("%v with %d active, want STOPPED and none", base.State(), set.CountActiveServices())
+	}
+}
