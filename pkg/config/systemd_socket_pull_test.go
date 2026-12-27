@@ -230,3 +230,56 @@ func TestSystemdMaskedSocketPull(t *testing.T) {
 		}
 	}
 }
+
+// The conditions of a socket unit, and what it requires, decide in systemd
+// whether its sockets are opened. slinit opens them with the service, and
+// said nothing. What the service's own unit has as well is not lost.
+func TestSystemdSocketUnitGatesReported(t *testing.T) {
+	const listen = "[Socket]\nListenStream=/run/foo.sock\n"
+	for _, tc := range []struct {
+		name, socket, service string
+		want, level           string // of the one warning, "" for none
+	}{
+		{name: "condition", socket: "ConditionUser=!root", level: "WARN", want: "foo.socket: ConditionUser=!root not carried"},
+		{name: "assertion", socket: "AssertPathExists=/x", level: "WARN", want: "AssertPathExists=/x not carried"},
+		{name: "two, one said", socket: "ConditionPathExists=/x\nConditionPathExists=/y", service: "ConditionPathExists=/x",
+			level: "WARN", want: "foo.socket: ConditionPathExists=/y not carried"},
+		{name: "the service has it", socket: "ConditionPathExists=!/x", service: "ConditionPathExists=!/x"},
+		{name: "taken back", socket: "ConditionPathExists=/x\nConditionPathExists="},
+		{name: "triggering", socket: "ConditionPathExists=|/x\nConditionPathExists=|/y", service: "ConditionPathExists=|/x",
+			level: "WARN", want: "ConditionPathExists=|/x and ConditionPathExists=|/y not carried"},
+		{name: "triggering, the service has them", socket: "ConditionPathExists=|/x\nConditionPathExists=|/y",
+			service: "ConditionPathExists=|/x\nConditionPathExists=|/y"},
+		{name: "systemd ignores it too", socket: "ConditionPathExists=x"},
+		{name: "always holds", socket: "ConditionControlGroupController=v2"},
+		{name: "no check for it here", socket: "ConditionCPUPressure=20%", level: "WARN", want: "ConditionCPUPressure=20% not carried"},
+		{name: "requires", socket: "Requires=group.service sysinit.target", level: "WARN", want: "does not start group;"},
+		{name: "binds to", socket: "BindsTo=other.service", level: "WARN", want: "does not start other;"},
+		{name: "wants", socket: "Wants=issue.service", level: "NOTE", want: "does not start issue;"},
+		{name: "the service requires it", socket: "Requires=group.service", service: "Requires=group.service\nAfter=group.service"},
+		{name: "its own service, a target", socket: "BindsTo=foo.service\nRequires=sysinit.target"},
+	} {
+		dir := t.TempDir()
+		writeUnit(t, dir, "foo.socket", "[Unit]\n"+tc.socket+"\n"+listen)
+		_, warns := sockConvert(t, dir, "[Unit]\n"+tc.service+"\n"+sockSvc)
+		var got []SystemdWarning
+		for _, w := range warns {
+			if strings.HasPrefix(w.Msg, "foo.socket: ") && strings.Contains(w.Msg, " not carried: ") {
+				got = append(got, w)
+			}
+		}
+		if tc.level == "" {
+			if len(got) != 0 {
+				t.Errorf("%s: %v, want nothing", tc.name, got)
+			}
+		} else if len(got) != 1 || got[0].Level != tc.level || !strings.Contains(got[0].Msg, tc.want) {
+			t.Errorf("%s: %v, want one %s with %q", tc.name, got, tc.level, tc.want)
+		}
+	}
+	// Sockets that are not opened are gated by nothing.
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Unit]\nConditionUser=!root\n"+listen)
+	if _, warns := sockConvert(t, dir, "[Service]\nType=oneshot\nExecStart=/bin/true\n"); sockWarned(warns, "ConditionUser") {
+		t.Errorf("oneshot: %v", warns)
+	}
+}

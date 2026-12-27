@@ -471,7 +471,11 @@ Without it a failure keeps systemd from opening the socket; slinit has always
 started such a service, so the command is left out, and a warning gives the
 setting that runs it. All of them are left out, with a warning, from a socket
 unit that sets a user, a sandbox or a packet filter (**IPAddressDeny**) for
-them, and **ExecStopPre** always is. Variables in them are taken from
+them, and **ExecStopPre** always is. Its **Condition\*** and **Assert\***
+lines and what it **Requires**, **BindsTo** or **Requisite** decide in systemd
+whether the sockets are opened at all; slinit opens them whenever the service
+starts, and since 4.25.0 a warning names each of these lines that the
+service's own unit does not have as well (a note for **Wants**). Variables in them are taken from
 slinit's own environment, not the service's.
 Specifiers in
 **Listen\*** values are expanded, and those made of a unit's name (**%n**,

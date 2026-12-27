@@ -71,6 +71,9 @@ type sdCondKind struct {
 	noAssert bool
 }
 
+// sdPathNotAbsolute is why a check is ignored that systemd ignores as well.
+const sdPathNotAbsolute = "the path must be absolute, and systemd ignores this assignment too"
+
 // sdAssertUnchecked marks the errors an unchecked assertion adds to
 // cfg.errs, so that an empty Assert*= (which empties systemd's list of
 // assertions) can take them back.
@@ -231,7 +234,7 @@ func (cfg *SystemdConfig) applyCondition(key, val string, k sdCondKind, assert b
 		// systemd drops it when it loads the unit, condition or
 		// assertion alike, so dropping it here is what systemd does.
 		return []SystemdWarning{{"WARN", fmt.Sprintf(
-			"[Unit] %s=%s ignored: the path must be absolute, and systemd ignores this assignment too", key, val)}}
+			"[Unit] %s=%s ignored: %s", key, val, sdPathNotAbsolute)}}
 	}
 	if trigger {
 		// Whether slinit can check it depends on the other

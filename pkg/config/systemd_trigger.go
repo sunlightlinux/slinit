@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -61,23 +62,7 @@ func readTriggerUnit(cfg *SystemdConfig, unitDirs []string, suffix, section stri
 				continue
 			}
 			if sec == "Unit" && (strings.HasPrefix(m[1], "Condition") || strings.HasPrefix(m[1], "Assert")) {
-				if strings.TrimSpace(trimQuotes(strings.TrimSpace(m[2]))) == "" {
-					// An empty one empties the unit's list of its kind
-					// (conditions or assertions), a drop-in's included.
-					prefix := "Condition"
-					if strings.HasPrefix(m[1], "Assert") {
-						prefix = "Assert"
-					}
-					kept := tu.conds[:0]
-					for _, c := range tu.conds {
-						if !strings.HasPrefix(c[0], prefix) {
-							kept = append(kept, c)
-						}
-					}
-					tu.conds = kept
-					continue
-				}
-				tu.conds = append(tu.conds, [2]string{m[1], strings.TrimSpace(m[2])})
+				tu.conds = addUnitCondition(tu.conds, m[1], strings.TrimSpace(m[2]))
 				continue
 			}
 			if sec == section {
@@ -86,6 +71,20 @@ func readTriggerUnit(cfg *SystemdConfig, unitDirs []string, suffix, section stri
 		}
 	}
 	return tu, true, warns
+}
+
+// addUnitCondition adds the [Unit] line key=val, a Condition*= or Assert*=,
+// to conds. An empty one empties the unit's list of its kind (conditions or
+// assertions), a drop-in's included.
+func addUnitCondition(conds [][2]string, key, val string) [][2]string {
+	if strings.TrimSpace(trimQuotes(val)) != "" {
+		return append(conds, [2]string{key, val})
+	}
+	prefix := "Condition"
+	if strings.HasPrefix(key, "Assert") {
+		prefix = "Assert"
+	}
+	return slices.DeleteFunc(conds, func(c [2]string) bool { return strings.HasPrefix(c[0], prefix) })
 }
 
 // setBool sets *dst from a boolean line; one that is no boolean, the empty

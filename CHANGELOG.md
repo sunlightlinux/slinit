@@ -234,6 +234,13 @@ verified with `git tag -v`.
 
 ### Added
 
+- **Conditions and requirements of a `.socket` unit that slinit does not
+  carry are reported** (since 4.25.0). systemd opens the sockets only if the
+  unit's `ConditionSecurity=`, `ConditionVirtualization=!container` and so on
+  hold and what it `Requires=` has started; slinit opens them whenever the
+  service starts, and said nothing. A warning now names each such line, unless
+  the service's own unit has it too. What is opened has not changed.
+
 - **`condition-path-is-encrypted` and `assert-path-is-encrypted`** (since
   4.25.0): the service starts only if the path is on a file system that
   dm-crypt encrypts, itself or through the devices it is built on, as

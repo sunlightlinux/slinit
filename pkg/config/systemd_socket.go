@@ -313,6 +313,9 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 		if !explicit && !pulled[name] && cfg.svcType == "process" { // or it is not opened
 			warns = append(warns, warnSocketNotEnabled(cfg, name, path, s, dirs)...)
 		}
+		if cfg.svcType == "process" {
+			warns = append(warns, warnSocketGates(cfg, name, s)...)
+		}
 		// The loader may have a service of a socket's name that no unit
 		// describes: a reference to one that Sockets= names stays there.
 		if pulled[name] || !cfg.live && name != cfg.svcName+".socket" {
@@ -897,6 +900,80 @@ type sdSocket struct {
 	opts    sdSocketOpts
 	fdname  string // FileDescriptorName=, "" for the unit's name
 	install bool   // [Install] has a WantedBy=, RequiredBy= or UpheldBy=
+
+	conds [][2]string // [Unit] Condition*= and Assert*=, an empty one applied
+	needs [][2]string // [Unit] Requires=, BindsTo=, Requisite= and Wants= lines
+}
+
+// warnSocketGates says what of the [Unit] section of the socket unit name is
+// not carried: systemd opens the sockets only if the unit's own conditions
+// hold and what it requires has started, and slinit opens them as part of the
+// service's start. What the service's own unit says too is not lost.
+func warnSocketGates(cfg *SystemdConfig, name string, s *sdSocket) []SystemdWarning {
+	var warns []SystemdWarning
+	// Read as the service's would be, to compare: the plain ones each by
+	// itself, the triggering (|) ones, of which one must hold, together.
+	var alone, triggering [][2]string
+	for _, c := range s.conds {
+		if strings.HasPrefix(strings.TrimSpace(trimQuotes(c[1])), "|") {
+			triggering = append(triggering, c)
+		} else {
+			alone = append(alone, c)
+		}
+	}
+	var lost []string
+	check := func(conds [][2]string) {
+		as := &SystemdConfig{svcName: cfg.svcName, specUnit: name, scope: cfg.scope, live: cfg.live, unitPath: cfg.unitPath}
+		var lines []string
+		var said []SystemdWarning
+		for _, c := range conds {
+			w := applyUnitKey(as, c[0], c[1])
+			if len(w) > 0 && strings.HasSuffix(w[0].Msg, sdPathNotAbsolute) {
+				warns = append(warns, SystemdWarning{w[0].Level, name + ": " + strings.TrimPrefix(w[0].Msg, "[Unit] ")})
+				continue
+			}
+			said = append(said, w...)
+			lines = append(lines, c[0]+"="+c[1])
+		}
+		said = append(said, sdFinishTriggers(as)...)
+		// A check that is not there and not complained of always holds.
+		unchecked := len(as.errs) > 0 || slices.ContainsFunc(said, func(w SystemdWarning) bool { return w.Level == "WARN" })
+		if unchecked || slices.ContainsFunc(as.conditions, func(c condDir) bool { return !slices.Contains(cfg.conditions, c) }) {
+			lost = append(lost, lines...)
+		}
+	}
+	for _, c := range alone {
+		check([][2]string{c})
+	}
+	if len(triggering) > 0 {
+		check(triggering)
+	}
+	if len(lost) > 0 {
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s not carried: systemd opens the sockets of this unit only if it holds; "+
+			"slinit opens them whenever the service starts. If the service has no use without them, put it in the service's unit too",
+			name, strings.Join(lost, " and "))})
+	}
+	prevSpec := cfg.specUnit
+	cfg.specUnit = name // %i is the socket unit's
+	defer func() { cfg.specUnit = prevSpec }()
+	for _, n := range s.needs {
+		val, _ := expandUnitRefs(cfg, n[0], n[1])
+		deps, _, _ := splitUnitRefs(val, cfg.svcName)
+		deps = slices.DeleteFunc(deps, func(d string) bool {
+			return slices.Contains(cfg.depends, d) || slices.Contains(cfg.waitsFor, d) || slices.Contains(cfg.wants, d) ||
+				slices.Contains(cfg.stopFrom, d) || slices.Contains(cfg.conditions, condDir{"assert-service-started", d})
+		})
+		if len(deps) == 0 {
+			continue
+		}
+		level := "WARN"
+		if n[0] == "Wants" {
+			level = "NOTE"
+		}
+		warns = append(warns, SystemdWarning{level, fmt.Sprintf("%s: %s=%s not carried: slinit opens the sockets as part of the service's start, "+
+			"which does not start %s; put the line in the service's unit too, with After=", name, n[0], n[1], strings.Join(deps, " or "))})
+	}
+	return warns
 }
 
 // warnSocketNotEnabled says that slinit opens a socket of the service's
@@ -1086,6 +1163,14 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 			if section == "Install" && (key == "WantedBy" || key == "RequiredBy" || key == "UpheldBy") {
 				installs[key] = val != "" // an empty one resets it
 				s.install = installs["WantedBy"] || installs["RequiredBy"] || installs["UpheldBy"]
+			}
+			if section == "Unit" && !quotedEmpty(strings.TrimSpace(m[2])) {
+				switch {
+				case strings.HasPrefix(key, "Condition") || strings.HasPrefix(key, "Assert"):
+					s.conds = addUnitCondition(s.conds, key, strings.TrimSpace(m[2]))
+				case slices.Contains([]string{"Requires", "BindsTo", "Requisite", "Wants"}, key) && val != "":
+					s.needs = append(s.needs, [2]string{key, val})
+				}
 			}
 			if section != "Socket" {
 				continue
