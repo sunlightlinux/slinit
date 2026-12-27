@@ -103,11 +103,22 @@ func cgroupNumber(s string) (uint64, bool) {
 
 // ownCgroup is the cgroup slinit is in, the one a child of it starts in.
 func ownCgroup() string {
-	b, _ := os.ReadFile(procSelfCgroup)
+	own, _ := readOwnCgroup()
+	return own
+}
+
+// readOwnCgroup is ownCgroup, the root of the hierarchy with an error where
+// it cannot be read. With no descriptor free it takes one of the reserve.
+func readOwnCgroup() (string, error) {
+	var b []byte
+	err := WithDescriptorReserve(func() (err error) {
+		b, err = os.ReadFile(procSelfCgroup)
+		return err
+	})
 	for _, line := range strings.Split(string(b), "\n") {
 		if own, ok := strings.CutPrefix(line, "0::"); ok && !strings.Contains(own, "..") {
-			return filepath.Join(cgroupRoot, own)
+			return filepath.Join(cgroupRoot, own), nil
 		}
 	}
-	return filepath.Clean(cgroupRoot)
+	return filepath.Clean(cgroupRoot), err
 }

@@ -645,7 +645,7 @@ func killCgroup(cgroupPath string, sig syscall.Signal, left int) error {
 	// Try cgroup.kill (cgroup v2, kernel ≥ 5.14) — sends SIGKILL to the
 	// whole subtree in one atomic write. Only valid for SIGKILL per the
 	// kernel interface contract, and never for a cgroup slinit is in.
-	if sig == syscall.SIGKILL && !CgroupHoldsSelf(cgroupPath) {
+	if sig == syscall.SIGKILL && !CgroupMayHoldSelf(cgroupPath) {
 		// Opened without O_CREAT: on a path that is not a cgroup (no
 		// cgroupfs mounted there, a wrong cgroup-path) WriteFile created
 		// a regular file, "succeeded", and nothing was killed.

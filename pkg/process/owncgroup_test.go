@@ -110,3 +110,55 @@ func TestKillCgroupSparesSelf(t *testing.T) {
 		t.Errorf("the other process: %v, want it killed", err)
 	}
 }
+
+// With no descriptor free the cgroup slinit is in is still known, and where
+// it cannot be read at all no whole cgroup is killed: its processes are, one
+// by one, without slinit.
+func TestOwnCgroupUnreadable(t *testing.T) {
+	setup := func(t *testing.T) (dir, kill string) {
+		dir = ownCgroupAt(t, "/init.scope", ".", "init.scope") + "/init.scope"
+		kill = filepath.Join(dir, "cgroup.kill")
+		if err := os.WriteFile(kill, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir, kill
+	}
+	untouched := func(t *testing.T, kill string) {
+		t.Helper()
+		if b, err := os.ReadFile(kill); err != nil || len(b) != 0 {
+			t.Errorf("cgroup.kill: %q, %v; want it left alone", b, err)
+		}
+	}
+	for _, reserve := range []bool{true, false} {
+		t.Run(fmt.Sprintf("no descriptor, reserve %v", reserve), func(t *testing.T) {
+			dir, kill := setup(t)
+			if reserve {
+				holdReserve(t)
+			}
+			t.Run("", func(t *testing.T) {
+				fillDescriptorTable(t)
+				if !CgroupMayHoldSelf(dir) {
+					t.Error("the own cgroup may be killed whole")
+				}
+				if CgroupHoldsSelf(dir) != reserve {
+					t.Errorf("held %v, want %v", !reserve, reserve)
+				}
+				if err := KillCgroup(dir, syscall.SIGKILL); reserve && err != nil {
+					t.Errorf("KillCgroup: %v", err)
+				}
+			})
+			untouched(t, kill)
+		})
+	}
+	t.Run("no /proc", func(t *testing.T) {
+		dir, kill := setup(t)
+		procSelfCgroup = dir + "/none"
+		if CgroupHoldsSelf(dir) || !CgroupMayHoldSelf(dir) {
+			t.Error("a load is refused, or a kill is not")
+		}
+		if err := KillCgroup(dir, syscall.SIGKILL); err != nil {
+			t.Error(err)
+		}
+		untouched(t, kill)
+	})
+}
