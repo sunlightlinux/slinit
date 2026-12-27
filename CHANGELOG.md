@@ -375,6 +375,11 @@ verified with `git tag -v`.
   with `--cursor-file` or `--show-cursor` held up by a reader that takes
   nothing ends on one `SIGINT`, `SIGTERM` or `SIGHUP`, not two, and keeps
   the cursor.
+- **`slinit-logind`: a process with the pid of a session leader that has
+  exited is not taken for the leader.** Until the session was gone, it was
+  refused a session of its own (*Already running in a session*), was shown
+  as part of the old one, and could be sent the signal of
+  `loginctl kill-session --kill-whom=leader`. On Linux 6.9 and later.
 - **`slinit-logind`: the controller of a session is remembered over a
   restart on newer bus daemons too.** dbus-broker, and dbus-daemon since
   1.15.8, answer who has a name with a process descriptor in the reply, and

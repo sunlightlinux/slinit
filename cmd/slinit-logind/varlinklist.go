@@ -434,7 +434,7 @@ func vlSessionOfPID(pid uint32, recs []SessionRecord) string {
 		return id
 	}
 	for _, r := range recs {
-		if r.LeaderPID == pid {
+		if r.LeaderPID == pid && ledBy(r, callerProc{pid: pid}) {
 			return r.ID
 		}
 	}

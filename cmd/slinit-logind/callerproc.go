@@ -97,12 +97,20 @@ func findSessionByLeaderProc(p callerProc) (string, *SessionRecord) {
 		if !readJSON(f, &rec) || rec.LeaderPID != p.pid {
 			continue
 		}
-		if p.held && rec.LeaderPIDFDID != 0 {
-			if now := p.pidfdID(); now != 0 && now != rec.LeaderPIDFDID {
-				continue
-			}
+		if !ledBy(rec, p) {
+			continue
 		}
 		return rec.ID, &rec
 	}
 	return "", nil
+}
+
+// ledBy says whether p, which has the pid of rec's leader, is that leader:
+// not when its pidfd inode is known to be another than the one recorded.
+func ledBy(rec SessionRecord, p callerProc) bool {
+	if rec.LeaderPIDFDID == 0 {
+		return true
+	}
+	now := p.pidfdID()
+	return now == 0 || now == rec.LeaderPIDFDID
 }

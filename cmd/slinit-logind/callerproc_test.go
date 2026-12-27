@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -268,5 +270,84 @@ func TestCreateSessionCallerExits(t *testing.T) {
 	}
 	if recs := loadSessionRecords(); len(recs) != 0 {
 		t.Errorf("sessions left: %v", recs)
+	}
+}
+
+// A record whose leader has exited is not of the process that has its pid
+// now, whoever asks for a process's session by the number.
+func TestOldLeadersPidLeadsNothing(t *testing.T) {
+	pid := uint32(os.Getpid())
+	me := pidfdID(pid)
+	if me == 0 {
+		t.Skip("no pidfs on this kernel")
+	}
+	idleWorld(t)
+	m := &manager{}
+	for id, want := range map[uint64]bool{0: true, me: true, me + 1: false} {
+		rec := SessionRecord{ID: "c1", UserID: 1000, LeaderPID: pid, LeaderPIDFDID: id}
+		putSession(t, rec)
+		if _, err := m.GetSessionByPID("", pid); (err == nil) != want {
+			t.Errorf("GetSessionByPID, recorded id %d of %d: %v", id, me, err)
+		}
+		if got := vlSessionOfPID(pid, []SessionRecord{rec}); (got != "") != want {
+			t.Errorf("over Varlink, recorded id %d of %d: %q", id, me, got)
+		}
+		// Such a process may open a session of its own.
+		if why := busyReason(pid, "", 0, "user", nil); (why != "") != want {
+			t.Errorf("busy, recorded id %d of %d: %q", id, me, why)
+		}
+	}
+}
+
+// The holder of a lock exits while its session is looked up: what is found
+// is of the process with its pid now, one in a session in the background.
+func TestInhibitorHolderExitsWhileLookedAt(t *testing.T) {
+	idleWorld(t)
+	prev := currentVT.Load()
+	currentVT.Store(1)
+	t.Cleanup(func() { currentVT.Store(prev) })
+	rec := SessionRecord{ID: "c1", UserID: 1000, Class: "user", SeatID: "seat0", VTNr: 2}
+	putSession(t, rec)
+	if sessionIsActive(rec) {
+		t.Fatal("the session is not in the background")
+	}
+	pid, err := pidFromPidfd(dyingCaller(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := &inhibitor{PID: pid, PIDFDID: pidfdID(pid)}
+	if in.PIDFDID == 0 {
+		t.Skip("no pidfs on this kernel")
+	}
+	if !inhibitorHolderActive(in) {
+		t.Error("the lock counts as held from another process's session")
+	}
+}
+
+// KillSession("leader") does not signal a process of the session that has
+// the pid of its leader, which has exited.
+func TestKillLeaderIsNotWhoHasItsPidNow(t *testing.T) {
+	cmd := exec.Command("sleep", "60")
+	done := startInSession(t, cmd)
+	pid := uint32(cmd.Process.Pid)
+	id := pidfdID(pid)
+	if id == 0 {
+		t.Skip("no pidfs on this kernel")
+	}
+	orig := readProcCgroup
+	t.Cleanup(func() { readProcCgroup = orig })
+	readProcCgroup = func(uint32) ([]byte, error) { return []byte("0::/c1\n"), nil }
+	rec := SessionRecord{ID: "c1", LeaderPID: pid, LeaderPIDFDID: id + 1, Scope: "/sys/fs/cgroup/c1"}
+	if err := killLeader(rec, int32(unix.SIGTERM)); !errors.Is(err, unix.ESRCH) {
+		t.Errorf("another process with the leader's pid: %v, want ESRCH", err)
+	}
+	rec.LeaderPIDFDID = id
+	if err := killLeader(rec, int32(unix.SIGKILL)); err != nil {
+		t.Errorf("the leader: %v", err)
+	}
+	<-done
+	// Only the second signal reached it.
+	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signal() != syscall.SIGKILL {
+		t.Errorf("ended by %v, want SIGKILL", cmd.ProcessState)
 	}
 }

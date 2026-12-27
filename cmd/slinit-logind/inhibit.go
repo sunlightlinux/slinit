@@ -542,19 +542,18 @@ func inhibitorHolderActive(in *inhibitor) bool {
 	if in.PID == 0 {
 		return false
 	}
-	if in.PIDFDID != 0 && pidfdID(in.PID) != in.PIDFDID {
+	gone := func() bool { return in.PIDFDID != 0 && pidfdID(in.PID) != in.PIDFDID }
+	if gone() {
 		return true
 	}
-	if _, rec := findSessionByLeaderLocked(in.PID); rec != nil {
-		return sessionIsActive(*rec)
+	rec := SessionRecord{}
+	if _, led := findSessionByLeaderLocked(in.PID); led != nil {
+		rec = *led
+	} else if id := findSessionByCgroup(in.PID); id == "" || !readJSON(sessionFile(id), &rec) {
+		return true
 	}
-	if id := findSessionByCgroup(in.PID); id != "" {
-		var rec SessionRecord
-		if readJSON(sessionFile(id), &rec) {
-			return sessionIsActive(rec)
-		}
-	}
-	return true
+	// Asked again: what was found by the pid was the holder's only then.
+	return sessionIsActive(rec) || gone()
 }
 
 // blockedFor is the strongest block lock on what that applies to a call
