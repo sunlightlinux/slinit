@@ -8,7 +8,7 @@ script inside the guest via a virtio-serial channel, and validates the output.
 ## Usage
 
 ```bash
-# Run all tests (480 cases)
+# Run all tests (482 cases)
 ./tests/functional/run-tests.sh
 
 # Run a single test
@@ -606,6 +606,8 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 616 | bus-name-wait | `bus-name` on a real system bus: a service waits for a bus that comes later and is STARTED when its name appears, not before; its dependent waits as long; a name that never appears fails the start at `start-timeout` (4.24.0). Needs the bus image |
 | 617 | chained-restart-held | a service whose end both stops (`propagates-stop-to`) and starts (`chain-to`, `always-chain`) another one restarts it, also where a hard dependent or a `waits-for` holds that one (4.25.0) |
 | 618 | pinned-job-timeout | `job-timeout-sec` fails a start made with `start --pin`, and the pin goes with it (4.25.0) |
+| 627 | remain-after-exit | `remain-after-exit` from converted units with `RemainAfterExit=yes`, one `Type=simple` and one like `rc-local.service`: started without a main process, the process left in the cgroup alive until the stop, which ends it and runs `ExecStop=`/`ExecStopPost=`; a failing command is not kept (4.25.0) |
+| 628 | sandbox-hooks | `sandbox-hooks` from a converted unit: `ExecStartPre=`, `ExecStartPost=` and `ExecStopPost=` have the read-only `/etc`, the bounding set, no-new-privs and the system call filter of `ExecStart=`; a `+` line has none of them (4.25.0) |
 | 634 | journal-kmsg-writers | what a process writes to `/dev/kmsg` is logged under the name and pid it gives, with the kernel's `\xNN` for a backslash and a non-ASCII letter undone |
 | 635 | journalctl-follow-verify | an ended `-f --cursor-file` stores its cursor and the next one goes on after it; `--verify` does not pass for a journal it was not told of; a device node matches what the kernel logged for the devices it is on |
 | 644 | links-and-numeric-user | with `fs.protected_hardlinks` off, a file with a second name is left alone by `slinit-tmpfiles` and as a pidfile, while a plain one, one just made and one of `/proc` are written (4.25.0); `slinit-supervise-daemon --user UID` gives the daemon that user's group |
@@ -617,8 +619,6 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 656 | automount-unit | a `.automount` unit (4.25.0): nothing is mounted until the first access, which mounts what the `.mount` unit says; an idle one is unmounted after `TimeoutIdleSec=` and mounted again; nothing is left after the stop; skips without `autofs4.ko` |
 | 659 | system-credentials | SMBIOS OEM strings and `systemd.set_credential=` on the kernel command line reach services through `load-credential = NAME`, `import-credential` and `condition-credential` (4.25.0); a `set-credential` is the default; `/run/credentials/@system` is root's alone and read-only |
 | 660 | first-boot | `condition-first-boot` keeps the answer the boot began with although a service writes `/etc/machine-id` in the middle of it; after the boot the file counts (4.25.0) |
-| 627 | remain-after-exit | `remain-after-exit` from converted units with `RemainAfterExit=yes`, one `Type=simple` and one like `rc-local.service`: started without a main process, the process left in the cgroup alive until the stop, which ends it and runs `ExecStop=`/`ExecStopPost=`; a failing command is not kept (4.25.0) |
-| 628 | sandbox-hooks | `sandbox-hooks` from a converted unit: `ExecStartPre=`, `ExecStartPost=` and `ExecStopPost=` have the read-only `/etc`, the bounding set, no-new-privs and the system call filter of `ExecStart=`; a `+` line has none of them (4.25.0) |
 
 ## How It Works
 

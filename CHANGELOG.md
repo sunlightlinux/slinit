@@ -659,6 +659,19 @@ verified with `git tag -v`.
   dead process.** The kernel gives the exit status to the tracer first, and
   until the tracer took it slinit asked for it without a pause. It asks at
   most every quarter of a second now.
+- **A start that takes back the stop of an `exit-type = cgroup` service
+  whose main process has ended keeps its run as it is.** Asked for while
+  the stop still waited for a dependent, it was taken for the start of a
+  new run: a milestone that had been stopped since was started again, and
+  the `stop-command` and `finish-command` no longer found the
+  `$TRIGGER_*` and `$MONITOR_*` variables of the run they ended.
+
+- **A `bgprocess` service with `kill-all-on-stop` keeps its daemon.**
+  When the launcher had ended, everything in the service's cgroup was
+  killed, as after a launcher that failed: the daemon it had just forked
+  went with it, and the service stopped again. What a launcher leaves in
+  the cgroup is killed now when it failed, when no daemon is found, and
+  once the daemon has ended.
 
 ### Performance
 
@@ -746,22 +759,6 @@ verified with `git tag -v`.
   capability or a system call the unit gives up, fails now as it does
   under systemd; `ExecStartPre=+` runs it outside. A file converted
   earlier is not affected.
-
-### Fixed
-
-- **A start that takes back the stop of an `exit-type = cgroup` service
-  whose main process has ended keeps its run as it is.** Asked for while
-  the stop still waited for a dependent, it was taken for the start of a
-  new run: a milestone that had been stopped since was started again, and
-  the `stop-command` and `finish-command` no longer found the
-  `$TRIGGER_*` and `$MONITOR_*` variables of the run they ended.
-
-- **A `bgprocess` service with `kill-all-on-stop` keeps its daemon.**
-  When the launcher had ended, everything in the service's cgroup was
-  killed, as after a launcher that failed: the daemon it had just forked
-  went with it, and the service stopped again. What a launcher leaves in
-  the cgroup is killed now when it failed, when no daemon is found, and
-  once the daemon has ended.
 
 ## [4.24.2] — 2026-12-26
 
