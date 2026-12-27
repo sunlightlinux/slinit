@@ -8,7 +8,7 @@ script inside the guest via a virtio-serial channel, and validates the output.
 ## Usage
 
 ```bash
-# Run all tests (469 cases)
+# Run all tests (480 cases)
 ./tests/functional/run-tests.sh
 
 # Run a single test
@@ -606,6 +606,8 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 616 | bus-name-wait | `bus-name` on a real system bus: a service waits for a bus that comes later and is STARTED when its name appears, not before; its dependent waits as long; a name that never appears fails the start at `start-timeout` (4.24.0). Needs the bus image |
 | 617 | chained-restart-held | a service whose end both stops (`propagates-stop-to`) and starts (`chain-to`, `always-chain`) another one restarts it, also where a hard dependent or a `waits-for` holds that one (4.25.0) |
 | 618 | pinned-job-timeout | `job-timeout-sec` fails a start made with `start --pin`, and the pin goes with it (4.25.0) |
+| 634 | journal-kmsg-writers | what a process writes to `/dev/kmsg` is logged under the name and pid it gives, with the kernel's `\xNN` for a backslash and a non-ASCII letter undone |
+| 635 | journalctl-follow-verify | an ended `-f --cursor-file` stores its cursor and the next one goes on after it; `--verify` does not pass for a journal it was not told of; a device node matches what the kernel logged for the devices it is on |
 | 644 | links-and-numeric-user | with `fs.protected_hardlinks` off, a file with a second name is left alone by `slinit-tmpfiles` and as a pidfile, while a plain one, one just made and one of `/proc` are written (4.25.0); `slinit-supervise-daemon --user UID` gives the daemon that user's group |
 | 645 | log-file-links | the same for a service's `logfile` and `lock-file` in a directory others can write (4.25.0): one with a second name fails the start and is left as it is; one made by the start works, and 20 restarts while it is being written to |
 | 652 | path-unit-glob | A `.path` unit's `PathExistsGlob=/run/test-652/*.{req,job}` (4.25.0): names that do not match start nothing, each file that does starts the service once with `TRIGGER_PATH` naming it, and `list-paths` shows the pattern |
