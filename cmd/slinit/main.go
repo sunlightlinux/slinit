@@ -1569,10 +1569,7 @@ func main() {
 	}
 
 	// Create and configure the loader
-	loader := config.NewDirLoader(serviceSet, dirs)
-	loader.SetPlatform(detectedPlatform)
-	loader.SetHoldsDaemon(process.CgroupHoldsSelf)
-	loader.SetVTTYDir(service.VTTYSocketDir(!systemMode))
+	loader := newDaemonLoader(serviceSet, dirs, detectedPlatform, !systemMode)
 
 	// Configure conf.d overlay directories.
 	// Default (--conf-dir not passed) keeps built-in /etc/slinit.conf.d,

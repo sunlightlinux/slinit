@@ -183,6 +183,17 @@ func TestSharedCgroupKillAfterReload(t *testing.T) {
 			t.Errorf("step %d: %q, want %q", i, by(), step.want)
 		}
 	}
+	bg := service.NewBGProcessService(set, "a")
+	bg.Record().SetCgroupPath("/sys/fs/cgroup/w")
+	set.AddService(bg)
+	for _, step := range []struct {
+		exit service.ExitType
+		want string
+	}{{service.ExitTypeMain, ""}, {service.ExitTypeCgroup, found}, {service.ExitTypeMain, ""}} {
+		if bg.SetExitType(step.exit); by() != step.want {
+			t.Errorf("bgprocess, exit-type %v: %q, want %q", step.exit, by(), step.want)
+		}
+	}
 }
 
 // Thousands of services in one cgroup that none of them signals: the check of
