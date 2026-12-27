@@ -153,6 +153,37 @@ func (ss *ServiceSet) cgroupClaimed(dir, except string, paths func(*ServiceRecor
 	return nil, ""
 }
 
+// CgroupSignalledBy returns a service, not the one named except, that
+// signals its whole cgroup at a stop (kill-all-on-stop, kill-mode), where
+// that is dir or holds it, and that cgroup; nil if there is none.
+func (ss *ServiceSet) CgroupSignalledBy(dir, except string) (Service, string) {
+	x := ss.lockCgroups()
+	defer x.mu.Unlock()
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		for svc := range x.at[d] {
+			r := svc.Record()
+			// The shared default cgroup is never signalled as a service's.
+			if svc.Name() != except && filepath.Clean(r.configuredCgroup().own) == d && r.signalsWholeCgroup() {
+				return svc, d
+			}
+		}
+		if d == filepath.Dir(d) {
+			return nil, ""
+		}
+	}
+}
+
+// signalsWholeCgroup reports a setting that has a stop signal every
+// process of its cgroup.
+func (sr *ServiceRecord) signalsWholeCgroup() bool {
+	switch sr.Type() {
+	case TypeProcess, TypeBGProcess, TypeScripted:
+	default:
+		return false
+	}
+	return sr.Flags.KillAllOnStop || sr.killMode == KillModeControlGroup || sr.killMode == KillModeMixed
+}
+
 // cgroupSpawner returns a service other than except that puts processes
 // directly into dir (spawnCgroups), or nil.
 func (ss *ServiceSet) cgroupSpawner(dir string, except *ServiceRecord) *ServiceRecord {

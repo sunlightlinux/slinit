@@ -1934,7 +1934,11 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 	if msg := dl.managedOOMCgroupProblem(name, desc); msg != "" {
 		return &ServiceLoadError{ServiceName: name, Message: msg}
 	}
+	if msg := rootCgroupProblem(desc); msg != "" {
+		return &ServiceLoadError{ServiceName: name, Message: msg}
+	}
 	dl.warnSharedCgroupSettings(name, desc)
+	dl.warnCgroupKillsOthers(name, desc)
 	dropForeignSliceSettings(name, desc)
 	warnCapsOutsideBounding(name, desc)
 	warnInterfacesOfOtherNetns(name, desc)

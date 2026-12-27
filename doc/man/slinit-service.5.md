@@ -3749,6 +3749,16 @@ kernel stacks filters and takes the most restrictive result.
     systemd unit loaded directly that sets resource-control directives
     and no **Slice=** gets *system.slice*, as systemd gives it.
 
+    The cgroup is taken for the service's own: what signals all of it
+    (**kill-all-on-stop**, **kill-mode** = *control-group* or *mixed*,
+    **exit-type** = *cgroup*) reaches every process in it and below it,
+    another service's too. Since 4.25.0 a description that has one of
+    these, or **delegate**, with the root of the hierarchy
+    (*/sys/fs/cgroup*, or a directory above it) is refused, for a stop
+    would signal every process of the machine; and the loader and
+    **slinit-check** warn where the cgroup is, or holds, that of another
+    loaded service or the **\--cgroup-path** one.
+
     The kernel does not let a cgroup both hold processes and limit the
     cgroups below it. So a service in a cgroup below the one another
     loaded service runs in, whether that one is started or not, runs

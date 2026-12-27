@@ -188,6 +188,14 @@ verified with `git tag -v`.
   path, where systemd would: it would hide what is in the directory now.
   Started by something else, it comes before the service. A note names it; add `depends-on:` or start it by name to have it. A mask on
   the mount unit, or a slinit description of its name, keeps it out.
+- **`cgroup = /sys/fs/cgroup` is refused with a setting that signals the
+  whole cgroup** (`kill-all-on-stop`, `kill-mode = control-group` or
+  `mixed`, `exit-type = cgroup`) **or with `delegate`.** The root of the
+  hierarchy has every process of the machine in it, and a stop of the
+  service signalled them all, slinit too. Compat: such a file no longer
+  loads; give the service a cgroup of its own (`slice = system.slice`), or
+  take the setting out. A `cgroup =` that is, or holds, another service's
+  loads as before, with a warning where a stop of one signals the other.
 - **A service's `After=`, `Before=`, `Requires=`, `BindsTo=`, `Wants=` and
   `PartOf=` follow the `.mount`, `.automount` and `.swap` units they name.**
   The names were dropped with a note. Compat: a service that names such a
