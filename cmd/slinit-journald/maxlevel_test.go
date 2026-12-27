@@ -59,6 +59,36 @@ func TestMaxLevelMarkerStaysBeforeLost(t *testing.T) {
 	}
 }
 
+// The boot's first event is lost and only events that are left out follow:
+// there was no marker, and PID 1 wrote no shutdown tail.
+func TestMaxLevelMarkerWhenFirstIsLost(t *testing.T) {
+	captureWarnings(t)
+	const boot = "44444444444444444444444444444444"
+	level := journal.PriorityWarning
+	marker := filepath.Join(t.TempDir(), "marker")
+	sink := &fullSink{err: os.ErrPermission}
+	g := &guardedSink{inner: sink, currentDir: t.TempDir(), format: "binary", markerPath: marker, maxLevel: &level, flushDelay: time.Hour}
+	send := func(mts int64, p journal.Priority) error {
+		return g.Handle(&journal.Event{BootID: boot, Ts: 1795260900e9 + mts, Mts: mts, Prio: p, Msg: "m"})
+	}
+	if err := send(5, journal.PriorityError); err == nil {
+		t.Fatal("the sink took an event it should refuse")
+	}
+	sink.err = os.ErrClosed
+	if err := send(6, journal.PriorityError); err == nil {
+		t.Fatal("the sink took an event it should refuse")
+	}
+	if err := send(7, journal.PriorityInfo); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := journald.ReadPersistedMarker(marker); err != nil || m.Mts != 4 {
+		t.Errorf("marker %+v, %v, want one just before the first lost, 4", m, err)
+	}
+}
+
 // With -max-level-store the daemon and what PID 1 writes after it store
 // the same events, also when the boot had stored none.
 func TestMaxLevelStore(t *testing.T) {

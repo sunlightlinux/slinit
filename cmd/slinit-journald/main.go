@@ -177,6 +177,11 @@ func (g *guardedSink) Handle(evt *journal.Event) error {
 	if err == nil && evt.BootID != "" && !(skip && g.lost.n != 0) {
 		g.lastBoot, g.lastMts = evt.BootID, evt.Mts
 	}
+	// When the first one of all is lost, the skipped ones after it do not
+	// make a marker: it stands just before the lost one.
+	if err != nil && g.maxLevel != nil && g.lastBoot == "" && evt.BootID != "" {
+		g.lastBoot, g.lastMts = evt.BootID, evt.Mts-1
+	}
 	g.flushOnce.Do(func() {
 		delay := g.flushDelay
 		if delay == 0 {

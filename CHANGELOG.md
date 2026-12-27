@@ -309,6 +309,10 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- With `-max-level-store`, `slinit-journald` wrote no marker when the first
+  event of a boot could not be stored and only events that are not to be
+  stored followed, so nothing was written at the end of the shutdown. The
+  marker now stands just before the first event that was lost.
 - `slinit-journalctl -M NAME --verify` of a machine registered with
   `ROOT=/` verified this host's journal files under the container's name.
   A registered root that is this host's is left out, as the root of the
