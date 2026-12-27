@@ -193,15 +193,10 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 
 	if carried != nil {
 		if lockForks() {
-			err := carried.Inherit(true)
-			if err == nil {
-				err = execFunc(execPath, injectFlag(argv, "--"+process.StoredFDsOption+"=", strconv.Itoa(carried.List())), os.Environ())
-				_ = carried.Inherit(false)
-				syscall.ForkLock.RUnlock()
+			executed, err := execCarrying(execPath, argv, carried)
+			if executed {
 				return err
 			}
-			_ = carried.Inherit(false)
-			syscall.ForkLock.RUnlock()
 			logger.Error("Stored descriptors for after the soft reboot: %v, going on without them", err)
 		} else {
 			logger.Error("Stored descriptors for after the soft reboot: a child process has been starting for %v, going on without them", forkLockWait)
@@ -218,6 +213,20 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// syscall.Exec replaces the current process image entirely.
 	// If successful, this function never returns.
 	return execFunc(execPath, argv, os.Environ())
+}
+
+// execCarrying executes path with the descriptors of carried open. It returns
+// only when the exec failed, or with false when it was not tried. The caller
+// has locked the forks (lockForks). They are free again on every way out, a
+// panic as well: the reboot after it starts children.
+func execCarrying(path string, argv []string, carried *process.Carried) (executed bool, err error) {
+	defer syscall.ForkLock.RUnlock()
+	defer func() { _ = carried.Inherit(false) }()
+	if err := carried.Inherit(true); err != nil {
+		return false, err
+	}
+	argv = injectFlag(argv, "--"+process.StoredFDsOption+"=", strconv.Itoa(carried.List()))
+	return true, execFunc(path, argv, os.Environ())
 }
 
 // forkLockWait is what a fork under way gets to end before the exec. A var

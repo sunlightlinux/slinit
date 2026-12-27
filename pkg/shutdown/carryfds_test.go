@@ -243,3 +243,22 @@ func TestSoftRebootWithAStoredFDItCannotPass(t *testing.T) {
 		t.Errorf("argv %q, %v", argv, err)
 	}
 }
+
+// A panic on the way to the exec is caught further up, and ends in a reboot
+// that starts children: none of them is kept from it, or gets a descriptor.
+func TestSoftRebootPanicLetsForksGo(t *testing.T) {
+	open := carrying(t)
+	execFunc = func(string, []string, []string) error { panic("at the exec") }
+	func() {
+		defer func() {
+			if r := recover(); r != "at the exec" {
+				t.Errorf("recovered %v", r)
+			}
+		}()
+		_ = SoftReboot(testLogger(), nil)
+	}()
+	if got := open(); got != "" {
+		t.Errorf("%q still open", got)
+	}
+	canFork(t)
+}
