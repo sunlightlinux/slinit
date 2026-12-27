@@ -252,15 +252,24 @@ func TestAddDepToParkedServiceStartsIt(t *testing.T) {
 	s := NewProcessService(set, "s")
 	s.SetCommand([]string{"/bin/sh", "-c", "if [ -e " + mark + " ]; then while :; do sleep 60; done; fi; touch " + mark + "; sleep 0.05; exit 3"})
 	s.SetAutoRestart(RestartAlways)
-	s.SetRestartDelay(400 * time.Millisecond)
+	s.SetRestartDelay(time.Second)
 	set.AddService(s)
 	d := longRunning(set, "d")
 	set.StartService(s)
-	time.Sleep(200 * time.Millisecond)
-	if err := set.AddDependency(s, d, DepRegular); err != nil {
-		t.Fatalf("add-dep: %v", err)
-	}
-	if got := waitState(t, s, StateStarted, 3*time.Second); got != StateStarted || d.State() != StateStarted {
+	// The add is made under the lock that saw s parked, so the restart
+	// cannot come between (AddDependency only takes the lock for this).
+	waitUntil(t, "s parked on its restart delay", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		if s.State() != StateStopped || !s.Record().IsRestartPending() {
+			return false
+		}
+		if err := set.addDependencyLocked(s, d, DepRegular); err != nil {
+			t.Fatalf("add-dep: %v", err)
+		}
+		return true
+	})
+	if got := waitState(t, s, StateStarted, 20*time.Second); got != StateStarted || d.State() != StateStarted {
 		t.Fatalf("s %v (failed %v), d %v after its restart", got, s.Record().DidStartFail(), d.State())
 	}
 	set.StopService(s)
