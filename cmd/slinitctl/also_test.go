@@ -155,12 +155,29 @@ func TestPresetAliasName(t *testing.T) {
 	off.want("disable", off.run([]string{"nick.service"}, false, off.presets), 0)
 }
 
+// /etc may have each of two units' names lead to the other's file.
+func TestPresetCrossedAliases(t *testing.T) {
+	r := newPresetRoot(t, map[string]string{"x.service": presetInstall, "y.service": presetInstall},
+		map[string]string{"usr-preset/a.preset": "enable y.service\ndisable *\n"})
+	etc := t.TempDir()
+	for from, to := range map[string]string{"x.service": "y.service", "y.service": "x.service"} {
+		if err := os.Symlink(filepath.Join(r.unitDirs[0], to), filepath.Join(etc, from)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.unitDirs = append([]string{etc}, r.unitDirs...)
+	r.want("x is y", r.run([]string{"x"}, false, r.presets), 0, "y")
+	// The rule for x: disabled, and the link of the name given with it.
+	r.want("y is x", r.run([]string{"y"}, false, r.presets), 0)
+}
+
 // What the targets that sysinit.target and multi-user.target want in turn
 // want starts at boot.
 func TestAlsoBootTargets(t *testing.T) {
 	for target, boot := range map[string]bool{
 		"cryptsetup.target": true, "veritysetup.target": true, "integritysetup.target": true, "remote-cryptsetup.target": true,
 		"remote-veritysetup.target": true, "remote-integritysetup.target": true, "graphical-session.target": false,
+		"clonesetup.target": true, "imports.target": true, "machines.target": true,
 	} {
 		r := newPresetRoot(t, map[string]string{
 			"a.service": alsoInstall + "b.service\n", "b.service": presetUnit + "[Install]\nWantedBy=" + target + "\n",

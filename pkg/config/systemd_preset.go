@@ -188,12 +188,13 @@ func ReadSystemdInstall(scope *ManagerScope, unit, path string, dirs []string) (
 // service. The others start when something asks (network-online.target, a
 // device's bluetooth.target), at another time (reboot.target), or with the
 // desktop session, not the user's manager (graphical-session.target). The
-// remote-* ones are wanted by multi-user.target, by systemd's own preset.
+// remote-* ones and machines.target are wanted by multi-user.target, by
+// systemd's own preset.
 var sdBootTargets = []string{
 	"default.target", "multi-user.target", "graphical.target", "basic.target", "sysinit.target", "local-fs.target",
-	"remote-fs.target", "swap.target", "cryptsetup.target", "veritysetup.target", "integritysetup.target",
+	"remote-fs.target", "swap.target", "cryptsetup.target", "veritysetup.target", "integritysetup.target", "clonesetup.target",
 	"remote-cryptsetup.target", "remote-veritysetup.target", "remote-integritysetup.target",
-	"sockets.target", "timers.target", "paths.target",
+	"sockets.target", "timers.target", "paths.target", "imports.target", "machines.target",
 	"slices.target", "getty.target", "runlevel2.target", "runlevel3.target", "runlevel4.target", "runlevel5.target",
 }
 

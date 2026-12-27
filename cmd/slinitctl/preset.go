@@ -203,6 +203,12 @@ func (p *presetter) unitFile(unit string) string {
 
 // apply notes the service svc to enable or disable, as the rules say of unit.
 func (p *presetter) apply(unit, svc string, all bool) error {
+	return p.applyAs(unit, svc, all, false)
+}
+
+// applyAs is apply; aliased says that unit was found by another name of it.
+// It is not looked up again: two links in /etc may name each other's units.
+func (p *presetter) applyAs(unit, svc string, all, aliased bool) error {
 	native, masked := p.described(svc)
 	if masked {
 		info("%s is masked; left as it is.\n", unit)
@@ -221,14 +227,14 @@ func (p *presetter) apply(unit, svc string, all bool) error {
 			}
 			return errors.New("no such service or unit, or it is masked")
 		}
-		if t, err := filepath.EvalSymlinks(path); err == nil && filepath.Base(t) != filepath.Base(path) {
+		if t, err := filepath.EvalSymlinks(path); err == nil && !aliased && filepath.Base(t) != filepath.Base(path) {
 			if all {
 				return nil // another name of a unit: that one's own turn comes, or came
 			}
 			// The unit itself is what is enabled, as with enable.
 			if t = filepath.Base(t); !strings.Contains(unit, "@") && config.SystemdUnitTypeLoads(t) && p.unitFile(t) != "" {
 				n := len(p.disable)
-				if err := p.apply(t, strings.TrimSuffix(t, ".service"), all); err != nil {
+				if err := p.applyAs(t, strings.TrimSuffix(t, ".service"), all, true); err != nil {
 					return err
 				}
 				if len(p.disable) > n {
