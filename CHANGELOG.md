@@ -188,6 +188,13 @@ verified with `git tag -v`.
   path, where systemd would: it would hide what is in the directory now.
   Started by something else, it comes before the service. A note names it; add `depends-on:` or start it by name to have it. A mask on
   the mount unit, or a slinit description of its name, keeps it out.
+- **`slinitctl enable` and `disable` follow `Also=` of a systemd unit**,
+  as `systemctl` does, and `preset` does when it enables. Compat: with
+  `vmtoolsd` its `vgauthd` is now enabled, and disabled, too; before, only
+  the service named was. A unit that no target of the boot wants
+  (`NetworkManager-wait-online`) is left out with a warning, as slinit
+  would start it at every boot; what is missing or does not start is a
+  warning too, and the exit status is that of the services named.
 - **`cgroup = /sys/fs/cgroup` is refused with a setting that signals the
   whole cgroup** (`kill-all-on-stop`, `kill-mode = control-group` or
   `mixed`, `exit-type = cgroup`) **or with `delegate`.** The root of the

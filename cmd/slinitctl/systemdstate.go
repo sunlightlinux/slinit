@@ -393,7 +393,8 @@ type enableOpts struct {
 // with --now, the services enabled are started once all of them are.
 // disable goes on past a name it cannot disable, as systemctl's does,
 // and with --now stops the ones it disabled once all are. With one name
-// each is what it always was.
+// each is what it always was. The units that Also= of a systemd unit names
+// follow it (enableDisableAlso), but are not started or stopped by --now.
 func enableDisableEach(conn net.Conn, enable bool, names []string, now bool, o enableOpts) error {
 	if enable && !peerIsDinit {
 		if err := checkEachServiceArg(names, func(name string) error {
@@ -416,6 +417,9 @@ func enableDisableEach(conn net.Conn, enable bool, names []string, now bool, o e
 		}
 		return err
 	})
+	if !peerIsDinit {
+		enableDisableAlso(conn, enable, names, done, o)
+	}
 	if !now || len(done) == 0 {
 		return err
 	}

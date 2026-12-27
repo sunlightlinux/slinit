@@ -628,6 +628,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 660 | first-boot | `condition-first-boot` keeps the answer the boot began with although a service writes `/etc/machine-id` in the middle of it; after the boot the file counts (4.25.0) |
 | 696 | protect-clock-devices | a systemd unit with `ProtectClock=yes` and `DevicePolicy=closed` (4.25.0): the RTC opens for reading, not for writing, and `/dev/kmsg` does not open; with `ProtectClock=no` the RTC does not open either; skips without an RTC |
 | 671 | service-names-mount | mount units in a `.service`'s `Requires=` and `After=` (4.25.0): one of `/etc` is mounted before the service runs and stays when it stops; a package's is not mounted for the service, which comes after it when something else starts it; names no unit loads for, and `-.mount`, are left out |
+| 672 | enable-also | `slinitctl enable` of a systemd unit enables and starts what its `Also=` names, and what that names in turn (4.25.0); a unit wanted by `network-online.target` alone and a missing one are warnings; `disable` takes them back |
 
 ## How It Works
 

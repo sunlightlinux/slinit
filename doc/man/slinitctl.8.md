@@ -925,8 +925,10 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     **DefaultInstance=**. **preset-all** goes through the systemd units
     alone, not slinit's own descriptions or units they stand in for, and
     fails where there is no preset file. **\--preset-mode** is
-    *enable-only*, *disable-only* or *full*, the default. **Also=** and
-    **Alias=** are not followed, as **enable** does not.
+    *enable-only*, *disable-only* or *full*, the default. The units that
+    **Also=** of an enabled one names are enabled with it, as by
+    **enable**, whatever the rules say of them; those of a disabled one
+    are not disabled. **Alias=** is not followed.
 
 **mask** [**\--now**] *service*..., **unmask** *service*...
 :   Refuse every start of a service — by hand, as a dependency, at boot —
@@ -1378,6 +1380,19 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     enabled (since 4.15.0; extra names used to be ignored), online and
     offline.
 
+    For a systemd unit, the units that **Also=** in its **[Install]**
+    section names are enabled too, and those they name in turn (since
+    4.25.0), as by **systemctl enable**: the ones a target of the boot
+    wants (*multi-user.target*, *sockets.target*, *timers.target* and the
+    like), or a unit enabled with them. One that something else wants,
+    such as *network-online.target* or *reboot.target*, is left out with a
+    warning, since a service enabled in slinit starts at boot. A **.timer**
+    or **.path** stands for a service that nothing else starts. A unit that
+    is missing, masked or does not start is a warning, not an error.
+    **\--now** and **\--offline** do not follow **Also=**, nor does a
+    service with a slinit description of its own. No link is made for
+    **Alias=**; slinit follows one that is there.
+
     With **\--offline**, nothing is started: the service files in *dir*
     are read to find the same directory, and the symlink is written
     there. Since the daemon's fallback directory would never be read,
@@ -1399,6 +1414,9 @@ since 4.15.0) (since 4.6.0). systemctl's **check** is
     up, with a note, and **stop** is what stops it, along with whatever
     depends on it. Since 3.14.0 it waits for the stop, and no longer
     ends an explicit start or takes down what depends on *service*.
+    The units that **Also=** of a systemd unit names, and that are
+    enabled, are disabled with it (since 4.25.0), as by **systemctl
+    disable**, also where another unit named them too.
     **\--no-wait** returns at once. With **\--offline**, only the
     symlink is removed, from the directory **enable** would use (a
     missing link is reported, not an error).

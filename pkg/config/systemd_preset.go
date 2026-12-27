@@ -127,19 +127,27 @@ func SystemdPresetOf(rules []SystemdPresetRule, unit string) (action string, ins
 
 // SystemdInstall is what a unit's [Install] section says of enabling it.
 type SystemdInstall struct {
-	Installs        bool   // WantedBy=, RequiredBy=, UpheldBy=, Alias= or Also=: there is something to enable
-	Wanted          bool   // one of the first three
-	DefaultInstance string // DefaultInstance=, "" for none
+	Installs        bool     // WantedBy=, RequiredBy=, UpheldBy=, Alias= or Also=: there is something to enable
+	WantedBy        []string // the units of the first three
+	Also            []string // Also=: the units enabled and disabled with this one
+	DefaultInstance string   // DefaultInstance=, "" for none
 }
 
-// ReadSystemdInstall reads the [Install] section of the unit at path, with
-// its drop-ins from dirs.
-func ReadSystemdInstall(scope *ManagerScope, path string, dirs []string) (SystemdInstall, error) {
-	texts, _, _, err := readUnitAndDropins(nil, scope, path, dirs, filepath.Base(path))
+// ReadSystemdInstall reads the [Install] section of unit, whose file (its
+// template's, for an instance) is path, with its drop-ins from dirs.
+func ReadSystemdInstall(scope *ManagerScope, unit, path string, dirs []string) (SystemdInstall, error) {
+	texts, _, _, err := readUnitAndDropins(nil, scope, path, dirs, unit)
 	if err != nil {
 		return SystemdInstall{}, err
 	}
 	set := map[string]string{}
+	wanted := map[string][]string{}
+	var in SystemdInstall
+	spec := &SystemdConfig{svcName: strings.TrimSuffix(unit, ".service"), specUnit: unit, scope: scope, live: true}
+	units := func(key, val string) []string {
+		val, _ = expandUnitRefs(spec, key, val)
+		return strings.Fields(val)
+	}
 	for _, text := range texts {
 		section := ""
 		for _, raw := range joinSystemdLines(text) {
@@ -150,15 +158,43 @@ func ReadSystemdInstall(scope *ManagerScope, path string, dirs []string) (System
 			if m := sectionRe().FindStringSubmatch(line); m != nil {
 				section = m[1]
 			} else if m := kvRe().FindStringSubmatch(line); m != nil && section == "Install" {
-				// The lists are reset by an empty line, as in applyInstallKey.
-				set[m[1]] = strings.TrimSpace(m[2])
+				key, val := m[1], strings.TrimSpace(m[2])
+				switch key {
+				case "WantedBy", "RequiredBy", "UpheldBy":
+					// An empty line resets the list, as in applyInstallKey.
+					if val == "" {
+						wanted[key] = nil
+					}
+					wanted[key] = append(wanted[key], units(key, val)...)
+				case "Also":
+					// Nothing takes one back (config_parse_also).
+					in.Also = append(in.Also, units(key, val)...)
+				default:
+					set[key] = val
+				}
 			}
 		}
 	}
-	in := SystemdInstall{Wanted: set["WantedBy"]+set["RequiredBy"]+set["UpheldBy"] != ""}
-	in.Installs = in.Wanted || set["Alias"]+set["Also"] != ""
+	in.WantedBy = slices.Concat(wanted["WantedBy"], wanted["RequiredBy"], wanted["UpheldBy"])
+	in.Installs = len(in.WantedBy)+len(in.Also) > 0 || set["Alias"] != ""
 	if d := set["DefaultInstance"]; d != "" && !strings.ContainsAny(d, "%/@ ") && ValidateServiceName("x@"+d) == nil {
 		in.DefaultInstance = d
 	}
 	return in, nil
+}
+
+// sdBootTargets are the targets every boot of systemd reaches, in the system
+// instance or a user's: a unit one of them wants is started by slinit's boot
+// service. The others start when something asks (network-online.target, a
+// device's bluetooth.target) or at another time (reboot.target).
+var sdBootTargets = []string{
+	"default.target", "multi-user.target", "graphical.target", "basic.target", "sysinit.target", "local-fs.target",
+	"remote-fs.target", "swap.target", "cryptsetup.target", "sockets.target", "timers.target", "paths.target",
+	"slices.target", "getty.target", "runlevel2.target", "runlevel3.target", "runlevel4.target", "runlevel5.target",
+}
+
+// StartsAtBoot reports whether enabling the unit has systemd start it at
+// boot: a target of the boot wants it, or a unit for which enabled holds.
+func (in SystemdInstall) StartsAtBoot(enabled func(unit string) bool) bool {
+	return slices.ContainsFunc(in.WantedBy, func(u string) bool { return slices.Contains(sdBootTargets, u) || enabled(u) })
 }

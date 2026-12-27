@@ -2277,8 +2277,8 @@ func applyInstallKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		if len(also) == 0 {
 			return nil
 		}
-		return []SystemdWarning{{"NOTE", fmt.Sprintf("[Install] Also=%s — systemctl enable enables these with the service; "+
-			"`slinitctl enable` enables the service alone", strings.Join(also, " "))}}
+		return []SystemdWarning{{"NOTE", fmt.Sprintf("[Install] Also=%s — `slinitctl enable` enables these with the service when it loads it "+
+			"from the unit, as systemctl does; with this file, enable them by name", strings.Join(also, " "))}}
 	case "Alias":
 		for _, a := range strings.Fields(val) {
 			if n, ok := strings.CutSuffix(a, ".service"); ok {

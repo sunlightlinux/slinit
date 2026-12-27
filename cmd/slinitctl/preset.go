@@ -28,7 +28,15 @@ type presetter struct {
 	from     string   // --from
 	mode     string   // --preset-mode
 	rules    []config.SystemdPresetRule
+	// What the rules say of the names gone through: the links to remove,
+	// then those to make, as systemd's execute_preset has it. The units
+	// that Also= of one enabled names are enabled in any case.
+	disable, enable []presetLink
 }
+
+// presetLink is a service to enable or disable, and the directory of its
+// description, "" for a unit's.
+type presetLink struct{ dir, svc string }
 
 const presetModes = "full, enable-only or disable-only"
 
@@ -84,7 +92,45 @@ func (p *presetter) run(names []string, all bool, presetDirs []string) int {
 			rc = fail(fmt.Errorf("preset %s: %w", n, err))
 		}
 	}
+	for _, l := range p.disable {
+		if err := p.link(l.dir, l.svc, false); err != nil {
+			rc = fail(fmt.Errorf("preset %s: %w", l.svc, err))
+		}
+	}
+	for _, l := range p.enable {
+		if err := p.link(l.dir, l.svc, true); err != nil {
+			rc = fail(fmt.Errorf("preset %s: %w", l.svc, err))
+			continue
+		}
+		if l.dir != "" {
+			continue
+		}
+		for _, s := range p.also(l.svc, true) {
+			dir, masked := p.described(s)
+			if masked || all && dir != "" {
+				continue // the administrator's word
+			}
+			if err := p.link(dir, s, true); err != nil {
+				fmt.Fprintf(os.Stderr, "slinitctl: Warning: %s, which goes with %s (Also=): %v\n", s, l.svc, err)
+			}
+		}
+	}
+	p.disable, p.enable = nil, nil
 	return rc
+}
+
+// described is the service directory with a description of svc, "" where
+// there is none, and whether svc is masked instead.
+func (p *presetter) described(svc string) (dir string, masked bool) {
+	for _, d := range p.svcDirs {
+		if maskedName(p.svcDirs, d, svc) != "" {
+			return "", true
+		}
+		if _, err := os.Stat(filepath.Join(d, stripServiceArg(svc))); err == nil {
+			return d, false
+		}
+	}
+	return "", false
 }
 
 // allUnits are the units preset-all goes through: every name in the unit
@@ -114,7 +160,7 @@ func (p *presetter) one(name string, all bool) error {
 			// where that is all that ever starts it.
 			svc := strings.TrimSuffix(name, ext) + ".service"
 			if path := p.unitFile(svc); path != "" {
-				if in, err := config.ReadSystemdInstall(p.scope, path, p.unitDirs); err == nil && !in.Installs {
+				if in, err := config.ReadSystemdInstall(p.scope, svc, path, p.unitDirs); err == nil && !in.Installs {
 					return p.apply(name, strings.TrimSuffix(svc, ".service"), all)
 				}
 			}
@@ -155,18 +201,12 @@ func (p *presetter) unitFile(unit string) string {
 	return ""
 }
 
-// apply enables or disables the service svc as the rules say of unit.
+// apply notes the service svc to enable or disable, as the rules say of unit.
 func (p *presetter) apply(unit, svc string, all bool) error {
-	native := ""
-	for _, d := range p.svcDirs {
-		if maskedName(p.svcDirs, d, svc) != "" {
-			info("%s is masked; left as it is.\n", unit)
-			return nil
-		}
-		if _, err := os.Stat(filepath.Join(d, stripServiceArg(svc))); err == nil {
-			native = d
-			break
-		}
+	native, masked := p.described(svc)
+	if masked {
+		info("%s is masked; left as it is.\n", unit)
+		return nil
 	}
 	var in config.SystemdInstall
 	if native != "" {
@@ -186,7 +226,7 @@ func (p *presetter) apply(unit, svc string, all bool) error {
 			return nil
 		}
 		var err error
-		if in, err = config.ReadSystemdInstall(p.scope, path, p.unitDirs); err != nil {
+		if in, err = config.ReadSystemdInstall(p.scope, unit, path, p.unitDirs); err != nil {
 			return err
 		}
 	}
@@ -222,8 +262,10 @@ func (p *presetter) apply(unit, svc string, all bool) error {
 		}
 	}
 	for _, s := range svcs {
-		if err := p.link(native, s, action == "enable"); err != nil {
-			return err
+		if l := (presetLink{native, s}); action == "enable" {
+			p.enable = append(p.enable, l)
+		} else {
+			p.disable = append(p.disable, l)
 		}
 	}
 	return nil
@@ -319,7 +361,7 @@ func withDefaultInstance(name string) string {
 	if path == "" {
 		return name
 	}
-	in, err := config.ReadSystemdInstall(p.scope, path, p.unitDirs)
+	in, err := config.ReadSystemdInstall(p.scope, base+".service", path, p.unitDirs)
 	if err != nil || in.DefaultInstance == "" {
 		return name
 	}
