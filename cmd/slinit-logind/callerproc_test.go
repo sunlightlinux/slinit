@@ -249,12 +249,23 @@ func TestCreateSessionCallerExits(t *testing.T) {
 	if _, err := createFor(m, 0); err == nil || !strings.Contains(err.Error(), "caller's PID") {
 		t.Errorf("a caller that has exited: %v", err)
 	}
+	leaderGoneMeanwhile(t, m, func(pid int) uint32 {
+		onCredsBus(t, m, &credsBus{pid: uint32(pid), fd: testPidfd(t, pid)})
+		return 0
+	})
+}
+
+// leaderGoneMeanwhile makes a session for a leader that exits before it is
+// looked at for the last time; ask is given its pid and returns the one to
+// ask for.
+func leaderGoneMeanwhile(t *testing.T, m *manager, ask func(pid int) uint32) {
+	t.Helper()
 	cmd := exec.Command("sleep", "60")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	onCredsBus(t, m, &credsBus{pid: uint32(cmd.Process.Pid), fd: testPidfd(t, cmd.Process.Pid)})
+	leader := ask(cmd.Process.Pid)
 	orig := leaderStillPinned
 	t.Cleanup(func() { leaderStillPinned = orig })
 	asked := false
@@ -264,13 +275,27 @@ func TestCreateSessionCallerExits(t *testing.T) {
 		_ = cmd.Wait()
 		return orig(fd, pid)
 	}
-	_, err := createFor(m, 0)
+	_, err := createFor(m, leader)
 	if derr, ok := err.(*dbus.Error); !asked || !ok || derr.Name != "org.freedesktop.DBus.Error.UnixProcessIdUnknown" {
-		t.Errorf("a caller that exits meanwhile: %v (asked again: %v)", err, asked)
+		t.Errorf("a leader that exits meanwhile: %v (asked again: %v)", err, asked)
 	}
 	if recs := loadSessionRecords(); len(recs) != 0 {
 		t.Errorf("sessions left: %v", recs)
 	}
+}
+
+// The same for a leader given by its pid, and for a caller known by its
+// pid alone.
+func TestCreateSessionLeaderGoneMeanwhile(t *testing.T) {
+	if !inMountNS(t) {
+		return
+	}
+	m := nsLogind(t)
+	leaderGoneMeanwhile(t, m, func(pid int) uint32 { return uint32(pid) })
+	leaderGoneMeanwhile(t, m, func(pid int) uint32 {
+		onCredsBus(t, m, &credsBus{pid: uint32(pid), fd: -1})
+		return 0
+	})
 }
 
 // A record whose leader has exited is not of the process that has its pid

@@ -41,6 +41,14 @@ func (p *callerProc) Close() {
 	}
 }
 
+// holdPID is the process that has pid now, held where the kernel allows it.
+func holdPID(pid uint32) callerProc {
+	if fd, err := unix.PidfdOpen(int(pid), 0); pid != 0 && err == nil {
+		return callerProc{pid: pid, fd: fd, held: true}
+	}
+	return callerProc{pid: pid}
+}
+
 // stillThere says whether pid is still the process's own, so that what was
 // read by the number was about it. A bare number cannot tell: true.
 func (p callerProc) stillThere() bool {

@@ -31,6 +31,8 @@ verified with `git tag -v`.
   dbus-daemon since 1.15.8, on Linux 6.5 and later), a caller that has
   exited is in no session, makes none and takes no inhibitor lock, whatever
   process has its pid by then. With other bus daemons nothing changes.
+  Everywhere, `CreateSession` refuses a leader that exits while its session
+  is made, as `CreateSessionWithPIDFD` does.
 - **A symlink in the path of a service's file, or of a `slinit-tmpfiles` or
   `slinit-checkpath` one, is read as the link that was checked.** Its target
   was read by its name again after the check of its owner. While

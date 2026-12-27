@@ -438,8 +438,11 @@ func (m *manager) CreateSession(
 	if err := m.authorize(sender, noGoodUser, "CreateSession"); err != nil {
 		return "", "", "", -1, 0, "", 0, false, err
 	}
-	var caller callerProc
-	defer func() { caller.Close() }()
+	// The leader is held for as long as the session is being made, as in
+	// CreateSessionWithPIDFD: the caller waits for the answer, so a pid it
+	// gives is still the leader's here.
+	leader := holdPID(pid)
+	defer func() { leader.Close() }()
 	rec, derr := m.createSession(sessionRequest{
 		UID: uid, PID: pid,
 		Service: service, Type: sessionType, Class: sessionClass, Desktop: desktop,
@@ -452,19 +455,21 @@ func (m *manager) CreateSession(
 				return 0, false
 			}
 			var err error
-			caller, err = m.callerProc(string(sender))
-			return caller.pid, err == nil
+			if leader, err = m.callerProc(string(sender)); err == nil && !leader.held {
+				leader = holdPID(leader.pid)
+			}
+			return leader.pid, err == nil
 		},
 	})
 	if derr != nil {
 		return "", "", "", -1, 0, "", 0, false, derr
 	}
-	if !caller.stillThere() {
+	if !leader.stillThere() {
 		// As in CreateSessionWithPIDFD: the number may be another
 		// process's by now, and what was moved into the scope with it.
-		m.dbgf("CreateSession %s: leader %d exited while the session was made; ending it", rec.ID, caller.pid)
+		m.dbgf("CreateSession %s: leader %d exited while the session was made; ending it", rec.ID, leader.pid)
 		_ = m.endSession(rec.ID, true)
-		return "", "", "", -1, 0, "", 0, false, errLeaderExited(caller.pid)
+		return "", "", "", -1, 0, "", 0, false, errLeaderExited(leader.pid)
 	}
 	// The session ends with its leader (watchSessionLeader) or an
 	// explicit ReleaseSession; the fd slot is a placeholder, as in
