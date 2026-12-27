@@ -309,6 +309,10 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- `slinit-journalctl -M NAME --verify` of a machine registered with
+  `ROOT=/` verified this host's journal files under the container's name.
+  A registered root that is this host's is left out, as the root of the
+  container's process already was.
 - `slinit-journalctl -f --cursor-file F | head` died of `SIGPIPE` without
   storing the cursor, so the next run showed the same entries again. A
   reader that leaves now ends the follow with status 0 and the cursor of

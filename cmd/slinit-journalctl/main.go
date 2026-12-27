@@ -4157,16 +4157,18 @@ func runVerifyMachine(opts options, m *machine.Machine) error {
 
 // machineJournalFiles lists the binary journal files of m. The root
 // recorded for it does not have what is mounted in the container, such as
-// its /run, so the root of its process is looked in too, unless that is
-// this host's.
+// its /run, so the root of its process is looked in too. Neither is when
+// it is this host's.
 func machineJournalFiles(m *machine.Machine) ([]string, error) {
-	var views []*machine.Machine
-	if m.Root != "" {
-		views = append(views, m)
-	}
 	host, err := os.Stat("/")
 	if err != nil {
 		return nil, err
+	}
+	var views []*machine.Machine
+	if m.Root != "" {
+		if st, err := os.Stat(m.Root); err != nil || !os.SameFile(host, st) {
+			views = append(views, m)
+		}
 	}
 	root, err := os.Stat(fmt.Sprintf("/proc/%d/root/", m.PID))
 	if err != nil {

@@ -131,3 +131,18 @@ func TestMachineNoLimitAfterTheAnswer(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A machine registered with ROOT=/ had this host's journal files verified
+// under its name.
+func TestMachineRegisteredRootIsTheHosts(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "root")
+	if err := os.Symlink("/", link); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{"/", link} {
+		_, err := machineJournalFiles(&machine.Machine{Name: "web", PID: os.Getpid(), Root: root})
+		if err == nil || !strings.Contains(err.Error(), "its root is this host's") {
+			t.Errorf("ROOT=%s: %v, want a refusal", root, err)
+		}
+	}
+}
