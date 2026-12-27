@@ -234,6 +234,14 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`condition-path-is-encrypted` and `assert-path-is-encrypted`** (since
+  4.25.0): the service starts only if the path is on a file system that
+  dm-crypt encrypts, itself or through the devices it is built on, as
+  systemd's `ConditionPathIsEncrypted=`. The converter left that condition
+  out with a warning, and the service started without the check; it left
+  out the assertion too, for which the unit was refused. Both are carried
+  now.
+
 - **`ProtectClock=yes` of a systemd unit: the device filter that comes with
   it is reported, and complete where the unit has one** (since 4.25.0).
   systemd adds `DeviceAllow=char-rtc r`, which without a `DevicePolicy=`

@@ -92,6 +92,7 @@ var sdConditionKinds = map[string]sdCondKind{
 	"PathIsSymbolicLink":     {pred: "path-is-symbolic-link", path: true},
 	"PathIsReadWrite":        {pred: "path-is-read-write", path: true},
 	"PathIsSocket":           {pred: "path-is-socket", path: true},
+	"PathIsEncrypted":        {pred: "path-is-encrypted", path: true},
 	"FileIsExecutable":       {pred: "file-is-executable", path: true},
 	"DirectoryNotEmpty":      {pred: "directory-not-empty", path: true},
 	"NeedsUpdate":            {pred: "needs-update", path: true},
@@ -117,11 +118,10 @@ var sdConditionKinds = map[string]sdCondKind{
 	"ControlGroupController": {pred: "control-group-controller", conv: sdCondCgroupController},
 
 	// No slinit evaluator means the same thing.
-	"Capability":      {pred: "capability", conv: sdCondCapability},
-	"PathIsEncrypted": {path: true, gap: "slinit has no check for a path on an encrypted block device"},
-	"MemoryPressure":  {gap: sdPSIGap},
-	"CPUPressure":     {gap: sdPSIGap},
-	"IOPressure":      {gap: sdPSIGap},
+	"Capability":     {pred: "capability", conv: sdCondCapability},
+	"MemoryPressure": {gap: sdPSIGap},
+	"CPUPressure":    {gap: sdPSIGap},
+	"IOPressure":     {gap: sdPSIGap},
 }
 
 // sdCondCapability checks the name, as systemd's capability_from_name

@@ -102,6 +102,7 @@ func TestStartWithAPathThatDoesNotAnswer(t *testing.T) {
 		"read-write":        cond(PredPathIsReadWrite, dead),
 		"executable":        cond(PredFileIsExecutable, dead+"/x"),
 		"socket":            cond(PredPathIsSocket, dead+"/x"),
+		"encrypted":         cond(PredPathIsEncrypted, dead+"/x"),
 		"file-value":        cond(PredFileValue, dead+"/x:1"),
 		"needs-update":      cond(PredNeedsUpdate, dead),
 		"and a command": func(s Service) {

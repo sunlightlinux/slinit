@@ -153,7 +153,7 @@ func (p Predicate) checkedPath() string {
 	switch p.Kind {
 	case PredPathExists, PredPathExistsGlob, PredPathIsDirectory, PredPathIsMountPoint, PredFileNotEmpty,
 		PredDirectoryNotEmpty, PredPathIsSocket, PredFileIsExecutable, PredPathIsSymbolicLink,
-		PredPathIsReadWrite, PredMountsFor, PredNeedsUpdate:
+		PredPathIsReadWrite, PredMountsFor, PredNeedsUpdate, PredPathIsEncrypted:
 		return strings.TrimSpace(p.Param)
 	case PredFileValue:
 		if i := strings.LastIndexByte(p.Param, ':'); i > 0 {

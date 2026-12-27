@@ -128,6 +128,9 @@ const (
 	// to the path (the path itself or a directory above it) is mounted:
 	// systemd's RequiresMountsFor=, as a check (mountsfor.go).
 	PredMountsFor
+	// PredPathIsEncrypted holds when the file system the path is on is
+	// encrypted by dm-crypt (systemd's ConditionPathIsEncrypted=).
+	PredPathIsEncrypted
 )
 
 // execConditionTimeout caps how long the pre-flight command may run
@@ -248,6 +251,8 @@ func (p Predicate) String() string {
 		name = "capability"
 	case PredMountsFor:
 		name = "mounts-for"
+	case PredPathIsEncrypted:
+		name = "path-is-encrypted"
 	case PredFileValue:
 		name = "file-value"
 	case PredExecCondition:
@@ -365,6 +370,15 @@ func evalRaw(ctx context.Context, p Predicate, prep func(*exec.Cmd)) (bool, stri
 		return checkNetworkOnline(p.Param)
 	case PredPathIsSocket:
 		return pathIsSocket(p.Param)
+	case PredPathIsEncrypted:
+		on, err := process.PathIsEncrypted(p.Param)
+		if err != nil {
+			return false, fmt.Sprintf("path-is-encrypted: %v", err)
+		}
+		if !on {
+			return false, fmt.Sprintf("%q is not on an encrypted device", p.Param)
+		}
+		return true, ""
 	case PredFraction:
 		return checkFraction(p.Param)
 	case PredArchitecture:
@@ -633,6 +647,8 @@ func PredicateKindByName(name string) (PredicateKind, bool) {
 		return PredACPower, true
 	case "path-is-socket":
 		return PredPathIsSocket, true
+	case "path-is-encrypted":
+		return PredPathIsEncrypted, true
 	case "fraction":
 		return PredFraction, true
 	case "architecture":

@@ -1107,6 +1107,7 @@ func TestEvalRawDispatch(t *testing.T) {
 		{PredACPower, "bogus", "invalid ac-power"},
 		{PredNetworkOnline, "bogus", "invalid network-online"},
 		{PredPathIsSocket, missing, "path \""},
+		{PredPathIsEncrypted, missing, "path-is-encrypted:"},
 		{PredFraction, "x", "fraction:"},
 		{PredArchitecture, "bogus", "architecture:"},
 		{PredCPUFeature, "", "cpu-feature:"},

@@ -6009,6 +6009,15 @@ form):
 **\*-path-is-socket**=*path*
 :   *path* exists and is a socket file (S_ISSOCK).
 
+**\*-path-is-encrypted**=*path* (since 4.25.0)
+:   The file system *path* is on is encrypted by dm-crypt (LUKS, plain,
+    BitLocker): its block device is, or every device that one is built
+    on (LVM on LUKS, a RAID of encrypted disks). dm-verity and
+    dm-integrity do not count. It fails for a path that is missing, is a
+    symbolic link, or has no block device behind it: a **tmpfs**, a
+    network file system, **btrfs** over several disks. systemd's
+    **ConditionPathIsEncrypted=**.
+
 **\*-fraction**=*TAG*:*PERCENT*
 :   Staged rollout. An FNV-1a hash of the machine-id and *TAG* gives a
     bucket from 0.00 to 99.99; the predicate holds when the bucket is
