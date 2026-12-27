@@ -37,11 +37,16 @@ verified with `git tag -v`.
   same file, one link and the same change time; once only in a directory
   slinit may not read, which keeps no service from starting. A log that
   another process writes to without a pause can fail the start: it is tried
-  four times, and the error says that the file kept changing. Applies only
+  four times, and the error says that the file kept changing. With a log
+  rotator the service starts, and its lines are lost to the file until it
+  can be opened. Applies only
   while `fs.protected_hardlinks` is 0; 1 is the complete answer.
 - **`slinit-checkpath`, and the pidfiles of `slinit-start-stop-daemon` and
-  `slinit-supervise-daemon`: the same check** that the name given is the
-  file's one name, under the same conditions.
+  `slinit-supervise-daemon`: the same check as in `slinit-tmpfiles`
+  (below),** that the name given is the file's one name, in the same
+  directories, with the same waiting, and only while
+  `fs.protected_hardlinks` is 0. A file in such a directory that the tool
+  cannot read is refused.
 - **`slinit-tmpfiles`: a file that is already there, in a directory others
   can write, is changed only if the name in the line is its one name.** Only
   the number of its links was checked. Applies only while
@@ -49,7 +54,8 @@ verified with `git tag -v`.
   of most distributions, and not in a directory that only root can write. A
   file that is written to without a pause cannot be told: its line fails
   after 2 seconds, or at once when 5 seconds were spent on such files in the
-  last minute.
+  last minute. So does one for a file in such a directory that the tool
+  cannot read.
 - **`slinit-journalctl`: control characters in an error from the other
   side are escaped,** as they are in the messages.
 - **`slinit-journalctl --cursor-file`: the new cursor goes through a file
@@ -663,6 +669,12 @@ verified with `git tag -v`.
 
 ### Changed
 
+- **A `logfile` in a directory others can write that another process keeps
+  writing to may not be opened, while `fs.protected_hardlinks` is 0.** Such
+  a setup used to work. The start fails, or with a log rotator goes on and
+  loses lines until the file can be opened; the error says that the file
+  kept changing. Set `fs.protected_hardlinks` to 1, or keep the log in a
+  directory only root can write.
 - **`slinit-supervise-daemon --user` with a numeric uid: a daemon that
   relied on root's group loses it.** It now runs with the primary group of
   that user, as it does with the user's name. Where it has to keep the

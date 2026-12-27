@@ -45,7 +45,9 @@ While *fs.protected\_hardlinks* is 0, a file with more than one hard link is
 not changed, and in a directory that another user owns, or that is group- or
 other-writable, *PATH* must be the file's one name at that moment (since
 4.25.0). A file that is written to without a pause cannot be told, and is
-refused after 2 seconds.
+refused after 2 seconds. So is a file in such a directory that
+**slinit-checkpath** cannot read, as root on NFS with *root\_squash*. None of
+this applies with *fs.protected\_hardlinks* at 1.
 
 **-d**, **--directory**
 :   Ensure *PATH* is a directory; create it if necessary. Parent

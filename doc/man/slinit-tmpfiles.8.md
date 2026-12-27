@@ -278,7 +278,9 @@ group- or other-writable, the name in the line must also be the file's one
 name at that moment (since 4.25.0). A file that is written to without a pause
 cannot be told: it is looked at again for up to 2 seconds, 5 seconds in any
 one minute for all files, and then its line fails with *the file kept
-changing while it was opened*. With *fs.protected\_hardlinks* at 1, as most
+changing while it was opened*. The line also fails in such a directory that
+**slinit-tmpfiles** cannot read, as root on NFS with *root\_squash*
+(*reading its directory: permission denied*). With *fs.protected\_hardlinks* at 1, as most
 distributions set it, none of this applies.
 
 # OPTIONS
