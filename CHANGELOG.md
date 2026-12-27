@@ -24,6 +24,16 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.26.2] — 2026-12-27
+
+**`slinitctl shutdown -c` for a user who is not root.** One commit on top
+of 4.26.1, which let such a user schedule the machine's shutdown with
+`slinitctl reboot +5`: `-c` now cancels it.
+
+**Upgrading from 4.26.1.** No service file needs a change, and PID 1 is the
+same: the change is in `slinitctl`. The control protocol stays at
+version 7. Going back to 4.26.1 needs no step beyond installing it.
+
 ### Fixed
 
 - **`slinitctl shutdown -c` from a user who is not root cancels the
