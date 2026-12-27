@@ -24,6 +24,23 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.26.0] — 2026-12-27
+
+**`reboot` and `poweroff` for a user who is not root, and a service list
+in order.** Two commits on top of 4.25.0. `reboot`, `poweroff`, `halt` and
+`shutdown` ask the login manager when the caller is not root, as systemd's
+do, and polkit decides: the user of an active local session shuts the
+machine down without `sudo`. `slinitctl list` prints the services by name,
+and `list --tree` draws them as trees, each above what it depends on. It is
+a minor because of the new option and of the order of `list`.
+
+**Upgrading from 4.25.0.** No service file needs a change, and PID 1 is the
+same: the changes are in `slinitctl` and in `slinit-shutdown` (the
+`reboot`, `poweroff`, `halt` and `shutdown` commands). The control protocol
+stays at version 7. A script that took the first or the last line of
+`slinitctl list` gets another service now. Going back to 4.25.0 needs no
+step beyond installing it.
+
 ### Added
 
 - **`slinitctl list --tree`** draws the loaded services as trees: each
@@ -50,12 +67,11 @@ verified with `git tag -v`.
 ### Changed
 
 - **`slinitctl list` prints the services by name**, letters without their
-  case. The order was the
-  daemon's, which is no order and changed from one call to the next. The
-  same goes for `list --failed`, `--state`, `--json` and the other
-  listings that read the daemon's list. Compat: a script that took the
-  first or the last line of `list` gets another service; one that looks
-  for a name is not concerned.
+  case. The order was the daemon's, which is no order and changed from one
+  call to the next. The same goes for `list --failed`, `--state`, `--json`
+  and the other listings that read the daemon's list. Compat: a script
+  that took the first or the last line of `list` gets another service; one
+  that looks for a name is not concerned.
 
 ### Fixed
 
