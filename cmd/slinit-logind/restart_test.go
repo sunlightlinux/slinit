@@ -261,10 +261,10 @@ func TestRestartStopsAScopeOnce(t *testing.T) {
 	stubbornSession(t, "c1")
 	(&manager{scopes: testReaper(t, &fakeCgroup{})}).stopScope(SessionRecord{ID: "c1", Scope: sessionScopePath("c1")}) // and no further
 
-	stops := 0
+	listed := 0
 	scopeProcs = func(scope string) []int {
 		if scope == sessionScopePath("c1") {
-			stops++
+			listed++
 		}
 		return origProcs(scope)
 	}
@@ -272,8 +272,9 @@ func TestRestartStopsAScopeOnce(t *testing.T) {
 	if fileExists(sessionFile("c1")) {
 		t.Error("the session that was being terminated is back")
 	}
-	if stops != 1 {
-		t.Errorf("the scope was stopped %d times, want once", stops)
+	// A stop lists a scope with a process in it twice (signalProcs).
+	if listed != 2 {
+		t.Errorf("the scope's processes were listed %d times, want 2, for one stop", listed)
 	}
 }
 

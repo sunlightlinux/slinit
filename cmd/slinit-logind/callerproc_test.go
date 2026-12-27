@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
@@ -374,5 +375,64 @@ func TestKillLeaderIsNotWhoHasItsPidNow(t *testing.T) {
 	// Only the second signal reached it.
 	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signal() != syscall.SIGKILL {
 		t.Errorf("ended by %v, want SIGKILL", cmd.ProcessState)
+	}
+}
+
+// endedBy is the signal that ended cmd, which startInSession started.
+func endedBy(t *testing.T, cmd *exec.Cmd, done chan struct{}) syscall.Signal {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("not signalled")
+	}
+	ws, _ := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	return ws.Signal()
+}
+
+// A pid that was in the scope when it was listed and is another process's
+// when the signals are sent: that one gets none. The last of many
+// processes does, and no descriptor stays open.
+func TestSignalProcsIsNotForWhoHasThePidNow(t *testing.T) {
+	member, stranger := exec.Command("sleep", "60"), exec.Command("sleep", "60")
+	memberDone, strangerDone := startInSession(t, member), startInSession(t, stranger)
+	testPidfd(t, member.Process.Pid) // or skip
+	pids := []int{stranger.Process.Pid}
+	for len(pids) < 2*signalBatch {
+		pids = append(pids, fakeBusPID) // nobody's
+	}
+	for range 5 { // as when it moves between cgroups meanwhile
+		pids = append(pids, member.Process.Pid)
+	}
+	before := openFDCount(t)
+	listed := 0
+	signalProcs("/sys/fs/cgroup/c1", func(string) []int {
+		if listed++; listed == 1 {
+			return pids
+		}
+		return pids[1:]
+	}, unix.SIGTERM)
+	if !settle(func() bool { return openFDCount(t) <= before }) {
+		t.Errorf("%d descriptors left open", openFDCount(t)-before)
+	}
+	if sig := endedBy(t, member, memberDone); sig != syscall.SIGTERM {
+		t.Errorf("the scope's process ended by %v", sig)
+	}
+	_ = stranger.Process.Kill()
+	if sig := endedBy(t, stranger, strangerDone); sig != syscall.SIGKILL {
+		t.Errorf("a process outside the scope was sent %v", sig)
+	}
+}
+
+// With no descriptor free the processes are signalled all the same.
+func TestSignalProcsWithoutADescriptor(t *testing.T) {
+	orig := openPidfd
+	t.Cleanup(func() { openPidfd = orig })
+	openPidfd = func(int) (int, error) { return -1, unix.EMFILE }
+	cmd := exec.Command("sleep", "60")
+	done := startInSession(t, cmd)
+	signalProcs("/sys/fs/cgroup/c1", func(string) []int { return []int{cmd.Process.Pid} }, unix.SIGTERM)
+	if sig := endedBy(t, cmd, done); sig != syscall.SIGTERM {
+		t.Errorf("ended by %v", sig)
 	}
 }

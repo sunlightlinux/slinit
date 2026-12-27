@@ -28,6 +28,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1654,12 +1655,8 @@ func (m *manager) stopScope(rec SessionRecord) {
 	note := stoppingNote(rec.Scope)
 	_ = os.MkdirAll(filepath.Dir(note), 0o755)
 	_ = os.WriteFile(note, nil, 0o644)
-	for _, pid := range scopeProcs(rec.Scope) {
-		_ = killPID(pid, int32(unix.SIGTERM))
-		_ = killPID(pid, int32(unix.SIGCONT))
-		_ = killPID(pid, int32(unix.SIGHUP))
-	}
 	scope, procs := rec.Scope, scopeProcs
+	signalProcs(scope, procs, unix.SIGTERM, unix.SIGCONT, unix.SIGHUP)
 	time.AfterFunc(terminateGrace, func() {
 		killScope(scope, procs, m.removeScope)
 		_ = os.Remove(note)
@@ -1694,9 +1691,7 @@ func killScope(scope string, procs func(string) []int, remove func(string)) {
 		f.Close()
 	}
 	if err != nil {
-		for _, pid := range procs(scope) {
-			_ = killPID(pid, int32(unix.SIGKILL))
-		}
+		signalProcs(scope, procs, unix.SIGKILL)
 	}
 	remove(scope)
 }
@@ -1816,11 +1811,57 @@ func (m *manager) killSession(id, who string, sig int32) *dbus.Error {
 		return errBadSessionID(id)
 	}
 	// Full-tree kill: signal every process in the scope.
-	for _, pid := range scopeProcs(rec.Scope) {
-		_ = killPID(pid, sig)
-	}
+	signalProcs(rec.Scope, scopeProcs, unix.Signal(sig))
 	return nil
 }
+
+// signalBatch is how many processes signalProcs holds at a time.
+const signalBatch = 64
+
+// signalProcs sends sigs, in turn, to each process procs lists in scope.
+//
+// A process listed can exit, and its pid be another's, before it is
+// signalled. So the processes are held by pidfds, a batch at a time, and
+// the list is read again: a pid still in it is that of a process of the
+// scope, and if the one held is another by then, the signal finds it gone.
+// One that cannot be held (no descriptor free, a kernel before 5.3) is
+// signalled by its number.
+func signalProcs(scope string, procs func(string) []int, sigs ...unix.Signal) {
+	for pids := range slices.Chunk(procs(scope), signalBatch) {
+		held := map[int]int{}
+		for _, pid := range pids {
+			if _, twice := held[pid]; twice {
+				continue
+			}
+			fd, err := openPidfd(pid)
+			if err == nil {
+				held[pid] = fd
+			} else if err != unix.ESRCH {
+				for _, sig := range sigs {
+					_ = killPID(pid, int32(sig))
+				}
+			}
+		}
+		if len(held) == 0 {
+			continue
+		}
+		for _, pid := range procs(scope) {
+			if fd, ok := held[pid]; ok {
+				for _, sig := range sigs {
+					_ = unix.PidfdSendSignal(fd, sig, nil, 0)
+				}
+				_ = unix.Close(fd)
+				delete(held, pid)
+			}
+		}
+		for _, fd := range held {
+			_ = unix.Close(fd)
+		}
+	}
+}
+
+// openPidfd is pidfd_open, a variable for the tests.
+var openPidfd = func(pid int) (int, error) { return unix.PidfdOpen(pid, 0) }
 
 // scopeProcs lists the pids in a session's scope and the child cgroups
 // made in it, from each one's cgroup.procs, as systemd's
