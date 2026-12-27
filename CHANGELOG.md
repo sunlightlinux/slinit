@@ -24,6 +24,20 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+Two fixes that are in 4.25.0 and were given no entry there:
+
+- **`slinit-journalctl --file=` beside another `--file` read the live
+  journal.** The empty name came first of the list and stood for no file at
+  all, so the file that was named was not read. An empty `--file` is now
+  passed over; alone it reads the live journal, as before.
+
+- **`slinit-journalctl -o with-unit` shows the pid of a process that wrote
+  to `/dev/kmsg`**, as the short formats do. Such a message names its pid in
+  its text; `with-unit`, which shows the same name beside the unit, left the
+  pid out.
+
 ## [4.25.0] — 2026-12-27
 
 **More of systemd's units running as written, a journal reader that
