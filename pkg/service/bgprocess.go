@@ -291,7 +291,7 @@ func (s *BGProcessService) SetTimeoutAbortSec(d time.Duration) { s.timeoutAbortS
 func (s *BGProcessService) SetTimeoutStartFailureMode(m TimeoutFailureMode) {
 	s.timeoutStartFailureMode = m
 }
-func (s *BGProcessService) SetExitType(t ExitType)          { s.exitType = t }
+func (s *BGProcessService) SetExitType(t ExitType)          { s.exitType = t; s.Record().signalsChanged() }
 func (s *BGProcessService) SetRestartDelay(d time.Duration) { s.restartDelay = d }
 
 // SetRestartBackoff configures progressive (linear additive) restart backoff.

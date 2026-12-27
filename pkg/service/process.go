@@ -698,7 +698,7 @@ func (s *ProcessService) SetTimeoutAbortSec(d time.Duration) { s.timeoutAbortSec
 // SetExitType picks whether service-stopped is decided by the main
 // pid alone (ExitTypeMain, default) or by the delegated cgroup
 // becoming empty (ExitTypeCgroup).
-func (s *ProcessService) SetExitType(t ExitType) { s.exitType = t }
+func (s *ProcessService) SetExitType(t ExitType) { s.exitType = t; s.Record().signalsChanged() }
 
 // pickStopSignal chooses the primary signal delivered by doStop. The
 // picker order matches systemd's precedence: a watchdog-triggered stop

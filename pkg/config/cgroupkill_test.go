@@ -71,6 +71,8 @@ func TestSharedCgroupKillWarned(t *testing.T) {
 	}{
 		{name: "the second signals", a: at("w"), b: at("w") + kill, want: "its stop signals service 'a' too, whose cgroup is /sys/fs/cgroup/w"},
 		{name: "the first signals", a: at("w") + kill, b: at("w"), want: "in that of service 'a' (cgroup = /sys/fs/cgroup/w)"},
+		{name: "exit-type first", a: at("w") + "exit-type = cgroup\n", b: at("w"), want: "in that of service 'a'"},
+		{name: "exit-type second", a: at("w"), b: at("w") + "exit-type = cgroup\n", want: "its stop signals service 'a' too"},
 		{name: "both", a: at("w") + kill, b: at("w/") + kill, want: "its stop signals service 'a' too"},
 		{name: "below", a: at("w/in"), b: at("w") + "kill-mode = mixed\n", want: "kill-mode = mixed on cgroup = /sys/fs/cgroup/w: its stop signals"},
 		{name: "above", a: at("w") + kill, b: at("w/in"), want: "in that of service 'a'"},
@@ -129,8 +131,9 @@ func TestSharedCgroupKillAfterReload(t *testing.T) {
 		{func() { a.Record().SetKillMode(service.KillModeProcess) }, ""},
 		{func() { a.Record().SetFlags(service.ServiceFlags{KillAllOnStop: true}) }, found},
 		{func() { a.Record().SetFlags(service.ServiceFlags{}) }, ""},
+		{func() { a.SetExitType(service.ExitTypeCgroup) }, found},
 		{func() { a.Record().SetCgroupPath("/sys/fs/cgroup/v") }, ""},
-		{func() { a.Record().SetCgroupPath("/sys/fs/cgroup/w") }, ""},
+		{func() { a.Record().SetCgroupPath("/sys/fs/cgroup/w") }, found},
 		{func() { set.RemoveService(a) }, ""},
 	} {
 		if step.do(); by() != step.want {

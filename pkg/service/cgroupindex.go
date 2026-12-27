@@ -156,7 +156,7 @@ func (ss *ServiceSet) cgroupClaimed(dir, except string, paths func(*ServiceRecor
 }
 
 // CgroupSignalledBy returns a service, not the one named except, that
-// signals its whole cgroup (kill-all-on-stop, kill-mode), where
+// signals its whole cgroup (kill-all-on-stop, kill-mode, exit-type), where
 // that is dir or holds it, and that cgroup; nil if there is none. Only such
 // services are in its index: thousands may share a cgroup that none signals.
 func (ss *ServiceSet) CgroupSignalledBy(dir, except string) (Service, string) {
@@ -194,7 +194,14 @@ func (sr *ServiceRecord) signalsWholeCgroup() bool {
 	default:
 		return false
 	}
-	return sr.Flags.KillAllOnStop || sr.killMode == KillModeControlGroup || sr.killMode == KillModeMixed
+	exit := ExitTypeMain
+	switch s := sr.self.(type) {
+	case *ProcessService:
+		exit = s.exitType
+	case *BGProcessService:
+		exit = s.exitType
+	}
+	return sr.Flags.KillAllOnStop || sr.killMode == KillModeControlGroup || sr.killMode == KillModeMixed || exit == ExitTypeCgroup
 }
 
 // signalsChanged marks the service for the index of CgroupSignalledBy.
