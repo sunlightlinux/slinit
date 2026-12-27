@@ -79,15 +79,15 @@ func isSoleName(dirfd int, name string, st, cur *unix.Stat_t) bool {
 		cur.Dev == st.Dev && cur.Ino == st.Ino && cur.Nlink == 1
 }
 
-// SoleName reports whether name in dirfd is, at one moment during the
+// SoleName returns nil if name in dirfd is, at one moment during the
 // call, the one and only name of the inode st describes, not a directory.
 //
 // Checked are two looks at the name, with settleDir between them: both must
 // find the inode, with one link and the same ctime, and that ctime must be
 // older than the first look, or ahead of the clock. A file changed too
 // recently to tell is looked at again a little later, within soleNameWait
-// and soleNameBudget.
-func SoleName(dirfd int, name string, st *unix.Stat_t) bool {
+// and soleNameBudget. The error says why it is not, or could not be told.
+func SoleName(dirfd int, name string, st *unix.Stat_t) error {
 	const step = 5 * time.Millisecond
 	for waited := time.Duration(0); ; waited += step {
 		var from, to unix.Timespec
@@ -96,21 +96,24 @@ func SoleName(dirfd int, name string, st *unix.Stat_t) bool {
 		if soleNameClock(unix.CLOCK_REALTIME_COARSE, &from) != nil ||
 			!isSoleName(dirfd, name, st, &cur) ||
 			soleNameClock(unix.CLOCK_REALTIME, &to) != nil {
-			return false
+			return errNamesChanged
 		}
 		if notSetBetween(cur.Ctim, from, to) {
-			if soleNameSettle(dirfd) != nil || !isSoleName(dirfd, name, st, &again) {
-				return false
+			if err := soleNameSettle(dirfd); err != nil {
+				return fmt.Errorf("reading its directory: %w", err)
+			}
+			if !isSoleName(dirfd, name, st, &again) {
+				return errNamesChanged
 			}
 			if again.Ctim == cur.Ctim {
-				return true
+				return nil
 			}
 		}
 		if HardlinksProtected() {
-			return true // no such name can have been a user's: do not wait
+			return nil // no such name can have been a user's: do not wait
 		}
 		if waited >= soleNameWait || !soleNameMayWait(step) {
-			return false
+			return errKeptChanging
 		}
 		soleNameSleep(step)
 	}

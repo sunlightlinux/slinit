@@ -399,3 +399,38 @@ func TestOpenFileForChangingFile(t *testing.T) {
 		}
 	}
 }
+
+// The tools' check gives the reason too: a directory that cannot be read, or
+// a file that is written to all the time, is not one whose names changed.
+func TestWriteFileForReason(t *testing.T) {
+	old, oldStat, oldSettle, oldSleep := HardlinksProtected, soleNameStat, soleNameSettle, soleNameSleep
+	reset := func() { soleNameSpent.since, soleNameSpent.d = time.Time{}, 0 }
+	reset()
+	defer func() {
+		HardlinksProtected, soleNameStat, soleNameSettle, soleNameSleep = old, oldStat, oldSettle, oldSleep
+		reset()
+	}()
+	HardlinksProtected = func() bool { return false }
+	soleNameSleep = func(time.Duration) {}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	write := func(want string) {
+		t.Helper()
+		err := WriteFileFor(filepath.Join(dir, "pid"), []byte("1"), 0o600, uint32(os.Geteuid()))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v, want %q", err, want)
+		}
+	}
+	age := time.Hour
+	soleNameStat = func(fd int, name string, cur *unix.Stat_t, flags int) error {
+		err := oldStat(fd, name, cur, flags)
+		cur.Ctim = unix.NsecToTimespec(time.Now().Add(-age).UnixNano())
+		return err
+	}
+	soleNameSettle = func(int) error { return unix.EACCES }
+	write("reading its directory: permission denied")
+	soleNameSettle, age = oldSettle, 0
+	write("kept changing")
+}

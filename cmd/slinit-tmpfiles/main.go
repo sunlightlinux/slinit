@@ -1566,11 +1566,14 @@ func checkHardlinkAt(dirfd int, name string, st *unix.Stat_t, path string) error
 	if err := checkHardlink(st, path); err != nil {
 		return err
 	}
-	if st.Mode&unix.S_IFMT == unix.S_IFDIR || !safepath.OthersCanWrite(dirfd, uint32(os.Geteuid())) ||
-		safepath.SoleName(dirfd, name, st) || safepath.HardlinksProtected() {
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR || !safepath.OthersCanWrite(dirfd, uint32(os.Geteuid())) {
 		return nil
 	}
-	return fmt.Errorf("%s: its names changed while it was looked at; not changing it while fs.protected_hardlinks is off", path)
+	err := safepath.SoleName(dirfd, name, st)
+	if err == nil || safepath.HardlinksProtected() {
+		return nil
+	}
+	return fmt.Errorf("%s: %w; not changing it while fs.protected_hardlinks is off", path, err)
 }
 
 // fstat is unix.Fstat for the look at an inode just opened by name; a

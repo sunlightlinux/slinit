@@ -35,25 +35,25 @@ func TestSoleName(t *testing.T) {
 	dirfd, dir, st := soleNameDir(t)
 	f, g := filepath.Join(dir, "f"), filepath.Join(dir, "g")
 	// Made this moment, so it may take a second look.
-	if !SoleName(dirfd, "f", &st) {
+	if SoleName(dirfd, "f", &st) != nil {
 		t.Error("a file with one name")
 	}
 	if err := os.Link(f, g); err != nil {
 		t.Skip(err)
 	}
-	if SoleName(dirfd, "f", &st) {
+	if SoleName(dirfd, "f", &st) == nil {
 		t.Error("true for a file with two names")
 	}
 	if err := os.Remove(f); err != nil {
 		t.Fatal(err)
 	}
-	if SoleName(dirfd, "f", &st) {
+	if SoleName(dirfd, "f", &st) == nil {
 		t.Error("true for a name that is gone")
 	}
 	if err := os.WriteFile(f, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if SoleName(dirfd, "f", &st) {
+	if SoleName(dirfd, "f", &st) == nil {
 		t.Error("true for another file of that name")
 	}
 }
@@ -90,7 +90,7 @@ func TestSoleNameChangeTime(t *testing.T) {
 			cur.Ctim = unix.NsecToTimespec(c.ctime)
 			return nil
 		}
-		if got := SoleName(dirfd, "f", &st); got != c.want {
+		if got := SoleName(dirfd, "f", &st) == nil; got != c.want {
 			t.Errorf("%s: %v", c.name, got)
 		}
 		if waited > soleNameWait || c.want && waited > 0 || !c.want && waited == 0 {
@@ -111,7 +111,7 @@ func TestSoleNameChangeTime(t *testing.T) {
 		waits = 0
 		mono = mono.Add(time.Minute)
 		for i := 0; i < 4; i++ {
-			if SoleName(dirfd, "f", &st) {
+			if SoleName(dirfd, "f", &st) == nil {
 				t.Fatal("true for a file that goes on changing")
 			}
 		}
@@ -121,7 +121,7 @@ func TestSoleNameChangeTime(t *testing.T) {
 	}
 	waits = 0
 	HardlinksProtected = func() bool { return true }
-	if !SoleName(dirfd, "f", &st) || waits != 0 {
+	if SoleName(dirfd, "f", &st) != nil || waits != 0 {
 		t.Errorf("fs.protected_hardlinks on: waited %d times", waits)
 	}
 }
@@ -163,7 +163,7 @@ func TestSoleNameHalfRemoved(t *testing.T) {
 			}
 			return nil
 		}
-		if got := SoleName(dirfd, "f", &st); got != c.want {
+		if got := SoleName(dirfd, "f", &st) == nil; got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}

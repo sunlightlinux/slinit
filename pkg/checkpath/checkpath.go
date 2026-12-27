@@ -151,9 +151,10 @@ func Apply(spec Spec) (Result, error) {
 	}
 	// One link counted, but is it this name? It may have been removed since
 	// the open, and the one left be another file's, where others can write.
-	if changes && st.Mode&unix.S_IFMT != unix.S_IFDIR && safepath.OthersCanWrite(pfd, uint32(os.Geteuid())) &&
-		!safepath.SoleName(pfd, name, &st) && !safepath.HardlinksProtected() {
-		return res, fmt.Errorf("checkpath: %s: its names changed while it was looked at; not changing it while fs.protected_hardlinks is off", spec.Path)
+	if changes && st.Mode&unix.S_IFMT != unix.S_IFDIR && safepath.OthersCanWrite(pfd, uint32(os.Geteuid())) {
+		if err := safepath.SoleName(pfd, name, &st); err != nil && !safepath.HardlinksProtected() {
+			return res, fmt.Errorf("checkpath: %s: %w; not changing it while fs.protected_hardlinks is off", spec.Path, err)
+		}
 	}
 	// Owner and mode go to the opened inode through its descriptor
 	// (safepath.Fchown, Fchmod), with no /proc needed. Truncating a file
