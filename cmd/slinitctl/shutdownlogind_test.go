@@ -82,7 +82,7 @@ func TestWhatStaysOnTheSocket(t *testing.T) {
 			t.Errorf("%q: handled=%v err=%v; want it left to the socket", line, handled, err)
 		}
 	}
-	for _, line := range []string{"shutdown -c", "shutdown --status", "reboot --cancel", "list"} {
+	for _, line := range []string{"shutdown --status", "shutdown -c --status", "list"} {
 		words := strings.Fields(line)
 		if _, ok := machineShutdownArgs(words[0], words[1:], false); ok {
 			t.Errorf("%q is taken as the machine's shutdown", line)
@@ -128,5 +128,45 @@ func TestTheArgumentsAreLeftAsTyped(t *testing.T) {
 	_, _ = shutdownViaLogind(full)
 	if want := []string{"-m", "hello", "now"}; !reflect.DeepEqual(args, want) {
 		t.Errorf("args = %v, want %v", args, want)
+	}
+}
+
+// A -c cancels the shutdown the login manager scheduled for the user;
+// when it has none the user's own slinit is asked, as before.
+func TestCancelAsksTheLoginManagerFirst(t *testing.T) {
+	for _, line := range []string{"shutdown -c", "shutdown --cancel", "reboot -c", "shutdown reboot -c"} {
+		words := strings.Fields(line)
+		asUserWithLogind(t, &logindpower.Fake{})
+		full, ok := machineShutdownArgs(words[0], words[1:], false)
+		if !ok || !cancelsShutdown(full) {
+			t.Errorf("%q is not taken as a cancel for the login manager", line)
+		}
+	}
+	if cancelsShutdown([]string{"reboot", "+5"}) || cancelsShutdown([]string{"--status", "-c"}) {
+		t.Error("a line without -c, or with --status first, is taken as a cancel")
+	}
+
+	login := &logindpower.Fake{Results: map[string][]any{"CancelScheduledShutdown": {true}}}
+	asUserWithLogind(t, login)
+	done, none, err := cancelViaLogind()
+	if !done || none || err != nil || !reflect.DeepEqual(login.Calls, []string{"CancelScheduledShutdown[]"}) {
+		t.Errorf("one pending: done=%v none=%v err=%v calls=%v", done, none, err, login.Calls)
+	}
+
+	asUserWithLogind(t, &logindpower.Fake{Results: map[string][]any{"CancelScheduledShutdown": {false}}})
+	if done, none, err := cancelViaLogind(); done || !none || err != nil {
+		t.Errorf("none pending: done=%v none=%v err=%v; want the user's own slinit asked next", done, none, err)
+	}
+
+	asUserWithLogind(t, nil)
+	if done, none, err := cancelViaLogind(); done || none || err != nil {
+		t.Errorf("no login manager: done=%v none=%v err=%v", done, none, err)
+	}
+
+	asUserWithLogind(t, &logindpower.Fake{Answers: map[string]error{
+		"CancelScheduledShutdown": dbus.Error{Name: "org.freedesktop.DBus.Error.AccessDenied", Body: []any{"Permission denied"}},
+	}})
+	if done, _, err := cancelViaLogind(); !done || err == nil || err.Error() != "Permission denied" {
+		t.Errorf("refused: done=%v err=%v; want the refusal, final", done, err)
 	}
 }

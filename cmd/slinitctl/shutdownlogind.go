@@ -16,6 +16,7 @@ import (
 // for the commands that name what the machine is to do: halt, poweroff,
 // reboot and kexec, alone or as the type of shutdown. The user's own
 // slinit is still stopped with --user, and with a plain `shutdown`.
+// A -c cancels what the login manager scheduled that way.
 
 // shutdownPre says what the login manager's path has done already, for
 // the socket's path when the request falls through to it.
@@ -43,11 +44,46 @@ func machineShutdownArgs(command string, args []string, namedManager bool) ([]st
 		return nil, false
 	}
 	for _, a := range full {
-		if a == "-c" || a == "--cancel" || a == "--status" {
+		if a == "--status" {
 			return nil, false
 		}
 	}
 	return full, true
+}
+
+// cancelsShutdown says whether the shutdown arguments are a -c, which
+// cmdShutdownDispatch takes before anything else on the line.
+func cancelsShutdown(args []string) bool {
+	for _, a := range args {
+		if a == "-c" || a == "--cancel" {
+			return true
+		}
+		if a == "--status" {
+			return false
+		}
+	}
+	return false
+}
+
+// cancelViaLogind cancels the shutdown the login manager scheduled for a
+// user (`slinitctl reboot +5`), which that user's own slinit knows
+// nothing of. done is true when it cancelled one, or was refused (err);
+// none is true when the login manager answered that it has none. The
+// caller then asks the user's own slinit, which may have one of its own,
+// as before. The login manager asks polkit only when it has a shutdown to
+// cancel, so a refusal is about a shutdown that exists, and is final.
+func cancelViaLogind() (done, none bool, err error) {
+	handled, was, err := logindpower.Cancel()
+	switch {
+	case err != nil:
+		return true, false, err
+	case !handled:
+		return false, false, nil
+	case !was:
+		return false, true, nil
+	}
+	info("Scheduled shutdown cancelled.\n")
+	return true, false, nil
 }
 
 // shutdownViaLogind asks the login manager for the shutdown that args

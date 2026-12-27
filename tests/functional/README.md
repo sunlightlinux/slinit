@@ -630,7 +630,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 672 | enable-also | `slinitctl enable` of a systemd unit enables and starts what its `Also=` names, and what that names in turn (4.25.0); a unit wanted by `network-online.target` alone and a missing one are warnings; `disable` takes them back |
 | 696 | protect-clock-devices | a systemd unit with `ProtectClock=yes` and `DevicePolicy=closed` (4.25.0): the RTC opens for reading, not for writing, and `/dev/kmsg` does not open; with `ProtectClock=no` the RTC does not open either; skips without an RTC |
 | 697 | list-sorted-tree | `slinitctl list` prints the services by name, the same twice; `list --tree` draws what a service depends on below it, by name, without an `after:` edge, starting at the services nothing depends on; `--tree --failed` is a usage error |
-| 698 | user-reboot-logind | `reboot`, `poweroff` and `shutdown` from a user who is not root ask the login manager: one without a session is refused in its words, not on the socket; one a polkit rule allows schedules a reboot and cancels it; root schedules with slinit as before; `slinitctl reboot` from a user goes the same way, and with `--user` it is still the user's own slinit |
+| 698 | user-reboot-logind | `reboot`, `poweroff` and `shutdown` from a user who is not root ask the login manager: one without a session is refused in its words, not on the socket; one a polkit rule allows schedules a reboot and cancels it; root schedules with slinit as before; `slinitctl reboot` from a user goes the same way, and with `--user` it is still the user's own slinit; `slinitctl shutdown -c` cancels what the login manager scheduled |
 
 ## How It Works
 

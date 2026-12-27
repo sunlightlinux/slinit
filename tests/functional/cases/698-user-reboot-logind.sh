@@ -8,10 +8,10 @@
 # asked. Nothing here shuts the machine down.
 . /test/bus.sh
 
-_TESTS_RUN=$((_TESTS_RUN + 8))
+_TESTS_RUN=$((_TESTS_RUN + 9))
 if ! setup_bus; then
     echo "FAIL: no system bus"
-    _TESTS_FAILED=$((_TESTS_FAILED + 8))
+    _TESTS_FAILED=$((_TESTS_FAILED + 9))
     test_summary
     exit 0
 fi
@@ -88,13 +88,27 @@ fi
 out=$(as bob slinitctl reboot +30 2>&1); rc=$?
 sched=$(dbus-send --system --print-reply --dest=org.freedesktop.login1 /org/freedesktop/login1 \
     org.freedesktop.DBus.Properties.Get string:org.freedesktop.login1.Manager string:ScheduledShutdown 2>&1)
-out2=$(as bob $B/shutdown -c 2>&1); rc2=$?
-if [ "$rc" = 0 ] && echo "$out" | grep -q 'scheduled in' && echo "$sched" | grep -q '"reboot"' && [ "$rc2" = 0 ]; then
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'scheduled in' && echo "$sched" | grep -q '"reboot"'; then
     echo "OK: slinitctl reboot +30 from a user polkit allows is scheduled by the login manager"
 else
-    echo "FAIL: slinitctl reboot +30 as bob: rc=$rc out=$out; cancel rc=$rc2 out=$out2"
+    echo "FAIL: slinitctl reboot +30 as bob: rc=$rc out=$out"
     echo "$sched"
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+# and slinitctl's -c cancels it there; a second one finds none, and says
+# so though bob runs no slinit of his own to ask.
+out=$(as bob slinitctl shutdown -c 2>&1); rc=$?
+sched=$(dbus-send --system --print-reply --dest=org.freedesktop.login1 /org/freedesktop/login1 \
+    org.freedesktop.DBus.Properties.Get string:org.freedesktop.login1.Manager string:ScheduledShutdown 2>&1)
+out2=$(as bob slinitctl shutdown -c 2>&1); rc2=$?
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'cancelled' && ! echo "$sched" | grep -q '"reboot"' &&
+   [ "$rc2" = 0 ] && echo "$out2" | grep -q 'No shutdown is scheduled'; then
+    echo "OK: slinitctl shutdown -c cancels it through the login manager, and a second finds none"
+else
+    echo "FAIL: slinitctl shutdown -c as bob: rc=$rc out=$out; again rc=$rc2 out=$out2"
+    echo "$sched"
+    _TESTS_FAILED=$((_TESTS_FAILED + 1))
+    as bob $B/shutdown -c > /dev/null 2>&1
 fi
 # --user names the user's own slinit, which bob does not run here.
 out=$(as bob slinitctl --user reboot 2>&1); rc=$?

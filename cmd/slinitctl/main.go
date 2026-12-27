@@ -531,8 +531,19 @@ doneFlags:
 
 	// A user's reboot, poweroff, halt or kexec is the machine's, and goes
 	// to the login manager (shutdownlogind.go); without one, on as before.
+	// A -c first cancels the shutdown the login manager scheduled for
+	// them; the user's own slinit is asked after it, if it runs.
+	noneAtLogind := false
 	if full, ok := machineShutdownArgs(command, cmdArgs, systemMode || userMode || socketPath != "" || useCFD); ok {
-		if handled, err := shutdownViaLogind(full); err != nil {
+		if cancelsShutdown(full) {
+			done, none, err := cancelViaLogind()
+			if err != nil {
+				fatal("Error: %v", err)
+			} else if done {
+				return
+			}
+			noneAtLogind = none
+		} else if handled, err := shutdownViaLogind(full); err != nil {
 			fatal("Error: %v", err)
 		} else if handled {
 			return
@@ -563,6 +574,12 @@ doneFlags:
 	if err != nil {
 		if useCFD {
 			fatal("Failed to connect via passed fd: %v", err)
+		}
+		if noneAtLogind {
+			// The login manager has none, and the user runs no slinit
+			// of their own that could have one.
+			info("No shutdown is scheduled.\n")
+			return
 		}
 		fatal("Failed to connect to slinit at %s: %v", sockPath, err)
 	}

@@ -24,6 +24,17 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`slinitctl shutdown -c` from a user who is not root cancels the
+  shutdown that `slinitctl reboot +5` scheduled.** Since 4.26.1 such a
+  user's shutdown is scheduled by the login manager, and `-c` still asked
+  the user's own slinit, which knew nothing of it: it answered `No shutdown
+  is scheduled`, or failed to connect where the user runs none, and the
+  machine went down at the time set. `-c` now asks the login manager first.
+  When that has none, the user's own slinit is asked as before, and a user
+  who runs none is told that nothing is scheduled.
+
 ## [4.26.1] — 2026-12-27
 
 **`slinitctl reboot` for a user who is not root.** One commit on top of
