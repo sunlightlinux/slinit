@@ -371,6 +371,10 @@ verified with `git tag -v`.
   event of a boot could not be stored and only events that are not to be
   stored followed, so nothing was written at the end of the shutdown. The
   marker now stands just before the first event that was lost.
+- A `slinit-journalctl -M NAME` query of a machine registered with
+  `ROOT=/`, or with no root and a process whose root is this host's,
+  showed this host's journal under the machine's name. It is refused, as
+  `--verify` of such a machine is; a root that is this host's is not read.
 - `slinit-journalctl -M NAME --verify` of a machine registered with
   `ROOT=/` verified this host's journal files under the container's name.
   A registered root that is this host's is left out, as the root of the

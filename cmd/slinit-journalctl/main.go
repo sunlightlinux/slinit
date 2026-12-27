@@ -1813,14 +1813,29 @@ func runQuery(opts options) error {
 			// paths its symlinks resolve on the host, and a
 			// /run/slinit.socket -> /run/slinit.socket showed the
 			// host's journal as the container's.
+			// Neither root is used when it is this host's: the
+			// socket and the journal there are the host's own.
+			own := *m
+			if isThisRoot(own.Root) {
+				own.Root = ""
+			}
+			hostProc := isThisRoot(fmt.Sprintf("/proc/%d/root/", m.PID))
+			if hostProc && own.Root == "" {
+				return fmt.Errorf("-M %s: its root is this host's", opts.machineTarget)
+			}
 			sockPath := fmt.Sprintf("/proc/%d/root%s", m.PID, machine.ControlSockPath)
-			if p, sockErr := m.ControlSocketPath(); sockErr == nil {
+			var p string
+			sockErr := errors.New("its process's root is this host's")
+			if !hostProc {
+				p, sockErr = m.ControlSocketPath()
+			}
+			if sockErr == nil {
 				opts.socketPath = p
 			} else {
 				// No live socket → walk the persistent journal
 				// directory instead. Falls out through --directory
 				// path, which already handles rotated JSONL + FSS.
-				files, listErr := m.ListJournalFiles()
+				files, listErr := own.ListJournalFiles()
 				if listErr != nil {
 					return fmt.Errorf("-M %s: no live socket at %s and journal listing failed: %w", opts.machineTarget, sockPath, listErr)
 				}
@@ -4153,6 +4168,17 @@ func runVerifyMachine(opts options, m *machine.Machine) error {
 	}
 	opts.foreignDir = true
 	return runVerifyFiles(files, opts)
+}
+
+// isThisRoot says whether path is this system's root directory. One that
+// cannot be looked at is not taken for it.
+func isThisRoot(path string) bool {
+	host, err := os.Stat("/")
+	if err != nil {
+		return false
+	}
+	st, err := os.Stat(path)
+	return err == nil && os.SameFile(host, st)
 }
 
 // machineJournalFiles lists the binary journal files of m. The root

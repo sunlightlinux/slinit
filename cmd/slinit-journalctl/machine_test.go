@@ -146,3 +146,35 @@ func TestMachineRegisteredRootIsTheHosts(t *testing.T) {
 		}
 	}
 }
+
+// A query of a machine whose roots are this host's showed the host's
+// journal under the machine's name.
+func TestMachineQueryOfHostRoot(t *testing.T) {
+	dir := t.TempDir()
+	prev := machine.Dir()
+	machine.SetDir(dir)
+	defer machine.SetDir(prev)
+	link := filepath.Join(t.TempDir(), "root")
+	if err := os.Symlink("/", link); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, root := range []string{"", "/", link} {
+		if err := machine.Register(machine.Machine{Name: "web", PID: os.Getpid(), Root: root}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := captureStdout(t, func() error { return runQuery(options{machineTarget: "web", quiet: true}) })
+		if err == nil || !strings.Contains(err.Error(), "-M web: its root is this host's") {
+			t.Errorf("ROOT=%q: %v, want a refusal", root, err)
+		}
+	}
+
+	// A root of its own is still read, though the process is the host's.
+	if err := machine.Register(machine.Machine{Name: "web", PID: os.Getpid(), Root: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	err := runQuery(options{machineTarget: "web", quiet: true})
+	if err == nil || !strings.Contains(err.Error(), "no persistent journal files") {
+		t.Errorf("own root without a journal: %v", err)
+	}
+}
