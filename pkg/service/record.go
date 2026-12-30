@@ -3977,7 +3977,10 @@ func (sr *ServiceRecord) doStart() {
 	// Re-attach soft dependents when starting again
 	if !wasActive {
 		for _, dept := range sr.dependents {
-			if !dept.IsHard() {
+			// Not an ordering edge: it holds nothing. Counted as a
+			// holder, a service ordered after this one (before:) kept
+			// it up once everything that wanted it had let go.
+			if !dept.IsHard() && !dept.IsOnlyOrdering() {
 				deptState := dept.From.Record().state.Load()
 				if !dept.HoldingAcq &&
 					(deptState == StateStarted || deptState == StateStarting) {

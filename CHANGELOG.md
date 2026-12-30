@@ -24,6 +24,14 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A service started again while one ordered after it ran did not stop
+  with the last service that needed it.** The ordering edge (`before:`,
+  `after:`) was counted as a holder, so the service stayed up until it
+  was stopped by name or the other one stopped. Fixed on `main` in
+  4.21.0; dinit had the same fault (da8eb0b23f).
+
 ## [4.0.7] — 2026-12-26
 
 **A fix release on the 4.0 long-term-support line, and by far its

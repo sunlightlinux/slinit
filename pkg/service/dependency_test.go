@@ -444,3 +444,30 @@ func TestOrderingDepNoPropagation(t *testing.T) {
 		t.Errorf("svcA should be STOPPED, got %v", svcA.State())
 	}
 }
+
+// An ordering edge holds nothing, also when the service it orders starts
+// again while the other one runs (dinit's test_order5).
+func TestOrderingDepDoesNotHoldARestartedService(t *testing.T) {
+	for _, depType := range []DependencyType{DepAfter, DepBefore} {
+		set, _ := newTestSet()
+		s1 := NewInternalService(set, "s1")
+		s2 := NewInternalService(set, "s2")
+		set.AddService(s1)
+		set.AddService(s2)
+		if err := set.AddDependency(s2, s1, depType); err != nil {
+			t.Fatal(err)
+		}
+		set.StartService(s2)
+		for run := 1; run <= 2; run++ {
+			set.StartService(s1)
+			if s1.State() != StateStarted || s2.State() != StateStarted {
+				t.Fatalf("%v, run %d: s1 is %v and s2 %v, want both STARTED", depType, run, s1.State(), s2.State())
+			}
+			s1.Stop(false)
+			set.ProcessQueues()
+			if s1.State() != StateStopped {
+				t.Fatalf("%v, run %d: s1 is %v once released, want STOPPED (requiredBy=%d)", depType, run, s1.State(), s1.RequiredBy())
+			}
+		}
+	}
+}
